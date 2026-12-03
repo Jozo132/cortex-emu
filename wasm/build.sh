@@ -63,7 +63,8 @@ SOURCES=(
 echo "Compiling with $CLANG --target=wasm32-undefined-undefined-wasm ..."
 OBJECTS=()
 for src in "${SOURCES[@]}"; do
-    obj="$OUT_DIR/$(basename "$src" .c).o"
+    relative="${src#"$REPO_DIR/"}"
+    obj="$OUT_DIR/${relative//\//_}.o"
     "$CLANG" \
         --target=wasm32-undefined-undefined-wasm \
         -x c -Wall -std=c11 -nostdlib -O3 -flto \

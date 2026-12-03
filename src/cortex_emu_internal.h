@@ -12,49 +12,187 @@
 #include <string.h>
 
 /* ── Internal constants ──────────────────────────────────────────────── */
-#define REG_COUNT          16
-#define MAX_BREAKPOINTS    32
-#define MAX_IRQ            32
-#define PC_TRACE_SIZE      16
-#define TRACE_REGS         18   /* R0-R15 + xPSR + PRIMASK */
-#define SHADOW_STACK_SIZE  64
-#define STACK_GUARD_SIZE   64
-#define GPIO_PORTS         4    /* A, B, C, F */
-#define DMA_CHANNELS       5
-#define TIM_N              6    /* TIM1, TIM3, TIM15, TIM2, TIM4, TIM14 */
-#define UART_COUNT         2
-#define UART_TX_BUF_SIZE   16
-#define ADC_CHANNELS       16
-#define GPIO_TRACE_MAX     256
+#define REG_COUNT 16
+#define MAX_BREAKPOINTS 32
+#define MAX_IRQ 32
+#define PC_TRACE_SIZE 16
+#define TRACE_REGS 18 /* R0-R15 + xPSR + PRIMASK */
+#define SHADOW_STACK_SIZE 64
+#define STACK_GUARD_SIZE 64
+#define GPIO_PORTS 4 /* A, B, C, F */
+#define DMA_CHANNELS 5
+#define TIM_N 7 /* TIM1, TIM3, TIM15, TIM2, TIM4, TIM14, TIM17 */
+#define UART_COUNT 2
+#define UART_TX_BUF_SIZE 16
+#define ADC_CHANNELS 16
+#define GPIO_TRACE_MAX 256
 
 #define PERIPH_NOT_HANDLED 0xDEAD0000u
 
 /* Peripheral sub-offsets (relative to CORTEX_EMU_PERIPH_OFFSET) */
-#define PERIPH_TIM2_OFF    0x0000
-#define PERIPH_TIM3_OFF    0x0400
-#define PERIPH_RCC_OFF     0x1000
-#define PERIPH_FLASH_OFF   0x2000
-#define PERIPH_GPIOA_OFF   0x3000
-#define PERIPH_GPIOB_OFF   0x3400
-#define PERIPH_GPIOF_OFF   0x3800
-#define PERIPH_TIM1_OFF    0x4000
-#define PERIPH_ADC_OFF     0x4400
-#define PERIPH_DMA_OFF     0x5000
-#define PERIPH_TIM14_OFF   0x5800
-#define PERIPH_TIM15_OFF   0x5C00
-#define PERIPH_UART1_OFF   0x6000
-#define PERIPH_UART2_OFF   0x6400
-#define PERIPH_SPI1_OFF    0x6800
-#define PERIPH_I2C1_OFF    0x6C00
-#define PERIPH_IWDG_OFF    0x7000
-#define PERIPH_WWDG_OFF    0x7400
-#define PERIPH_EXTI_OFF    0x7800
-#define PERIPH_SYSCFG_OFF  0x7C00
-#define PERIPH_PWR_OFF     0x8000
-#define PERIPH_CRC_OFF     0x8400
+#define PERIPH_TIM2_OFF 0x0000
+#define PERIPH_TIM3_OFF 0x0400
+#define PERIPH_RCC_OFF 0x1000
+#define PERIPH_FLASH_OFF 0x2000
+#define PERIPH_GPIOA_OFF 0x3000
+#define PERIPH_GPIOB_OFF 0x3400
+#define PERIPH_GPIOF_OFF 0x3800
+#define PERIPH_TIM1_OFF 0x4000
+#define PERIPH_ADC_OFF 0x4400
+#define PERIPH_DMA_OFF 0x5000
+#define PERIPH_TIM14_OFF 0x5800
+#define PERIPH_TIM15_OFF 0x5C00
+#define PERIPH_UART1_OFF 0x6000
+#define PERIPH_UART2_OFF 0x6400
+#define PERIPH_SPI1_OFF 0x6800
+#define PERIPH_I2C1_OFF 0x6C00
+#define PERIPH_IWDG_OFF 0x7000
+#define PERIPH_WWDG_OFF 0x7400
+#define PERIPH_EXTI_OFF 0x7800
+#define PERIPH_SYSCFG_OFF 0x7C00
+#define PERIPH_PWR_OFF 0x8000
+#define PERIPH_CRC_OFF 0x8400
+
+#define UART_RX_QUEUE_SIZE 16
+#define TIM1_TRACE_MAX 512
+#define TIM3_TRACE_MAX 64
+#define DEBUG_SCOPE_MAX_SIGNALS 32
+#define DEBUG_SCOPE_MAX_CHECKPOINTS 256
+#define PERIPH_TIM14_LEGACY_OFF 0x5800
 
 /* ── Full emulator state ─────────────────────────────────────────────── */
 struct cortex_emu {
+    uint32_t exception_return_penalty;
+    uint32_t stack_limit;
+    uint32_t stack_top;
+    uint32_t stack_low_water;
+    uint32_t rcc_ahbrstr;
+    uint32_t clock_hsi_hz;
+    uint32_t clock_hse_hz;
+    uint32_t clock_sysclk_hz;
+    uint32_t clock_hclk_hz;
+    uint32_t clock_pclk_hz;
+    uint32_t clock_tim_hz;
+    uint32_t clock_adc_hz;
+    uint32_t tim_clock_remainder[TIM_N];
+    uint32_t adc_clock_remainder;
+    int bldc_enabled;
+    int bldc_virtual_drive_enabled;
+    int bldc_hall_direction;
+    int bldc_phase_direction;
+    int32_t bldc_virtual_duty_permille;
+    uint32_t bldc_pole_pairs;
+    double bldc_vbus_v;
+    double bldc_phase_r;
+    double bldc_phase_l;
+    double bldc_kt;
+    double bldc_inertia;
+    double bldc_friction;
+    double bldc_load_torque;
+    double bldc_phase_current[3];
+    double bldc_mechanical_angle;
+    double bldc_motor_position;
+    double bldc_omega;
+    double bldc_bus_current;
+    double bldc_dm_filtered_current;
+    uint32_t bldc_hall_state;
+    double bldc_gear_ratio;
+    double bldc_backlash_rad;
+    double bldc_gear_stiffness;
+    double bldc_gear_damping;
+    double bldc_output_position;
+    double bldc_output_omega;
+    double bldc_output_inertia;
+    double bldc_output_friction;
+    double bldc_output_load;
+    uint32_t bldc_encoder_cpr;
+    uint32_t bldc_ntc_resistance_ohm;
+    uint8_t adc_legacy_layout;
+    uint32_t adc_channel_results[9];
+    uint32_t adc_conversion_cycles;
+    uint32_t adc_sample_value;
+    uint32_t adc_sample_channel;
+    uint32_t adc_trigger_level;
+    uint32_t tim_ext[TIM_N * 9];
+    uint32_t tim_psc_eff[TIM_N];
+    uint32_t tim_arr_eff[TIM_N];
+    uint32_t tim_ccr_eff[TIM_N * 4];
+    uint32_t tim1_output_state;
+    uint32_t tim1_output_enable;
+    uint32_t tim1_pending_state[3];
+    uint32_t tim1_deadtime_count[3];
+    uint32_t tim1_reference_last;
+    uint32_t tim1_trgo_level;
+    uint64_t tim1_event_cycle;
+    uint32_t tim1_trace_log[TIM1_TRACE_MAX * 4];
+    uint32_t tim1_trace_count;
+    int tim1_trace_enabled;
+    uint32_t tim3_trace_log[TIM3_TRACE_MAX * 4];
+    uint32_t tim3_trace_count;
+    int tim3_trace_enabled;
+    uint16_t uart_tx_holding[UART_COUNT];
+    uint8_t uart_tx_holding_full[UART_COUNT];
+    uint8_t uart_tx_shift_active[UART_COUNT];
+    uint8_t uart_tx_bit[UART_COUNT];
+    uint8_t uart_tx_level[UART_COUNT];
+    uint64_t uart_tx_phase[UART_COUNT];
+    uint8_t uart_rx_wave_data[UART_RX_QUEUE_SIZE];
+    uint8_t uart_rx_wave_stop[UART_RX_QUEUE_SIZE];
+    uint8_t uart_rx_wave_pin[UART_RX_QUEUE_SIZE];
+    uint32_t uart_rx_wave_baud[UART_RX_QUEUE_SIZE];
+    uint8_t uart_rx_wave_head;
+    uint8_t uart_rx_wave_tail;
+    uint8_t uart_rx_wave_count;
+    uint8_t uart_rx_wave_active;
+    uint8_t uart_rx_wave_bit;
+    uint8_t uart_rx_wave_level;
+    uint8_t uart_rx_wave_current_data;
+    uint8_t uart_rx_wave_current_stop;
+    uint8_t uart_rx_wave_current_pin;
+    uint32_t uart_rx_wave_current_baud;
+    uint64_t uart_rx_wave_phase;
+    uint64_t uart_rx_wave_start_cycle;
+    uint32_t uart_rx_sample_index;
+    uint32_t uart_rx_sample_count;
+    uint32_t uart_rx_sample_last_displacement;
+    uint32_t uart_rx_sample_max_displacement;
+    uint32_t i2c_dr;
+    uint32_t i2c_sshr;
+    uint32_t i2c_sslr;
+    uint32_t i2c_fshr;
+    uint32_t i2c_fslr;
+    uint32_t i2c_imr;
+    uint32_t i2c_rawisr;
+    uint32_t i2c_rxtlr;
+    uint32_t i2c_txtlr;
+    uint32_t i2c_enr;
+    uint32_t i2c_txflr;
+    uint32_t i2c_rxflr;
+    uint32_t i2c_hold;
+    uint32_t i2c_setup;
+    uint32_t i2c_gcr;
+    uint32_t i2c_slvmask;
+    uint32_t i2c_slvrcvaddr;
+    uint32_t iwdg_cycle_remainder;
+    uint32_t iwdg_prescaler_remainder;
+    uint32_t irq_entry_count[MAX_IRQ];
+    uint32_t debug_scope_types[DEBUG_SCOPE_MAX_SIGNALS];
+    uint32_t debug_scope_indices[DEBUG_SCOPE_MAX_SIGNALS];
+    int32_t debug_scope_last_values[DEBUG_SCOPE_MAX_SIGNALS];
+    uint64_t debug_scope_sim_pwm_start[DEBUG_SCOPE_MAX_SIGNALS];
+    uint64_t debug_scope_sim_pwm_end[DEBUG_SCOPE_MAX_SIGNALS];
+    uint64_t debug_scope_sim_pwm_period[DEBUG_SCOPE_MAX_SIGNALS];
+    uint64_t debug_scope_sim_pwm_high[DEBUG_SCOPE_MAX_SIGNALS];
+    uint64_t debug_scope_cycles[DEBUG_SCOPE_MAX_CHECKPOINTS];
+    uint32_t debug_scope_masks[DEBUG_SCOPE_MAX_CHECKPOINTS];
+    int32_t debug_scope_values[DEBUG_SCOPE_MAX_CHECKPOINTS * DEBUG_SCOPE_MAX_SIGNALS];
+    uint64_t debug_scope_epoch_cycles;
+    uint32_t debug_scope_signal_count;
+    uint32_t debug_scope_head;
+    uint32_t debug_scope_count;
+    uint32_t debug_scope_overflow_count;
+    int debug_scope_enabled;
+    int debug_scope_has_baseline;
     /* ── CPU Registers ──────────────────────────────────────────────── */
     uint32_t regs[REG_COUNT];
     uint32_t xpsr;
@@ -70,10 +208,10 @@ struct cortex_emu {
     uint32_t core_type;
     uint32_t device_type;
     uint32_t unhandled_peripheral;
-    int      halted;
-    int      sleeping;
-    int      lockup;
-    int32_t  active_exception;
+    int halted;
+    int sleeping;
+    int lockup;
+    int32_t active_exception;
     uint64_t total_cycles;
     uint32_t last_pc;
     uint32_t dwt_control;
@@ -93,6 +231,7 @@ struct cortex_emu {
     uint32_t nvic_iabr;
     uint32_t nvic_ipr[8];
     uint32_t scb_shpr2;
+    uint32_t scb_vtor;
     uint32_t scb_shpr3;
     uint32_t scb_ccr;
     uint32_t fpu_cpacr;
@@ -139,6 +278,7 @@ struct cortex_emu {
     /* ── RCC ────────────────────────────────────────────────────────── */
     uint32_t rcc_cr;
     uint32_t rcc_pllcfgr;
+    uint32_t rcc_csr;
     uint32_t rcc_cfgr;
     uint32_t rcc_cir;
     uint32_t rcc_apb2rstr;
@@ -169,7 +309,9 @@ struct cortex_emu {
     /* ── Flash Interface ────────────────────────────────────────────── */
     uint32_t flash_acr;
     uint32_t flash_locked;
-    uint32_t flash_key_stage;
+    uint32_t flash_sr, flash_cr, flash_optr, flash_wrp1ar, flash_wrp1br;
+    uint32_t flash_key_stage, flash_optkey_stage;
+    uint32_t flash_pending_address, flash_pending_value, flash_pending;
 
     /* ── Timers ─────────────────────────────────────────────────────── */
     uint32_t tim_cr1[TIM_N];
@@ -196,7 +338,7 @@ struct cortex_emu {
     uint32_t tim_active_psc[TIM_N];
     uint32_t tim_clock_phase[TIM_N];
     uint32_t tim_irq_asserted[TIM_N];
-    int32_t  tim_dir[TIM_N];
+    int32_t tim_dir[TIM_N];
 
     /* ── UART ───────────────────────────────────────────────────────── */
     uint32_t uart_cr1[UART_COUNT];
@@ -214,10 +356,10 @@ struct cortex_emu {
     uint32_t uart_tx_pending[UART_COUNT];
     uint32_t uart_tx_shift[UART_COUNT];
     uint32_t uart_tx_pin_active[UART_COUNT];
-    uint8_t  uart_tx_buf[UART_COUNT * UART_TX_BUF_SIZE];
-    int32_t  uart_tx_head[UART_COUNT];
-    int32_t  uart_tx_tail[UART_COUNT];
-    int32_t  uart_tx_count[UART_COUNT];
+    uint8_t uart_tx_buf[UART_COUNT * UART_TX_BUF_SIZE];
+    int32_t uart_tx_head[UART_COUNT];
+    int32_t uart_tx_tail[UART_COUNT];
+    int32_t uart_tx_count[UART_COUNT];
 
     /* ── SPI ────────────────────────────────────────────────────────── */
     uint32_t spi_cr1;
@@ -252,8 +394,8 @@ struct cortex_emu {
     uint32_t iwdg_sr;
     uint32_t iwdg_winr;
     uint32_t iwdg_counter;
-    int      iwdg_running;
-    int      iwdg_unlocked;
+    int iwdg_running;
+    int iwdg_unlocked;
 
     /* ── WWDG ───────────────────────────────────────────────────────── */
     uint32_t wwdg_cr;
@@ -285,11 +427,11 @@ struct cortex_emu {
 
     /* ── Debugger State ─────────────────────────────────────────────── */
     uint32_t breakpoints[MAX_BREAKPOINTS];
-    int32_t  breakpoint_count;
-    int      breakpoint_hit;
+    int32_t breakpoint_count;
+    int breakpoint_hit;
     uint32_t watch_addr;
-    int      watch_enabled;
-    int      watch_triggered;
+    int watch_enabled;
+    int watch_triggered;
 
     /* ── Diagnostic Counters ────────────────────────────────────────── */
     uint32_t hard_fault_count;
@@ -301,30 +443,28 @@ struct cortex_emu {
     /* ── Shadow Stack ───────────────────────────────────────────────── */
     uint32_t shadow_stack_pc[SHADOW_STACK_SIZE];
     uint32_t shadow_stack_sp[SHADOW_STACK_SIZE];
-    int32_t  shadow_stack_idx;
-    int32_t  shadow_stack_count;
+    int32_t shadow_stack_idx;
+    int32_t shadow_stack_count;
 
     /* ── PC / Register Trace ────────────────────────────────────────── */
     uint32_t pc_trace[PC_TRACE_SIZE];
     uint32_t reg_trace_data[PC_TRACE_SIZE * TRACE_REGS];
-    int32_t  pc_trace_idx;
+    int32_t pc_trace_idx;
 
     /* ── GPIO Write Trace ───────────────────────────────────────────── */
     uint32_t gpio_trace_log[GPIO_TRACE_MAX * 3];
-    int32_t  gpio_trace_idx;
-    int      gpio_trace_enabled;
+    int32_t gpio_trace_idx;
+    int gpio_trace_enabled;
 
     /* ── Flat Memory Buffer (MUST be last — ~768 KB) ────────────────── */
-    uint8_t  mem[CORTEX_EMU_MEM_SIZE];
+    uint8_t mem[CORTEX_EMU_MEM_SIZE];
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
  *  Internal memory access helpers (host byte order, little-endian ARM)
  * ═══════════════════════════════════════════════════════════════════════ */
 
-static inline uint8_t mem_load8(const uint8_t *buf, uint32_t off) {
-    return buf[off];
-}
+static inline uint8_t mem_load8(const uint8_t *buf, uint32_t off) { return buf[off]; }
 
 static inline uint16_t mem_load16(const uint8_t *buf, uint32_t off) {
     uint16_t v;
@@ -338,17 +478,11 @@ static inline uint32_t mem_load32(const uint8_t *buf, uint32_t off) {
     return v;
 }
 
-static inline void mem_store8(uint8_t *buf, uint32_t off, uint8_t v) {
-    buf[off] = v;
-}
+static inline void mem_store8(uint8_t *buf, uint32_t off, uint8_t v) { buf[off] = v; }
 
-static inline void mem_store16(uint8_t *buf, uint32_t off, uint16_t v) {
-    memcpy(buf + off, &v, 2);
-}
+static inline void mem_store16(uint8_t *buf, uint32_t off, uint16_t v) { memcpy(buf + off, &v, 2); }
 
-static inline void mem_store32(uint8_t *buf, uint32_t off, uint32_t v) {
-    memcpy(buf + off, &v, 4);
-}
+static inline void mem_store32(uint8_t *buf, uint32_t off, uint32_t v) { memcpy(buf + off, &v, 4); }
 
 /* ═══════════════════════════════════════════════════════════════════════
  *  Flag helpers
@@ -362,14 +496,14 @@ static inline int flagV(const cortex_emu_t *e) { return (e->xpsr & 0x10000000u) 
 static inline void setNZ(cortex_emu_t *e, uint32_t result) {
     e->xpsr &= ~0xC0000000u;
     if (result & 0x80000000u) e->xpsr |= 0x80000000u;
-    if (result == 0)          e->xpsr |= 0x40000000u;
+    if (result == 0) e->xpsr |= 0x40000000u;
 }
 
 static inline void setNZC(cortex_emu_t *e, uint32_t result, int carry) {
     e->xpsr &= ~0xE0000000u;
     if (result & 0x80000000u) e->xpsr |= 0x80000000u;
-    if (result == 0)          e->xpsr |= 0x40000000u;
-    if (carry)                e->xpsr |= 0x20000000u;
+    if (result == 0) e->xpsr |= 0x40000000u;
+    if (carry) e->xpsr |= 0x20000000u;
 }
 
 static inline uint32_t addWithCarry(cortex_emu_t *e, uint32_t a, uint32_t b, uint32_t carryIn) {
@@ -379,9 +513,9 @@ static inline uint32_t addWithCarry(cortex_emu_t *e, uint32_t a, uint32_t b, uin
     int overflow = (int)(((a ^ result) & (b ^ result) & 0x80000000u) != 0);
     e->xpsr &= ~0xF0000000u;
     if (result & 0x80000000u) e->xpsr |= 0x80000000u;
-    if (result == 0)          e->xpsr |= 0x40000000u;
-    if (carry)                e->xpsr |= 0x20000000u;
-    if (overflow)             e->xpsr |= 0x10000000u;
+    if (result == 0) e->xpsr |= 0x40000000u;
+    if (carry) e->xpsr |= 0x20000000u;
+    if (overflow) e->xpsr |= 0x10000000u;
     return result;
 }
 
@@ -390,8 +524,14 @@ static inline uint32_t addNoFlags(uint32_t a, uint32_t b, uint32_t carryIn) {
 }
 
 static inline uint32_t signedSat32(cortex_emu_t *e, int64_t val) {
-    if (val > (int64_t)0x7FFFFFFF)  { e->xpsr |= (1u << 27); return 0x7FFFFFFFu; }
-    if (val < (int64_t)-0x80000000LL) { e->xpsr |= (1u << 27); return (uint32_t)(int32_t)(-0x80000000LL); }
+    if (val > (int64_t)0x7FFFFFFF) {
+        e->xpsr |= (1u << 27);
+        return 0x7FFFFFFFu;
+    }
+    if (val < (int64_t)-0x80000000LL) {
+        e->xpsr |= (1u << 27);
+        return (uint32_t)(int32_t)(-0x80000000LL);
+    }
     return (uint32_t)(int32_t)val;
 }
 
@@ -400,81 +540,83 @@ static inline uint32_t signedSat32(cortex_emu_t *e, int64_t val) {
  * ═══════════════════════════════════════════════════════════════════════ */
 
 /* Address translation */
-int32_t  emu_translate_addr(cortex_emu_t *emu, uint32_t addr);
+int32_t emu_translate_addr(cortex_emu_t *emu, uint32_t addr);
 
 /* Memory I/O (public API wrappers call these, instruction decoders use them) */
 /* These are the public cortex_emu_read/write functions declared in cortex_emu.h */
 
 /* Peripheral dispatch */
 uint32_t emu_periph_read(cortex_emu_t *emu, uint32_t addr);
-int      emu_periph_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+int emu_periph_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 
 /* Individual peripherals */
 uint32_t emu_nvic_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_nvic_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_nvic_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 uint32_t emu_systick_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_systick_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
-void     emu_systick_tick(cortex_emu_t *emu, uint32_t n);
+void emu_systick_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_systick_tick(cortex_emu_t *emu, uint32_t n);
 uint32_t emu_scb_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_scb_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_scb_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 uint32_t emu_gpio_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_gpio_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_gpio_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 uint32_t emu_rcc_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_rcc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_rcc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 uint32_t emu_adc_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_adc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_adc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 uint32_t emu_flash_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_flash_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
-int32_t  emu_timer_index(const cortex_emu_t *emu, uint32_t addr);
+void emu_flash_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_flash_reset(cortex_emu_t *emu);
+void emu_flash_program32(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+int32_t emu_timer_index(const cortex_emu_t *emu, uint32_t addr);
 uint32_t emu_timer_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
-void     emu_timer_tick(cortex_emu_t *emu, uint32_t ticks);
-void     emu_timer_reset(cortex_emu_t *emu);
-void     emu_timer_exception_return(cortex_emu_t *emu, int32_t exception);
+void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks);
+void emu_timer_reset(cortex_emu_t *emu);
+void emu_timer_exception_return(cortex_emu_t *emu, int32_t exception);
 uint32_t emu_dma_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
-void     emu_dma_tick(cortex_emu_t *emu);
-int32_t  emu_uart_index(const cortex_emu_t *emu, uint32_t addr);
+void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_dma_tick(cortex_emu_t *emu);
+int32_t emu_uart_index(const cortex_emu_t *emu, uint32_t addr);
 uint32_t emu_uart_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_uart_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
-void     emu_uart_reset(cortex_emu_t *emu);
-void     emu_uart_tick(cortex_emu_t *emu, uint32_t cycles);
+void emu_uart_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_uart_reset(cortex_emu_t *emu);
+void emu_uart_tick(cortex_emu_t *emu, uint32_t cycles);
 uint32_t emu_spi_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_spi_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
-void     emu_spi_reset(cortex_emu_t *emu);
-void     emu_spi_tick(cortex_emu_t *emu, uint32_t cycles);
+void emu_spi_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_spi_reset(cortex_emu_t *emu);
+void emu_spi_tick(cortex_emu_t *emu, uint32_t cycles);
 uint32_t emu_i2c_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_i2c_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
-void     emu_i2c_reset(cortex_emu_t *emu);
+void emu_i2c_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_i2c_reset(cortex_emu_t *emu);
 uint32_t emu_iwdg_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_iwdg_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
-void     emu_iwdg_reset(cortex_emu_t *emu);
+void emu_iwdg_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_iwdg_reset(cortex_emu_t *emu);
 uint32_t emu_wwdg_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_wwdg_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
-void     emu_wwdg_reset(cortex_emu_t *emu);
+void emu_wwdg_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_wwdg_reset(cortex_emu_t *emu);
 uint32_t emu_exti_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_exti_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
-void     emu_exti_reset(cortex_emu_t *emu);
+void emu_exti_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_exti_reset(cortex_emu_t *emu);
 uint32_t emu_syscfg_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_syscfg_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
-void     emu_syscfg_reset(cortex_emu_t *emu);
+void emu_syscfg_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_syscfg_reset(cortex_emu_t *emu);
 uint32_t emu_pwr_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_pwr_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
-void     emu_pwr_reset(cortex_emu_t *emu);
+void emu_pwr_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_pwr_reset(cortex_emu_t *emu);
 uint32_t emu_crc_read(cortex_emu_t *emu, uint32_t addr);
-void     emu_crc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
-void     emu_crc_reset(cortex_emu_t *emu);
+void emu_crc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_crc_reset(cortex_emu_t *emu);
 
 /* Exception handling */
-void     emu_enter_exception(cortex_emu_t *emu, int32_t exc_num);
-void     emu_exit_exception(cortex_emu_t *emu, uint32_t exc_return);
-void     emu_check_pending_interrupts(cortex_emu_t *emu);
+void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num);
+void emu_exit_exception(cortex_emu_t *emu, uint32_t exc_return);
+void emu_check_pending_interrupts(cortex_emu_t *emu);
 uint32_t emu_hard_fault(cortex_emu_t *emu, uint32_t code);
-void     emu_set_pending_exception(cortex_emu_t *emu, int32_t exc_num);
+void emu_set_pending_exception(cortex_emu_t *emu, int32_t exc_num);
 uint32_t emu_get_irq_priority(const cortex_emu_t *emu, int32_t irqn);
 uint32_t emu_get_sys_exception_priority(const cortex_emu_t *emu, int32_t exc_num);
 uint32_t emu_get_active_exception_priority(const cortex_emu_t *emu);
-int      emu_evaluate_condition(const cortex_emu_t *emu, uint32_t cond);
+int emu_evaluate_condition(const cortex_emu_t *emu, uint32_t cond);
 
 /* Shadow stack */
 static inline void emu_record_shadow_stack(cortex_emu_t *e, uint32_t pc, uint32_t sp) {
@@ -492,7 +634,7 @@ static inline int emu_check_stack_overflow(const cortex_emu_t *e, uint32_t sp) {
 static inline void emu_gpio_trace_record(cortex_emu_t *e, int port, uint32_t reg, uint32_t val) {
     if (!e->gpio_trace_enabled || e->gpio_trace_idx >= GPIO_TRACE_MAX) return;
     int base = e->gpio_trace_idx * 3;
-    e->gpio_trace_log[base]     = (uint32_t)port;
+    e->gpio_trace_log[base] = (uint32_t)port;
     e->gpio_trace_log[base + 1] = reg;
     e->gpio_trace_log[base + 2] = val;
     e->gpio_trace_idx++;
@@ -503,8 +645,28 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw);
 uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2);
 
 /* Bit-band helpers (M3/M4) */
-int      emu_is_bitband(uint32_t addr);
+int emu_is_bitband(uint32_t addr);
 uint32_t emu_bitband_read(cortex_emu_t *emu, uint32_t alias_addr);
-void     emu_bitband_write(cortex_emu_t *emu, uint32_t alias_addr, uint32_t val);
+void emu_bitband_write(cortex_emu_t *emu, uint32_t alias_addr, uint32_t val);
 
-#endif /* CORTEX_EMU_INTERNAL_H */
+uint32_t emu_gpio_output_state(const cortex_emu_t *emu, uint32_t port);
+void emu_clock_update(cortex_emu_t *emu);
+void emu_bldc_reset(cortex_emu_t *emu);
+void emu_bldc_tick(cortex_emu_t *emu, uint32_t timer_ticks);
+void emu_adc_trigger(cortex_emu_t *emu);
+void emu_adc_toggle_trigger(cortex_emu_t *emu);
+void emu_adc_tick(cortex_emu_t *emu, uint32_t cycles);
+void emu_uart_note_pa11_sample(cortex_emu_t *emu);
+void emu_timer_reset_one(cortex_emu_t *emu, int32_t timer);
+uint32_t emu_tim1_reference_state(const cortex_emu_t *emu);
+uint32_t emu_tim1_output_state(const cortex_emu_t *emu);
+uint32_t emu_tim1_output_enable(const cortex_emu_t *emu);
+void emu_uart_reset_one(cortex_emu_t *emu, int32_t uart);
+void emu_iwdg_tick(cortex_emu_t *emu, uint32_t cycles);
+void emu_debug_scope_sample(cortex_emu_t *emu);
+
+static inline void emu_record_stack_pointer(cortex_emu_t *emu, uint32_t sp) {
+    if (sp < emu->stack_low_water) emu->stack_low_water = sp;
+}
+
+#endif

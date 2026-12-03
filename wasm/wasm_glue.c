@@ -22,25 +22,26 @@ extern "C" {
 
 void *memset(void *s, int c, size_t n) {
     unsigned char *p = (unsigned char *)s;
-    unsigned char  v = (unsigned char)c;
+    unsigned char v = (unsigned char)c;
     while (n--) *p++ = v;
     return s;
 }
 
 void *memcpy(void *dst, const void *src, size_t n) {
-    unsigned char       *d = (unsigned char *)dst;
+    unsigned char *d = (unsigned char *)dst;
     const unsigned char *s = (const unsigned char *)src;
     while (n--) *d++ = *s++;
     return dst;
 }
 
 void *memmove(void *dst, const void *src, size_t n) {
-    unsigned char       *d = (unsigned char *)dst;
+    unsigned char *d = (unsigned char *)dst;
     const unsigned char *s = (const unsigned char *)src;
     if (d < s) {
         while (n--) *d++ = *s++;
     } else {
-        d += n; s += n;
+        d += n;
+        s += n;
         while (n--) *--d = *--s;
     }
     return dst;
@@ -51,7 +52,8 @@ int memcmp(const void *s1, const void *s2, size_t n) {
     const unsigned char *b = (const unsigned char *)s2;
     while (n--) {
         if (*a != *b) return (int)*a - (int)*b;
-        a++; b++;
+        a++;
+        b++;
     }
     return 0;
 }
@@ -65,10 +67,10 @@ int memcmp(const void *s1, const void *s2, size_t n) {
 #define HEAP_SIZE (4 * 1024 * 1024)
 
 static unsigned char s_heap[HEAP_SIZE] __attribute__((aligned(8)));
-static size_t        s_heap_top = 0;
+static size_t s_heap_top = 0;
 
 void *malloc(size_t size) {
-    size = (size + 7u) & ~(size_t)7u;   /* align to 8 bytes */
+    size = (size + 7u) & ~(size_t)7u; /* align to 8 bytes */
     if (s_heap_top + size > HEAP_SIZE) return 0;
     void *ptr = s_heap + s_heap_top;
     s_heap_top += size;
@@ -77,14 +79,12 @@ void *malloc(size_t size) {
 
 void *calloc(size_t n, size_t size) {
     size_t total = n * size;
-    void  *ptr   = malloc(total);
+    void *ptr = malloc(total);
     if (ptr) memset(ptr, 0, total);
     return ptr;
 }
 
-void free(void *ptr) {
-    (void)ptr; /* bump allocator: no individual frees */
-}
+void free(void *ptr) { (void)ptr; /* bump allocator: no individual frees */ }
 
 /* ── Module initialization ────────────────────────────────────────────── */
 
@@ -92,10 +92,7 @@ void free(void *ptr) {
  * initialize() — must be called once from JS before using the module.
  * Resets the heap allocator (effectively frees all previous instances).
  */
-__attribute__((visibility("default")))
-void initialize(void) {
-    s_heap_top = 0;
-}
+__attribute__((visibility("default"))) void initialize(void) { s_heap_top = 0; }
 
 #ifdef __cplusplus
 } /* extern "C" */

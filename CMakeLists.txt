@@ -22,14 +22,23 @@ set(SOURCES
     src/periph_misc.c
 )
 
+
 add_library(cortex_emu STATIC ${SOURCES})
 target_include_directories(cortex_emu PUBLIC include PRIVATE src)
-target_compile_options(cortex_emu PRIVATE -Wall -Wextra -Wno-unused-parameter)
 
 add_executable(cortex_emu_test tests/test_basic.c)
 target_link_libraries(cortex_emu_test cortex_emu)
 target_include_directories(cortex_emu_test PRIVATE include src)
-target_compile_options(cortex_emu_test PRIVATE -Wall -Wextra -Wno-unused-parameter)
+if(MSVC)
+    target_compile_options(cortex_emu PRIVATE /W4)
+    target_compile_options(cortex_emu_test PRIVATE /W4)
+else()
+    target_compile_options(cortex_emu PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    target_compile_options(cortex_emu_test PRIVATE -Wall -Wextra -Wno-unused-parameter)
+endif()
+
+enable_testing()
+add_test(NAME cortex_emu_basic COMMAND cortex_emu_test)
 
 # ── WebAssembly build ──────────────────────────────────────────────────────
 # The WASM build uses a bare-metal LLVM pipeline (clang++ + wasm-ld, not Emscripten).

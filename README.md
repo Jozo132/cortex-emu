@@ -2,13 +2,116 @@
 
 A standalone, dependency-free C99 library that emulates ARM Cortex-M0, M0+, M3, and M4 microcontrollers. Compiled either as a native static library or as a WebAssembly module via bare-metal LLVM (clang + wasm-ld).
 
+## Formatting
+
+C and headers use clang-format **21.1.7**, pinned in the formatting command
+and GitHub Actions workflow. The repository's `.clang-format` uses four-space
+indentation, a 140-column limit and permits short functions, conditionals and
+loops on one line. JavaScript is not reformatted by these commands.
+
+Install that LLVM version, or run `python -m pip install clang-format==21.1.7`,
+and put `clang-format` on PATH. With the Microsoft C/C++ extension installed,
+the committed VS Code settings format C/headers on save using that executable.
+They disable fallback formatting outside a configured source tree.
+
+Run `npm run format` to format repository C/headers, or `npm run format:check`
+for a read-only check. The CLI also accepts `CLANG_FORMAT` as an executable
+override; configure `C_Cpp.clang_format_path` separately when using an override
+in VS Code. CI checks every push and pull request without rewriting files.
+No commit hook automatically rewrites or stages source.
+
+## MM32F0010 Profile
+
+Configure Cortex-M0 with flash `0x08000000`/16384 bytes and SRAM
+`0x20000000`/2048 bytes, then call
+`cortex_emu_set_device(emu, CORTEX_EMU_DEVICE_MM32F0010)` before loading the
+image and resetting. It returns 0 on success and -1 for incompatible geometry.
+The compatibility wrapper `cortex_emu_set_mm32f0010(emu, 1)` still returns
+1 on success and 0 on failure. Reconfiguration clears MM32F0010 selection;
+reset keeps the selected profile.
+Selection preserves the shared memory buffer. Reset after changing profiles;
+running CPU/peripheral state is not translated between devices.
+
+The reset SYSCLK is 8 MHz (HSI/6). The model also implements the
+48 MHz undivided HSI selection.
+GPIOA/B use CRL/CRH at `0x48000000`/`0x48000400`; TIM1, TIM3 and TIM14
+are at `0x40012c00`, `0x40000400` and `0x40014000`. UART1/2 use the MM32F0010
+register layout, not STM32 USART registers. APB gates and IRQ numbers follow
+the MM32F0010 memory and interrupt map. Old TIM2/TIM4/TIM14 addresses,
+GPIOF and M0 bit-band aliases are not exposed by this profile.
+
+MM32F0010 and C0 are paths inside the existing shared API, CPU and peripheral
+functions, selected solely by `device_type`. All profiles use the same
+`cortex_emu` state and memory buffer; there is no second VM, device-specific
+header, forwarding source or separate device source tree. Device-specific
+scheduling and IRQ behavior remain guarded within the shared functions.
+MM32F0010-only extension APIs return zero/do nothing for other profiles.
+
+Run `npm run test:native` for shared device checks and native/WASM trace parity.
+The MM32F0010 tests are self-contained and use no external firmware or project files.
+Flash-controller erase/program semantics remain unimplemented for MM32F0010 (ACR only);
+the tests do not establish firmware-programming fidelity. Regression coverage is
+finite and is not complete ISA, peripheral, or silicon-cycle certification.
+
 ## Features
 
-- **CPU cores**: Cortex-M0, M0+, M3, M4 (full ARMv6-M / ARMv7-M Thumb + Thumb-2 ISA)
+- **CPU selectors**: Cortex-M0, M0+, M3, M4 (implemented ARMv6-M / ARMv7-M Thumb and Thumb-2 paths; not a complete ISA-conformance claim)
 - **Interrupts**: NVIC with priority levels and preemption, SysTick, exception entry/exit
 - **Peripherals**: GPIO (legacy Cortex-M0 and STM32F0/F1 layouts), TIM1/2/3/4/14/15, DMA (5 ch), UART ×2, SPI, I2C, ADC, RCC, IWDG, WWDG, EXTI, SYSCFG, CRC-32, PWR
 - **Debugger**: breakpoints, watchpoints, PC/register trace, shadow stack
 - **WASM-ready**: clean C99, no POSIX dependencies beyond `<stdlib.h>`/`<string.h>`
+
+## Compatibility Contract
+
+Core selection and device peripheral selection are independent. The default
+generic profile retains the existing legacy register paths; the neutral
+`CORTEX_EMU_DEVICE_LEGACY_M0` alias names that profile without implying a
+specific vendor device. The dedicated MM32F0010 profile above is separate.
+The existing generic and STM32F401 IDs remain 0 and 1; STM32C0 and MM32F0010
+are 2 and 3. Use `cortex_emu_set_device` (0 success, -1 failure) and
+`cortex_emu_get_device`, or `setDevice`/`getDevice` and `DEVICE_*` constants
+in the JavaScript wrapper. Unknown or incompatible selections leave the old
+profile intact; changing devices replaces the old profile rather than combining
+maps. Select a device before image loading/reset, not during firmware execution.
+
+Select the STM32C0 subset with `CORTEX_EMU_DEVICE_STM32C0`; the compatibility
+wrapper `cortex_emu_set_stm32c0(emu, 1)` remains available. Do not infer a
+vendor peripheral map from the CPU core alone. Real STM32C011 uses M0+; testing
+the C0 flag with other core selectors checks software isolation, not the
+existence or accuracy of those hardware combinations.
+
+New device behavior must be gated by its profile, including address decoding,
+reset values, IRQ routing and side effects. It must not replace a legacy map
+at the same address. Shared instruction fixes must use architectural encodings
+and have positive/negative core-appropriate regression checks. No application
+PC address or firmware symbol may select CPU/peripheral behavior.
+
+The compatibility gate is portable Node.js plus LLVM/GCC native tooling:
+
+```sh
+npm run test:native
+```
+
+It builds the C emulator to WASM, checks legacy RCC/ADC/UART/timer paths on all
+four core selectors, exercises STM32C0 extensions, checks PRIMASK and VTOR/IRQ
+behavior, and compares native/WASM cycles, PC, all 21 exposed register values,
+fault counts and active exceptions after each instruction in the test sequence.
+The gate also runs upstream STM32F401/FreeRTOS regressions and MM32F0010 map/vector
+and native/WASM parity tests. Upstream TODO cases remain visible and are not
+counted as passes. Each independent WASM sanity case resets the bump allocator;
+`destroy` alone does not reclaim its storage. The native test compiles into a temporary directory and leaves no build output
+in the source tree. Run the gate on Windows, Linux and macOS before claiming
+cross-platform validation; one successful host run does not cover the others.
+CMake also registers the native sanity test with CTest and selects MSVC or
+GNU/Clang warning flags as appropriate.
+
+This gate is a finite regression suite, not a proof of every opcode,
+interrupt interleaving, peripheral mode or alternate-function combination.
+Matching native/WASM traces establish implementation parity, not that both
+match physical silicon. Cycle counts and peripheral timing remain models.
+Other Cortex-M variants, Cortex-A/R, TrustZone and FPU/DSP completeness are not
+validated by this extension. Add explicit capabilities, reference traces and
+configuration-specific tests before claiming any such support.
 
 ## Directory layout
 

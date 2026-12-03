@@ -1,10 +1,149 @@
 #include "cortex_emu_internal.h"
 
+#include <string.h>
+
+#define FLASH_LOCK (1u << 31)
+#define FLASH_OPTLOCK (1u << 30)
+#define FLASH_WRPERR (1u << 4)
+#define FLASH_PGAERR (1u << 5)
+#define FLASH_PROGERR (1u << 3)
+
+void emu_flash_reset(cortex_emu_t *emu) {
+    emu->flash_acr = 0u;
+    emu->flash_cr = FLASH_LOCK | FLASH_OPTLOCK;
+    emu->flash_sr = 0u;
+    emu->flash_key_stage = 0u;
+    emu->flash_optkey_stage = 0u;
+    emu->flash_pending = 0u;
+}
+
+static int protected_page(cortex_emu_t *emu, uint32_t page) {
+    uint32_t zones[2] = {emu->flash_wrp1ar, emu->flash_wrp1br};
+    for (uint32_t zone = 0u; zone < 2u; zone++) {
+        uint32_t start = zones[zone] & 0xFFu;
+        uint32_t end = (zones[zone] >> 16) & 0xFFu;
+        if (start <= end && page >= start && page <= end) return 1;
+    }
+    return 0;
+}
+
+void emu_flash_program32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    uint32_t offset = addr >= emu->flash_base ? addr - emu->flash_base : addr;
+    if ((emu->flash_cr & FLASH_LOCK) || !(emu->flash_cr & 1u)) {
+        emu->flash_sr |= FLASH_PROGERR;
+        return;
+    }
+    if (emu->flash_size < 8u || offset > emu->flash_size - 4u || (offset & 3u)) {
+        emu->flash_sr |= FLASH_PGAERR;
+        return;
+    }
+    if (protected_page(emu, offset / 2048u)) {
+        emu->flash_sr |= FLASH_WRPERR;
+        emu->flash_pending = 0u;
+        return;
+    }
+    if (!emu->flash_pending) {
+        if ((offset & 7u) || offset > emu->flash_size - 8u) {
+            emu->flash_sr |= FLASH_PGAERR;
+            return;
+        }
+        emu->flash_pending_address = offset;
+        emu->flash_pending_value = val;
+        emu->flash_pending = 1u;
+        return;
+    }
+    emu->flash_pending = 0u;
+    if (offset != emu->flash_pending_address + 4u) {
+        emu->flash_sr |= FLASH_PGAERR;
+        return;
+    }
+    uint32_t target = CORTEX_EMU_FLASH_OFFSET + emu->flash_pending_address;
+    if (mem_load32(emu->mem, target) != 0xFFFFFFFFu || mem_load32(emu->mem, target + 4u) != 0xFFFFFFFFu) {
+        emu->flash_sr |= FLASH_PROGERR;
+        return;
+    }
+    mem_store32(emu->mem, target, emu->flash_pending_value);
+    mem_store32(emu->mem, target + 4u, val);
+    emu->flash_sr |= 1u;
+}
+
 uint32_t emu_flash_read(cortex_emu_t *emu, uint32_t addr) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        if ((addr & 0x3FF) == 0x00) return emu->flash_acr;
+        return 0;
+    }
+    if ((addr & 0x3FFu) == 0u) return emu->flash_acr;
+    if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0)) {
+        switch (addr & 0x3FFu) {
+            case 0x10: return emu->flash_sr;
+            case 0x14: return emu->flash_cr;
+            case 0x20: return emu->flash_optr;
+            case 0x2C: return emu->flash_wrp1ar;
+            case 0x30: return emu->flash_wrp1br;
+            default: break;
+        }
+    }
     if ((addr & 0x3FF) == 0x00) return emu->flash_acr;
     return 0;
 }
 
 void emu_flash_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        if ((addr & 0x3FF) == 0x00) emu->flash_acr = val;
+        return;
+    }
+    if ((addr & 0x3FFu) == 0u) {
+        emu->flash_acr = val;
+        return;
+    }
     if ((addr & 0x3FF) == 0x00) emu->flash_acr = val;
+    if (!(emu->device_type == CORTEX_EMU_DEVICE_STM32C0)) return;
+    switch (addr & 0x3FFu) {
+        case 0x08:
+            if (!emu->flash_key_stage && val == 0x45670123u)
+                emu->flash_key_stage = 1u;
+            else {
+                if (emu->flash_key_stage && val == 0xCDEF89ABu) emu->flash_cr &= ~FLASH_LOCK;
+                emu->flash_key_stage = 0u;
+            }
+            break;
+        case 0x0C:
+            if (emu->flash_cr & FLASH_LOCK) break;
+            if (!emu->flash_optkey_stage && val == 0x08192A3Bu)
+                emu->flash_optkey_stage = 1u;
+            else {
+                if (emu->flash_optkey_stage && val == 0x4C5D6E7Fu) emu->flash_cr &= ~FLASH_OPTLOCK;
+                emu->flash_optkey_stage = 0u;
+            }
+            break;
+        case 0x10: emu->flash_sr &= ~(val & 0xC3FBu); break;
+        case 0x14:
+            if (emu->flash_cr & FLASH_LOCK) break;
+            emu->flash_cr = val | (emu->flash_cr & FLASH_OPTLOCK);
+            if (!(val & 1u)) emu->flash_pending = 0u;
+            if ((val & ((1u << 16) | 2u)) == ((1u << 16) | 2u)) {
+                uint32_t page = (val >> 3) & 15u;
+                uint32_t offset = page * 2048u;
+                if (protected_page(emu, page))
+                    emu->flash_sr |= FLASH_WRPERR;
+                else if (emu->flash_size < 2048u || offset > emu->flash_size - 2048u)
+                    emu->flash_sr |= FLASH_PGAERR;
+                else {
+                    memset(emu->mem + CORTEX_EMU_FLASH_OFFSET + offset, 0xFF, 2048u);
+                    emu->flash_sr |= 1u;
+                }
+                emu->flash_cr &= ~(1u << 16);
+            }
+            break;
+        case 0x20:
+            if (!(emu->flash_cr & (FLASH_LOCK | FLASH_OPTLOCK))) emu->flash_optr = val;
+            break;
+        case 0x2C:
+            if (!(emu->flash_cr & (FLASH_LOCK | FLASH_OPTLOCK))) emu->flash_wrp1ar = val;
+            break;
+        case 0x30:
+            if (!(emu->flash_cr & (FLASH_LOCK | FLASH_OPTLOCK))) emu->flash_wrp1br = val;
+            break;
+        default: break;
+    }
 }

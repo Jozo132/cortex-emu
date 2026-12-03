@@ -14,6 +14,7 @@
 const { execFileSync } = require('child_process')
 const fs   = require('fs')
 const path = require('path')
+const os = require('os')
 
 const ROOT     = path.resolve(__dirname, '..')
 const WASM_PATH = path.join(ROOT, 'wasm', 'dist', 'cortex_emu.wasm')
@@ -21,6 +22,7 @@ const FW_PATH   = path.join(ROOT, '..', 'mcu_1', 'flash_dump.bin')
 
 let passed = 0
 let failed = 0
+const expectedNativeTraces = []
 
 function assert(cond, msg) {
     if (cond) {
@@ -79,10 +81,13 @@ async function main() {
     assert(ex.cortex_emu_get_fault_count(h) === 0, 'No hard faults after 10 steps')
     assert(!ex.cortex_emu_is_lockup(h), 'CPU not in lockup')
 
+    ex.cortex_emu_write32(h, 0x40021000, 1)
+    assert((ex.cortex_emu_read32(h, 0x40021000) & 2) !== 0, 'Legacy RCC HSIRDY is unchanged')
     ex.cortex_emu_destroy(h)
 
     console.log('\nCross-core interrupt arbitration ...')
     for (const core of [0, 1, 2, 3]) {
+        ex.initialize()
         const irq = ex.cortex_emu_create()
         ex.cortex_emu_configure(irq, core, 0x08000000, 128 * 1024, 0x20000000, 8 * 1024, 48000000)
         ex.cortex_emu_load_flash(irq, 0x00, 0x20002000)
@@ -160,6 +165,287 @@ async function main() {
     ex.cortex_emu_read32(f401, 0x40023810)
     assert(ex.cortex_emu_is_halted(f401) && (ex.cortex_emu_get_unhandled_peripheral(f401) >>> 0) === 0x40023810, 'Unsupported F401 peripheral halts with address')
     ex.cortex_emu_destroy(f401)
+    console.log('\nSTM32C0 RCC and flash regression tests ...')
+    ex.initialize()
+    const c0 = ex.cortex_emu_create()
+    ex.cortex_emu_configure(c0, 1, 0x08000000, 32768, 0x20000000, 6144, 48000000)
+    ex.cortex_emu_set_stm32c0(c0, 1)
+    const read = address => ex.cortex_emu_read32(c0, address) >>> 0
+    const write = (address, value) => ex.cortex_emu_write32(c0, address, value)
+    const control = 0x40022014
+    const status = 0x40022010
+    const target = 0x08001000
+    write(0x40021000, 1 << 8)
+    assert((read(0x40021000) & (1 << 10)) !== 0, 'C0 HSION enables HSIRDY bit 10')
+    write(0x40021000, 0)
+    assert((read(0x40021000) & (1 << 10)) === 0, 'C0 HSI disable clears HSIRDY')
+    write(0x40021008, 3)
+    assert((read(0x40021008) & 0x3F) === 27, 'C0 CFGR SWS mirrors SW at bit 3')
+    write(0x40021060, 1)
+    assert((read(0x40021060) & 3) === 3, 'C0 LSION enables LSIRDY')
+    write(0x40021060, 0)
+    assert((read(0x40021060) & 3) === 0, 'C0 LSI disable clears LSIRDY')
+    write(0x40022000, 1)
+    assert(read(0x40022000) === 1, 'Flash latency configuration reads back')
+    ex.cortex_emu_reset(c0)
+    assert((read(0x40021000) & 0x500) === 0x500, 'C0 reset enables the HSI reset clock')
+    write(0x40013800, 13)
+    assert((read(0x4001381C) & 0x600000) === 0x600000, 'C0 UART acknowledges enabled TX and RX')
+    write(0x40013800, 0)
+    assert((read(0x4001381C) & 0x600000) === 0, 'C0 UART disable clears acknowledgements')
+    write(0x40014828, 47)
+    write(0x4001482C, 999)
+    write(0x40014814, 1)
+    assert(read(0x40014828) === 47 && read(0x4001482C) === 999 && (read(0x40014810) & 1),
+        'TIM17 has independent prescaler, period and update status')
+    ex.cortex_emu_load_flash(c0, 0, 0x200017E0)
+    ex.cortex_emu_load_flash(c0, 4, 0x08000009)
+    ex.cortex_emu_load_flash(c0, 8, 0xE7FEE7FE)
+    ex.cortex_emu_load_flash(c0, 0x1000 + 38 * 4, 0x080010C1)
+    ex.cortex_emu_load_flash(c0, 0x10C0, 0xE7FEE7FE)
+    ex.cortex_emu_reset(c0)
+    write(0xE000ED08, 0x08001000)
+    write(0xE000E100, 1 << 22)
+    ex.cortex_emu_trigger_irq(c0, 22)
+    ex.cortex_emu_run(c0, 100)
+    assert(read(0xE000ED08) === 0x08001000 && ex.cortex_emu_get_reg(c0, 15) === 0x080010C0,
+        'Cortex-M0+ IRQ fetches relocated VTOR vector')
+    ex.cortex_emu_reset(c0)
+    ex.cortex_emu_load_flash(c0, 8, 0x8410F3EF)
+    ex.cortex_emu_load_flash(c0, 12, 0xF3832301)
+    ex.cortex_emu_load_flash(c0, 16, 0xF3EF8810)
+    ex.cortex_emu_load_flash(c0, 20, 0xE7FE8510)
+    for (let step = 0; step < 4; step++) ex.cortex_emu_step(c0)
+    assert(ex.cortex_emu_get_fault_count(c0) === 0 && ex.cortex_emu_get_reg(c0, 4) === 0 &&
+        ex.cortex_emu_get_reg(c0, 5) === 1, 'ARMv6-M MRS/MSR PRIMASK round trip executes')
+    ex.cortex_emu_reset(c0)
+    write(0x40012408, 1)
+    write(0x40012408, 3)
+    assert((read(0x40012408) & 3) === 0 && (read(0x40012400) & 1) === 0,
+        'C0 ADDIS completes and clears ADEN and ADRDY')
+    assert(read(control) === 0xC0000000, 'C0 flash and option registers start locked')
+    write(target, 0)
+    assert(read(target) === 0xFFFFFFFF, 'Locked flash cannot be programmed')
+    write(0x40022008, 0x45670123)
+    write(0x40022008, 0)
+    assert((read(control) & 0x80000000) !== 0, 'Wrong second key keeps flash locked')
+    write(0x40022008, 0x45670123)
+    write(0x40022008, 0xCDEF89AB)
+    assert((read(control) & 0x80000000) === 0, 'Correct key pair unlocks flash')
+    write(status, 0xC3FB)
+    write(control, 1)
+    write(target, 0x12345678)
+    assert(read(target) === 0xFFFFFFFF, 'First word alone does not program doubleword')
+    write(target + 4, 0x87654321)
+    assert(read(target) === 0x12345678 && read(target + 4) === 0x87654321,
+        'Second word atomically commits doubleword')
+    write(target, 0xFFFFFFFF)
+    write(target + 4, 0xFFFFFFFF)
+    assert(read(target) === 0x12345678 && (read(status) & 8) !== 0,
+        'Reprogramming without erase is rejected')
+    write(status, 0xC3FB)
+    assert(read(status) === 0, 'Status flags are write-one-to-clear')
+    write(control, 0x10012)
+    assert(read(target) === 0xFFFFFFFF, 'PER plus STRT erases selected 2 KB page')
+    write(control, 1)
+    write(target + 4, 0)
+    assert((read(status) & 32) !== 0 && read(target + 4) === 0xFFFFFFFF,
+        'Unaligned doubleword start is rejected')
+    write(0x4002202C, 0x00010000)
+    assert(read(0x4002202C) === 255, 'Locked option fields cannot be modified')
+    write(0x4002200C, 0x08192A3B)
+    write(0x4002200C, 0x4C5D6E7F)
+    assert((read(control) & 0x40000000) === 0, 'Option key pair unlocks option fields')
+    write(0x4002202C, 0x00010000)
+    ex.cortex_emu_load_flash(c0, 0, 0x11223344)
+    write(control, 0x10002)
+    assert(read(0x08000000) === 0x11223344 && (read(status) & 16) !== 0,
+        'WRP Zone A prevents bootloader page erase')
+    write(status, 0xC3FB)
+    write(control, 1)
+    write(0x08000000, 0)
+    write(0x08000004, 0)
+    assert(read(0x08000000) === 0x11223344 && (read(status) & 16) !== 0,
+        'WRP Zone A prevents bootloader programming')
+    write(0x40022030, 0x00020002)
+    ex.cortex_emu_load_flash(c0, 0x1000, 0xAABBCCDD)
+    write(control, 0x10012)
+    assert(read(target) === 0xAABBCCDD, 'WRP Zone B prevents selected page erase')
+    ex.cortex_emu_reset(c0)
+    assert(read(control) === 0xC0000000 && read(0x4002202C) === 0x00010000,
+        'CPU reset locks flash and preserves modeled option fields')
+    ex.cortex_emu_destroy(c0)
+
+    console.log('\nCore/profile isolation regression tests ...')
+    for (const [core, name] of [[0, 'M0'], [1, 'M0+'], [2, 'M3'], [3, 'M4']]) {
+        ex.initialize()
+        const legacy = ex.cortex_emu_create()
+        assert(legacy !== 0, `${name}: legacy instance allocation succeeds`)
+        ex.cortex_emu_configure(legacy, core, 0x08000000, 32768, 0x20000000, 6144, 48000000)
+        ex.cortex_emu_load_flash(legacy, 0, 0x200017E0)
+        ex.cortex_emu_load_flash(legacy, 4, 0x08000009)
+        ex.cortex_emu_load_flash(legacy, 8, 0xE7FEE7FE)
+        ex.cortex_emu_reset(legacy)
+        const get = address => ex.cortex_emu_read32(legacy, address) >>> 0
+        const put = (address, value) => ex.cortex_emu_write32(legacy, address, value)
+        put(0x40014814, 1)
+        assert(get(0x40014810) === 0, `${name}: C0 TIM17 is not mapped in legacy profile`)
+        put(0x40000428, 47)
+        put(0x4000042C, 999)
+        put(0x40000414, 1)
+        assert(get(0x40000428) === 47 && get(0x4000042C) === 999 && (get(0x40000410) & 1),
+            `${name}: legacy TIM3 register path remains independent`)
+        put(0x40021000, 1)
+        put(0x40021004, 3)
+        put(0x40021008, 0x1357)
+        assert((get(0x40021000) & 3) === 3 && get(0x40021004) === 15 && get(0x40021008) === 0,
+            `${name}: legacy HSI and RCC CIR do not become C0 registers`)
+        put(0x40013800, 13)
+        assert((get(0x4001381C) & 0x600000) === 0, `${name}: C0 UART acknowledgement bits do not leak`)
+        put(0x40012408, 3)
+        assert(get(0x40012408) === 3 && (get(0x40012400) & 1),
+            `${name}: legacy ADC enable behavior is unchanged`)
+        ex.cortex_emu_destroy(legacy)
+        const traces = []
+        for (const profile of [0, 1]) {
+            ex.initialize()
+            const machine = ex.cortex_emu_create()
+            assert(machine !== 0, `${name}, profile ${profile}: instance allocation succeeds`)
+            ex.cortex_emu_configure(machine, core, 0x08000000, 32768, 0x20000000, 6144, 48000000)
+            ex.cortex_emu_set_stm32c0(machine, profile)
+            for (const [offset, value] of [[0, 0x200017E0], [4, 0x08000009],
+                [8, 0x8410F3EF], [12, 0xF3832301], [16, 0xF3EF8810], [20, 0xE7FE8510]]) {
+                ex.cortex_emu_load_flash(machine, offset, value)
+            }
+            ex.cortex_emu_reset(machine)
+            const trace = []
+            for (let step = 0; step < 4; step++) {
+                const cycles = ex.cortex_emu_step(machine)
+                const registers = Array.from({ length: 21 }, (_, index) => ex.cortex_emu_get_reg(machine, index) >>> 0)
+                const state = [cycles, ...registers, ex.cortex_emu_get_fault_count(machine),
+                    ex.cortex_emu_get_active_exception(machine)]
+                trace.push(state)
+                expectedNativeTraces.push(['TRACE', core, profile, step, ...state].join(':'))
+            }
+            assert(trace.every(state => state.at(-2) === 0) &&
+                JSON.stringify(trace.map(state => state[16])) === JSON.stringify([0x0800000C, 0x0800000E, 0x08000012, 0x08000016]) &&
+                ex.cortex_emu_get_reg(machine, 4) === 0 && ex.cortex_emu_get_reg(machine, 5) === 1,
+                `${name}, profile ${profile}: exact PC steps and PRIMASK read/write`)
+            traces.push(trace)
+            ex.cortex_emu_reset(machine)
+            ex.cortex_emu_load_flash(machine, 8, 0xE7FEE7FE)
+            ex.cortex_emu_load_flash(machine, 0x40, 0x08000081)
+            ex.cortex_emu_load_flash(machine, 0x80, 0xE7FEE7FE)
+            ex.cortex_emu_load_flash(machine, 0x1040, 0x08001081)
+            ex.cortex_emu_load_flash(machine, 0x1080, 0xE7FEE7FE)
+            ex.cortex_emu_write32(machine, 0xE000ED08, 0x08001000)
+            ex.cortex_emu_write32(machine, 0xE000E100, 1)
+            ex.cortex_emu_trigger_irq(machine, 0)
+            ex.cortex_emu_run(machine, 100)
+            assert(ex.cortex_emu_get_fault_count(machine) === 0 &&
+                ex.cortex_emu_get_reg(machine, 15) === (core === 0 ? 0x08000080 : 0x08001080) &&
+                ex.cortex_emu_read32(machine, 0xE000ED08) === (core === 0 ? 0 : 0x08001000),
+                `${name}, profile ${profile}: core-specific VTOR and interrupt vector selection`)
+            ex.cortex_emu_reset(machine)
+            assert(ex.cortex_emu_read32(machine, 0xE000ED08) === 0,
+                `${name}, profile ${profile}: reset clears vector relocation`)
+            ex.cortex_emu_destroy(machine)
+        }
+        assert(JSON.stringify(traces[0]) === JSON.stringify(traces[1]),
+            `${name}: peripheral profile does not change CPU instruction trace`)
+    }
+
+    console.log('\nMM32F0010 device regression tests ...')
+    ex.initialize()
+    const chip = ex.cortex_emu_create()
+    assert(chip !== 0, 'MM32F0010: instance allocation succeeds')
+    ex.cortex_emu_configure(chip, 1, 0x08000000, 32768, 0x20000000, 6144, 48000000)
+    assert(ex.cortex_emu_set_mm32f0010(chip, 1) === 0, 'MM32F0010: incompatible core is rejected')
+    ex.cortex_emu_configure(chip, 0, 0x08000000, 32768, 0x20000000, 2048, 8000000)
+    assert(ex.cortex_emu_set_mm32f0010(chip, 1) === 0, 'MM32F0010: incompatible flash size is rejected')
+    ex.cortex_emu_configure(chip, 0, 0x08000000, 16384, 0x20000000, 2048, 8000000)
+    assert(ex.cortex_emu_set_mm32f0010(chip, 1) === 1, 'MM32F0010: compatible device selection succeeds')
+    ex.cortex_emu_load_flash(chip, 0, 0x20000800)
+    ex.cortex_emu_load_flash(chip, 4, 0x080000c1)
+    ex.cortex_emu_load_flash(chip, 0xc0, 0xe7fe2001)
+    const vectors = [0, 1, 3, 4, 5, 6, 7, 12, 13, 14, 16, 19, 23, 25, 27, 28]
+    for (const irq of vectors) ex.cortex_emu_load_flash(chip, (16 + irq) * 4, 0x08000101)
+    ex.cortex_emu_load_flash(chip, 0x100, 0xe7fe46c0)
+    ex.cortex_emu_reset(chip)
+    assert((ex.cortex_emu_get_reg(chip, 13) >>> 0) === 0x20000800, 'MM32F0010: reset stack pointer matches SRAM bounds')
+    assert(ex.cortex_emu_get_hclk_hz(chip) === 8000000, 'MM32F0010: reset SYSCLK is 8 MHz')
+    for (const address of [0x4002100c, 0x40021018]) {
+        ex.cortex_emu_write32(chip, address, 0xffffffff)
+        assert(ex.cortex_emu_read32(chip, address) === 0, `MM32F0010: reserved APB2 register 0x${address.toString(16)} is isolated`)
+    }
+    ex.cortex_emu_write32(chip, 0x40021004, 0)
+    assert(ex.cortex_emu_get_hclk_hz(chip) === 8000000, 'MM32F0010: HSI/6 selects 8 MHz')
+    ex.cortex_emu_write32(chip, 0x40021004, 2)
+    assert(ex.cortex_emu_get_hclk_hz(chip) === 48000000, 'MM32F0010: undivided HSI selects 48 MHz')
+    for (const irq of vectors) {
+        ex.cortex_emu_reset(chip)
+        ex.cortex_emu_write32(chip, 0xe000e100, (1 << irq) >>> 0)
+        ex.cortex_emu_write32(chip, 0xe000e200, (1 << irq) >>> 0)
+        ex.cortex_emu_step(chip)
+        assert(ex.cortex_emu_get_active_exception(chip) === 16 + irq, `MM32F0010: IRQ ${irq} selects its device vector`)
+        assert(ex.cortex_emu_get_fault_count(chip) === 0, `MM32F0010: IRQ ${irq} enters without a fault`)
+    }
+    ex.cortex_emu_reset(chip)
+    ex.cortex_emu_write32(chip, 0x4002101c, 1 << 3)
+    ex.cortex_emu_write32(chip, 0x4001402c, 0xffff)
+    ex.cortex_emu_write32(chip, 0x40014000, 1)
+    ex.cortex_emu_run(chip, 100)
+    assert(ex.cortex_emu_read32(chip, 0x40014024) > 0, 'MM32F0010: enabled TIM14 counts')
+    ex.cortex_emu_write32(chip, 0x40021010, 1 << 3)
+    assert(ex.cortex_emu_read32(chip, 0x40014024) === 0, 'MM32F0010: TIM14 reset clears its counter')
+    for (const address of [0x40002024, 0x40000024, 0x40000824, 0x4800140c, 0x4001080c, 0x20000800]) {
+        ex.cortex_emu_write32(chip, address, 0x1234)
+        assert(ex.cortex_emu_read32(chip, address) === 0, `MM32F0010: unmapped address 0x${address.toString(16)} has no legacy alias`)
+    }
+    ex.cortex_emu_write32(chip, 0x20000000, 0)
+    ex.cortex_emu_write32(chip, 0x22000000, 1)
+    assert(ex.cortex_emu_read32(chip, 0x20000000) === 0, 'MM32F0010: M0 has no SRAM bit-band alias')
+    ex.cortex_emu_load_flash(chip, 0xc0, 0x30012001)
+    ex.cortex_emu_load_flash(chip, 0xc4, 0xe7fe46c0)
+    ex.cortex_emu_reset(chip)
+    const deviceTraces = []
+    for (let step = 0; step < 4; step++) {
+        const cycles = ex.cortex_emu_step(chip)
+        const registers = Array.from({ length: 21 }, (_, index) => ex.cortex_emu_get_reg(chip, index) >>> 0)
+        deviceTraces.push(['MM32F0010TRACE', step, cycles, ...registers, ex.cortex_emu_get_fault_count(chip),
+            ex.cortex_emu_get_active_exception(chip)].join(':'))
+    }
+    assert(ex.cortex_emu_get_reg(chip, 0) === 2, 'MM32F0010: instruction trace produces the expected result')
+    assert(ex.cortex_emu_get_fault_count(chip) === 0, 'MM32F0010: instruction trace has no faults')
+    ex.cortex_emu_set_stm32c0(chip, 1)
+    assert(ex.cortex_emu_get_hclk_hz(chip) === 0, 'MM32F0010: clock query is isolated from STM32C0')
+    assert(ex.cortex_emu_set_mm32f0010(chip, 1) === 0, 'MM32F0010: incompatible STM32C0 configuration is rejected')
+    ex.cortex_emu_set_stm32c0(chip, 0)
+    assert(ex.cortex_emu_set_mm32f0010(chip, 1) === 1, 'MM32F0010: device can be reselected')
+    ex.cortex_emu_reset(chip)
+    assert(ex.cortex_emu_get_hclk_hz(chip) === 8000000, 'MM32F0010: reselected device resets to 8 MHz')
+    ex.cortex_emu_destroy(chip)
+
+    if (process.argv.includes('--native')) {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-emu-native-'))
+        try {
+            const executable = path.join(directory, 'compatibility' + (process.platform === 'win32' ? '.exe' : ''))
+            const sources = ['src'].flatMap(relative => fs.readdirSync(path.join(ROOT, relative))
+                .filter(name => name.endsWith('.c')).sort().map(name => path.join(ROOT, relative, name)))
+            const compiler = process.env.CC || process.env.CLANG || 'clang'
+            execFileSync(compiler, ['-std=c99', '-O2', '-I' + path.join(ROOT, 'include'),
+                ...sources, path.join(ROOT, 'tests', 'test_basic.c'), '-o', executable], { stdio: 'pipe' })
+            const output = execFileSync(executable, [], { encoding: 'utf8' })
+            const actual = output.split(/\r?\n/).filter(line => line.startsWith('TRACE:'))
+            assert(JSON.stringify(actual) === JSON.stringify(expectedNativeTraces),
+                'Native and WASM instruction cycles, PC, all registers, faults and active exceptions match for all core/profile combinations')
+            const actualDevice = output.split(/\r?\n/).filter(line => line.startsWith('MM32F0010TRACE:'))
+            assert(JSON.stringify(actualDevice) === JSON.stringify(deviceTraces),
+                'MM32F0010 native/WASM cycles, all registers, PC, faults and exception trace parity')
+        } finally {
+            fs.rmSync(directory, { recursive: true, force: true })
+        }
+    }
 
     /* ── Step 4: mcu_1 firmware test (if available) ────────────────────── */
     if (fs.existsSync(FW_PATH)) {

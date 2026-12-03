@@ -8,15 +8,34 @@ static void die(const char *msg) {
     exit(1);
 }
 
+static void test_mm32f0010(void) {
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine) die("MM32F0010 allocation");
+    cortex_emu_configure(machine, CORTEX_EMU_CORE_M0, 0x08000000, 16384, 0x20000000, 2048, 8000000);
+    if (!cortex_emu_set_mm32f0010(machine, 1)) die("MM32F0010 profile selection");
+    cortex_emu_load_flash(machine, 0, 0x20000800);
+    cortex_emu_load_flash(machine, 4, 0x080000c1);
+    cortex_emu_load_flash(machine, 0xc0, 0x30012001);
+    cortex_emu_load_flash(machine, 0xc4, 0xe7fe46c0);
+    cortex_emu_reset(machine);
+    if (cortex_emu_get_hclk_hz(machine) != 8000000) die("MM32F0010 reset clock");
+    for (int step = 0; step < 4; step++) {
+        uint32_t cycles = cortex_emu_step(machine);
+        printf("MM32F0010TRACE:%d:%u", step, cycles);
+        for (int reg = 0; reg < 21; reg++) printf(":%u", cortex_emu_get_reg(machine, reg));
+        printf(":%u:%u\n", cortex_emu_get_fault_count(machine), cortex_emu_get_active_exception(machine));
+    }
+    if (cortex_emu_get_reg(machine, 0) != 2 || cortex_emu_get_fault_count(machine)) die("MM32F0010 instruction trace");
+    cortex_emu_destroy(machine);
+}
+
 int main(void) {
+    test_mm32f0010();
     cortex_emu_t *emu = cortex_emu_create();
     if (!emu) die("cortex_emu_create returned NULL");
 
     /* Configure: Cortex-M3, flash at 0x08000000 (128KB), SRAM at 0x20000000 (8KB) */
-    cortex_emu_configure(emu, CORTEX_EMU_CORE_M3,
-                         0x08000000, 128 * 1024,
-                         0x20000000, 8 * 1024,
-                         48000000);
+    cortex_emu_configure(emu, CORTEX_EMU_CORE_M3, 0x08000000, 128 * 1024, 0x20000000, 8 * 1024, 48000000);
 
     /*
      * Flash image:
@@ -25,10 +44,10 @@ int main(void) {
      *   Word 2 (offset 0x08): 0x46C046C0  = two 16-bit NOPs (MOV R8,R8)
      *   Word 3 (offset 0x0C): 0xE7FEE7FE  = two 16-bit infinite-loop branches
      */
-    cortex_emu_load_flash(emu, 0x00, 0x20002000u);  /* initial SP */
-    cortex_emu_load_flash(emu, 0x04, 0x08000009u);  /* reset vector, Thumb bit set */
-    cortex_emu_load_flash(emu, 0x08, 0x46C046C0u);  /* NOP; NOP */
-    cortex_emu_load_flash(emu, 0x0C, 0xE7FEE7FEu);  /* B .; B . */
+    cortex_emu_load_flash(emu, 0x00, 0x20002000u); /* initial SP */
+    cortex_emu_load_flash(emu, 0x04, 0x08000009u); /* reset vector, Thumb bit set */
+    cortex_emu_load_flash(emu, 0x08, 0x46C046C0u); /* NOP; NOP */
+    cortex_emu_load_flash(emu, 0x0C, 0xE7FEE7FEu); /* B .; B . */
 
     /* Reset: loads SP from word 0, PC from word 1 */
     cortex_emu_reset(emu);
@@ -54,6 +73,30 @@ int main(void) {
     if (cortex_emu_get_fault_count(emu) != 0) die("unexpected hard fault");
 
     cortex_emu_destroy(emu);
+    for (uint32_t core = 0; core < 4; core++) {
+        for (uint32_t profile = 0; profile < 2; profile++) {
+            cortex_emu_t *machine = cortex_emu_create();
+            if (!machine) die("trace allocation failed");
+            cortex_emu_configure(machine, core, 0x08000000, 32768, 0x20000000, 6144, 48000000);
+            cortex_emu_set_stm32c0(machine, profile);
+            cortex_emu_load_flash(machine, 0, 0x200017E0);
+            cortex_emu_load_flash(machine, 4, 0x08000009);
+            cortex_emu_load_flash(machine, 8, 0x8410F3EF);
+            cortex_emu_load_flash(machine, 12, 0xF3832301);
+            cortex_emu_load_flash(machine, 16, 0xF3EF8810);
+            cortex_emu_load_flash(machine, 20, 0xE7FE8510);
+            cortex_emu_reset(machine);
+            for (uint32_t step = 0; step < 4; step++) {
+                uint32_t cycles = cortex_emu_step(machine);
+                printf("TRACE:%u:%u:%u:%u", core, profile, step, cycles);
+                for (uint32_t reg = 0; reg < 21; reg++) printf(":%u", cortex_emu_get_reg(machine, reg));
+                printf(":%u:%u\n", cortex_emu_get_fault_count(machine), cortex_emu_get_active_exception(machine));
+            }
+            if (cortex_emu_get_fault_count(machine) || cortex_emu_get_reg(machine, 4) != 0 || cortex_emu_get_reg(machine, 5) != 1)
+                die("PRIMASK instruction trace failed");
+            cortex_emu_destroy(machine);
+        }
+    }
     printf("PASS\n");
     return 0;
 }

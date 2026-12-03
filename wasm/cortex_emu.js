@@ -39,6 +39,9 @@ class CortexEmu {
     static CORE_M4     = 3
     static DEVICE_GENERIC = 0
     static DEVICE_STM32F401 = 1
+    static DEVICE_LEGACY_M0 = 0
+    static DEVICE_STM32C0 = 2
+    static DEVICE_MM32F0010 = 3
 
     // ── Register index constants ───────────────────────────────────────────
     static REG_XPSR    = 16
@@ -186,6 +189,10 @@ class CortexEmu {
 
     setDevice(handle, device) {
         return this._ex.cortex_emu_set_device(handle, device)
+    }
+
+    getDevice(handle) {
+        return this._ex.cortex_emu_get_device(handle)
     }
 
     getUnhandledPeripheral(handle) {

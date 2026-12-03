@@ -41,6 +41,7 @@ const LIB_SOURCES = [
     'src/periph_misc.c',
 ].map(f => path.join(ROOT, f))
 
+
 const GLUE_SOURCE = path.join(WASM_DIR, 'wasm_glue.c')
 
 /* ── Tool discovery ───────────────────────────────────────────────────── */
@@ -86,7 +87,7 @@ const CFLAGS = [
 
 console.log(`Compiling with ${clang} --target=wasm32-undefined-undefined-wasm ...`)
 for (const src of SOURCES) {
-    const obj = path.join(DIST, path.basename(src, '.c') + '.o')
+    const obj = path.join(DIST, path.relative(ROOT, src).replace(/[\\/]/g, '_').replace(/\.c$/, '') + '.o')
     execFileSync(clang, [...CFLAGS, '-c', src, '-o', obj], { stdio: 'inherit' })
     OBJECTS.push(obj)
 }

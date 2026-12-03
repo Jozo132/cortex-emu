@@ -33,6 +33,71 @@ const create = async (context, core = 3, device = 0) => {
     return { emu, handle, write, read, load, step, run, active }
 }
 
+describe('behavior: device profile selection', () => {
+    test('JavaScript wrapper exposes neutral legacy-M0 and explicit device selection', async context => {
+        const source = await readFile(path.join(__dirname, '..', 'wasm', 'cortex_emu.js'))
+        const { default: CortexEmu } = await import('data:text/javascript;base64,' + source.toString('base64'))
+        assert.equal(CortexEmu.DEVICE_LEGACY_M0, CortexEmu.DEVICE_GENERIC)
+        assert.equal(CortexEmu.DEVICE_STM32F401, 1)
+        const library = await new CortexEmu(wasmPath).initialize()
+        const handle = library.create()
+        context.after(() => library.destroy(handle))
+        library.configure(handle, CortexEmu.CORE_M0, 0x08000000, 16384, 0x20000000, 2048, 8000000)
+        assert.equal(library.setDevice(handle, CortexEmu.DEVICE_MM32F0010), 0)
+        assert.equal(library.getDevice(handle), CortexEmu.DEVICE_MM32F0010)
+        assert.equal(library.setDevice(handle, CortexEmu.DEVICE_STM32C0), 0)
+        assert.equal(library.getDevice(handle), CortexEmu.DEVICE_STM32C0)
+    })
+
+    test('F401 and C0 selections replace rather than combine device maps', async context => {
+        const { emu, handle, read, write } = await create(context, 3, 1)
+        assert.equal(emu.cortex_emu_get_device(handle), 1)
+        assert.equal(emu.cortex_emu_set_device(handle, 2), 0)
+        emu.cortex_emu_reset(handle)
+        assert.equal(emu.cortex_emu_get_device(handle), 2)
+        assert.equal(read(0x40021000), 0x500)
+        write(0x40014814, 1)
+        assert.equal(read(0x40014810) & 1, 1)
+        assert.equal(emu.cortex_emu_set_device(handle, 1), 0)
+        emu.cortex_emu_reset(handle)
+        assert.equal(read(0x40023800), 0x83)
+        read(0x40014810)
+        assert.equal(emu.cortex_emu_get_unhandled_peripheral(handle) >>> 0, 0x40014810)
+    })
+
+    test('invalid and incompatible MM32F0010 selections preserve the active device', async context => {
+        const { emu, handle, read } = await create(context, 3, 1)
+        assert.equal(emu.cortex_emu_set_device(handle, 99), -1)
+        assert.equal(emu.cortex_emu_set_device(handle, 3), -1)
+        emu.cortex_emu_reset(handle)
+        assert.equal(emu.cortex_emu_get_device(handle), 1)
+        assert.equal(read(0x40023800), 0x83)
+    })
+
+    test('MM32F0010 and C0 use the same memory buffer and shared device selection', async context => {
+        const { emu, handle } = await create(context, 0)
+        emu.cortex_emu_configure(handle, 0, 0x08000000, 16384, 0x20000000, 2048, 8000000)
+        const pointer = emu.cortex_emu_get_mem_ptr(handle)
+        emu.cortex_emu_load_flash(handle, 0x100, 0x12345678)
+        emu.cortex_emu_write32(handle, 0x20000000, 0xabcdef01)
+        assert.equal(emu.cortex_emu_set_device(handle, 3), 0)
+        assert.equal(emu.cortex_emu_get_mem_ptr(handle), pointer)
+        assert.equal(emu.cortex_emu_read32(handle, 0x08000100) >>> 0, 0x12345678)
+        assert.equal(emu.cortex_emu_read32(handle, 0x20000000) >>> 0, 0xabcdef01)
+        assert.equal(emu.cortex_emu_get_device(handle), 3)
+        emu.cortex_emu_reset(handle)
+        assert.equal(emu.cortex_emu_get_hclk_hz(handle), 8000000)
+        assert.equal(emu.cortex_emu_set_device(handle, 2), 0)
+        assert.equal(emu.cortex_emu_get_mem_ptr(handle), pointer)
+        assert.equal(emu.cortex_emu_read32(handle, 0x20000000) >>> 0, 0xabcdef01)
+        assert.equal(emu.cortex_emu_get_hclk_hz(handle), 0)
+        assert.equal(emu.cortex_emu_set_device(handle, 3), 0)
+        assert.equal(emu.cortex_emu_set_device(handle, 0), 0)
+        assert.equal(emu.cortex_emu_get_device(handle), 0)
+        assert.equal(emu.cortex_emu_get_hclk_hz(handle), 0)
+    })
+})
+
 describe('behavior: portable Cortex interrupt rules', () => {
     test('legacy Cortex-M0 identification register retains its emulated value', async context => {
         const { read } = await create(context, 0)

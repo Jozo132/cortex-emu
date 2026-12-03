@@ -3,6 +3,22 @@
 /* ── NVIC ─────────────────────────────────────────────────────────────── */
 
 uint32_t emu_nvic_read(cortex_emu_t *emu, uint32_t addr) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        uint32_t reg = addr & 0xFFF;
+        if (reg == 0x100) return emu->nvic_enabled;
+        if (reg == 0x180) return emu->nvic_enabled;
+        if (reg == 0x200) return emu->nvic_pending;
+        if (reg == 0x280) return emu->nvic_pending;
+        if (reg >= 0x300 && reg < 0x320) return emu->nvic_iabr;
+        if (reg >= 0x400 && reg < 0x420) {
+            uint32_t idx = (reg - 0x400) >> 2;
+            if (idx < 8) {
+                uint32_t shift = (reg & 3u) * 8u;
+                return shift == 0u ? emu->nvic_ipr[idx] : emu->nvic_ipr[idx] >> shift;
+            }
+        }
+        return 0;
+    }
     uint32_t reg = addr & 0xFFF;
     if (reg == 0x100) return emu->nvic_enabled;
     if (reg == 0x180) return emu->nvic_enabled;
@@ -17,11 +33,53 @@ uint32_t emu_nvic_read(cortex_emu_t *emu, uint32_t addr) {
 }
 
 void emu_nvic_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        uint32_t reg = addr & 0xFFF;
+        if (reg == 0x100) {
+            emu->nvic_enabled |= val;
+            return;
+        }
+        if (reg == 0x180) {
+            emu->nvic_enabled &= ~val;
+            return;
+        }
+        if (reg == 0x200) {
+            emu->nvic_pending |= val;
+            return;
+        }
+        if (reg == 0x280) {
+            emu->nvic_pending &= ~val;
+            return;
+        }
+        if (reg >= 0x400 && reg < 0x420) {
+            uint32_t idx = (reg - 0x400) >> 2;
+            if (idx < 8) {
+                uint32_t shift = (reg & 3u) * 8u;
+                if (shift == 0u)
+                    emu->nvic_ipr[idx] = val;
+                else
+                    emu->nvic_ipr[idx] = (emu->nvic_ipr[idx] & ~(0xffu << shift)) | ((val & 0xffu) << shift);
+            }
+        }
+        return;
+    }
     uint32_t reg = addr & 0xFFF;
-    if (reg == 0x100) { emu->nvic_enabled |= val; return; }
-    if (reg == 0x180) { emu->nvic_enabled &= ~val; return; }
-    if (reg == 0x200) { emu->nvic_pending |= val; return; }
-    if (reg == 0x280) { emu->nvic_pending &= ~val; return; }
+    if (reg == 0x100) {
+        emu->nvic_enabled |= val;
+        return;
+    }
+    if (reg == 0x180) {
+        emu->nvic_enabled &= ~val;
+        return;
+    }
+    if (reg == 0x200) {
+        emu->nvic_pending |= val;
+        return;
+    }
+    if (reg == 0x280) {
+        emu->nvic_pending &= ~val;
+        return;
+    }
     if (reg >= 0x400 && reg < 0x420) {
         uint32_t idx = (reg - 0x400) >> 2;
         if (idx < 8) emu->nvic_ipr[idx] = val;
@@ -31,6 +89,22 @@ void emu_nvic_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
 /* ── SysTick ──────────────────────────────────────────────────────────── */
 
 uint32_t emu_systick_read(cortex_emu_t *emu, uint32_t addr) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        uint32_t reg = addr - 0xE000E010u;
+        if (reg == 0x00) {
+            uint32_t value = emu->systick_ctrl;
+            emu->systick_ctrl &= ~(1u << 16);
+            return value;
+        }
+        if (reg == 0x04) return emu->systick_load;
+        if (reg == 0x08) {
+            uint32_t v = emu->systick_val;
+            emu->systick_ctrl &= ~(1u << 16);
+            return v;
+        }
+        if (reg == 0x0C) return emu->systick_calib;
+        return 0;
+    }
     uint32_t reg = addr - 0xE000E010u;
     if (reg == 0x00) {
         uint32_t value = emu->systick_ctrl;
@@ -46,13 +120,60 @@ uint32_t emu_systick_read(cortex_emu_t *emu, uint32_t addr) {
 }
 
 void emu_systick_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        uint32_t reg = addr - 0xE000E010u;
+        if (reg == 0x00) {
+            emu->systick_ctrl = val & 0x00010007u;
+            return;
+        }
+        if (reg == 0x04) {
+            emu->systick_load = val & 0x00FFFFFFu;
+            return;
+        }
+        if (reg == 0x08) {
+            emu->systick_val = 0;
+            return;
+        }
+        return;
+    }
     uint32_t reg = addr - 0xE000E010u;
-    if (reg == 0x00) { emu->systick_ctrl = (emu->systick_ctrl & 0x10000u) | (val & 7u); return; }
-    if (reg == 0x04) { emu->systick_load = val & 0x00FFFFFFu; return; }
-    if (reg == 0x08) { emu->systick_val = 0; emu->systick_ctrl &= ~0x10000u; return; }
+    if (reg == 0x00) {
+        emu->systick_ctrl = (emu->systick_ctrl & 0x10000u) | (val & 7u);
+        return;
+    }
+    if (reg == 0x04) {
+        emu->systick_load = val & 0x00FFFFFFu;
+        return;
+    }
+    if (reg == 0x08) {
+        emu->systick_val = 0;
+        emu->systick_ctrl &= ~0x10000u;
+        return;
+    }
 }
 
 void emu_systick_tick(cortex_emu_t *emu, uint32_t n) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        if (!(emu->systick_ctrl & 1)) return;
+        while (n > 0) {
+            if (emu->systick_val == 0) {
+                emu->systick_val = emu->systick_load;
+                emu->systick_ctrl |= (1u << 16);
+                if (emu->systick_ctrl & 2) {
+                    emu_set_pending_exception(emu, 15);
+                    emu->systick_fire_count++;
+                }
+                n--;
+            } else if (emu->systick_val >= n) {
+                emu->systick_val -= n;
+                return;
+            } else {
+                n -= emu->systick_val;
+                emu->systick_val = 0;
+            }
+        }
+        return;
+    }
     if (!(emu->systick_ctrl & 1)) return;
     while (n > 0) {
         if (emu->systick_val == 0) {
@@ -76,22 +197,53 @@ void emu_systick_tick(cortex_emu_t *emu, uint32_t n) {
 /* ── SCB ──────────────────────────────────────────────────────────────── */
 
 uint32_t emu_scb_read(cortex_emu_t *emu, uint32_t addr) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        uint32_t reg = addr - 0xE000ED00u;
+        if (reg == 0x00) {
+            if (emu->core_type == CORTEX_EMU_CORE_M0) return 0x410CC200u;
+            if (emu->core_type == CORTEX_EMU_CORE_M0PLUS) return 0x410CC601u;
+            if (emu->core_type == CORTEX_EMU_CORE_M3) return 0x412FC230u;
+            if (emu->core_type == CORTEX_EMU_CORE_M4) return 0x410FC241u;
+        }
+        if (reg == 0x1C) return emu->scb_shpr2;
+        if (reg == 0x20) return emu->scb_shpr3;
+        return 0;
+    }
     uint32_t reg = addr - 0xE000ED00u;
     if (reg == 0x00) {
-        if (emu->core_type == CORTEX_EMU_CORE_M0)     return 0x410CC200u;
+        if (emu->core_type == CORTEX_EMU_CORE_M0) return 0x410CC200u;
         if (emu->core_type == CORTEX_EMU_CORE_M0PLUS) return 0x410CC601u;
-        if (emu->core_type == CORTEX_EMU_CORE_M3)     return 0x412FC230u;
-        if (emu->core_type == CORTEX_EMU_CORE_M4)     return 0x410FC241u;
+        if (emu->core_type == CORTEX_EMU_CORE_M3) return 0x412FC230u;
+        if (emu->core_type == CORTEX_EMU_CORE_M4) return 0x410FC241u;
     }
     if (reg == 0x04) return (uint32_t)emu->active_exception | (emu->pendsv_pending << 28) | (emu->systick_pending << 26);
     if (reg == 0x14) return emu->scb_ccr;
     if (reg == 0x1C) return emu->scb_shpr2;
+    if (reg == 0x08 && emu->core_type != CORTEX_EMU_CORE_M0) return emu->scb_vtor;
     if (reg == 0x20) return emu->scb_shpr3;
     if (reg == 0x88) return emu->fpu_cpacr;
     return 0;
 }
 
 void emu_scb_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        uint32_t reg = addr - 0xE000ED00u;
+        if (reg == 0x0C && (val & 0xFFFF0000u) == 0x05FA0000u && (val & 4)) {
+            /* AIRCR SYSRESETREQ — trigger software reset */
+            extern void cortex_emu_reset(cortex_emu_t *);
+            cortex_emu_reset(emu);
+            return;
+        }
+        if (reg == 0x1C) {
+            emu->scb_shpr2 = val;
+            return;
+        }
+        if (reg == 0x20) {
+            emu->scb_shpr3 = val;
+            return;
+        }
+        return;
+    }
     uint32_t reg = addr - 0xE000ED00u;
     if (reg == 0x04) {
         if (val & (1u << 27)) emu->pendsv_pending = 0;
@@ -100,14 +252,30 @@ void emu_scb_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         if (val & (1u << 26)) emu->systick_pending = 1;
         return;
     }
+    if (reg == 0x08 && emu->core_type != CORTEX_EMU_CORE_M0) {
+        emu->scb_vtor = val & 0xFFFFFF80u;
+        return;
+    }
     if (reg == 0x0C && (val & 0xFFFF0000u) == 0x05FA0000u && (val & 4)) {
         /* AIRCR SYSRESETREQ — trigger software reset */
         extern void cortex_emu_reset(cortex_emu_t *);
         cortex_emu_reset(emu);
         return;
     }
-    if (reg == 0x14) { emu->scb_ccr = val & 0x200u; return; }
-    if (reg == 0x1C) { emu->scb_shpr2 = val; return; }
-    if (reg == 0x20) { emu->scb_shpr3 = val; return; }
-    if (reg == 0x88) { emu->fpu_cpacr = val & 0x00f00000u; return; }
+    if (reg == 0x14) {
+        emu->scb_ccr = val & 0x200u;
+        return;
+    }
+    if (reg == 0x1C) {
+        emu->scb_shpr2 = val;
+        return;
+    }
+    if (reg == 0x20) {
+        emu->scb_shpr3 = val;
+        return;
+    }
+    if (reg == 0x88) {
+        emu->fpu_cpacr = val & 0x00f00000u;
+        return;
+    }
 }
