@@ -20,6 +20,19 @@ override; configure `C_Cpp.clang_format_path` separately when using an override
 in VS Code. CI checks every push and pull request without rewriting files.
 No commit hook automatically rewrites or stages source.
 
+Peripheral byte-offset selectors use the internal `emu_reg_offset_t` typedef.
+Write their literal offsets and alignment masks in hexadecimal with at least
+two digits, for example `reg == 0x04`, not `reg == 4` or `reg == 0x4`.
+`npm run lint:registers` runs a Node.js checker using clang's typed syntax tree;
+violations emit file/line warnings and fail the command. Ordinary payloads,
+counters and channel-index arithmetic are not subject to this rule. The check
+covers typed initializers, assignments, comparisons, switch cases and masks;
+untyped integers are deliberately not inferred from their names.
+Run the VS Code task `Cortex emu: Check Register Style` to populate Problems.
+This is a task/test check, not a live C compiler diagnostic or an auto-fix.
+`npm run test:style` runs its Node tests. Both commands also run in CI and the
+normal npm test commands. Clang must be on PATH, or selected with `CLANG`.
+
 ## MM32F0010 Profile
 
 Configure Cortex-M0 with flash `0x08000000`/16384 bytes and SRAM

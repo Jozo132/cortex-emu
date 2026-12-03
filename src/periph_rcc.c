@@ -10,7 +10,7 @@ static EMU_NOINLINE uint32_t emu_clock_divide(uint32_t numerator, uint32_t divis
 
 uint32_t emu_rcc_read(cortex_emu_t *emu, uint32_t addr) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        uint32_t reg = addr - 0x40021000u;
+        emu_reg_offset_t reg = addr - 0x40021000u;
         if (reg == 0x00) return emu->rcc_cr;
         if (reg == 0x04) return emu->rcc_cfgr;
         if (reg == 0x08) return emu->rcc_cir;
@@ -23,7 +23,7 @@ uint32_t emu_rcc_read(cortex_emu_t *emu, uint32_t addr) {
         if (reg == 0x28) return emu->rcc_ahbrstr;
         return 0;
     }
-    uint32_t reg = addr - 0x40021000u;
+    emu_reg_offset_t reg = addr - 0x40021000u;
     if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0) && reg == 0x60) return emu->rcc_csr;
     if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0) && reg == 0x08) return emu->rcc_cfgr;
     if (reg == 0x00) return emu->rcc_cr;
@@ -39,7 +39,7 @@ uint32_t emu_rcc_read(cortex_emu_t *emu, uint32_t addr) {
 
 void emu_rcc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        uint32_t reg = addr - 0x40021000u;
+        emu_reg_offset_t reg = addr - 0x40021000u;
         if (reg == 0x00) {
             emu->rcc_cr = val;
             if (emu->rcc_cr & 0x01u)
@@ -124,7 +124,7 @@ void emu_rcc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         }
         return;
     }
-    uint32_t reg = addr - 0x40021000u;
+    emu_reg_offset_t reg = addr - 0x40021000u;
     if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0) && reg == 0x60) {
         emu->rcc_csr = (val & ~2u) | ((val & 1u) << 1);
         return;

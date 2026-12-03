@@ -15,7 +15,7 @@ static int spi_pins_disconnected(const cortex_emu_t *emu) {
 
 uint32_t emu_spi_read(cortex_emu_t *emu, uint32_t addr) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        uint32_t reg = addr - 0x40013000u;
+        emu_reg_offset_t reg = addr - 0x40013000u;
         if (reg == 0x00) return emu->spi_cr1;
         if (reg == 0x04) return emu->spi_cr2;
         if (reg == 0x08) return emu->spi_sr;
@@ -30,17 +30,17 @@ uint32_t emu_spi_read(cortex_emu_t *emu, uint32_t addr) {
         if (reg == 0x20) return emu->spi_i2spr;
         return 0;
     }
-    uint32_t reg = addr - 0x40013000u;
+    emu_reg_offset_t reg = addr - 0x40013000u;
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401) {
-        if (reg != 0 && reg != 4 && reg != 8 && reg != 0x0c) {
+        if (reg != 0x00 && reg != 0x04 && reg != 0x08 && reg != 0x0C) {
             emu->unhandled_peripheral = addr;
             emu->halted = 1;
             return 0;
         }
         if (!(emu->rcc_apb2enr & 0x1000u)) return 0;
-        if (reg == 0) return emu->spi_cr1;
-        if (reg == 4) return emu->spi_cr2;
-        if (reg == 0x0c) {
+        if (reg == 0x00) return emu->spi_cr1;
+        if (reg == 0x04) return emu->spi_cr2;
+        if (reg == 0x0C) {
             emu->spi_sr &= ~1u;
             return emu->spi_rx_data;
         }
@@ -63,7 +63,7 @@ uint32_t emu_spi_read(cortex_emu_t *emu, uint32_t addr) {
 
 void emu_spi_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        uint32_t reg = addr - 0x40013000u;
+        emu_reg_offset_t reg = addr - 0x40013000u;
         if (reg == 0x00) {
             emu->spi_cr1 = val;
             return;
@@ -98,19 +98,19 @@ void emu_spi_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         }
         return;
     }
-    uint32_t reg = addr - 0x40013000u;
+    emu_reg_offset_t reg = addr - 0x40013000u;
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401) {
-        if (reg != 0 && reg != 4 && reg != 0x0c) {
+        if (reg != 0x00 && reg != 0x04 && reg != 0x0C) {
             emu->unhandled_peripheral = addr;
             emu->halted = 1;
             return;
         }
         if (!(emu->rcc_apb2enr & 0x1000u)) return;
-        if (reg == 0 && !(val & ~0x3ffu) && !emu->spi_tx_remaining && (!(val & 0x40u) || (val & 0x304u) == 0x304u))
+        if (reg == 0x00 && !(val & ~0x3ffu) && !emu->spi_tx_remaining && (!(val & 0x40u) || (val & 0x304u) == 0x304u))
             emu->spi_cr1 = val;
-        else if (reg == 4 && val == 0 && !emu->spi_tx_remaining)
+        else if (reg == 0x04 && val == 0 && !emu->spi_tx_remaining)
             emu->spi_cr2 = val;
-        else if (reg == 0x0c && !(val & ~0xffu) && (emu->spi_cr1 & 0x344u) == 0x344u && !emu->spi_tx_remaining && !(emu->spi_sr & 1u) &&
+        else if (reg == 0x0C && !(val & ~0xffu) && (emu->spi_cr1 & 0x344u) == 0x344u && !emu->spi_tx_remaining && !(emu->spi_sr & 1u) &&
                  spi_pins_disconnected(emu)) {
             uint32_t prescaler = (emu->rcc_cfgr >> 13) & 7u;
             uint32_t divider = prescaler < 4u ? 1u : 1u << (prescaler - 3u);
@@ -204,7 +204,7 @@ void emu_spi_tick(cortex_emu_t *emu, uint32_t cycles) {
 
 uint32_t emu_i2c_read(cortex_emu_t *emu, uint32_t addr) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        uint32_t reg = addr - 0x40005400u;
+        emu_reg_offset_t reg = addr - 0x40005400u;
         if (reg == 0x00) return emu->i2c_cr1;
         if (reg == 0x04) return emu->i2c_cr2;
         if (reg == 0x08) return emu->i2c_oar1;
@@ -258,7 +258,7 @@ uint32_t emu_i2c_read(cortex_emu_t *emu, uint32_t addr) {
         if (reg == 0xB4) return emu->i2c_slvrcvaddr;
         return 0;
     }
-    uint32_t reg = addr - 0x40005400u;
+    emu_reg_offset_t reg = addr - 0x40005400u;
     if (reg == 0x00) return emu->i2c_cr1;
     if (reg == 0x04) return emu->i2c_cr2;
     if (reg == 0x08) return emu->i2c_oar1;
@@ -278,7 +278,7 @@ uint32_t emu_i2c_read(cortex_emu_t *emu, uint32_t addr) {
 
 void emu_i2c_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        uint32_t reg = addr - 0x40005400u;
+        emu_reg_offset_t reg = addr - 0x40005400u;
         if (reg == 0x00) {
             emu->i2c_cr1 = val;
             return;
@@ -346,7 +346,7 @@ void emu_i2c_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         }
         return;
     }
-    uint32_t reg = addr - 0x40005400u;
+    emu_reg_offset_t reg = addr - 0x40005400u;
     if (reg == 0x00) {
         emu->i2c_cr1 = val;
         if (!(val & 1)) emu->i2c_isr = 0x00000001u; /* PE cleared → reset, TXE=1 */

@@ -18,3 +18,5 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install clang-format==21.1.7
       - run: npm run format:check
+      - run: npm run lint:registers
+      - run: npm run test:style

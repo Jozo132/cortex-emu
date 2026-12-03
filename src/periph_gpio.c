@@ -20,7 +20,7 @@ uint32_t emu_gpio_read(cortex_emu_t *emu, uint32_t addr) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         int port = gpio_port_index(addr);
         if (port < 0) return 0;
-        uint32_t reg = addr & 0x3FF;
+        emu_reg_offset_t reg = addr & 0x3FF;
         if (is_f1_gpio(addr)) {
             if (reg == 0x00) return emu->gpio_crl[port];
             if (reg == 0x04) return emu->gpio_crh[port];
@@ -56,7 +56,7 @@ uint32_t emu_gpio_read(cortex_emu_t *emu, uint32_t addr) {
     }
     int port = gpio_port_index(addr);
     if (port < 0) return 0;
-    uint32_t reg = addr & 0x3FF;
+    emu_reg_offset_t reg = addr & 0x3FF;
     if (is_f1_gpio(addr)) {
         if (reg == 0x00) return emu->gpio_crl[port];
         if (reg == 0x04) return emu->gpio_crh[port];
@@ -83,7 +83,7 @@ void emu_gpio_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         int port = gpio_port_index(addr);
         if (port < 0) return;
-        uint32_t reg = addr & 0x3FF;
+        emu_reg_offset_t reg = addr & 0x3FF;
         if (port == 0 && reg >= 0x08)
             emu_gpio_trace_record(emu, port, reg, val); /* trace GPIOA only (matches reference for commutation debug) */
         if (is_f1_gpio(addr)) {
@@ -208,7 +208,7 @@ void emu_gpio_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     }
     int port = gpio_port_index(addr);
     if (port < 0) return;
-    uint32_t reg = addr & 0x3FF;
+    emu_reg_offset_t reg = addr & 0x3FF;
     if (port == 0 && reg >= 0x08)
         emu_gpio_trace_record(emu, port, reg, val); /* trace GPIOA only (matches reference for commutation debug) */
     if (is_f1_gpio(addr)) {

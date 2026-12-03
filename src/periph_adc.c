@@ -18,7 +18,7 @@ static int adc_select_legacy_channel(const cortex_emu_t *emu) {
 
 uint32_t emu_adc_read(cortex_emu_t *emu, uint32_t addr) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        uint32_t reg = addr - 0x40012400u;
+        emu_reg_offset_t reg = addr - 0x40012400u;
         if (emu->adc_legacy_layout) {
             if (reg == 0x00) {
                 uint32_t status = emu->adc_isr;
@@ -44,7 +44,7 @@ uint32_t emu_adc_read(cortex_emu_t *emu, uint32_t addr) {
         if (reg == 0x04) return emu->adc_cfgr1;
         if (reg == 0x08) return emu->adc_cr;
         if (reg == 0x14) return emu->adc_isr;
-        if (reg >= 0x18 && reg <= 0x38 && (reg & 3u) == 0) {
+        if (reg >= 0x18 && reg <= 0x38 && (reg & 0x03u) == 0x00) {
             return emu_adc_read_result(emu, (reg - 0x18) >> 2, 0);
         }
         if (reg == 0x5C) return emu->adc_chselr;
@@ -59,7 +59,7 @@ uint32_t emu_adc_read(cortex_emu_t *emu, uint32_t addr) {
         }
         return 0;
     }
-    uint32_t reg = addr - 0x40012400u;
+    emu_reg_offset_t reg = addr - 0x40012400u;
     if (reg == 0x00) return emu->adc_isr;
     if (reg == 0x04) return emu->adc_ier;
     if (reg == 0x08) return emu->adc_cr;
@@ -79,7 +79,7 @@ uint32_t emu_adc_read(cortex_emu_t *emu, uint32_t addr) {
 
 void emu_adc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        uint32_t reg = addr - 0x40012400u;
+        emu_reg_offset_t reg = addr - 0x40012400u;
         if (emu->adc_legacy_layout) {
             if (reg == 0x00) {
                 emu->adc_isr &= ~val;
@@ -143,7 +143,7 @@ void emu_adc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         }
         return;
     }
-    uint32_t reg = addr - 0x40012400u;
+    emu_reg_offset_t reg = addr - 0x40012400u;
     if (reg == 0x00) {
         emu->adc_isr &= ~val;
         return;

@@ -15,12 +15,12 @@ static int dma_sram_range(const cortex_emu_t *emu, uint32_t address, uint32_t co
 
 uint32_t emu_dma_read(cortex_emu_t *emu, uint32_t addr) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        uint32_t reg = addr - 0x40020000u;
+        emu_reg_offset_t reg = addr - 0x40020000u;
         if (reg == 0x00) return emu->dma_isr;
         if (reg >= 0x08 && reg < 0x08 + (uint32_t)(DMA_CHANNELS) * 0x14) {
             uint32_t ch_reg = reg - 0x08;
             uint32_t ch = ch_reg / 0x14;
-            uint32_t off = ch_reg % 0x14;
+            emu_reg_offset_t off = ch_reg % 0x14;
             if (ch < (uint32_t)DMA_CHANNELS) {
                 if (off == 0x00) return emu->dma_ccr[ch];
                 if (off == 0x04) return emu->dma_cndtr[ch];
@@ -31,14 +31,14 @@ uint32_t emu_dma_read(cortex_emu_t *emu, uint32_t addr) {
         return 0;
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401) {
-        uint32_t reg = addr - 0x40026400u;
-        if (reg != 0 && reg != 0x10 && reg != 0x14 && reg != 0x18 && reg != 0x1c && reg != 0x20 && reg != 0x24) {
+        emu_reg_offset_t reg = addr - 0x40026400u;
+        if (reg != 0x00 && reg != 0x10 && reg != 0x14 && reg != 0x18 && reg != 0x1c && reg != 0x20 && reg != 0x24) {
             emu->unhandled_peripheral = addr;
             emu->halted = 1;
             return 0;
         }
         if (!(emu->rcc_ahb1enr & 0x400000u)) return 0;
-        if (reg == 0) return emu->dma_stream_status;
+        if (reg == 0x00) return emu->dma_stream_status;
         if (reg == 0x10) return emu->dma_stream_control;
         if (reg == 0x14) return emu->dma_stream_count;
         if (reg == 0x18) return emu->dma_stream_source;
@@ -46,12 +46,12 @@ uint32_t emu_dma_read(cortex_emu_t *emu, uint32_t addr) {
         if (reg == 0x20) return 0;
         return 0x20u | emu->dma_stream_fifo;
     }
-    uint32_t reg = addr - 0x40020000u;
+    emu_reg_offset_t reg = addr - 0x40020000u;
     if (reg == 0x00) return emu->dma_isr;
     if (reg >= 0x08 && reg < 0x08 + (uint32_t)(DMA_CHANNELS) * 0x14) {
         uint32_t ch_reg = reg - 0x08;
         uint32_t ch = ch_reg / 0x14;
-        uint32_t off = ch_reg % 0x14;
+        emu_reg_offset_t off = ch_reg % 0x14;
         if (ch < (uint32_t)DMA_CHANNELS) {
             if (off == 0x00) return emu->dma_ccr[ch];
             if (off == 0x04) return emu->dma_cndtr[ch];
@@ -64,7 +64,7 @@ uint32_t emu_dma_read(cortex_emu_t *emu, uint32_t addr) {
 
 void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        uint32_t reg = addr - 0x40020000u;
+        emu_reg_offset_t reg = addr - 0x40020000u;
         if (reg == 0x04) {
             emu->dma_isr &= ~val;
             return;
@@ -72,7 +72,7 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         if (reg >= 0x08 && reg < 0x08 + (uint32_t)(DMA_CHANNELS) * 0x14) {
             uint32_t ch_reg = reg - 0x08;
             uint32_t ch = ch_reg / 0x14;
-            uint32_t off = ch_reg % 0x14;
+            emu_reg_offset_t off = ch_reg % 0x14;
             if (ch < DMA_CHANNELS) {
                 if (off == 0x00) {
                     emu->dma_ccr[ch] = val;
@@ -95,14 +95,14 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         return;
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401) {
-        uint32_t reg = addr - 0x40026400u;
-        if (reg != 8 && reg != 0x10 && reg != 0x14 && reg != 0x18 && reg != 0x1c && reg != 0x24) {
+        emu_reg_offset_t reg = addr - 0x40026400u;
+        if (reg != 0x08 && reg != 0x10 && reg != 0x14 && reg != 0x18 && reg != 0x1c && reg != 0x24) {
             emu->unhandled_peripheral = addr;
             emu->halted = 1;
             return;
         }
         if (!(emu->rcc_ahb1enr & 0x400000u)) return;
-        if (reg == 8 && !(val & ~0x3du)) {
+        if (reg == 0x08 && !(val & ~0x3du)) {
             emu->dma_stream_status &= ~val;
             return;
         }
@@ -135,7 +135,7 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         }
         return;
     }
-    uint32_t reg = addr - 0x40020000u;
+    emu_reg_offset_t reg = addr - 0x40020000u;
     if (reg == 0x04) {
         emu->dma_isr &= ~val;
         return;
@@ -143,7 +143,7 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (reg >= 0x08 && reg < 0x08 + (uint32_t)(DMA_CHANNELS) * 0x14) {
         uint32_t ch_reg = reg - 0x08;
         uint32_t ch = ch_reg / 0x14;
-        uint32_t off = ch_reg % 0x14;
+        emu_reg_offset_t off = ch_reg % 0x14;
         if (ch < DMA_CHANNELS) {
             if (off == 0x00) {
                 emu->dma_ccr[ch] = val;

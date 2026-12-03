@@ -1,0 +1,12 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Cortex emu: Check Register Style",
+            "type": "process",
+            "command": "node",
+            "args": ["${workspaceFolder}/scripts/check_registers.js"],
+            "problemMatcher": "$gcc"
+        }
+    ]
+}

@@ -11,6 +11,8 @@
 #include "cortex_emu.h"
 #include <string.h>
 
+typedef uint32_t emu_reg_offset_t;
+
 /* ── Internal constants ──────────────────────────────────────────────── */
 #define REG_COUNT 16
 #define MAX_BREAKPOINTS 32

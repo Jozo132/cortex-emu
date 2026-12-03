@@ -6,11 +6,13 @@
     "scripts": {
         "format": "node scripts/format.js",
         "format:check": "node scripts/format.js --check",
+        "lint:registers": "node scripts/check_registers.js",
+        "test:style": "node --test tests/register-style.test.cjs",
         "build": "node scripts/build.js",
         "build:clean": "node scripts/build.js --clean",
-        "test": "node scripts/test.js && node --test tests/regression.test.cjs",
-        "test:skip-build": "node scripts/test.js --skip-build && node --test tests/regression.test.cjs",
-        "test:native": "node scripts/test.js --native && node --test tests/regression.test.cjs"
+        "test": "npm run lint:registers && npm run test:style && node scripts/test.js && node --test tests/regression.test.cjs",
+        "test:skip-build": "npm run lint:registers && npm run test:style && node scripts/test.js --skip-build && node --test tests/regression.test.cjs",
+        "test:native": "npm run lint:registers && npm run test:style && node scripts/test.js --native && node --test tests/regression.test.cjs"
     },
     "license": "MIT"
 }

@@ -1,6 +1,6 @@
 #include "cortex_emu_internal.h"
 static void timer_trace(cortex_emu_t *emu, uint32_t event, uint32_t data);
-static void tim3_trace_access(cortex_emu_t *emu, uint32_t access, uint32_t reg, uint32_t value);
+static void tim3_trace_access(cortex_emu_t *emu, uint32_t access, emu_reg_offset_t reg, uint32_t value);
 static int timer_adc_uses_tim1_trgo(const cortex_emu_t *emu);
 static void timer_trgo_set(cortex_emu_t *emu, uint32_t level);
 static void timer_trgo_pulse(cortex_emu_t *emu);
@@ -57,8 +57,8 @@ static const timer_binding_t *timer_bindings(const cortex_emu_t *emu) {
 
 static const timer_profile_t *timer_profile(const cortex_emu_t *emu, int32_t timer) { return timer_bindings(emu)[timer].profile; }
 
-static int timer_register_supported(const timer_profile_t *profile, uint32_t reg) {
-    return !profile->update_only || (!(reg & 3u) && reg < 128u && (profile->register_mask & (1u << (reg >> 2))));
+static int timer_register_supported(const timer_profile_t *profile, emu_reg_offset_t reg) {
+    return !profile->update_only || (!(reg & 0x03u) && reg < 0x80u && (profile->register_mask & (1u << (reg >> 2))));
 }
 
 static int timer_clock_enabled(const cortex_emu_t *emu, const timer_profile_t *profile) {
@@ -764,7 +764,7 @@ static void timer_trace(cortex_emu_t *emu, uint32_t event, uint32_t data) {
     emu->tim1_trace_log[i + 3] = data;
 }
 
-static void tim3_trace_access(cortex_emu_t *emu, uint32_t access, uint32_t reg, uint32_t value) {
+static void tim3_trace_access(cortex_emu_t *emu, uint32_t access, emu_reg_offset_t reg, uint32_t value) {
     if (!emu->tim3_trace_enabled || emu->tim3_trace_count >= TIM3_TRACE_MAX) return;
     uint32_t index = emu->tim3_trace_count++ * 4u;
     emu->tim3_trace_log[index] = (uint32_t)emu->total_cycles;

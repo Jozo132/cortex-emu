@@ -17,8 +17,10 @@ typedef struct {
     int timed_sr_dr;
 } uart_profile_t;
 
-static const uart_profile_t generic_uarts[UART_COUNT] = {{0x40013800u, 0, 0, 0, 0, 0}, {0x40004400u, 0, 0, 0, 0, 0}};
-static const uart_profile_t stm32f401_uarts[UART_COUNT] = {{0, 0, 0, 0, 0, 0}, {0x40004400u, 0x20000u, 0, 2, 7, 1}};
+static const uart_profile_t generic_uarts[UART_COUNT] = {{0x40013800u, 0x00, 0x00, 0x00, 0x00, 0x00},
+                                                         {0x40004400u, 0x00, 0x00, 0x00, 0x00, 0x00}};
+static const uart_profile_t stm32f401_uarts[UART_COUNT] = {{0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+                                                           {0x40004400u, 0x20000u, 0x00, 0x02, 0x07, 0x01}};
 
 static const uart_profile_t *uart_profiles(const cortex_emu_t *emu) {
     return emu->device_type == CORTEX_EMU_DEVICE_STM32F401 ? stm32f401_uarts : generic_uarts;
@@ -42,7 +44,7 @@ uint32_t emu_uart_read(cortex_emu_t *emu, uint32_t addr) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         int32_t u = emu_uart_index(emu, addr);
         if (u < 0) return 0;
-        uint32_t reg = addr - uart_base(u);
+        emu_reg_offset_t reg = addr - uart_base(u);
         if (reg == 0x00) return emu->uart_tdr[u];
         if (reg == 0x04) {
             uint32_t val = emu->uart_rdr[u];
@@ -66,9 +68,9 @@ uint32_t emu_uart_read(cortex_emu_t *emu, uint32_t addr) {
     int32_t u = emu_uart_index(emu, addr);
     if (u < 0) return 0;
     const uart_profile_t *profile = &uart_profiles(emu)[u];
-    uint32_t reg = addr - profile->base;
+    emu_reg_offset_t reg = addr - profile->base;
     if (profile->timed_sr_dr) {
-        if ((reg & 3u) || reg > 0x18u) {
+        if ((reg & 0x03u) || reg > 0x18u) {
             emu->unhandled_peripheral = addr;
             emu->halted = 1;
             return 0;
@@ -106,7 +108,7 @@ void emu_uart_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         int32_t u = emu_uart_index(emu, addr);
         if (u < 0) return;
-        uint32_t reg = addr - uart_base(u);
+        emu_reg_offset_t reg = addr - uart_base(u);
         if (reg == 0x0C) {
             emu->uart_cr1[u] = val;
             return;
@@ -154,9 +156,9 @@ void emu_uart_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     int32_t u = emu_uart_index(emu, addr);
     if (u < 0) return;
     const uart_profile_t *profile = &uart_profiles(emu)[u];
-    uint32_t reg = addr - profile->base;
+    emu_reg_offset_t reg = addr - profile->base;
     if (profile->timed_sr_dr) {
-        if ((reg & 3u) || reg > 0x18u) {
+        if ((reg & 0x03u) || reg > 0x18u) {
             emu->unhandled_peripheral = addr;
             emu->halted = 1;
             return;

@@ -16,12 +16,12 @@ static int f401_hsi_pll_valid(uint32_t value) {
            16u * n <= 432u * m && 16u * n <= 84u * m * p;
 }
 
-static int f401_gpio_register(uint32_t reg) {
+static int f401_gpio_register(emu_reg_offset_t reg) {
     return reg == 0x00 || reg == 0x04 || reg == 0x08 || reg == 0x0c || reg == 0x10 || reg == 0x14 || reg == 0x18 || reg == 0x20 ||
            reg == 0x24;
 }
 
-static uint32_t f401_gpio_read(cortex_emu_t *emu, uint32_t port, uint32_t reg) {
+static uint32_t f401_gpio_read(cortex_emu_t *emu, uint32_t port, emu_reg_offset_t reg) {
     uint32_t outputs = 0;
     for (uint32_t pin = 0; pin < 16; pin++) {
         uint32_t bit = 1u << pin;
@@ -41,7 +41,7 @@ static uint32_t f401_gpio_read(cortex_emu_t *emu, uint32_t port, uint32_t reg) {
     }
 }
 
-static void f401_gpio_write(cortex_emu_t *emu, uint32_t port, uint32_t reg, uint32_t val) {
+static void f401_gpio_write(cortex_emu_t *emu, uint32_t port, emu_reg_offset_t reg, uint32_t val) {
     switch (reg) {
         case 0x00: emu->gpio_moder[port] = val; break;
         case 0x04: emu->gpio_otyper[port] = val & 0xffffu; break;
