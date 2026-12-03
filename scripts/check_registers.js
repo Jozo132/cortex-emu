@@ -38,6 +38,7 @@ function analyzeSource(source, filename = path.join(root, 'register-check.c')) {
     }
     function literals(node, visited = new Set()) {
         if (!node) return;
+        if (node.kind === 'CallExpr') return;
         if (node.kind === 'BinaryOperator' && ['*', '/', '%', '<<', '>>'].includes(node.opcode)) return;
         if (node.kind === 'IntegerLiteral') {
             const point = node.range.begin.spellingLoc || node.range.begin;
@@ -58,7 +59,8 @@ function analyzeSource(source, filename = path.join(root, 'register-check.c')) {
         if (node.kind === 'DeclRefExpr') {
             const declaration = declarations.get(node.referencedDecl?.id);
             if (declaration && !visited.has(declaration.id) &&
-                (declaration.kind === 'EnumConstantDecl' || /\bconst\b/.test(declaration.type?.qualType || ''))) {
+                (declaration.kind === 'EnumConstantDecl' ||
+                    (declaration.kind === 'VarDecl' && /\bconst\b/.test(declaration.type?.qualType || '')))) {
                 visited.add(declaration.id);
                 for (const child of declaration.inner || []) literals(child, visited);
             }

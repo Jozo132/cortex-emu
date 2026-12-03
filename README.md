@@ -33,6 +33,140 @@ This is a task/test check, not a live C compiler diagnostic or an auto-fix.
 `npm run test:style` runs its Node tests. Both commands also run in CI and the
 normal npm test commands. Clang must be on PATH, or selected with `CLANG`.
 
+## STM32C011 Hardware Validation
+
+`npm run test:hardware` replays **four exact SRAM probes** against
+**261 observations captured on STM32C011 silicon** (Cortex-M0+, 32 KiB flash,
+6 KiB SRAM, 12 MHz). Build WASM first with `npm run build`; normal npm test
+commands build and replay it automatically. Replay needs neither a connected
+target nor an Arm cross-compiler. It verifies source, linker and image SHA-256
+hashes, then compares every observation ID and value in order.
+Source/linker text hashes normalize CRLF to LF; the captured image is hashed byte-for-byte.
+
+The generic source, RAM linker and captured fixtures are in `tests/hardware/`.
+Each fixture embeds only the independently built test image, compiler identity
+and generic observations. It contains no application firmware or target identity.
+`node scripts/test_hardware.js` rebuilds and runs the probe in WASM using
+`ARM_GCC`/`ARM_OBJCOPY` or `arm-none-eabi-gcc` on PATH. It is not a hardware
+upload command. Hardware transport and recovery backups are kept outside this
+repository. Source changes require a fresh hardware capture, not regenerated
+expectations from emulator output.
+Text-only provenance updates may retain an existing capture only after rebuilding
+and proving its image byte-identical; changed images require a new silicon run.
+The core variant has 112 observations. The `PROBE_IO` build adds 69 observations
+using runtime-selected GPIO pins; its recorded input words are replayed from the
+I/O fixture. Hardware pin selection must be reviewed against the attached
+circuit before use. The probe's debug-pin exclusion is not a board safety map.
+
+The `PROBE_EXTENDED` build adds 64 exact CRC, EXTI and DMA observations. Two
+final silicon captures were identical. It uses no external pin stimulus. The
+C0 CRC model covers the measured polynomial widths, reversal modes and narrow
+feeds; combinations of narrow polynomial widths with reversal are not validated.
+EXTI coverage is software-triggered rising-pending and IRQ5 delivery/return, not
+external GPIO edge detection, falling pending or EXTICR routing. DMA normal
+completion retains EN with zero CNDTR; transfer timing/arbitration is unmeasured.
+
+The `PROBE_ARBITRATION` build adds 16 exact observations across three competing
+M2M channels, equal priorities and each channel selected as highest priority.
+Each scenario performs 12,288 word transfers into a shared destination, checking
+final write ordering, half/complete flags, remaining counts and bounded completion.
+Two final silicon captures were identical. Startup-biased first-completion counts
+are not used as calibration. C0 now grants one ready channel per modeled service
+opportunity, using priority then lower channel number; blocked/completed channels
+cannot starve ready ones. Synthetic checks additionally cover UART RX preemption
+of memory DMA. These are selection/order checks, not measured bus-cycle cost,
+CPU stalls, throughput guarantees or shared-peripheral DMAMUX request fan-out.
+
+The separate `PROBE_TIMING` variant retains four silicon captures of 48 raw
+measurements, using paired 16/64-instruction windows executed from SRAM.
+`node scripts/test_hardware.js --timing` runs its 12 calibration assertions;
+normal hardware replay includes them without counting them as exact observations.
+The SRAM NOP/load/store deltas are 48/96/96 HCLK cycles. At PPRE divisors
+1/2/4/8, APB word-read deltas are 192/288/577/1147 cycles and TIM3 NOP-window
+deltas are 48/48/24/12 ticks. Alternate-clock SysTick deltas are 6-7 ticks,
+confirming HCLK/8. Read acceptance allows at most one PCLK phase interval
+(divider minus one HCLK cycles), timer acceptance allows one timer tick,
+and SysTick uses its observed phase interval. These are bounded calibrations,
+not exact raw-window replay or proof of arbitrary bus timing.
+
+C0 CPU word reads on APB charge measured wait budgets in addition to the base
+load cost: two extra HCLK cycles at divide-by-one, otherwise `3*PPRE-2`.
+The model advances peripherals by that budget after the instruction; it does
+not model the sampling instant inside a bus transaction. Absolute instruction
+and register-sampling offsets remain diagnostic. Buffered APB write deltas
+of 120/192/384/768 cycles remain recorded gaps, not passing timing assertions.
+Narrow accesses, DMA arbitration, flash-fetch timing and other bus masters
+have not been calibrated by this probe.
+
+Observation IDs describe these finite checks:
+
+| IDs | Hardware observations |
+| --- | --- |
+| `0x7000`-`0x7041` | 23 CRC observations: reset state, full-width independent data, 32/16/8/7-bit polynomials, reversal and byte/halfword data writes |
+| `0x7100`-`0x7112` | 14 C0 EXTI software-trigger/mask/pending/clear observations, including IRQ5 handler entry and return |
+| `0x7200`-`0x7228` | 27 DMA memory-to-memory observations: byte/halfword/word copies, flags, count, retained base addresses and EN retention at completion |
+| `0x7300`-`0x730F` | 16 three-channel DMA contention observations: final shared-destination ordering, status, completion and remaining counts |
+| `0x1000`-`0x1008` | SRAM byte/halfword access, byte reversal, multiply, signed-overflow flags and PRIMASK |
+| `0x1100`-`0x110E`, `0x1120`-`0x1121` | Logical/arithmetic shifts by 0/1/7/16/31 and signed byte/halfword extension |
+| `0x2000`-`0x2004`, `0x2100`-`0x2102` | RCC and read-only flash-controller snapshots |
+| `0x3000`-`0x3004` | Two implemented NVIC priority bits, interrupt enable and pending set/clear |
+| `0x3010`-`0x3017` | SVC and software-pended PendSV, SysTick and IRQ0 entry/return, counts and IPSR |
+| `0x4000`-`0x404C` | Five groups of 13 stopped-timer observations: TIM3, TIM1, TIM14, TIM16 and TIM17 |
+| `0x5000`-`0x500F` | GPIO mode/type/speed/pull, ODR replacement, pad readback, BSRR set priority, BRR, write-only reads, analog IDR and clock-gated retention |
+| `0x5100`-`0x5108` | USART1 AF0 configuration, baud divider, transmit-complete clearing/completion, and TX/RX enable acknowledgements |
+| `0x5200`-`0x5202`, `0x5210`-`0x5223`, `0x5230` | ADC calibration completion, ready state, two single-channel conversions, EOC/EOS, DR read-to-clear, 12-bit range predicates and disable |
+| `0x5300`-`0x530A` | ADC command-write enable retention, configurable scan with 16x oversampling, repeated circular DMA, programmed-address retention, stop/disable and DMA global-flag clearing |
+| `0x5400`-`0x5407` | USART FIFO idle flags, threshold IRQ assertion/deassertion, TX completion, flush and UE-protected threshold configuration |
+| `0x5500`-`0x5506` | Settled timer update/UDIS/URS status, downcount UG reload, one-pulse stopping and software-update IRQ |
+| `0x5600`-`0x5605` | Runtime-authorized PA2 TIM1_CH3 AF5 pad output, compare preload, polarity and idle state |
+
+Each timer group checks ARR reset, PSC/ARR/CNT readback, software update/UIF,
+UIF clearing, RCC reset propagation, 16-bit widths and APB clock gating.
+Neither variant enables timer outputs. The I/O variant drives only its selected
+GPIOs, configures USART1 AF0 and transmits one test byte, then samples two ADC
+inputs in analog mode. It leaves tested GPIOs in analog mode. ADC observations
+contain status and range predicates, not captured analog levels.
+Flash ACR is masked to documented latency/prefetch/cache bits (`0x00000307`),
+excluding debugger-controlled and undocumented bits; the flash control snapshot
+also excludes environment-dependent lock state. No flash erase/program or
+option-byte writes are performed.
+
+These observations do **not** validate timer frequency, timer-generated IRQs,
+SysTick counting, all DMA modes, UART wire-level reception/framing, analog accuracy, watchdogs,
+flash programming or complete CPU/exception conformance. Software-pending a
+SysTick exception does not validate its clock source. The C0 subset is measured
+on STM32C011 only, not every STM32C0 device. Native/WASM parity elsewhere in the
+suite is separate from this silicon-to-WASM replay. The I/O checks do not prove
+all alternate functions, input pulls/open-drain networks, GPIO lock sequencing,
+UART/DMA arbitration timing, all ADC scan/oversampling modes or exact conversion
+timing. C0 ADC conversion and UART frame completion are now clock-derived
+schedules rather than immediate register-write effects. The ADC sampling and
+oversampling configuration determines its completion budget; DMA waits for
+the selected ADC/UART DMAMUX request and supports circular reload. This is not
+silicon-cycle certification: bus contention, oscillator settling, flash fetch
+and instruction timing still require separate measured validation.
+
+C0 USART FIFO mode has eight-entry RX/TX queues, threshold/full/empty status,
+overrun reporting and level-sensitive interrupt requests. External GPIO/ADC
+stimuli and already-transmitted host-observation bytes survive chip resets;
+the USART registers, active transmission and hardware FIFOs reset normally.
+`cortex_emu_uart_schedule_pin` also accepts C0 PB7 AF0 (pin ID `23`, port times
+16 plus pin) for scheduled 8N1 receive frames, including a low-stop-bit framing
+error. This is a basic digital frame model, not an analog receiver or a complete
+baud-mismatch/noise/oversampling/parity model; direct RDR injection remains a
+separate API. These RX scheduling tests are synthetic, not silicon wire traces.
+
+C0 timers honor clock gates and APB timer-clock scaling, buffered PSC/ARR/CCR
+updates, UDIS/URS, one-pulse stopping and downcounting. The verified TIM1_CH3 AF5
+route appears on PA2 pad readback. Other alternate-function timer routes and
+cycle-exact bus/write propagation are not covered. The settled hardware checks
+deliberately synchronize UG propagation; they do not prove immediate write
+visibility or exact PWM edge placement.
+
+C0 exception entry and return advance peripherals using nominal stacking and
+unstacking budgets. These synthetic checks do not certify tail-chaining,
+late-arrival, bus-contention or flash-wait-state timing on silicon.
+
 ## MM32F0010 Profile
 
 Configure Cortex-M0 with flash `0x08000000`/16384 bytes and SRAM

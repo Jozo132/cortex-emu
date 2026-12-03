@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "device": "STM32C011",
+  "core": "Cortex-M0+",
+  "clockHz": 12000000,
+  "flashBytes": 32768,
+  "sramBytes": 6144,
+  "method": "Exact SRAM-resident silicon probe; two repeated captures identical; shared-destination final DMA ordering, no external pin changes",
+  "probe": {
+    "variant": "arbitration",
+    "compiler": "arm-none-eabi-gcc.exe (GNU Tools for STM32 13.3.rel1.20250523-0900) 13.3.1 20240614",
+    "sourceSha256": "e7f345d9f88574d86b138c1637bcb87a63a64def4ad528074b88a12018728703",
+    "linkerSha256": "7847f54da8c2f4b6905118e6ab6edd4b3a5006de63e2471389675cf094ce38e3",
+    "imageSha256": "1dcc88ba60fd9473542448e4e01b5a08b6b10e494ac1ce04b379d8984c99bac2",
+    "imageBase64": "ABgAIMEAACDtAAAg7QAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADRAAAgAAAAAAAAAADRAAAg0QAAINEAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAcrYCSIVGAPA9+P7nABgAIO/zBYIDSxpgA0oTaAEzE2BwR8BGFBUAIBAVACABIgNLGmADSwIyGmDARv3nDBAAIAQQACAwtQtMImh3KgfZAiIJSxpgCUsBMhpgwEb955McB03bAF0ZKGAESAEyGxgZYCJgML0IEAAgDBAAIAQQACAAEAAg8LVVS1VKhbAaYAEiVEuAIBpgACNTSYAFC2BTSRwAC2BSSQhgUklTSAtgASFJQgFgUUgBYKAgUUkABQhgUEkIaAJDCmDmItIBApIBk4AgTUpNS05PQAEUYE1JPGAYYE1LTU0LYE1JTk4KYAEhGWBNSyxgTUkYYE1LC2BNSQpgAiEZYExLNGBMSRhgTEsLYExJCmADIRlgS0tLSRlgAZkAIwMpANELAElJGwMBmAtDM2AAIwIoANEDMxsDAZgLQytgACMBKADRAzMbAxlDQEs5YEBJA5NASxtoC0CLQgTQA5sBOwOTACv10RFoApj/92j/A5lLHplBAptYHP/3Yf82SxloApsJBZgcCQ3/91n/HksZaCRLGmgnS4kYG2jJGAKb2Bz/903/AZs8YAEzLGA0YAGTApsEMwKTAZsEK4bRPGAsYDRgv/NPj7/zb48ESgI7E2DARv3nwEYAEAAg/soRwAQQACAIEAAgDBAAIAjtAOAQ4ADggOEA4IDiAOAE7QDgOBACQBAVACAMAAJACAACQBAAAkAAFQAgHAACQBQAAkAwAAJAIAACQCQAAkAEFQAgKAACQDQAAkA4AAJACBUAIDwAAkAEAAJA/w8AAAFKAACghgEAIgIAAAAAAkA="
+  },
+  "observations": [
+    {
+      "id": "0x7300",
+      "value": 3
+    },
+    {
+      "id": "0x7301",
+      "value": 1
+    },
+    {
+      "id": "0x7302",
+      "value": 1911
+    },
+    {
+      "id": "0x7303",
+      "value": 0
+    },
+    {
+      "id": "0x7304",
+      "value": 3
+    },
+    {
+      "id": "0x7305",
+      "value": 1
+    },
+    {
+      "id": "0x7306",
+      "value": 1911
+    },
+    {
+      "id": "0x7307",
+      "value": 0
+    },
+    {
+      "id": "0x7308",
+      "value": 3
+    },
+    {
+      "id": "0x7309",
+      "value": 1
+    },
+    {
+      "id": "0x730A",
+      "value": 1911
+    },
+    {
+      "id": "0x730B",
+      "value": 0
+    },
+    {
+      "id": "0x730C",
+      "value": 2
+    },
+    {
+      "id": "0x730D",
+      "value": 1
+    },
+    {
+      "id": "0x730E",
+      "value": 1911
+    },
+    {
+      "id": "0x730F",
+      "value": 0
+    }
+  ]
+}

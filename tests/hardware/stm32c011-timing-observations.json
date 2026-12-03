@@ -1,0 +1,989 @@
+{
+  "schemaVersion": 1,
+  "device": "STM32C011",
+  "core": "Cortex-M0+",
+  "clockHz": 12000000,
+  "flashBytes": 32768,
+  "sramBytes": 6144,
+  "method": "Four SRAM-only silicon captures; paired 16/64 instruction windows; raw values retained. Delta acceptance permits at most one PCLK phase interval for APB reads, one timer tick, and the observed HCLK/8 phase interval. Buffered writes and absolute offsets remain diagnostic.",
+  "probe": {
+    "variant": "timing",
+    "compiler": "arm-none-eabi-gcc.exe (GNU Tools for STM32 13.3.rel1.20250523-0900) 13.3.1 20240614",
+    "sourceSha256": "e7f345d9f88574d86b138c1637bcb87a63a64def4ad528074b88a12018728703",
+    "linkerSha256": "7847f54da8c2f4b6905118e6ab6edd4b3a5006de63e2471389675cf094ce38e3",
+    "imageSha256": "81da033f7c691ebad8bdac35972a7473cf1cc5e046d9380b849a8b43749c1086",
+    "imageBase64": "ABgAIMEAACDtAAAg7QAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADRAAAgAAAAAAAAAADRAAAg0QAAINEAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAcrYCSIVGAPBt+f7nABgAIO/zBYIDSxpgA0oTaAEzE2BwR8BGFBUAIBAVACABIgNLGmADSwIyGmDARv3nDBAAIAQQACAwtRNoACkQ0cBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGIuABKRDRBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgP4AFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgFGgYGzC9MLUTaAApQNHARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARsBGwEbARoLgASlA0QVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoBWgFaAVoP+ABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYAFgAWABYBRoGBswvTC1C0wiaHcqB9kCIglLGmAJSwEyGmDARv3nkxwHTdsAXRkoYARIATIbGBlgImAwvQgQACAMEAAgBBAAIAAQACD3tQ8AAZIBmRoABAA4AB4A//fQ/jIABQABmTgA//cF/wtLBwCeQgHQbUJHQikCIAAJCv/3xf85AmAcCQr/98D/eRsJAgkKoBz/97r/973ARhjgAODwtQEnACRIS0hKh7AaYIAiR0uSBR9gR0tHThxgR0tITRxgSEsaYAEjR0pbQjRgE2BGShNgoCJGSxIFGmBFS0ZKGmAFIyxgM2C/80+Pv/Nvj8AgKwAiAEFJwAH/96f/OgArAD5JPkj/96H/KwACIjtJPEj/95v/AiM7ShFoC0MTYDpLO0ocYDtLGmA7SwKqH2A6Sx9gOkuDy4PCG2gTYAKrG1k4TxsDO2C/80+Pv/Nvj8BGwEbCIuMA0gGYGC1JASIBkx9L//dy/y9LAZicRgIiYEQbSy1J//dp/8Qj2wHgGAAiK0sdSQQ0//dg/xAs1tEAJCJLHGABIzxgM2AsYL/zT4+/82+PxiAiAA1LE0nAAf/3TP80YL/zT4+/82+PAiMDShNgwEb95wAQACD+yhHABBAAIAgQACAQ4ADgDBAAIBjgAOAI7QDggOEA4IDiAOAE7QDgFOAA4P///wCAFQAgBGAAAAhgAAA8EAJAKAQAQP//AAAsBABAFAQAQAAEAEA4BQAgCBACQBBhAAA8BABAJAQAQAAAAAAEAAAABQAAAAYAAAA="
+  },
+  "observations": [
+    {
+      "id": "0x6000",
+      "value": 22
+    },
+    {
+      "id": "0x6001",
+      "value": 70
+    },
+    {
+      "id": "0x6002",
+      "value": 48
+    },
+    {
+      "id": "0x6004",
+      "value": 41
+    },
+    {
+      "id": "0x6005",
+      "value": 137
+    },
+    {
+      "id": "0x6006",
+      "value": 96
+    },
+    {
+      "id": "0x6008",
+      "value": 40
+    },
+    {
+      "id": "0x6009",
+      "value": 136
+    },
+    {
+      "id": "0x600A",
+      "value": 96
+    },
+    {
+      "id": "0x6100",
+      "value": 73
+    },
+    {
+      "id": "0x6101",
+      "value": 265
+    },
+    {
+      "id": "0x6102",
+      "value": 192
+    },
+    {
+      "id": "0x6110",
+      "value": 48
+    },
+    {
+      "id": "0x6111",
+      "value": 168
+    },
+    {
+      "id": "0x6112",
+      "value": 120
+    },
+    {
+      "id": "0x6200",
+      "value": 24
+    },
+    {
+      "id": "0x6201",
+      "value": 72
+    },
+    {
+      "id": "0x6202",
+      "value": 48
+    },
+    {
+      "id": "0x6120",
+      "value": 105
+    },
+    {
+      "id": "0x6121",
+      "value": 393
+    },
+    {
+      "id": "0x6122",
+      "value": 288
+    },
+    {
+      "id": "0x6130",
+      "value": 71
+    },
+    {
+      "id": "0x6131",
+      "value": 263
+    },
+    {
+      "id": "0x6132",
+      "value": 192
+    },
+    {
+      "id": "0x6204",
+      "value": 26
+    },
+    {
+      "id": "0x6205",
+      "value": 74
+    },
+    {
+      "id": "0x6206",
+      "value": 48
+    },
+    {
+      "id": "0x6140",
+      "value": 198
+    },
+    {
+      "id": "0x6141",
+      "value": 775
+    },
+    {
+      "id": "0x6142",
+      "value": 577
+    },
+    {
+      "id": "0x6150",
+      "value": 131
+    },
+    {
+      "id": "0x6151",
+      "value": 515
+    },
+    {
+      "id": "0x6152",
+      "value": 384
+    },
+    {
+      "id": "0x6208",
+      "value": 16
+    },
+    {
+      "id": "0x6209",
+      "value": 40
+    },
+    {
+      "id": "0x620A",
+      "value": 24
+    },
+    {
+      "id": "0x6160",
+      "value": 392
+    },
+    {
+      "id": "0x6161",
+      "value": 1539
+    },
+    {
+      "id": "0x6162",
+      "value": 1147
+    },
+    {
+      "id": "0x6170",
+      "value": 251
+    },
+    {
+      "id": "0x6171",
+      "value": 1019
+    },
+    {
+      "id": "0x6172",
+      "value": 768
+    },
+    {
+      "id": "0x620C",
+      "value": 10
+    },
+    {
+      "id": "0x620D",
+      "value": 22
+    },
+    {
+      "id": "0x620E",
+      "value": 12
+    },
+    {
+      "id": "0x6300",
+      "value": 2
+    },
+    {
+      "id": "0x6301",
+      "value": 9
+    },
+    {
+      "id": "0x6302",
+      "value": 7
+    }
+  ],
+  "captures": [
+    [
+      {
+        "id": "0x6000",
+        "value": 22
+      },
+      {
+        "id": "0x6001",
+        "value": 70
+      },
+      {
+        "id": "0x6002",
+        "value": 48
+      },
+      {
+        "id": "0x6004",
+        "value": 41
+      },
+      {
+        "id": "0x6005",
+        "value": 137
+      },
+      {
+        "id": "0x6006",
+        "value": 96
+      },
+      {
+        "id": "0x6008",
+        "value": 40
+      },
+      {
+        "id": "0x6009",
+        "value": 136
+      },
+      {
+        "id": "0x600A",
+        "value": 96
+      },
+      {
+        "id": "0x6100",
+        "value": 73
+      },
+      {
+        "id": "0x6101",
+        "value": 265
+      },
+      {
+        "id": "0x6102",
+        "value": 192
+      },
+      {
+        "id": "0x6110",
+        "value": 48
+      },
+      {
+        "id": "0x6111",
+        "value": 168
+      },
+      {
+        "id": "0x6112",
+        "value": 120
+      },
+      {
+        "id": "0x6200",
+        "value": 24
+      },
+      {
+        "id": "0x6201",
+        "value": 72
+      },
+      {
+        "id": "0x6202",
+        "value": 48
+      },
+      {
+        "id": "0x6120",
+        "value": 105
+      },
+      {
+        "id": "0x6121",
+        "value": 393
+      },
+      {
+        "id": "0x6122",
+        "value": 288
+      },
+      {
+        "id": "0x6130",
+        "value": 71
+      },
+      {
+        "id": "0x6131",
+        "value": 263
+      },
+      {
+        "id": "0x6132",
+        "value": 192
+      },
+      {
+        "id": "0x6204",
+        "value": 26
+      },
+      {
+        "id": "0x6205",
+        "value": 74
+      },
+      {
+        "id": "0x6206",
+        "value": 48
+      },
+      {
+        "id": "0x6140",
+        "value": 198
+      },
+      {
+        "id": "0x6141",
+        "value": 775
+      },
+      {
+        "id": "0x6142",
+        "value": 577
+      },
+      {
+        "id": "0x6150",
+        "value": 131
+      },
+      {
+        "id": "0x6151",
+        "value": 515
+      },
+      {
+        "id": "0x6152",
+        "value": 384
+      },
+      {
+        "id": "0x6208",
+        "value": 16
+      },
+      {
+        "id": "0x6209",
+        "value": 40
+      },
+      {
+        "id": "0x620A",
+        "value": 24
+      },
+      {
+        "id": "0x6160",
+        "value": 392
+      },
+      {
+        "id": "0x6161",
+        "value": 1539
+      },
+      {
+        "id": "0x6162",
+        "value": 1147
+      },
+      {
+        "id": "0x6170",
+        "value": 251
+      },
+      {
+        "id": "0x6171",
+        "value": 1019
+      },
+      {
+        "id": "0x6172",
+        "value": 768
+      },
+      {
+        "id": "0x620C",
+        "value": 10
+      },
+      {
+        "id": "0x620D",
+        "value": 22
+      },
+      {
+        "id": "0x620E",
+        "value": 12
+      },
+      {
+        "id": "0x6300",
+        "value": 2
+      },
+      {
+        "id": "0x6301",
+        "value": 9
+      },
+      {
+        "id": "0x6302",
+        "value": 7
+      }
+    ],
+    [
+      {
+        "id": "0x6000",
+        "value": 22
+      },
+      {
+        "id": "0x6001",
+        "value": 70
+      },
+      {
+        "id": "0x6002",
+        "value": 48
+      },
+      {
+        "id": "0x6004",
+        "value": 41
+      },
+      {
+        "id": "0x6005",
+        "value": 137
+      },
+      {
+        "id": "0x6006",
+        "value": 96
+      },
+      {
+        "id": "0x6008",
+        "value": 40
+      },
+      {
+        "id": "0x6009",
+        "value": 136
+      },
+      {
+        "id": "0x600A",
+        "value": 96
+      },
+      {
+        "id": "0x6100",
+        "value": 73
+      },
+      {
+        "id": "0x6101",
+        "value": 265
+      },
+      {
+        "id": "0x6102",
+        "value": 192
+      },
+      {
+        "id": "0x6110",
+        "value": 48
+      },
+      {
+        "id": "0x6111",
+        "value": 168
+      },
+      {
+        "id": "0x6112",
+        "value": 120
+      },
+      {
+        "id": "0x6200",
+        "value": 24
+      },
+      {
+        "id": "0x6201",
+        "value": 72
+      },
+      {
+        "id": "0x6202",
+        "value": 48
+      },
+      {
+        "id": "0x6120",
+        "value": 105
+      },
+      {
+        "id": "0x6121",
+        "value": 393
+      },
+      {
+        "id": "0x6122",
+        "value": 288
+      },
+      {
+        "id": "0x6130",
+        "value": 71
+      },
+      {
+        "id": "0x6131",
+        "value": 263
+      },
+      {
+        "id": "0x6132",
+        "value": 192
+      },
+      {
+        "id": "0x6204",
+        "value": 26
+      },
+      {
+        "id": "0x6205",
+        "value": 74
+      },
+      {
+        "id": "0x6206",
+        "value": 48
+      },
+      {
+        "id": "0x6140",
+        "value": 198
+      },
+      {
+        "id": "0x6141",
+        "value": 775
+      },
+      {
+        "id": "0x6142",
+        "value": 577
+      },
+      {
+        "id": "0x6150",
+        "value": 131
+      },
+      {
+        "id": "0x6151",
+        "value": 515
+      },
+      {
+        "id": "0x6152",
+        "value": 384
+      },
+      {
+        "id": "0x6208",
+        "value": 16
+      },
+      {
+        "id": "0x6209",
+        "value": 40
+      },
+      {
+        "id": "0x620A",
+        "value": 24
+      },
+      {
+        "id": "0x6160",
+        "value": 392
+      },
+      {
+        "id": "0x6161",
+        "value": 1539
+      },
+      {
+        "id": "0x6162",
+        "value": 1147
+      },
+      {
+        "id": "0x6170",
+        "value": 251
+      },
+      {
+        "id": "0x6171",
+        "value": 1019
+      },
+      {
+        "id": "0x6172",
+        "value": 768
+      },
+      {
+        "id": "0x620C",
+        "value": 10
+      },
+      {
+        "id": "0x620D",
+        "value": 22
+      },
+      {
+        "id": "0x620E",
+        "value": 12
+      },
+      {
+        "id": "0x6300",
+        "value": 2
+      },
+      {
+        "id": "0x6301",
+        "value": 9
+      },
+      {
+        "id": "0x6302",
+        "value": 7
+      }
+    ],
+    [
+      {
+        "id": "0x6000",
+        "value": 22
+      },
+      {
+        "id": "0x6001",
+        "value": 70
+      },
+      {
+        "id": "0x6002",
+        "value": 48
+      },
+      {
+        "id": "0x6004",
+        "value": 41
+      },
+      {
+        "id": "0x6005",
+        "value": 137
+      },
+      {
+        "id": "0x6006",
+        "value": 96
+      },
+      {
+        "id": "0x6008",
+        "value": 40
+      },
+      {
+        "id": "0x6009",
+        "value": 136
+      },
+      {
+        "id": "0x600A",
+        "value": 96
+      },
+      {
+        "id": "0x6100",
+        "value": 73
+      },
+      {
+        "id": "0x6101",
+        "value": 265
+      },
+      {
+        "id": "0x6102",
+        "value": 192
+      },
+      {
+        "id": "0x6110",
+        "value": 48
+      },
+      {
+        "id": "0x6111",
+        "value": 168
+      },
+      {
+        "id": "0x6112",
+        "value": 120
+      },
+      {
+        "id": "0x6200",
+        "value": 24
+      },
+      {
+        "id": "0x6201",
+        "value": 72
+      },
+      {
+        "id": "0x6202",
+        "value": 48
+      },
+      {
+        "id": "0x6120",
+        "value": 105
+      },
+      {
+        "id": "0x6121",
+        "value": 393
+      },
+      {
+        "id": "0x6122",
+        "value": 288
+      },
+      {
+        "id": "0x6130",
+        "value": 71
+      },
+      {
+        "id": "0x6131",
+        "value": 263
+      },
+      {
+        "id": "0x6132",
+        "value": 192
+      },
+      {
+        "id": "0x6204",
+        "value": 26
+      },
+      {
+        "id": "0x6205",
+        "value": 74
+      },
+      {
+        "id": "0x6206",
+        "value": 48
+      },
+      {
+        "id": "0x6140",
+        "value": 198
+      },
+      {
+        "id": "0x6141",
+        "value": 775
+      },
+      {
+        "id": "0x6142",
+        "value": 577
+      },
+      {
+        "id": "0x6150",
+        "value": 131
+      },
+      {
+        "id": "0x6151",
+        "value": 515
+      },
+      {
+        "id": "0x6152",
+        "value": 384
+      },
+      {
+        "id": "0x6208",
+        "value": 16
+      },
+      {
+        "id": "0x6209",
+        "value": 40
+      },
+      {
+        "id": "0x620A",
+        "value": 24
+      },
+      {
+        "id": "0x6160",
+        "value": 392
+      },
+      {
+        "id": "0x6161",
+        "value": 1539
+      },
+      {
+        "id": "0x6162",
+        "value": 1147
+      },
+      {
+        "id": "0x6170",
+        "value": 251
+      },
+      {
+        "id": "0x6171",
+        "value": 1019
+      },
+      {
+        "id": "0x6172",
+        "value": 768
+      },
+      {
+        "id": "0x620C",
+        "value": 10
+      },
+      {
+        "id": "0x620D",
+        "value": 22
+      },
+      {
+        "id": "0x620E",
+        "value": 12
+      },
+      {
+        "id": "0x6300",
+        "value": 2
+      },
+      {
+        "id": "0x6301",
+        "value": 9
+      },
+      {
+        "id": "0x6302",
+        "value": 7
+      }
+    ],
+    [
+      {
+        "id": "0x6000",
+        "value": 22
+      },
+      {
+        "id": "0x6001",
+        "value": 70
+      },
+      {
+        "id": "0x6002",
+        "value": 48
+      },
+      {
+        "id": "0x6004",
+        "value": 41
+      },
+      {
+        "id": "0x6005",
+        "value": 137
+      },
+      {
+        "id": "0x6006",
+        "value": 96
+      },
+      {
+        "id": "0x6008",
+        "value": 40
+      },
+      {
+        "id": "0x6009",
+        "value": 136
+      },
+      {
+        "id": "0x600A",
+        "value": 96
+      },
+      {
+        "id": "0x6100",
+        "value": 73
+      },
+      {
+        "id": "0x6101",
+        "value": 265
+      },
+      {
+        "id": "0x6102",
+        "value": 192
+      },
+      {
+        "id": "0x6110",
+        "value": 48
+      },
+      {
+        "id": "0x6111",
+        "value": 168
+      },
+      {
+        "id": "0x6112",
+        "value": 120
+      },
+      {
+        "id": "0x6200",
+        "value": 24
+      },
+      {
+        "id": "0x6201",
+        "value": 72
+      },
+      {
+        "id": "0x6202",
+        "value": 48
+      },
+      {
+        "id": "0x6120",
+        "value": 105
+      },
+      {
+        "id": "0x6121",
+        "value": 393
+      },
+      {
+        "id": "0x6122",
+        "value": 288
+      },
+      {
+        "id": "0x6130",
+        "value": 71
+      },
+      {
+        "id": "0x6131",
+        "value": 263
+      },
+      {
+        "id": "0x6132",
+        "value": 192
+      },
+      {
+        "id": "0x6204",
+        "value": 26
+      },
+      {
+        "id": "0x6205",
+        "value": 74
+      },
+      {
+        "id": "0x6206",
+        "value": 48
+      },
+      {
+        "id": "0x6140",
+        "value": 198
+      },
+      {
+        "id": "0x6141",
+        "value": 775
+      },
+      {
+        "id": "0x6142",
+        "value": 577
+      },
+      {
+        "id": "0x6150",
+        "value": 131
+      },
+      {
+        "id": "0x6151",
+        "value": 515
+      },
+      {
+        "id": "0x6152",
+        "value": 384
+      },
+      {
+        "id": "0x6208",
+        "value": 16
+      },
+      {
+        "id": "0x6209",
+        "value": 40
+      },
+      {
+        "id": "0x620A",
+        "value": 24
+      },
+      {
+        "id": "0x6160",
+        "value": 392
+      },
+      {
+        "id": "0x6161",
+        "value": 1539
+      },
+      {
+        "id": "0x6162",
+        "value": 1147
+      },
+      {
+        "id": "0x6170",
+        "value": 251
+      },
+      {
+        "id": "0x6171",
+        "value": 1019
+      },
+      {
+        "id": "0x6172",
+        "value": 768
+      },
+      {
+        "id": "0x620C",
+        "value": 10
+      },
+      {
+        "id": "0x620D",
+        "value": 22
+      },
+      {
+        "id": "0x620E",
+        "value": 12
+      },
+      {
+        "id": "0x6300",
+        "value": 3
+      },
+      {
+        "id": "0x6301",
+        "value": 9
+      },
+      {
+        "id": "0x6302",
+        "value": 6
+      }
+    ]
+  ]
+}

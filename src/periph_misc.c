@@ -179,6 +179,15 @@ void emu_wwdg_reset(cortex_emu_t *emu) {
 /* ── EXTI ─────────────────────────────────────────────────────────────── */
 
 uint32_t emu_exti_read(cortex_emu_t *emu, uint32_t addr) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
+        emu_reg_offset_t reg = addr - 0x40021800u;
+        if (reg == 0x00) return emu->exti_rtsr;
+        if (reg == 0x04) return emu->exti_ftsr;
+        if (reg == 0x0C) return emu->exti_pr;
+        if (reg == 0x80) return emu->exti_imr;
+        if (reg == 0x84) return emu->exti_emr;
+        return 0;
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu_reg_offset_t reg = addr - 0x40010400u;
         if (reg == 0x00) return emu->exti_imr;
@@ -200,6 +209,22 @@ uint32_t emu_exti_read(cortex_emu_t *emu, uint32_t addr) {
 }
 
 void emu_exti_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
+        emu_reg_offset_t reg = addr - 0x40021800u;
+        if (reg == 0x00) emu->exti_rtsr = val;
+        if (reg == 0x04) emu->exti_ftsr = val;
+        if (reg == 0x0C) emu->exti_pr &= ~val;
+        if (reg == 0x80) emu->exti_imr = val;
+        if (reg == 0x84) emu->exti_emr = val;
+        if (reg == 0x08) {
+            uint32_t triggered = val & emu->exti_imr & 0xFFFFu;
+            emu->exti_pr |= triggered;
+            if (triggered & 0x03u) emu->nvic_pending |= 1u << 5;
+            if (triggered & 0x0Cu) emu->nvic_pending |= 1u << 6;
+            if (triggered & 0xFFF0u) emu->nvic_pending |= 1u << 7;
+        }
+        return;
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu_reg_offset_t reg = addr - 0x40010400u;
         if (reg == 0x00) {
@@ -425,7 +450,46 @@ void emu_pwr_reset(cortex_emu_t *emu) {
 
 /* ── CRC ──────────────────────────────────────────────────────────────── */
 
+static uint32_t crc_reverse(uint32_t value, uint32_t bits) {
+    uint32_t reversed = 0;
+    for (uint32_t index = 0; index < bits; index++) {
+        reversed = (reversed << 1) | (value & 1u);
+        value >>= 1;
+    }
+    return reversed;
+}
+
+void emu_crc_write_data(cortex_emu_t *emu, uint32_t value, uint32_t bits) {
+    static const uint32_t widths[] = {32u, 16u, 8u, 7u};
+    uint32_t width = widths[(emu->crc_cr >> 3) & 3u];
+    uint32_t mask = width == 32u ? 0xFFFFFFFFu : (1u << width) - 1u;
+    uint32_t reversal = (emu->crc_cr >> 5) & 3u;
+    if (reversal) {
+        uint32_t group = 4u << reversal;
+        if (group > bits) group = bits;
+        uint32_t reversed = 0;
+        for (uint32_t offset = 0; offset < bits; offset += group) reversed |= crc_reverse(value >> offset, group) << offset;
+        value = reversed;
+    }
+    uint32_t crc = emu->crc_dr & mask;
+    for (uint32_t bit = bits; bit > 0; bit--) {
+        uint32_t feedback = ((crc >> (width - 1u)) ^ (value >> (bit - 1u))) & 1u;
+        crc = (crc << 1) & mask;
+        if (feedback) crc ^= emu->crc_poly & mask;
+    }
+    emu->crc_dr = crc;
+}
+
 uint32_t emu_crc_read(cortex_emu_t *emu, uint32_t addr) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
+        emu_reg_offset_t reg = addr - 0x40023000u;
+        if (reg == 0x00) return emu->crc_cr & 0x80u ? crc_reverse(emu->crc_dr, 32u) : emu->crc_dr;
+        if (reg == 0x04) return emu->crc_idr;
+        if (reg == 0x08) return emu->crc_cr;
+        if (reg == 0x10) return emu->crc_init;
+        if (reg == 0x14) return emu->crc_poly;
+        return 0;
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu_reg_offset_t reg = addr - 0x40023000u;
         if (reg == 0x00) return emu->crc_dr;
@@ -443,6 +507,18 @@ uint32_t emu_crc_read(cortex_emu_t *emu, uint32_t addr) {
 }
 
 void emu_crc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
+        emu_reg_offset_t reg = addr - 0x40023000u;
+        if (reg == 0x00) emu_crc_write_data(emu, val, 32u);
+        if (reg == 0x04) emu->crc_idr = val;
+        if (reg == 0x08) {
+            emu->crc_cr = val & 0xF8u;
+            if (val & 1u) emu->crc_dr = emu->crc_init;
+        }
+        if (reg == 0x10) emu->crc_init = val;
+        if (reg == 0x14) emu->crc_poly = val;
+        return;
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu_reg_offset_t reg = addr - 0x40023000u;
         if (reg == 0x00) {
@@ -501,6 +577,7 @@ void emu_crc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
 }
 
 void emu_crc_reset(cortex_emu_t *emu) {
+    emu->crc_poly = 0x04C11DB7u;
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu->crc_dr = 0xFFFFFFFFu;
         emu->crc_idr = 0;

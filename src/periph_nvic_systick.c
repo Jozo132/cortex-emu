@@ -82,7 +82,7 @@ void emu_nvic_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     }
     if (reg >= 0x400 && reg < 0x420) {
         uint32_t idx = (reg - 0x400) >> 2;
-        if (idx < 8) emu->nvic_ipr[idx] = val;
+        if (idx < 8) emu->nvic_ipr[idx] = emu->device_type == CORTEX_EMU_DEVICE_STM32C0 ? val & 0xC0C0C0C0u : val;
     }
 }
 
@@ -173,6 +173,11 @@ void emu_systick_tick(cortex_emu_t *emu, uint32_t n) {
             }
         }
         return;
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && !(emu->systick_ctrl & 4u)) {
+        uint32_t elapsed = n + emu->systick_clock_phase;
+        emu->systick_clock_phase = elapsed & 7u;
+        n = elapsed >> 3;
     }
     if (!(emu->systick_ctrl & 1)) return;
     while (n > 0) {

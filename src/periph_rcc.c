@@ -24,8 +24,14 @@ uint32_t emu_rcc_read(cortex_emu_t *emu, uint32_t addr) {
         return 0;
     }
     emu_reg_offset_t reg = addr - 0x40021000u;
-    if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0) && reg == 0x60) return emu->rcc_csr;
-    if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0) && reg == 0x08) return emu->rcc_cfgr;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && reg == 0x34) return emu->rcc_ahb2enr;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && reg == 0x38) return emu->rcc_ahbenr;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && reg == 0x3C) return emu->rcc_apb1enr;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && reg == 0x40) return emu->rcc_apb2enr;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && reg == 0x2C) return emu->rcc_apb1rstr;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && reg == 0x30) return emu->rcc_apb2rstr;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && reg == 0x60) return emu->rcc_csr;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && reg == 0x08) return emu->rcc_cfgr;
     if (reg == 0x00) return emu->rcc_cr;
     if (reg == 0x04) return emu->rcc_cfgr;
     if (reg == 0x08) return emu->rcc_cir;
@@ -125,12 +131,42 @@ void emu_rcc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         return;
     }
     emu_reg_offset_t reg = addr - 0x40021000u;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && reg == 0x34) {
+        emu->rcc_ahb2enr = val;
+        return;
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && reg == 0x38) {
+        emu->rcc_ahbenr = val;
+        return;
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && (reg == 0x3C || reg == 0x40)) {
+        if (reg == 0x3C)
+            emu->rcc_apb1enr = val;
+        else
+            emu->rcc_apb2enr = val;
+        return;
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && (reg == 0x2C || reg == 0x30)) {
+        uint32_t *reset = reg == 0x2C ? &emu->rcc_apb1rstr : &emu->rcc_apb2rstr;
+        uint32_t rising = val & ~*reset;
+        *reset = val;
+        if (reg == 0x2C) {
+            if (rising & 0x02u) emu_timer_reset_one(emu, 1);
+        } else {
+            if (rising & 0x0800u) emu_timer_reset_one(emu, 0);
+            if (rising & 0x8000u) emu_timer_reset_one(emu, 5);
+            if (rising & 0x20000u) emu_timer_reset_one(emu, 7);
+            if (rising & 0x40000u) emu_timer_reset_one(emu, 6);
+        }
+        return;
+    }
     if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0) && reg == 0x60) {
         emu->rcc_csr = (val & ~2u) | ((val & 1u) << 1);
         return;
     }
     if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0) && reg == 0x08) {
         emu->rcc_cfgr = (val & ~0x38u) | ((val & 7u) << 3);
+        emu_clock_update(emu);
         return;
     }
     if (reg == 0x00) {
@@ -140,6 +176,7 @@ void emu_rcc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
                 emu->rcc_cr |= 1u << 10;
             else
                 emu->rcc_cr &= ~(1u << 10);
+            emu_clock_update(emu);
             return;
         }
         if (emu->rcc_cr & 0x01u) emu->rcc_cr |= 0x02u;           /* HSION → HSIRDY */
@@ -188,6 +225,17 @@ static EMU_NOINLINE uint32_t emu_clock_divide(uint32_t numerator, uint32_t divis
 void emu_clock_update(cortex_emu_t *emu) {
     static const uint16_t ahb_div[16] = {1, 1, 1, 1, 1, 1, 1, 1, 2, 4, 8, 16, 64, 128, 256, 512};
     static const uint8_t apb_div[8] = {1, 1, 1, 1, 2, 4, 8, 16};
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
+        uint32_t sysclk = 48000000u >> ((emu->rcc_cr >> 11) & 7u);
+        uint32_t hdiv = ahb_div[(emu->rcc_cfgr >> 8) & 15u];
+        uint32_t pdiv = apb_div[(emu->rcc_cfgr >> 12) & 7u];
+        emu->clock_sysclk_hz = sysclk;
+        emu->clock_hclk_hz = emu_clock_divide(sysclk, hdiv, 1u);
+        emu->clock_pclk_hz = emu_clock_divide(emu->clock_hclk_hz, pdiv, 1u);
+        emu->clock_tim_hz = emu->clock_pclk_hz * (pdiv == 1u ? 1u : 2u);
+        emu->clock_adc_hz = emu->clock_pclk_hz / 2u;
+        return;
+    }
     uint32_t source = (emu->rcc_cfgr >> 2) & 3u;
     uint32_t sysclk;
     if (source == 0)

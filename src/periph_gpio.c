@@ -3,6 +3,7 @@ static uint32_t gpio_visible_state(const cortex_emu_t *emu, uint32_t port);
 
 /* GPIO port index: 0=A, 1=B, 2=C(F1 only), 3=F */
 static int gpio_port_index(uint32_t addr) {
+    if (addr >= 0x50000000u && addr < 0x50000800u) return (int)((addr - 0x50000000u) / 0x400u);
     /* STM32F1: GPIOA=0x40010800, GPIOB=0x40010C00, GPIOC=0x40011000 */
     if (addr >= 0x40010800u && addr < 0x40010C00u) return 0;
     if (addr >= 0x40010C00u && addr < 0x40011000u) return 1;
@@ -17,6 +18,32 @@ static int gpio_port_index(uint32_t addr) {
 static int is_f1_gpio(uint32_t addr) { return addr >= 0x40010800u && addr < 0x40011400u; }
 
 uint32_t emu_gpio_read(cortex_emu_t *emu, uint32_t addr) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
+        int port = gpio_port_index(addr);
+        if (port < 0) return 0;
+        emu_reg_offset_t reg = addr & 0x3FFu;
+        if (reg == 0x00) return emu->gpio_moder[port];
+        if (reg == 0x04) return emu->gpio_otyper[port];
+        if (reg == 0x08) return emu->gpio_ospeedr[port];
+        if (reg == 0x0C) return emu->gpio_pupdr[port];
+        if (reg == 0x10) {
+            uint32_t state = emu->gpio_idr[port];
+            for (uint32_t pin = 0u; pin < 16u; pin++) {
+                uint32_t mask = 1u << pin;
+                uint32_t mode = (emu->gpio_moder[port] >> (pin * 2u)) & 3u;
+                if (mode == 3u) state &= ~mask;
+                if (port == 0 && pin == 2u && mode == 2u && ((emu->gpio_afrl[0] >> 8) & 15u) == 5u)
+                    state = (state & ~mask) | (emu_gpio_output_state(emu, 0) & mask);
+                if (mode == 1u && (!(emu->gpio_otyper[port] & mask) || !(emu->gpio_odr[port] & mask)))
+                    state = (state & ~mask) | (emu->gpio_odr[port] & mask);
+            }
+            return state & 0xFFFFu;
+        }
+        if (reg == 0x14) return emu->gpio_odr[port];
+        if (reg == 0x20) return emu->gpio_afrl[port];
+        if (reg == 0x24) return emu->gpio_afrh[port];
+        return 0;
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         int port = gpio_port_index(addr);
         if (port < 0) return 0;
@@ -80,6 +107,21 @@ uint32_t emu_gpio_read(cortex_emu_t *emu, uint32_t addr) {
 }
 
 void emu_gpio_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
+        int port = gpio_port_index(addr);
+        if (port < 0 || !(emu->rcc_ahb2enr & (1u << port))) return;
+        emu_reg_offset_t reg = addr & 0x3FFu;
+        if (reg == 0x00) emu->gpio_moder[port] = val;
+        if (reg == 0x04) emu->gpio_otyper[port] = val & 0xFFFFu;
+        if (reg == 0x08) emu->gpio_ospeedr[port] = val;
+        if (reg == 0x0C) emu->gpio_pupdr[port] = val;
+        if (reg == 0x14) emu->gpio_odr[port] = val & 0xFFFFu;
+        if (reg == 0x18) emu->gpio_odr[port] = (emu->gpio_odr[port] & ~(val >> 16)) | (val & 0xFFFFu);
+        if (reg == 0x20) emu->gpio_afrl[port] = val;
+        if (reg == 0x24) emu->gpio_afrh[port] = val;
+        if (reg == 0x28) emu->gpio_odr[port] &= ~(val & 0xFFFFu);
+        return;
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         int port = gpio_port_index(addr);
         if (port < 0) return;
@@ -293,6 +335,17 @@ void emu_gpio_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
 uint32_t emu_gpio_output_state(const cortex_emu_t *emu, uint32_t port) {
     if (port >= GPIO_PORTS) return 0;
     uint32_t state = emu->gpio_odr[port];
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
+        if (port == 0u && ((emu->gpio_moder[0] >> 4) & 3u) == 2u && ((emu->gpio_afrl[0] >> 8) & 15u) == 5u) {
+            state &= ~4u;
+            if ((emu->tim_ccer_eff[0] & 0x100u) && (emu->tim_bdtr[0] & 0x8000u)) {
+                uint32_t level = ((emu_tim1_reference_state(emu) >> 2) ^ (emu->tim_ccer_eff[0] >> 9)) & 1u;
+                state |= level << 2;
+            } else if (emu->tim_bdtr[0] & 0x400u)
+                state |= ((emu->tim_cr2[0] >> 12) & 1u) << 2;
+        }
+        return state;
+    }
     if (emu->core_type >= CORTEX_EMU_CORE_M3 || port != 0) return state;
 
     /* MM32F0010 TIM1 high-side mappings used by the motor-controller PCB. */

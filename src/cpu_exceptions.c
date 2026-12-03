@@ -298,6 +298,7 @@ void emu_exit_exception(cortex_emu_t *emu, uint32_t exc_return) {
         if (emu->core_type <= CORTEX_EMU_CORE_M0PLUS) emu->exception_return_penalty += 15u;
         return;
     }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) emu->exception_return_penalty += 15u;
     emu->exception_exit_count++;
     emu_timer_exception_return(emu, emu->active_exception);
     int use_psp = (exc_return & 4u) != 0;

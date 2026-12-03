@@ -46,6 +46,14 @@ test('comments, strings and unrelated integers are ignored', () => {
     assert.deepEqual(check('int f(int value) { const char *text = "reg == 4"; /* reg == 8 */ return value == 4; }'), []);
 });
 
+test('const-returning functions do not turn device selection and profile payloads into offsets', () => {
+    assert.deepEqual(check('enum { DEVICE = 2 }; struct profile { unsigned base, pin; }; ' +
+        'const struct profile *pick(unsigned device) { static const struct profile item = {0x40000000u, 6u}; ' +
+        'return device == DEVICE ? &item : &item; } ' +
+        'unsigned f(unsigned address) { const struct profile *profile = pick(2); ' +
+        'emu_reg_offset_t reg = address - profile->base; return reg == 0x04; }'), []);
+});
+
 test('macro spelling is checked and duplicate uses produce one warning', () => {
     assert.deepEqual(check('#define STATUS 4\nint f(emu_reg_offset_t reg) { return reg == STATUS || reg != STATUS; }')
         .map(item => item.suggestion), ['0x04']);

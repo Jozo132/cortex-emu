@@ -29,11 +29,17 @@ typedef struct {
     uint32_t zero_compare_flags;
     int32_t update_irq;
     int update_only;
+    int clock_apb2;
 } timer_profile_t;
 
-static const timer_profile_t generic_timer = {0xffffffffu, 0, 0, 0, -1, 0};
+static const timer_profile_t generic_timer = {0xffffffffu, 0, 0, 0, -1, 0, 0};
+static const timer_profile_t stm32c0_tim1 = {0xffffffffu, 0x0800u, 0xFFFFu, 0, 13, 0, 1};
+static const timer_profile_t stm32c0_tim3 = {0xffffffffu, 0x02u, 0xFFFFu, 0, 16, 0, 0};
+static const timer_profile_t stm32c0_tim14 = {0xffffffffu, 0x8000u, 0xFFFFu, 0, 19, 0, 1};
+static const timer_profile_t stm32c0_tim16 = {0xffffffffu, 0x20000u, 0xFFFFu, 0, 21, 0, 1};
+static const timer_profile_t stm32c0_tim17 = {0xffffffffu, 0x40000u, 0xFFFFu, 0, 22, 0, 1};
 static const timer_profile_t stm32f401_tim2 = {
-    (1u << 0) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 9) | (1u << 10) | (1u << 11), 1u, 0xffffffffu, 0x1eu, 28, 1};
+    (1u << 0) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 9) | (1u << 10) | (1u << 11), 1u, 0xffffffffu, 0x1eu, 28, 1, 0};
 
 typedef struct {
     uint32_t base;
@@ -47,8 +53,8 @@ static const timer_binding_t generic_timers[TIM_N] = {{0x40012c00u, &generic_tim
 static const timer_binding_t stm32f401_timers[TIM_N] = {{0, 0}, {0, 0}, {0, 0}, {0x40000000u, &stm32f401_tim2}, {0, 0}, {0, 0}};
 
 static const timer_binding_t stm32c0_timers[TIM_N] = {
-    {0x40012c00u, &generic_timer}, {0x40000400u, &generic_timer}, {0x40014000u, &generic_timer}, {0x40000000u, &generic_timer},
-    {0x40000800u, &generic_timer}, {0x40002000u, &generic_timer}, {0x40014800u, &generic_timer}};
+    {0x40012c00u, &stm32c0_tim1},  {0x40000400u, &stm32c0_tim3}, {0, 0}, {0, 0}, {0, 0}, {0x40002000u, &stm32c0_tim14},
+    {0x40014800u, &stm32c0_tim17}, {0x40014400u, &stm32c0_tim16}};
 
 static const timer_binding_t *timer_bindings(const cortex_emu_t *emu) {
     if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0)) return stm32c0_timers;
@@ -62,7 +68,8 @@ static int timer_register_supported(const timer_profile_t *profile, emu_reg_offs
 }
 
 static int timer_clock_enabled(const cortex_emu_t *emu, const timer_profile_t *profile) {
-    return !profile->clock_mask || (emu->rcc_apb1enr & profile->clock_mask);
+    uint32_t enabled = profile->clock_apb2 ? emu->rcc_apb2enr : emu->rcc_apb1enr;
+    return !profile->clock_mask || (enabled & profile->clock_mask);
 }
 
 int32_t emu_timer_index(const cortex_emu_t *emu, uint32_t addr) {
@@ -334,6 +341,7 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         emu->halted = 1;
         return;
     }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && (r == 0x24 || r == 0x28 || r == 0x2C)) val &= 0xFFFFu;
     if (r == 0x00) {
         emu->tim_cr1[t] = val;
         return;
@@ -363,7 +371,15 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             emu->tim_pscnt[t] = 0;
             emu->tim_dir[t] = 1;
             emu->tim_rcr_cnt[t] = emu->tim_rcr[t] & 0xFF;
-            emu->tim_sr[t] |= 1;
+            if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
+                if (emu->tim_cr1[t] & 0x10u) emu->tim_cnt[t] = emu->tim_arr_eff[t];
+                emu->tim_clock_remainder[t] = 0;
+                if (!(emu->tim_cr1[t] & 2u)) {
+                    timer_update_transfer(emu, t);
+                    if (!(emu->tim_cr1[t] & 4u)) emu->tim_sr[t] |= 1u;
+                }
+            } else
+                emu->tim_sr[t] |= 1;
             if (profile->update_only) emu->tim_active_psc[t] = emu->tim_psc[t];
         }
         if (val & (1u << 5)) timer_com_event(emu, t); /* COMG */
@@ -401,10 +417,17 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     }
     if (r == 0x2C) {
         emu->tim_arr[t] = val;
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && !(emu->tim_cr1[t] & 0x80u)) emu->tim_arr_eff[t] = val;
         return;
     }
     if (r == 0x30) {
         emu->tim_rcr[t] = val;
+        return;
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && r >= 0x34 && r <= 0x40 && !(r & 3u)) {
+        uint32_t channel = (r - 0x34) / 4u;
+        emu->tim_ccr[t * 4 + channel] = val & 0xFFFFu;
+        if (!channel_preload(emu, t, channel)) emu->tim_ccr_eff[t * 4 + channel] = val & 0xFFFFu;
         return;
     }
     if (r == 0x34) {
@@ -602,9 +625,16 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
         uint32_t cr1 = emu->tim_cr1[t];
         if (!(cr1 & 1)) continue; /* CEN not set */
 
-        uint32_t psc = emu->tim_psc[t];
+        uint32_t timer_ticks = ticks;
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
+            if (!timer_clock_enabled(emu, profile) || !emu->clock_hclk_hz) continue;
+            uint64_t scaled = (uint64_t)ticks * emu->clock_tim_hz + emu->tim_clock_remainder[t];
+            timer_ticks = scaled / emu->clock_hclk_hz;
+            emu->tim_clock_remainder[t] = scaled % emu->clock_hclk_hz;
+        }
+        uint32_t psc = emu->device_type == CORTEX_EMU_DEVICE_STM32C0 ? emu->tim_psc_eff[t] : emu->tim_psc[t];
         uint32_t pscnt = emu->tim_pscnt[t];
-        uint32_t remaining = ticks;
+        uint32_t remaining = timer_ticks;
 
         while (remaining > 0) {
             uint32_t psc_left = (psc + 1) - pscnt;
@@ -616,7 +646,7 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
             remaining -= psc_left;
             pscnt = 0;
 
-            uint32_t arr = emu->tim_arr[t];
+            uint32_t arr = emu->device_type == CORTEX_EMU_DEVICE_STM32C0 ? emu->tim_arr_eff[t] : emu->tim_arr[t];
             if (arr == 0) break;
             uint32_t cnt = emu->tim_cnt[t];
             uint32_t sr = emu->tim_sr[t];
@@ -662,9 +692,10 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                 }
             } else {
                 /* Edge-aligned upcounting */
-                cnt++;
-                if (cnt > arr) {
-                    cnt = 0;
+                uint32_t down = emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && (cr1 & 0x10u);
+                uint32_t overflow = down ? cnt == 0u : cnt >= arr;
+                cnt = down ? (overflow ? arr : cnt - 1u) : (overflow ? 0u : cnt + 1u);
+                if (overflow) {
                     uint32_t rcr_cnt = emu->tim_rcr_cnt[t];
                     if (rcr_cnt == 0) {
                         update_event = 1;
@@ -678,13 +709,20 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                 }
             }
 
+            if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && update_event && (cr1 & 2u)) update_event = 0;
             if (update_event) {
                 sr |= 1;
+                if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
+                    timer_update_transfer(emu, t);
+                    psc = emu->tim_psc_eff[t];
+                    if (cr1 & 8u) emu->tim_cr1[t] &= ~1u;
+                }
                 if (is_ccpc(emu, t) && (emu->tim_cr2[t] & (1u << 2))) timer_com_event(emu, t);
             }
 
             emu->tim_cnt[t] = cnt;
             emu->tim_sr[t] = sr;
+            if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) timer_update_irq(emu, t, profile);
 
             uint32_t dier = emu->tim_dier[t];
             uint32_t pending = sr & dier;
@@ -717,6 +755,7 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                     }
                 }
             }
+            if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && !(emu->tim_cr1[t] & 1u)) break;
         }
         emu->tim_pscnt[t] = pscnt;
     }
@@ -744,6 +783,9 @@ void emu_timer_reset(cortex_emu_t *emu) {
         emu->tim_bdtr[t] = 0;
         emu->tim_pscnt[t] = 0;
         emu->tim_active_psc[t] = 0;
+        emu->tim_psc_eff[t] = 0;
+        emu->tim_arr_eff[t] = emu->tim_arr[t];
+        emu->tim_clock_remainder[t] = 0;
         emu->tim_clock_phase[t] = 0;
         emu->tim_irq_asserted[t] = 0;
         emu->tim_dir[t] = 1;
@@ -751,7 +793,10 @@ void emu_timer_reset(cortex_emu_t *emu) {
         emu->tim_ccmr2_eff[t] = 0;
         emu->tim_ccer_eff[t] = 0;
         emu->tim_rcr_cnt[t] = 0;
-        for (int ch = 0; ch < 4; ch++) emu->tim_ccr[t * 4 + ch] = 0;
+        for (int ch = 0; ch < 4; ch++) {
+            emu->tim_ccr[t * 4 + ch] = 0;
+            emu->tim_ccr_eff[t * 4 + ch] = 0;
+        }
     }
 }
 
@@ -957,12 +1002,14 @@ void emu_timer_reset_one(cortex_emu_t *emu, int32_t t) {
     emu->tim_ccer[t] = 0;
     emu->tim_cnt[t] = 0;
     emu->tim_psc[t] = 0;
-    emu->tim_arr[t] = 0;
+    emu->tim_arr[t] = emu->device_type == CORTEX_EMU_DEVICE_STM32C0 ? 0xFFFFu : 0;
     emu->tim_rcr[t] = 0;
     emu->tim_bdtr[t] = 0;
     emu->tim_pscnt[t] = 0;
     emu->tim_psc_eff[t] = 0;
-    emu->tim_arr_eff[t] = 0;
+    emu->tim_arr_eff[t] = emu->tim_arr[t];
+    emu->tim_active_psc[t] = 0;
+    emu->tim_clock_phase[t] = 0;
     emu->tim_dir[t] = 1;
     emu->tim_ccmr1_eff[t] = 0;
     emu->tim_ccmr2_eff[t] = 0;

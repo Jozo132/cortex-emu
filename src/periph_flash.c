@@ -9,7 +9,7 @@
 #define FLASH_PROGERR (1u << 3)
 
 void emu_flash_reset(cortex_emu_t *emu) {
-    emu->flash_acr = 0u;
+    emu->flash_acr = emu->device_type == CORTEX_EMU_DEVICE_STM32C0 ? 0x0200u : 0u;
     emu->flash_cr = FLASH_LOCK | FLASH_OPTLOCK;
     emu->flash_sr = 0u;
     emu->flash_key_stage = 0u;

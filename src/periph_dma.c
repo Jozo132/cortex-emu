@@ -14,6 +14,8 @@ static int dma_sram_range(const cortex_emu_t *emu, uint32_t address, uint32_t co
 }
 
 uint32_t emu_dma_read(cortex_emu_t *emu, uint32_t addr) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && addr >= 0x40020800u && addr < 0x4002080Cu)
+        return emu->dmamux_ccr[(addr - 0x40020800u) / 4u];
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu_reg_offset_t reg = addr - 0x40020000u;
         if (reg == 0x00) return emu->dma_isr;
@@ -63,6 +65,10 @@ uint32_t emu_dma_read(cortex_emu_t *emu, uint32_t addr) {
 }
 
 void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && addr >= 0x40020800u && addr < 0x4002080Cu) {
+        emu->dmamux_ccr[(addr - 0x40020800u) / 4u] = val;
+        return;
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu_reg_offset_t reg = addr - 0x40020000u;
         if (reg == 0x04) {
@@ -137,6 +143,16 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     }
     emu_reg_offset_t reg = addr - 0x40020000u;
     if (reg == 0x04) {
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
+            for (uint32_t channel = 0u; channel < 3u; channel++) {
+                uint32_t shift = channel * 4u;
+                uint32_t clear = (val >> shift) & 0x0Fu;
+                if (clear & 1u) clear = 0x0Fu;
+                emu->dma_isr &= ~(clear << shift);
+                if (!(emu->dma_isr & (0x0Eu << shift))) emu->dma_isr &= ~(1u << shift);
+            }
+            return;
+        }
         emu->dma_isr &= ~val;
         return;
     }
@@ -146,6 +162,10 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         emu_reg_offset_t off = ch_reg % 0x14;
         if (ch < DMA_CHANNELS) {
             if (off == 0x00) {
+                if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && (val & 1u) && !(emu->dma_ccr[ch] & 1u)) {
+                    emu->dma_initial_count[ch] = emu->dma_cndtr[ch];
+                    emu->dma_progress[ch] = 0u;
+                }
                 emu->dma_ccr[ch] = val;
                 return;
             }
@@ -165,7 +185,81 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     }
 }
 
+static int dma_c0_request_ready(const cortex_emu_t *emu, uint32_t channel) {
+    uint32_t control = emu->dma_ccr[channel];
+    if (!(control & 1u) || !emu->dma_cndtr[channel]) return 0;
+    if (control & 0x4000u) return 1;
+    uint32_t request = emu->dmamux_ccr[channel] & 0x7Fu;
+    uint32_t peripheral = emu->dma_cpar[channel];
+    if (request == 5u && !(control & 0x10u) && peripheral == 0x40012440u) return (emu->adc_cfgr1 & 1u) && (emu->adc_isr & 4u);
+    if ((emu->uart_cr1[0] & 1u) == 0u) return 0;
+    if (request == 0x32u && !(control & 0x10u) && peripheral == 0x40013824u)
+        return (emu->uart_cr3[0] & 0x40u) && (emu->uart_isr[0] & 0x20u);
+    if (request == 0x33u && (control & 0x10u) && peripheral == 0x40013828u)
+        return (emu->uart_cr1[0] & 8u) && (emu->uart_cr3[0] & 0x80u) && (emu->uart_isr[0] & 0x80u);
+    return 0;
+}
+
 void emu_dma_tick(cortex_emu_t *emu) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
+        if (!(emu->rcc_ahbenr & 1u)) return;
+        uint32_t selected = 3u;
+        uint32_t selected_priority = 0u;
+        for (uint32_t channel = 0u; channel < 3u; channel++) {
+            uint32_t priority = (emu->dma_ccr[channel] >> 12) & 3u;
+            if (dma_c0_request_ready(emu, channel) && (selected == 3u || priority > selected_priority)) {
+                selected = channel;
+                selected_priority = priority;
+            }
+        }
+        for (uint32_t channel = 0u; channel < 3u; channel++) {
+            if (channel != selected) continue;
+            uint32_t control = emu->dma_ccr[channel];
+            uint32_t count = emu->dma_cndtr[channel];
+            uint32_t peripheral = emu->dma_cpar[channel];
+            uint32_t transmit = control & 0x10u;
+            uint32_t peripheral_width = 1u << ((control >> 8) & 3u);
+            uint32_t memory_width = 1u << ((control >> 10) & 3u);
+            uint32_t progress = emu->dma_progress[channel];
+            uint32_t memory = emu->dma_cmar[channel] + ((control & 0x80u) ? progress * memory_width : 0u);
+            peripheral += (control & 0x40u) ? progress * peripheral_width : 0u;
+            uint32_t source = transmit ? memory : peripheral;
+            uint32_t destination = transmit ? peripheral : memory;
+            uint32_t source_width = transmit ? memory_width : peripheral_width;
+            uint32_t destination_width = transmit ? peripheral_width : memory_width;
+            uint32_t flags = 0u;
+            if (source_width > 4u || destination_width > 4u || (source & (source_width - 1u)) || (destination & (destination_width - 1u)) ||
+                !dma_sram_range(emu, (control & 0x4000u) ? destination : memory, 1u, memory_width)) {
+                flags = 8u;
+                emu->dma_ccr[channel] &= ~1u;
+            } else {
+                uint32_t value = source_width == 1u   ? cortex_emu_read8(emu, source)
+                                 : source_width == 2u ? cortex_emu_read16(emu, source)
+                                                      : cortex_emu_read32(emu, source);
+                if (destination_width == 1u)
+                    cortex_emu_write8(emu, destination, value);
+                else if (destination_width == 2u)
+                    cortex_emu_write16(emu, destination, value);
+                else
+                    cortex_emu_write32(emu, destination, value);
+                emu->dma_progress[channel]++;
+                emu->dma_cndtr[channel] = --count;
+                if (count == emu->dma_initial_count[channel] / 2u) flags |= 4u;
+                if (!count) {
+                    flags |= 2u;
+                    if (control & 0x20u) {
+                        emu->dma_cndtr[channel] = emu->dma_initial_count[channel];
+                        emu->dma_progress[channel] = 0u;
+                    }
+                }
+            }
+            uint32_t shift = channel * 4u;
+            uint32_t previous = (emu->dma_isr >> shift) & 0x0Fu;
+            if (flags) emu->dma_isr |= (flags | 1u) << shift;
+            if ((flags & ~previous & control & 0x0Eu) != 0u) emu_set_pending_exception(emu, 16u + (channel == 0u ? 9u : 10u));
+        }
+        return;
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         for (int ch = 0; ch < DMA_CHANNELS; ch++) {
             uint32_t ccr = emu->dma_ccr[ch];

@@ -23,7 +23,7 @@ typedef uint32_t emu_reg_offset_t;
 #define STACK_GUARD_SIZE 64
 #define GPIO_PORTS 4 /* A, B, C, F */
 #define DMA_CHANNELS 5
-#define TIM_N 7 /* TIM1, TIM3, TIM15, TIM2, TIM4, TIM14, TIM17 */
+#define TIM_N 8 /* TIM1, TIM3, TIM15, TIM2, TIM4, TIM14, TIM17, TIM16 */
 #define UART_COUNT 2
 #define UART_TX_BUF_SIZE 16
 #define ADC_CHANNELS 16
@@ -248,6 +248,8 @@ struct cortex_emu {
     uint32_t systick_calib;
     uint32_t systick_fire_count;
     uint32_t systick_pending;
+    uint32_t systick_clock_phase;
+    uint32_t instruction_bus_cycles;
     uint32_t pendsv_pending;
 
     /* ── DMA ────────────────────────────────────────────────────────── */
@@ -256,6 +258,9 @@ struct cortex_emu {
     uint32_t dma_cndtr[DMA_CHANNELS];
     uint32_t dma_cpar[DMA_CHANNELS];
     uint32_t dma_cmar[DMA_CHANNELS];
+    uint32_t dmamux_ccr[DMA_CHANNELS];
+    uint32_t dma_initial_count[DMA_CHANNELS];
+    uint32_t dma_progress[DMA_CHANNELS];
     uint32_t dma_stream_status;
     uint32_t dma_stream_control;
     uint32_t dma_stream_count;
@@ -301,6 +306,8 @@ struct cortex_emu {
     uint32_t adc_ier;
     uint32_t adc_cr;
     uint32_t adc_cfgr1;
+    uint32_t adc_cfgr2;
+    uint32_t adc_sequence_index;
     uint32_t adc_smpr;
     uint32_t adc_chselr;
     uint32_t adc_dr;
@@ -358,6 +365,12 @@ struct cortex_emu {
     uint32_t uart_tx_pending[UART_COUNT];
     uint32_t uart_tx_shift[UART_COUNT];
     uint32_t uart_tx_pin_active[UART_COUNT];
+    uint16_t uart_rx_fifo[UART_COUNT][8];
+    uint16_t uart_tx_fifo[UART_COUNT][8];
+    uint8_t uart_rx_fifo_head[UART_COUNT];
+    uint8_t uart_rx_fifo_count[UART_COUNT];
+    uint8_t uart_tx_fifo_head[UART_COUNT];
+    uint8_t uart_rx_frame_valid;
     uint8_t uart_tx_buf[UART_COUNT * UART_TX_BUF_SIZE];
     int32_t uart_tx_head[UART_COUNT];
     int32_t uart_tx_tail[UART_COUNT];
@@ -423,6 +436,7 @@ struct cortex_emu {
 
     /* ── CRC ────────────────────────────────────────────────────────── */
     uint32_t crc_dr;
+    uint32_t crc_poly;
     uint32_t crc_idr;
     uint32_t crc_cr;
     uint32_t crc_init;
@@ -583,6 +597,7 @@ uint32_t emu_uart_read(cortex_emu_t *emu, uint32_t addr);
 void emu_uart_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_uart_reset(cortex_emu_t *emu);
 void emu_uart_tick(cortex_emu_t *emu, uint32_t cycles);
+void emu_uart_c0_receive(cortex_emu_t *emu, uint32_t uart, uint32_t data);
 uint32_t emu_spi_read(cortex_emu_t *emu, uint32_t addr);
 void emu_spi_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_spi_reset(cortex_emu_t *emu);
@@ -607,6 +622,7 @@ void emu_pwr_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_pwr_reset(cortex_emu_t *emu);
 uint32_t emu_crc_read(cortex_emu_t *emu, uint32_t addr);
 void emu_crc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_crc_write_data(cortex_emu_t *emu, uint32_t value, uint32_t bits);
 void emu_crc_reset(cortex_emu_t *emu);
 
 /* Exception handling */

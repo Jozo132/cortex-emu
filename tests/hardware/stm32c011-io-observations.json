@@ -1,0 +1,306 @@
+{
+  "schemaVersion": 1,
+  "device": "STM32C011",
+  "core": "Cortex-M0+",
+  "clockHz": 12000000,
+  "flashBytes": 32768,
+  "sramBytes": 6144,
+  "method": "Exact SRAM-resident probe executed on silicon through SWD and replayed in the emulator",
+  "flashAccessControlMask": "0x00000307",
+  "inputs": [
+    {
+      "address": 536876256,
+      "value": 1342177280
+    },
+    {
+      "address": 536876260,
+      "value": 28
+    }
+  ],
+  "probe": {
+    "variant": "io",
+    "compiler": "arm-none-eabi-gcc.exe (GNU Tools for STM32 13.3.rel1.20250523-0900) 13.3.1 20240614",
+    "sourceSha256": "e7f345d9f88574d86b138c1637bcb87a63a64def4ad528074b88a12018728703",
+    "linkerSha256": "7847f54da8c2f4b6905118e6ab6edd4b3a5006de63e2471389675cf094ce38e3",
+    "imageSha256": "8f6f995a29425d5c03ca5b471192354ad6e8cab5da409f978b8679733018def4",
+    "imageBase64": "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"
+  },
+  "observations": [
+    {
+      "id": "0x5000",
+      "value": 336
+    },
+    {
+      "id": "0x5001",
+      "value": 0
+    },
+    {
+      "id": "0x5002",
+      "value": 1008
+    },
+    {
+      "id": "0x5003",
+      "value": 336
+    },
+    {
+      "id": "0x5004",
+      "value": 28
+    },
+    {
+      "id": "0x5005",
+      "value": 28
+    },
+    {
+      "id": "0x5006",
+      "value": 28
+    },
+    {
+      "id": "0x5007",
+      "value": 0
+    },
+    {
+      "id": "0x5008",
+      "value": 0
+    },
+    {
+      "id": "0x5009",
+      "value": 28
+    },
+    {
+      "id": "0x500A",
+      "value": 0
+    },
+    {
+      "id": "0x500B",
+      "value": 0
+    },
+    {
+      "id": "0x500C",
+      "value": 0
+    },
+    {
+      "id": "0x500D",
+      "value": 0
+    },
+    {
+      "id": "0x500E",
+      "value": 28
+    },
+    {
+      "id": "0x500F",
+      "value": 28
+    },
+    {
+      "id": "0x5100",
+      "value": 40960
+    },
+    {
+      "id": "0x5101",
+      "value": 0
+    },
+    {
+      "id": "0x5102",
+      "value": 104
+    },
+    {
+      "id": "0x5103",
+      "value": 1
+    },
+    {
+      "id": "0x5104",
+      "value": 192
+    },
+    {
+      "id": "0x5105",
+      "value": 0
+    },
+    {
+      "id": "0x5106",
+      "value": 1
+    },
+    {
+      "id": "0x5107",
+      "value": 1
+    },
+    {
+      "id": "0x5108",
+      "value": 1
+    },
+    {
+      "id": "0x5400",
+      "value": 142606528
+    },
+    {
+      "id": "0x5401",
+      "value": 1
+    },
+    {
+      "id": "0x5402",
+      "value": 0
+    },
+    {
+      "id": "0x5403",
+      "value": 1
+    },
+    {
+      "id": "0x5404",
+      "value": 142606528
+    },
+    {
+      "id": "0x5405",
+      "value": 0
+    },
+    {
+      "id": "0x5406",
+      "value": 0
+    },
+    {
+      "id": "0x5407",
+      "value": 268435456
+    },
+    {
+      "id": "0x5200",
+      "value": 1
+    },
+    {
+      "id": "0x5201",
+      "value": 1
+    },
+    {
+      "id": "0x5202",
+      "value": 1
+    },
+    {
+      "id": "0x5210",
+      "value": 1
+    },
+    {
+      "id": "0x5211",
+      "value": 1
+    },
+    {
+      "id": "0x5212",
+      "value": 0
+    },
+    {
+      "id": "0x5213",
+      "value": 0
+    },
+    {
+      "id": "0x5220",
+      "value": 1
+    },
+    {
+      "id": "0x5221",
+      "value": 1
+    },
+    {
+      "id": "0x5222",
+      "value": 0
+    },
+    {
+      "id": "0x5223",
+      "value": 0
+    },
+    {
+      "id": "0x5230",
+      "value": 1
+    },
+    {
+      "id": "0x5300",
+      "value": 1
+    },
+    {
+      "id": "0x5301",
+      "value": 1
+    },
+    {
+      "id": "0x5302",
+      "value": 1
+    },
+    {
+      "id": "0x5303",
+      "value": 1
+    },
+    {
+      "id": "0x5304",
+      "value": 1
+    },
+    {
+      "id": "0x5305",
+      "value": 1
+    },
+    {
+      "id": "0x5306",
+      "value": 1
+    },
+    {
+      "id": "0x5307",
+      "value": 1
+    },
+    {
+      "id": "0x5308",
+      "value": 1
+    },
+    {
+      "id": "0x5309",
+      "value": 0
+    },
+    {
+      "id": "0x530A",
+      "value": 1
+    },
+    {
+      "id": "0x5500",
+      "value": 1
+    },
+    {
+      "id": "0x5501",
+      "value": 0
+    },
+    {
+      "id": "0x5502",
+      "value": 0
+    },
+    {
+      "id": "0x5503",
+      "value": 9
+    },
+    {
+      "id": "0x5504",
+      "value": 1
+    },
+    {
+      "id": "0x5505",
+      "value": 0
+    },
+    {
+      "id": "0x5506",
+      "value": 1
+    },
+    {
+      "id": "0x5600",
+      "value": 1
+    },
+    {
+      "id": "0x5601",
+      "value": 1
+    },
+    {
+      "id": "0x5602",
+      "value": 0
+    },
+    {
+      "id": "0x5603",
+      "value": 1
+    },
+    {
+      "id": "0x5604",
+      "value": 1
+    },
+    {
+      "id": "0x5605",
+      "value": 1
+    }
+  ]
+}
