@@ -37,6 +37,8 @@ class CortexEmu {
     static CORE_M0PLUS = 1
     static CORE_M3     = 2
     static CORE_M4     = 3
+    static DEVICE_GENERIC = 0
+    static DEVICE_STM32F401 = 1
 
     // ── Register index constants ───────────────────────────────────────────
     static REG_XPSR    = 16
@@ -180,6 +182,14 @@ class CortexEmu {
     configure(handle, core, flashBase, flashSize, sramBase, sramSize, clockHz) {
         this._ex.cortex_emu_configure(handle, core, flashBase, flashSize,
                                        sramBase, sramSize, clockHz)
+    }
+
+    setDevice(handle, device) {
+        return this._ex.cortex_emu_set_device(handle, device)
+    }
+
+    getUnhandledPeripheral(handle) {
+        return this._ex.cortex_emu_get_unhandled_peripheral(handle) >>> 0
     }
 
     /**

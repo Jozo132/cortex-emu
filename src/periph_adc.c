@@ -1,6 +1,6 @@
 #include "cortex_emu_internal.h"
 
-static int adc_select_hk32_channel(const cortex_emu_t *emu) {
+static int adc_select_legacy_channel(const cortex_emu_t *emu) {
     uint32_t mask = emu->adc_chselr;
     for (int ch = 0; ch < ADC_CHANNELS; ch++) {
         if (mask & (1u << ch)) return ch;
@@ -15,11 +15,11 @@ uint32_t emu_adc_read(cortex_emu_t *emu, uint32_t addr) {
     if (reg == 0x08) return emu->adc_cr;
     if (reg == 0x0C) return emu->adc_cfgr1;
     if (reg == 0x10) return emu->adc_smpr;  /* F103 SMPR2 */
-    if (reg == 0x14) return emu->adc_smpr;  /* HK32 SMPR */
+    if (reg == 0x14) return emu->adc_smpr;  /* Cortex-M0 0xCC4350D1 profile SMPR */
     if (reg == 0x28) return emu->adc_chselr;
     if (reg == 0x2C) return emu->adc_sqr1;
     if (reg == 0x34) return emu->adc_sqr3;
-    if (reg == 0x40) return emu->adc_dr;    /* HK32 DR */
+    if (reg == 0x40) return emu->adc_dr;    /* Cortex-M0 0xCC4350D1 profile DR */
     if (reg == 0x4C) {                      /* F103 DR — clear EOC on read */
         emu->adc_isr &= ~(1u << 1);
         return emu->adc_dr;
@@ -36,8 +36,8 @@ void emu_adc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         if (emu->adc_cr & (1u << 31)) emu->adc_cr &= ~(1u << 31);  /* ADCAL done */
         if (emu->adc_cr & 1u) emu->adc_isr |= 1u;                   /* ADEN → ADRDY */
         if (emu->adc_cr & 4u) {
-            int hk32_ch = adc_select_hk32_channel(emu);
-            if (hk32_ch >= 0) emu->adc_dr = emu->adc_channel_values[hk32_ch];
+            int legacy_channel = adc_select_legacy_channel(emu);
+            if (legacy_channel >= 0) emu->adc_dr = emu->adc_channel_values[legacy_channel];
             emu->adc_isr |= 4u;   /* ADSTART → EOC */
             emu->adc_cr  &= ~4u;  /* self-clearing */
         }

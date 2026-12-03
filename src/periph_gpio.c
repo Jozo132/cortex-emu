@@ -30,9 +30,9 @@ uint32_t emu_gpio_read(cortex_emu_t *emu, uint32_t addr) {
     }
     if (reg == 0x00) return emu->gpio_moder[port];
     if (reg == 0x04) return emu->gpio_otyper[port];
-    /* +0x08: OSPEEDR (std F0) or IDR (MM32) — return IDR|ODR for both */
+    /* +0x08: OSPEEDR (std F0) or IDR (Cortex-M0 0xCC4350D1 profile) — return IDR|ODR for both */
     if (reg == 0x08) return emu->gpio_idr[port] | emu->gpio_odr[port];
-    /* +0x0C: PUPDR (std F0) or ODR (MM32) */
+    /* +0x0C: PUPDR (std F0) or ODR (legacy Cortex-M0) */
     if (reg == 0x0C) return emu->gpio_odr[port];
     if (reg == 0x10) return emu->gpio_idr[port] | emu->gpio_odr[port];
     if (reg == 0x14) return emu->gpio_odr[port];
@@ -65,20 +65,20 @@ void emu_gpio_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     }
     if (reg == 0x00) { emu->gpio_moder[port] = val; return; }
     if (reg == 0x04) { emu->gpio_otyper[port] = val; return; }
-    if (reg == 0x08) { emu->gpio_ospeedr[port] = val; return; }  /* OSPEEDR / MM32 IDR read-only */
+    if (reg == 0x08) { emu->gpio_ospeedr[port] = val; return; }  /* OSPEEDR / legacy IDR read-only */
     if (reg == 0x0C) {
-        /* PUPDR (std F0) / ODR (MM32) */
+        /* PUPDR (std F0) / ODR (legacy Cortex-M0) */
         emu->gpio_odr[port] = val & 0xFFFF;
         emu->gpio_pupdr[port] = val;
         return;
     }
     if (reg == 0x10) {
-        /* IDR (std F0, ro) / BRR (MM32) — treat as bit-reset */
+        /* IDR (std F0, ro) / BRR (legacy Cortex-M0) — treat as bit-reset */
         emu->gpio_odr[port] &= ~(val & 0xFFFF);
         return;
     }
     if (reg == 0x14) {
-        /* ODR (std F0) / BSR (MM32) — bit-set for MM32 compat */
+        /* ODR (std F0) / BSR (legacy Cortex-M0) — treat as bit-set */
         emu->gpio_odr[port] |= val & 0xFFFF;
         return;
     }

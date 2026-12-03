@@ -68,12 +68,18 @@ struct cortex_emu {
 
     /* ── CPU State ──────────────────────────────────────────────────── */
     uint32_t core_type;
+    uint32_t device_type;
+    uint32_t unhandled_peripheral;
     int      halted;
     int      sleeping;
     int      lockup;
     int32_t  active_exception;
     uint64_t total_cycles;
     uint32_t last_pc;
+    uint32_t dwt_control;
+    uint32_t dwt_cycles;
+    uint32_t debug_control;
+    uint64_t dwt_anchor;
 
     /* ── Memory Configuration ───────────────────────────────────────── */
     uint32_t flash_base;
@@ -88,6 +94,11 @@ struct cortex_emu {
     uint32_t nvic_ipr[8];
     uint32_t scb_shpr2;
     uint32_t scb_shpr3;
+    uint32_t scb_ccr;
+    uint32_t fpu_cpacr;
+    uint32_t fpu_fpccr;
+    uint32_t fpu_fpscr;
+    uint32_t fpu_registers[32];
 
     /* ── SysTick ────────────────────────────────────────────────────── */
     uint32_t systick_ctrl;
@@ -95,6 +106,8 @@ struct cortex_emu {
     uint32_t systick_val;
     uint32_t systick_calib;
     uint32_t systick_fire_count;
+    uint32_t systick_pending;
+    uint32_t pendsv_pending;
 
     /* ── DMA ────────────────────────────────────────────────────────── */
     uint32_t dma_isr;
@@ -102,6 +115,13 @@ struct cortex_emu {
     uint32_t dma_cndtr[DMA_CHANNELS];
     uint32_t dma_cpar[DMA_CHANNELS];
     uint32_t dma_cmar[DMA_CHANNELS];
+    uint32_t dma_stream_status;
+    uint32_t dma_stream_control;
+    uint32_t dma_stream_count;
+    uint32_t dma_stream_initial_count;
+    uint32_t dma_stream_source;
+    uint32_t dma_stream_destination;
+    uint32_t dma_stream_fifo;
 
     /* ── GPIO ───────────────────────────────────────────────────────── */
     uint32_t gpio_idr[GPIO_PORTS];
@@ -118,11 +138,19 @@ struct cortex_emu {
 
     /* ── RCC ────────────────────────────────────────────────────────── */
     uint32_t rcc_cr;
+    uint32_t rcc_pllcfgr;
     uint32_t rcc_cfgr;
     uint32_t rcc_cir;
     uint32_t rcc_apb2rstr;
     uint32_t rcc_apb1rstr;
     uint32_t rcc_ahbenr;
+    uint32_t rcc_ahb1enr;
+    uint32_t rcc_ahb2enr;
+    uint32_t otg_fs_gahbcfg;
+    uint32_t otg_fs_gusbcfg;
+    uint32_t otg_fs_gintmsk;
+    uint32_t otg_fs_dctl;
+    uint32_t otg_fs_gccfg;
     uint32_t rcc_apb2enr;
     uint32_t rcc_apb1enr;
 
@@ -140,6 +168,8 @@ struct cortex_emu {
 
     /* ── Flash Interface ────────────────────────────────────────────── */
     uint32_t flash_acr;
+    uint32_t flash_locked;
+    uint32_t flash_key_stage;
 
     /* ── Timers ─────────────────────────────────────────────────────── */
     uint32_t tim_cr1[TIM_N];
@@ -163,6 +193,9 @@ struct cortex_emu {
     uint32_t tim_rcr_cnt[TIM_N];
     /* Internal timer state */
     uint32_t tim_pscnt[TIM_N];
+    uint32_t tim_active_psc[TIM_N];
+    uint32_t tim_clock_phase[TIM_N];
+    uint32_t tim_irq_asserted[TIM_N];
     int32_t  tim_dir[TIM_N];
 
     /* ── UART ───────────────────────────────────────────────────────── */
@@ -177,6 +210,10 @@ struct cortex_emu {
     uint32_t uart_icr[UART_COUNT];
     uint32_t uart_rdr[UART_COUNT];
     uint32_t uart_tdr[UART_COUNT];
+    uint32_t uart_tx_remaining[UART_COUNT];
+    uint32_t uart_tx_pending[UART_COUNT];
+    uint32_t uart_tx_shift[UART_COUNT];
+    uint32_t uart_tx_pin_active[UART_COUNT];
     uint8_t  uart_tx_buf[UART_COUNT * UART_TX_BUF_SIZE];
     int32_t  uart_tx_head[UART_COUNT];
     int32_t  uart_tx_tail[UART_COUNT];
@@ -193,6 +230,7 @@ struct cortex_emu {
     uint32_t spi_i2scfgr;
     uint32_t spi_i2spr;
     uint32_t spi_rx_data;
+    uint32_t spi_tx_remaining;
 
     /* ── I2C ────────────────────────────────────────────────────────── */
     uint32_t i2c_cr1;
@@ -387,21 +425,24 @@ uint32_t emu_adc_read(cortex_emu_t *emu, uint32_t addr);
 void     emu_adc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 uint32_t emu_flash_read(cortex_emu_t *emu, uint32_t addr);
 void     emu_flash_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
-int32_t  emu_timer_index(uint32_t addr);
+int32_t  emu_timer_index(const cortex_emu_t *emu, uint32_t addr);
 uint32_t emu_timer_read(cortex_emu_t *emu, uint32_t addr);
 void     emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void     emu_timer_tick(cortex_emu_t *emu, uint32_t ticks);
 void     emu_timer_reset(cortex_emu_t *emu);
+void     emu_timer_exception_return(cortex_emu_t *emu, int32_t exception);
 uint32_t emu_dma_read(cortex_emu_t *emu, uint32_t addr);
 void     emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void     emu_dma_tick(cortex_emu_t *emu);
-int32_t  emu_uart_index(uint32_t addr);
+int32_t  emu_uart_index(const cortex_emu_t *emu, uint32_t addr);
 uint32_t emu_uart_read(cortex_emu_t *emu, uint32_t addr);
 void     emu_uart_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void     emu_uart_reset(cortex_emu_t *emu);
+void     emu_uart_tick(cortex_emu_t *emu, uint32_t cycles);
 uint32_t emu_spi_read(cortex_emu_t *emu, uint32_t addr);
 void     emu_spi_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void     emu_spi_reset(cortex_emu_t *emu);
+void     emu_spi_tick(cortex_emu_t *emu, uint32_t cycles);
 uint32_t emu_i2c_read(cortex_emu_t *emu, uint32_t addr);
 void     emu_i2c_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void     emu_i2c_reset(cortex_emu_t *emu);
@@ -426,7 +467,7 @@ void     emu_crc_reset(cortex_emu_t *emu);
 
 /* Exception handling */
 void     emu_enter_exception(cortex_emu_t *emu, int32_t exc_num);
-void     emu_exit_exception(cortex_emu_t *emu);
+void     emu_exit_exception(cortex_emu_t *emu, uint32_t exc_return);
 void     emu_check_pending_interrupts(cortex_emu_t *emu);
 uint32_t emu_hard_fault(cortex_emu_t *emu, uint32_t code);
 void     emu_set_pending_exception(cortex_emu_t *emu, int32_t exc_num);

@@ -132,7 +132,7 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw) {
             uint32_t target = rmVal;
             if (hw & 0x80) emu->regs[14] = pc | 1; /* BLX */
             emu->regs[15] = target & ~(uint32_t)1;
-            if ((target & 0xFFFFFFF0u) == 0xFFFFFFF0u) emu_exit_exception(emu);
+            if ((target & 0xFFFFFFE0u) == 0xFFFFFFE0u) emu_exit_exception(emu, target);
             return 3;
         }
         return 1;
@@ -241,7 +241,15 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw) {
     if ((hw >> 12) == 0xD) {
         uint32_t cond = (hw >> 8) & 0xF;
         if (cond == 0xE) return emu_hard_fault(emu, CORTEX_EMU_FAULT_BAD_COND);
-        if (cond == 0xF) return 3; /* SVC */
+        if (cond == 0xF) {
+            uint32_t priority = emu_get_sys_exception_priority(emu, 11);
+            if ((emu->primask & 1u) ||
+                (emu->core_type > CORTEX_EMU_CORE_M0PLUS && emu->basepri && priority >= emu->basepri) ||
+                (emu->active_exception && priority >= emu_get_active_exception_priority(emu)))
+                return emu_hard_fault(emu, CORTEX_EMU_FAULT_BAD_COND);
+            emu_enter_exception(emu, 11);
+            return 3;
+        }
         if (emu_evaluate_condition(emu, cond)) {
             int32_t offset = (int32_t)(hw & 0xFF);
             if (offset & 0x80) offset |= (int32_t)0xFFFFFF00;
@@ -321,9 +329,9 @@ static uint32_t exec_misc(cortex_emu_t *emu, uint32_t hw) {
         if (popPC) {
             uint32_t newPC = cortex_emu_read32(emu, addr);
             addr += 4;
-            if ((newPC & 0xFFFFFFF0u) == 0xFFFFFFF0u) {
+            if ((newPC & 0xFFFFFFE0u) == 0xFFFFFFE0u) {
                 emu->regs[13] = addr;
-                emu_exit_exception(emu);
+                emu_exit_exception(emu, newPC);
                 return 4;
             }
             emu->regs[15] = newPC & ~(uint32_t)1;

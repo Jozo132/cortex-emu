@@ -36,7 +36,9 @@ void emu_set_pending_exception(cortex_emu_t *emu, int32_t exc_num) {
     if (exc_num >= 16 && exc_num < 16 + MAX_IRQ)
         emu->nvic_pending |= (1u << (exc_num - 16));
     else if (exc_num == 15)
-        emu->nvic_pending |= 0x80000000u;
+        emu->systick_pending = 1;
+    else if (exc_num == 14)
+        emu->pendsv_pending = 1;
 }
 
 uint32_t emu_get_irq_priority(const cortex_emu_t *emu, int32_t irqn) {
@@ -67,39 +69,42 @@ uint32_t emu_get_active_exception_priority(const cortex_emu_t *emu) {
 }
 
 void emu_check_pending_interrupts(cortex_emu_t *emu) {
-    if (emu->primask & 1) return;
+    if ((emu->primask & 1) || (emu->faultmask & 1)) return;
     uint32_t active_prio = emu_get_active_exception_priority(emu);
-    /* SysTick */
-    if (emu->nvic_pending & 0x80000000u) {
-        uint32_t systick_prio = emu_get_sys_exception_priority(emu, 15);
-        if (emu->active_exception == 0 || systick_prio < active_prio) {
-            emu->nvic_pending &= ~0x80000000u;
-            emu_enter_exception(emu, 15);
-            return;
-        }
-    }
-    uint32_t pending = emu->nvic_pending & emu->nvic_enabled;
-    if (pending == 0) return;
     int best_irq = -1;
     uint32_t best_prio = 256;
+    int best_exception = 0;
+    if (emu->pendsv_pending) {
+        best_prio = emu_get_sys_exception_priority(emu, 14);
+        best_exception = 14;
+    }
+    if (emu->systick_pending && (!best_exception || emu_get_sys_exception_priority(emu, 15) < best_prio)) {
+        best_prio = emu_get_sys_exception_priority(emu, 15);
+        best_exception = 15;
+    }
+    uint32_t pending = emu->nvic_pending & emu->nvic_enabled;
     for (int i = 0; i < MAX_IRQ; i++) {
         if (pending & (1u << i)) {
             uint32_t prio = emu_get_irq_priority(emu, i);
-            if (prio < best_prio) { best_prio = prio; best_irq = i; }
+            if (prio < best_prio) { best_prio = prio; best_irq = i; best_exception = i + 16; }
         }
     }
-    if (best_irq >= 0) {
-        if (emu->active_exception == 0 || best_prio < active_prio) {
-            emu->nvic_pending &= ~(1u << best_irq);
-            emu_enter_exception(emu, best_irq + 16);
-        }
+    if (best_exception && (!emu->basepri || emu->core_type <= CORTEX_EMU_CORE_M0PLUS || best_prio < emu->basepri) &&
+        (emu->active_exception == 0 || best_prio < active_prio)) {
+        if (best_irq >= 0) emu->nvic_pending &= ~(1u << best_irq);
+        else if (best_exception == 14) emu->pendsv_pending = 0;
+        else emu->systick_pending = 0;
+        emu_enter_exception(emu, best_exception);
     }
 }
 
 void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num) {
     emu->exception_entry_count++;
+    int use_psp = emu->active_exception == 0 && (emu->control & 2u);
+    int extended = emu->core_type == CORTEX_EMU_CORE_M4 && (emu->control & 4u);
     uint32_t sp = emu->regs[13];
-    sp -= 32;
+    uint32_t alignment = (emu->scb_ccr & 0x200u) && (sp & 4u) ? 4u : 0u;
+    sp -= (extended ? 104u : 32u) + alignment;
     emu_record_shadow_stack(emu, emu->regs[15], sp);
     if (exc_num != 3 && emu_check_stack_overflow(emu, sp)) {
         emu_hard_fault(emu, CORTEX_EMU_FAULT_STACK_OVERFLOW);
@@ -113,12 +118,25 @@ void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num) {
     cortex_emu_write32(emu, sp + 20, emu->regs[14]);
     cortex_emu_write32(emu, sp + 24, emu->regs[15]);
     uint32_t it = emu->it_state;
-    uint32_t saved_xpsr = (emu->xpsr & 0xF9FF03FFu)
+    uint32_t saved_xpsr = (emu->xpsr & 0xF9FF01FFu)
                         | ((it & 0x03u) << 25)
-                        | ((it & 0xFCu) << 8);
+                        | ((it & 0xFCu) << 8)
+                        | (alignment ? 0x200u : 0u);
     cortex_emu_write32(emu, sp + 28, saved_xpsr);
-    emu->regs[13] = sp;
-    emu->regs[14] = (emu->active_exception != 0) ? 0xFFFFFFF1u : 0xFFFFFFF9u;
+    if (extended) {
+        for (uint32_t index = 0; index < 16; index++) cortex_emu_write32(emu, sp + 32 + index * 4, emu->fpu_registers[index]);
+        cortex_emu_write32(emu, sp + 96, emu->fpu_fpscr);
+        cortex_emu_write32(emu, sp + 100, 0);
+    }
+    if (use_psp) {
+        emu->psp = sp;
+        emu->regs[13] = emu->msp;
+    } else {
+        emu->regs[13] = sp;
+    }
+    emu->regs[14] = emu->active_exception != 0 ? 0xFFFFFFF1u : use_psp ? 0xFFFFFFFDu : 0xFFFFFFF9u;
+    if (extended) emu->regs[14] &= ~0x10u;
+    if (emu->core_type == CORTEX_EMU_CORE_M4) emu->control &= ~4u;
     uint32_t vector_addr = cortex_emu_read32(emu, (uint32_t)(exc_num * 4));
     emu->regs[15] = vector_addr & ~1u;
     emu->active_exception = exc_num;
@@ -126,9 +144,11 @@ void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num) {
     emu->it_state = 0;
 }
 
-void emu_exit_exception(cortex_emu_t *emu) {
+void emu_exit_exception(cortex_emu_t *emu, uint32_t exc_return) {
     emu->exception_exit_count++;
-    uint32_t sp = emu->regs[13];
+    emu_timer_exception_return(emu, emu->active_exception);
+    int use_psp = (exc_return & 4u) != 0;
+    uint32_t sp = use_psp ? emu->psp : emu->regs[13];
     emu->regs[0]  = cortex_emu_read32(emu, sp + 0);
     emu->regs[1]  = cortex_emu_read32(emu, sp + 4);
     emu->regs[2]  = cortex_emu_read32(emu, sp + 8);
@@ -138,8 +158,24 @@ void emu_exit_exception(cortex_emu_t *emu) {
     emu->regs[15] = cortex_emu_read32(emu, sp + 24);
     uint32_t stacked_xpsr = cortex_emu_read32(emu, sp + 28);
     emu->it_state = (uint8_t)(((stacked_xpsr >> 25) & 0x03u) | ((stacked_xpsr >> 8) & 0xFCu));
-    emu->xpsr = stacked_xpsr & 0xF9FF03FFu;
-    sp += 32;
+    emu->xpsr = stacked_xpsr & 0xF9FF01FFu;
+    if (!(exc_return & 0x10u)) {
+        for (uint32_t index = 0; index < 16; index++) emu->fpu_registers[index] = cortex_emu_read32(emu, sp + 32 + index * 4);
+        emu->fpu_fpscr = cortex_emu_read32(emu, sp + 96);
+        sp += 104;
+    } else sp += 32;
+    if (stacked_xpsr & 0x200u) sp += 4;
+    if (use_psp) {
+        emu->msp = emu->regs[13];
+        emu->psp = sp;
+        emu->control |= 2u;
+    } else if (exc_return & 8u) {
+        emu->control &= ~2u;
+    }
+    if (emu->core_type == CORTEX_EMU_CORE_M4) {
+        if (exc_return & 0x10u) emu->control &= ~4u;
+        else emu->control |= 4u;
+    }
     emu->regs[13] = sp;
     emu->active_exception = (int32_t)(emu->xpsr & 0x1FF);
 }

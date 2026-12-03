@@ -28,6 +28,9 @@ extern "C" {
 #define CORTEX_EMU_CORE_M3      2
 #define CORTEX_EMU_CORE_M4      3
 
+#define CORTEX_EMU_DEVICE_GENERIC    0
+#define CORTEX_EMU_DEVICE_STM32F401  1
+
 /* ── HardFault reason codes ──────────────────────────────────────────── */
 #define CORTEX_EMU_FAULT_UNKNOWN        0
 #define CORTEX_EMU_FAULT_INVALID_PC     1
@@ -80,6 +83,9 @@ void cortex_emu_configure(cortex_emu_t *emu, uint32_t core,
                            uint32_t flash_base, uint32_t flash_size,
                            uint32_t sram_base, uint32_t sram_size,
                            uint32_t clock_hz);
+
+int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device);
+uint32_t cortex_emu_get_unhandled_peripheral(const cortex_emu_t *emu);
 
 /** Load a 32-bit word into flash at the given byte offset. */
 void cortex_emu_load_flash(cortex_emu_t *emu, uint32_t offset, uint32_t value);
