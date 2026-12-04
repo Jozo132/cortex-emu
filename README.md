@@ -215,11 +215,18 @@ generic profile retains the existing legacy register paths; the neutral
 `CORTEX_EMU_DEVICE_LEGACY_M0` alias names that profile without implying a
 specific vendor device. The dedicated MM32F0010 profile above is separate.
 The existing generic and STM32F401 IDs remain 0 and 1; STM32C0 and MM32F0010
-are 2 and 3. Use `cortex_emu_set_device` (0 success, -1 failure) and
+are 2 and 3; experimental STM32F103 is 4. Use `cortex_emu_set_device` (0 success, -1 failure) and
 `cortex_emu_get_device`, or `setDevice`/`getDevice` and `DEVICE_*` constants
 in the JavaScript wrapper. Unknown or incompatible selections leave the old
 profile intact; changing devices replaces the old profile rather than combining
 maps. Select a device before image loading/reset, not during firmware execution.
+
+The experimental STM32F103 profile requires Cortex-M3 and currently models only
+the measured ADC1 single-channel software-trigger/status sequence separately
+from generic behavior. Other peripherals still use generic models and have not
+been certified as an F103 map. Conversion timing, ADC2, scan, injected and DMA
+behavior are not modeled as F103-specific features. ADC input values are supplied
+by the caller; the model does not predict analog voltages.
 
 Select the STM32C0 subset with `CORTEX_EMU_DEVICE_STM32C0`; the compatibility
 wrapper `cortex_emu_set_stm32c0(emu, 1)` remains available. Do not infer a

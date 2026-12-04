@@ -39,6 +39,7 @@ describe('behavior: device profile selection', () => {
         const { default: CortexEmu } = await import('data:text/javascript;base64,' + source.toString('base64'))
         assert.equal(CortexEmu.DEVICE_LEGACY_M0, CortexEmu.DEVICE_GENERIC)
         assert.equal(CortexEmu.DEVICE_STM32F401, 1)
+        assert.equal(CortexEmu.DEVICE_STM32F103, 4)
         const library = await new CortexEmu(wasmPath).initialize()
         const handle = library.create()
         context.after(() => library.destroy(handle))
@@ -47,6 +48,20 @@ describe('behavior: device profile selection', () => {
         assert.equal(library.getDevice(handle), CortexEmu.DEVICE_MM32F0010)
         assert.equal(library.setDevice(handle, CortexEmu.DEVICE_STM32C0), 0)
         assert.equal(library.getDevice(handle), CortexEmu.DEVICE_STM32C0)
+    })
+
+    test('F103 ADC flags follow the measured software-trigger sequence', async context => {
+        const { emu, handle, read, write } = await create(context, 2, 4)
+        emu.cortex_emu_set_adc_channel_value(handle, 17, 1501)
+        write(0x40012434, 17)
+        write(0x40012408, 0x008e0001)
+        assert.equal(read(0x40012400), 0)
+        write(0x40012408, 0x00de0001)
+        assert.equal(read(0x40012400), 0x12)
+        assert.equal(read(0x4001244c), 1501)
+        assert.equal(read(0x40012400), 0x10)
+        write(0x40012400, 0)
+        assert.equal(read(0x40012400), 0)
     })
 
     test('F401 and C0 selections replace rather than combine device maps', async context => {

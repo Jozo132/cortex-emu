@@ -24,6 +24,32 @@ static void test_mrs_apsr(void) {
     }
 }
 
+static void test_f103_adc_profile(void) {
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine) die("F103 allocation");
+    cortex_emu_configure(machine, CORTEX_EMU_CORE_M0, 0x08000000, 65536, 0x20000000, 20480, 8000000);
+    if (cortex_emu_set_device(machine, CORTEX_EMU_DEVICE_STM32F103) == 0) die("F103 accepted non-M3 core");
+    cortex_emu_configure(machine, CORTEX_EMU_CORE_M3, 0x08000000, 65536, 0x20000000, 20480, 8000000);
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0x40012408u, 1);
+    if (cortex_emu_read32(machine, 0x40012400u) != 3) die("generic ADC compatibility");
+    if (cortex_emu_set_device(machine, CORTEX_EMU_DEVICE_STM32F103)) die("F103 profile selection");
+    cortex_emu_reset(machine);
+    cortex_emu_set_adc_channel_value(machine, 17, 1501);
+    cortex_emu_write32(machine, 0x40012434u, 17);
+    cortex_emu_write32(machine, 0x40012408u, 0x008e0001u);
+    if (cortex_emu_read32(machine, 0x40012400u)) die("F103 ADC flags before trigger");
+    cortex_emu_write32(machine, 0x40012408u, 0x00de0001u);
+    if (cortex_emu_read32(machine, 0x40012400u) != 0x12u ||
+        cortex_emu_read32(machine, 0x4001244cu) != 1501 ||
+        cortex_emu_read32(machine, 0x40012400u) != 0x10u) die("F103 ADC conversion status");
+    cortex_emu_write32(machine, 0x40012400u, 0);
+    if (cortex_emu_read32(machine, 0x40012400u)) die("F103 ADC status clear");
+    cortex_emu_configure(machine, CORTEX_EMU_CORE_M0, 0x08000000, 65536, 0x20000000, 20480, 8000000);
+    if (cortex_emu_get_device(machine) != CORTEX_EMU_DEVICE_GENERIC) die("F103 profile survived incompatible core");
+    cortex_emu_destroy(machine);
+}
+
 static void test_mm32f0010(void) {
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine) die("MM32F0010 allocation");
@@ -47,6 +73,7 @@ static void test_mm32f0010(void) {
 
 int main(void) {
     test_mrs_apsr();
+    test_f103_adc_profile();
     test_mm32f0010();
     cortex_emu_t *emu = cortex_emu_create();
     if (!emu) die("cortex_emu_create returned NULL");

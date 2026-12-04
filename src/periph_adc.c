@@ -181,6 +181,10 @@ void emu_adc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     }
     emu_reg_offset_t reg = addr - 0x40012400u;
     if (reg == 0x00) {
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+            emu->adc_isr &= val;
+            return;
+        }
         emu->adc_isr &= ~val;
         return;
     } /* rc_w1 */
@@ -191,6 +195,17 @@ void emu_adc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (reg == 0x08) {
         uint32_t previous = emu->adc_cr;
         emu->adc_cr = val;
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+            emu->adc_cr &= ~((1u << 3) | (1u << 2));
+            if ((val & 0x005e0001u) == 0x005e0001u) {
+                uint32_t channel = emu->adc_sqr3 & 0x1fu;
+                if (channel < ADC_CHANNELS) emu->adc_dr = emu->adc_channel_values[channel];
+                else if (channel < ADC_CHANNELS + 2u) emu->adc_dr = emu->adc_f103_internal_values[channel - ADC_CHANNELS];
+                emu->adc_isr |= 0x12u;
+                emu->adc_cr &= ~(1u << 22);
+            }
+            return;
+        }
         if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
             emu->adc_cr |= previous & 1u;
             if (val & (1u << 31)) {

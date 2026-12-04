@@ -42,6 +42,7 @@ class CortexEmu {
     static DEVICE_LEGACY_M0 = 0
     static DEVICE_STM32C0 = 2
     static DEVICE_MM32F0010 = 3
+    static DEVICE_STM32F103 = 4
 
     // ── Register index constants ───────────────────────────────────────────
     static REG_XPSR    = 16

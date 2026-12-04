@@ -34,7 +34,9 @@ void cortex_emu_set_stm32c0(cortex_emu_t *emu, uint32_t enabled) {
 
 void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base, uint32_t flash_size, uint32_t sram_base,
                           uint32_t sram_size, uint32_t clock_hz) {
-    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) emu->device_type = CORTEX_EMU_DEVICE_GENERIC;
+    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010 ||
+        (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && core != CORTEX_EMU_CORE_M3))
+        emu->device_type = CORTEX_EMU_DEVICE_GENERIC;
     emu->core_type = core;
     emu->flash_base = flash_base;
     emu->flash_size = flash_size;
@@ -73,7 +75,8 @@ void cortex_emu_load_flash(cortex_emu_t *emu, uint32_t offset, uint32_t value) {
 }
 
 int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device) {
-    if (!emu || device > CORTEX_EMU_DEVICE_MM32F0010) return -1;
+    if (!emu || device > CORTEX_EMU_DEVICE_STM32F103) return -1;
+    if (device == CORTEX_EMU_DEVICE_STM32F103 && emu->core_type != CORTEX_EMU_CORE_M3) return -1;
     if (device == CORTEX_EMU_DEVICE_MM32F0010 && (emu->core_type != CORTEX_EMU_CORE_M0 || emu->flash_size != 16384 ||
                                                   emu->sram_size != 2048 || emu->flash_base != 0x08000000 || emu->sram_base != 0x20000000))
         return -1;
@@ -334,6 +337,7 @@ void cortex_emu_reset(cortex_emu_t *emu) {
     if (emu->device_type != CORTEX_EMU_DEVICE_STM32C0) {
         for (int i = 0; i < ADC_CHANNELS; i++) emu->adc_channel_values[i] = 512;
     }
+    emu->adc_f103_internal_values[0] = emu->adc_f103_internal_values[1] = 512;
 
     emu->flash_acr = 0;
     emu->flash_locked = 1;
@@ -1425,6 +1429,10 @@ uint32_t cortex_emu_get_gpio_crh(const cortex_emu_t *e, uint32_t port) {
 }
 
 void cortex_emu_set_adc_value(cortex_emu_t *e, uint32_t val) {
+    if (e->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+        for (int channel = 0; channel < ADC_CHANNELS; ++channel) e->adc_channel_values[channel] = val & 0xfffu;
+        e->adc_f103_internal_values[0] = e->adc_f103_internal_values[1] = val & 0xfffu;
+    }
     if (e->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         e->adc_dr = val & 0xFFF;
         return;
@@ -1432,6 +1440,10 @@ void cortex_emu_set_adc_value(cortex_emu_t *e, uint32_t val) {
     e->adc_dr = val & 0xFFF;
 }
 void cortex_emu_set_adc_channel_value(cortex_emu_t *e, uint32_t ch, uint32_t val) {
+    if (e->device_type == CORTEX_EMU_DEVICE_STM32F103 && ch >= ADC_CHANNELS && ch < ADC_CHANNELS + 2u) {
+        e->adc_f103_internal_values[ch - ADC_CHANNELS] = val & 0xfffu;
+        return;
+    }
     if (e->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         if ((int32_t)ch < ADC_CHANNELS) e->adc_channel_values[ch] = val & 0xFFF;
         e->adc_dr = val & 0xFFF;

@@ -110,6 +110,7 @@ struct cortex_emu {
     uint32_t bldc_encoder_cpr;
     uint32_t bldc_ntc_resistance_ohm;
     uint8_t adc_legacy_layout;
+    uint32_t adc_f103_internal_values[2];
     uint32_t adc_channel_results[9];
     uint32_t adc_conversion_cycles;
     uint32_t adc_sample_value;

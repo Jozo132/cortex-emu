@@ -43,6 +43,7 @@ extern "C" {
 #define CORTEX_EMU_DEVICE_LEGACY_M0 CORTEX_EMU_DEVICE_GENERIC
 #define CORTEX_EMU_DEVICE_STM32C0 2
 #define CORTEX_EMU_DEVICE_MM32F0010 3
+#define CORTEX_EMU_DEVICE_STM32F103 4
 
 /* ── HardFault reason codes ──────────────────────────────────────────── */
 #define CORTEX_EMU_FAULT_UNKNOWN 0
