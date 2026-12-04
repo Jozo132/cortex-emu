@@ -344,8 +344,7 @@ int emu_periph_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             return 1;
         }
         if (addr >= 0x40023000u && addr < 0x40023400u) {
-            if ((addr != 0x40023000u && addr != 0x40023004u && addr != 0x40023008u) ||
-                (addr == 0x40023008u && (val & ~1u))) {
+            if ((addr != 0x40023000u && addr != 0x40023004u && addr != 0x40023008u) || (addr == 0x40023008u && (val & ~1u))) {
                 emu->unhandled_peripheral = addr;
                 emu->halted = 1;
             } else if (emu->rcc_ahb1enr & 0x1000u)
