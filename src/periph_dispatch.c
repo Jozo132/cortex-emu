@@ -108,6 +108,14 @@ uint32_t emu_periph_read(cortex_emu_t *emu, uint32_t addr) {
         if (addr == 0x40007000u) return (emu->rcc_apb1enr & 0x10000000u) ? 0x8000u : 0;
         if (addr == 0x40023c00u) return emu->flash_acr;
         if (addr == 0x40023c10u) return emu->flash_locked ? 0x80000000u : 0;
+        if (addr >= 0x40023000u && addr < 0x40023400u) {
+            if (addr != 0x40023000u && addr != 0x40023004u && addr != 0x40023008u) {
+                emu->unhandled_peripheral = addr;
+                emu->halted = 1;
+                return 0;
+            }
+            return (emu->rcc_ahb1enr & 0x1000u) ? emu_crc_read(emu, addr) : 0;
+        }
         if (addr == 0x50000008u || addr == 0x5000000cu || addr == 0x50000010u || addr == 0x50000018u || addr == 0x50000038u ||
             addr == 0x50000040u || addr == 0x50000804u || addr == 0x50000e00u) {
             if (!(emu->rcc_ahb2enr & 0x80u)) return 0;
@@ -333,6 +341,15 @@ int emu_periph_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
                 emu->halted = 1;
             } else
                 emu->rcc_ahb2enr = val;
+            return 1;
+        }
+        if (addr >= 0x40023000u && addr < 0x40023400u) {
+            if ((addr != 0x40023000u && addr != 0x40023004u && addr != 0x40023008u) ||
+                (addr == 0x40023008u && (val & ~1u))) {
+                emu->unhandled_peripheral = addr;
+                emu->halted = 1;
+            } else if (emu->rcc_ahb1enr & 0x1000u)
+                emu_crc_write(emu, addr, val);
             return 1;
         }
         if (addr == 0x40023840u || addr == 0x40023844u) {

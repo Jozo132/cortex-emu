@@ -372,6 +372,17 @@ describe('behavior: portable Cortex interrupt rules', () => {
 })
 
 describe('behavior: target isolation and peripheral contracts', () => {
+    test('F401 CRC rejects unmodeled control and registers', async context => {
+        const control = await create(context, 3, 1)
+        control.write(0x40023830, 0x1000)
+        control.write(0x40023008, 2)
+        assert.equal(control.emu.cortex_emu_get_unhandled_peripheral(control.handle) >>> 0, 0x40023008)
+        const register = await create(context, 3, 1)
+        register.write(0x40023830, 0x1000)
+        register.read(0x40023010)
+        assert.equal(register.emu.cortex_emu_get_unhandled_peripheral(register.handle) >>> 0, 0x40023010)
+    })
+
     test('F401 enabled FPU executes the measured single-precision addition', async context => {
         const { emu, handle, load, read, write, step } = await create(context, 3, 1)
         load(0x200, 0x0a00eeb7)
@@ -891,6 +902,37 @@ describe('behavior: target isolation and peripheral contracts', () => {
         assert.equal(emu.cortex_emu_get_unhandled_peripheral(handle), 0x40004404)
         emu.cortex_emu_reset(handle)
         assert.equal(emu.cortex_emu_uart_tx_pending(handle, 1), 0)
+    })
+})
+
+describe('hardware-exact: STM32F401RC CRC SWD measurements, 2026-12-03', () => {
+    test('CRC clock gating ignores writes and retains the accumulator', async context => {
+        const { write, read } = await create(context, 3, 1)
+        assert.deepEqual([read(0x40023000), read(0x40023004), read(0x40023008)], [0, 0, 0])
+        write(0x40023000, 0x12345678)
+        write(0x40023830, 0x1000)
+        assert.deepEqual([read(0x40023000), read(0x40023004), read(0x40023008)], [0xffffffff, 0, 0])
+        write(0x40023000, 0x12345678)
+        write(0x40023830, 0)
+        assert.deepEqual([read(0x40023000), read(0x40023004), read(0x40023008)], [0, 0, 0])
+        write(0x40023000, 0x87654321)
+        write(0x40023830, 0x1000)
+        assert.deepEqual([read(0x40023000), read(0x40023004), read(0x40023008)], [0xdf8a8a2b, 0, 0])
+    })
+
+    test('CRC word accumulation, independent data and reset', async context => {
+        const { write, read } = await create(context, 3, 1)
+        write(0x40023830, 0x1000)
+        write(0x40023008, 1)
+        assert.deepEqual([read(0x40023000), read(0x40023004), read(0x40023008)], [0xffffffff, 0, 0])
+        write(0x40023004, 0x1234abcd)
+        assert.equal(read(0x40023004), 0xcd)
+        write(0x40023000, 0x12345678)
+        assert.equal(read(0x40023000), 0xdf8a8a2b)
+        write(0x40023000, 0x87654321)
+        assert.equal(read(0x40023000), 0xc15a147d)
+        write(0x40023008, 1)
+        assert.deepEqual([read(0x40023000), read(0x40023004), read(0x40023008)], [0xffffffff, 0xcd, 0])
     })
 })
 

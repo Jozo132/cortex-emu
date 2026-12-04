@@ -343,7 +343,7 @@ hardware-exact rule for the same setup.
 The `hardware-exact` groups retain exact results observed on physical hardware.
 Each group must identify the target and observation date, and its test must
 include the register setup needed to reproduce the observation. The current
-STM32F401RC snapshots were observed via SWD on 2 December 2026 using the Wicro
+STM32F401RC snapshots were observed via SWD on 2 and 3 December 2026 using the Wicro
 register-comparison harness. That harness compares actual hardware and emulator
 operations; running these snapshot tests alone does not revalidate a device.
 Add new exact assertions only after recording reproducible physical evidence,
@@ -417,6 +417,12 @@ byte write and SPI1 data-register byte accesses halt execution; inspect the addr
 Clock-disabled reads, GPIO lock, other alternate functions, external electrical
 behavior, USB clock-disabled reads, peripherals, oscillators and timing are not validated. Do not use
 this model for WCET estimates or as evidence that firmware works on hardware.
+
+F401 CRC supports 32-bit data feeds with the fixed CRC-32 polynomial, the
+8-bit independent-data register and accumulator reset. Reset state, independent
+data, two accumulated words and clock-gate behavior were observed on
+STM32F401RC over SWD on 3 December 2026. Subword accesses, other CRC registers
+and CRC timing are unsupported.
 
 The shared interrupt model supports 32 external IRQs. SysTick has independent
 pending state and competes with enabled external IRQs by priority. Priority
