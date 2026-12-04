@@ -353,7 +353,9 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
             uint32_t rd = (hw2 >> 8) & 0xF;
             uint32_t sysreg = hw2 & 0xFF;
             uint32_t val = 0;
-            if (sysreg <= 3 || sysreg == 6)
+            if (sysreg == 0)
+                val = emu->xpsr & 0xF80F0000u;
+            else if (sysreg <= 3 || sysreg == 6)
                 val = emu->xpsr;
             else if (sysreg == 5)
                 val = emu->xpsr & 0x1FF;
@@ -1435,7 +1437,9 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         uint32_t rd = (hw2 >> 8) & 0xF;
         uint32_t sysreg = hw2 & 0xFF;
         uint32_t val = 0;
-        if (sysreg <= 3 || sysreg == 6)
+        if (sysreg == 0)
+            val = emu->xpsr & 0xF80F0000u;
+        else if (sysreg <= 3 || sysreg == 6)
             val = emu->xpsr;
         else if (sysreg == 5)
             val = emu->xpsr & 0x1FF;

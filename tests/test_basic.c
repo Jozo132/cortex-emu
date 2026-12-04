@@ -8,6 +8,24 @@ static void die(const char *msg) {
     exit(1);
 }
 
+static void test_mrs_apsr(void) {
+    for (uint32_t profile = 0; profile < 2; profile++) {
+        cortex_emu_t *machine = cortex_emu_create();
+        if (!machine) die("APSR test allocation");
+        cortex_emu_configure(machine, profile ? CORTEX_EMU_CORE_M0 : CORTEX_EMU_CORE_M3,
+                             0x08000000, 16384, 0x20000000, 2048, 8000000);
+        if (profile && !cortex_emu_set_mm32f0010(machine, 1)) die("APSR test profile");
+        cortex_emu_load_flash(machine, 0, 0x20000800);
+        cortex_emu_load_flash(machine, 4, 0x08000009);
+        cortex_emu_load_flash(machine, 8, 0x8000f3ef);
+        cortex_emu_reset(machine);
+        cortex_emu_set_reg(machine, 16, 0xf90f00abu);
+        if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 0) != 0xf80f0000u)
+            die("MRS APSR exposed non-APSR xPSR bits");
+        cortex_emu_destroy(machine);
+    }
+}
+
 static void test_mm32f0010(void) {
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine) die("MM32F0010 allocation");
@@ -30,6 +48,7 @@ static void test_mm32f0010(void) {
 }
 
 int main(void) {
+    test_mrs_apsr();
     test_mm32f0010();
     cortex_emu_t *emu = cortex_emu_create();
     if (!emu) die("cortex_emu_create returned NULL");
