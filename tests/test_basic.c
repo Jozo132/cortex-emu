@@ -71,9 +71,31 @@ static void test_mm32f0010(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_f103_gpio_lock(void) {
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine) die("F103 GPIO allocation");
+    cortex_emu_configure(machine, CORTEX_EMU_CORE_M3, 0x08000000, 65536, 0x20000000, 20480, 8000000);
+    if (cortex_emu_set_device(machine, CORTEX_EMU_DEVICE_STM32F103)) die("F103 GPIO profile selection");
+    cortex_emu_reset(machine);
+    const uint32_t crl = 0x40010800u, lock = 0x40010818u;
+    cortex_emu_write32(machine, 0x40021018u, 4);
+    if (cortex_emu_read32(machine, crl) != 0x44444444u || cortex_emu_read32(machine, lock)) die("F103 GPIO initial state");
+    cortex_emu_write32(machine, lock, 0x10001u);
+    cortex_emu_write32(machine, lock, 1);
+    cortex_emu_write32(machine, lock, 0x10001u);
+    if (cortex_emu_read32(machine, lock) != 0x10001u || cortex_emu_read32(machine, lock) != 0x10001u)
+        die("F103 GPIO lock readback");
+    cortex_emu_write32(machine, crl, 0x44444488u);
+    if (cortex_emu_read32(machine, crl) != 0x44444484u) die("F103 GPIO lock filtered write");
+    cortex_emu_reset(machine);
+    if (cortex_emu_read32(machine, lock)) die("F103 GPIO reset clears lock");
+    cortex_emu_destroy(machine);
+}
+
 int main(void) {
     test_mrs_apsr();
     test_f103_adc_profile();
+    test_f103_gpio_lock();
     test_mm32f0010();
     cortex_emu_t *emu = cortex_emu_create();
     if (!emu) die("cortex_emu_create returned NULL");

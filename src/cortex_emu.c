@@ -149,6 +149,7 @@ void cortex_emu_reset(cortex_emu_t *emu) {
             emu->gpio_pupdr[i] = 0;
             emu->gpio_otyper[i] = 0;
             emu->gpio_lckr[i] = 0;
+            emu->gpio_f1_lock_phase[i] = 0;
             emu->gpio_afrl[i] = 0;
             emu->gpio_afrh[i] = 0;
         }
@@ -290,6 +291,7 @@ void cortex_emu_reset(cortex_emu_t *emu) {
         emu->gpio_pupdr[i] = 0;
         emu->gpio_otyper[i] = 0;
         emu->gpio_lckr[i] = 0;
+        emu->gpio_f1_lock_phase[i] = 0;
         emu->gpio_afrl[i] = 0;
         emu->gpio_afrh[i] = 0;
     }

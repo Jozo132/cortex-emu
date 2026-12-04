@@ -280,6 +280,7 @@ struct cortex_emu {
     uint32_t gpio_pupdr[GPIO_PORTS];
     uint32_t gpio_otyper[GPIO_PORTS];
     uint32_t gpio_lckr[GPIO_PORTS];
+    uint8_t gpio_f1_lock_phase[GPIO_PORTS];
     uint32_t gpio_afrl[GPIO_PORTS];
     uint32_t gpio_afrh[GPIO_PORTS];
 
