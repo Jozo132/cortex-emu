@@ -17,12 +17,24 @@ typedef uint32_t emu_reg_offset_t;
 #define REG_COUNT 16
 #define MAX_BREAKPOINTS 32
 #define MAX_IRQ 32
+#define F103_IRQ_COUNT 0x3c
 #define PC_TRACE_SIZE 16
 #define TRACE_REGS 18 /* R0-R15 + xPSR + PRIMASK */
 #define SHADOW_STACK_SIZE 64
 #define STACK_GUARD_SIZE 64
 #define GPIO_PORTS 4 /* A, B, C, F */
 #define DMA_CHANNELS 5
+#define DMA_CHANNEL_CAPACITY 7
+
+typedef enum { UART_RX_IDLE, UART_RX_START, UART_RX_DATA, UART_RX_PARITY, UART_RX_STOP } uart_rx_state_t;
+
+typedef struct {
+    uint32_t wait;
+    uint16_t data;
+    uint8_t index;
+    uint8_t errors;
+    uart_rx_state_t state;
+} uart_serial_rx_t;
 #define TIM_N 8 /* TIM1, TIM3, TIM15, TIM2, TIM4, TIM14, TIM17, TIM16 */
 #define UART_COUNT 2
 #define UART_TX_BUF_SIZE 16
@@ -110,7 +122,8 @@ struct cortex_emu {
     uint32_t bldc_encoder_cpr;
     uint32_t bldc_ntc_resistance_ohm;
     uint8_t adc_legacy_layout;
-    uint32_t adc_f103_internal_values[2];
+    uint32_t adc_internal_values[2];
+    uint32_t adc_secondary_regs[20];
     uint32_t adc_channel_results[9];
     uint32_t adc_conversion_cycles;
     uint32_t adc_sample_value;
@@ -139,6 +152,7 @@ struct cortex_emu {
     uint8_t uart_tx_bit[UART_COUNT];
     uint8_t uart_tx_level[UART_COUNT];
     uint64_t uart_tx_phase[UART_COUNT];
+    uart_serial_rx_t uart_serial_rx[UART_COUNT];
     uint8_t uart_rx_wave_data[UART_RX_QUEUE_SIZE];
     uint8_t uart_rx_wave_stop[UART_RX_QUEUE_SIZE];
     uint8_t uart_rx_wave_pin[UART_RX_QUEUE_SIZE];
@@ -210,6 +224,8 @@ struct cortex_emu {
     /* ── CPU State ──────────────────────────────────────────────────── */
     uint32_t core_type;
     uint32_t device_type;
+    cortex_emu_custom_callback_t custom_callback;
+    void *custom_context;
     uint32_t unhandled_peripheral;
     int halted;
     int sleeping;
@@ -229,10 +245,10 @@ struct cortex_emu {
     uint32_t sram_size;
 
     /* ── NVIC ───────────────────────────────────────────────────────── */
-    uint32_t nvic_enabled;
-    uint32_t nvic_pending;
+    uint64_t nvic_enabled;
+    uint64_t nvic_pending;
     uint32_t nvic_iabr;
-    uint32_t nvic_ipr[8];
+    uint32_t nvic_ipr[F103_IRQ_COUNT / 4];
     uint32_t scb_shpr2;
     uint32_t scb_vtor;
     uint32_t scb_shpr3;
@@ -255,13 +271,13 @@ struct cortex_emu {
 
     /* ── DMA ────────────────────────────────────────────────────────── */
     uint32_t dma_isr;
-    uint32_t dma_ccr[DMA_CHANNELS];
-    uint32_t dma_cndtr[DMA_CHANNELS];
-    uint32_t dma_cpar[DMA_CHANNELS];
-    uint32_t dma_cmar[DMA_CHANNELS];
+    uint32_t dma_ccr[DMA_CHANNEL_CAPACITY];
+    uint32_t dma_cndtr[DMA_CHANNEL_CAPACITY];
+    uint32_t dma_cpar[DMA_CHANNEL_CAPACITY];
+    uint32_t dma_cmar[DMA_CHANNEL_CAPACITY];
     uint32_t dmamux_ccr[DMA_CHANNELS];
-    uint32_t dma_initial_count[DMA_CHANNELS];
-    uint32_t dma_progress[DMA_CHANNELS];
+    uint32_t dma_initial_count[DMA_CHANNEL_CAPACITY];
+    uint32_t dma_progress[DMA_CHANNEL_CAPACITY];
     uint32_t dma_stream_status;
     uint32_t dma_stream_control;
     uint32_t dma_stream_count;
@@ -389,6 +405,8 @@ struct cortex_emu {
     uint32_t spi_i2scfgr;
     uint32_t spi_i2spr;
     uint32_t spi_rx_data;
+    uint32_t spi_slave_rx_shift;
+    uint8_t spi_slave_rx_bits;
     uint32_t spi_tx_remaining;
 
     /* ── I2C ────────────────────────────────────────────────────────── */
@@ -599,11 +617,12 @@ uint32_t emu_uart_read(cortex_emu_t *emu, uint32_t addr);
 void emu_uart_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_uart_reset(cortex_emu_t *emu);
 void emu_uart_tick(cortex_emu_t *emu, uint32_t cycles);
-void emu_uart_c0_receive(cortex_emu_t *emu, uint32_t uart, uint32_t data);
+void emu_uart_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint32_t pins);
 uint32_t emu_spi_read(cortex_emu_t *emu, uint32_t addr);
 void emu_spi_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_spi_reset(cortex_emu_t *emu);
 void emu_spi_tick(cortex_emu_t *emu, uint32_t cycles);
+void emu_spi_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint32_t pins);
 uint32_t emu_i2c_read(cortex_emu_t *emu, uint32_t addr);
 void emu_i2c_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_i2c_reset(cortex_emu_t *emu);
@@ -676,6 +695,7 @@ void emu_bldc_tick(cortex_emu_t *emu, uint32_t timer_ticks);
 void emu_adc_trigger(cortex_emu_t *emu);
 void emu_adc_toggle_trigger(cortex_emu_t *emu);
 void emu_adc_tick(cortex_emu_t *emu, uint32_t cycles);
+void emu_adc_timer_trigger(cortex_emu_t *emu, unsigned timer_slot);
 void emu_uart_note_pa11_sample(cortex_emu_t *emu);
 void emu_timer_reset_one(cortex_emu_t *emu, int32_t timer);
 uint32_t emu_tim1_reference_state(const cortex_emu_t *emu);

@@ -43,6 +43,8 @@ class CortexEmu {
     static DEVICE_STM32C0 = 2
     static DEVICE_MM32F0010 = 3
     static DEVICE_STM32F103 = 4
+    static DEVICE_CUSTOM = 5
+    static CUSTOM_ABI_VERSION = 1
 
     // ── Register index constants ───────────────────────────────────────────
     static REG_XPSR    = 16
@@ -55,6 +57,7 @@ class CortexEmu {
     _wasm = null
     /** @type {Record<string, Function>} */ // @ts-ignore
     _ex   = null   // shorthand for _wasm.exports
+    _customDevices = new Map()
 
     /** @param {string} wasm_path  Path to cortex_emu.wasm */
     constructor(wasm_path = '') {
@@ -95,10 +98,16 @@ class CortexEmu {
             wasmBuffer = readFileSync(resolved)
         }
 
-        // Minimal imports: the bare-metal WASM needs no JS runtime functions.
-        // Extend wasmImports.env if you need debug callbacks.
         const wasmImports = {
             env: {
+                cortex_emu_custom_v1: (handle, operation, address, width, value) => {
+                    const model = this._customDevices.get(handle)
+                    if (operation === 0) return model?.read(address >>> 0, width) ?? 0
+                    if (operation === 1) model?.write(address >>> 0, width, value >>> 0)
+                    if (operation === 2) model?.reset?.()
+                    if (operation === 3) model?.tick?.(value >>> 0)
+                    return 0
+                },
                 // Optional: override for debug output from firmware UART
                 stdout: (/** @type {number} */ charCode) => {
                     if (this.onStdout) this.onStdout(String.fromCharCode(charCode))
@@ -168,6 +177,7 @@ class CortexEmu {
      * @param {EmuHandle} handle
      */
     destroy(handle) {
+        this._customDevices.delete(handle)
         this._ex.cortex_emu_destroy(handle)
     }
 
@@ -189,7 +199,22 @@ class CortexEmu {
     }
 
     setDevice(handle, device) {
-        return this._ex.cortex_emu_set_device(handle, device)
+        if (device === CortexEmu.DEVICE_CUSTOM && !this._customDevices.has(handle)) return -1
+        const status = this._ex.cortex_emu_set_device(handle, device)
+        if (status === 0 && device !== CortexEmu.DEVICE_CUSTOM) this._customDevices.delete(handle)
+        return status
+    }
+
+    setCustomDevice(handle, model) {
+        if (model?.version !== CortexEmu.CUSTOM_ABI_VERSION ||
+            typeof model.read !== 'function' || typeof model.write !== 'function' ||
+            (model.reset !== undefined && typeof model.reset !== 'function') ||
+            (model.tick !== undefined && typeof model.tick !== 'function')) {
+            return -1
+        }
+        const status = this._ex.cortex_emu_set_device(handle, CortexEmu.DEVICE_CUSTOM)
+        if (status === 0) this._customDevices.set(handle, model)
+        return status
     }
 
     getDevice(handle) {

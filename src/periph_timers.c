@@ -712,6 +712,7 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
             if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && update_event && (cr1 & 2u)) update_event = 0;
             if (update_event) {
                 sr |= 1;
+                if (!(cr1 & 2u) && ((emu->tim_cr2[t] >> 4) & 7u) == 2u) emu_adc_timer_trigger(emu, (unsigned)t);
                 if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
                     timer_update_transfer(emu, t);
                     psc = emu->tim_psc_eff[t];

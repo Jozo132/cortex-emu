@@ -325,7 +325,7 @@ Required packages: `clang` + `lld` (ships with LLVM ≥ 16).
 ```bash
 # Cross-platform (Windows + Linux + macOS) — recommended
 cd cortex-emu
-npm run build                 # → wasm/dist/cortex_emu.wasm (~58 KB)
+npm run build                 # → wasm/dist/cortex_emu.wasm
 npm test                      # build + run smoke and regression tests
 npm run test:skip-build       # run tests against the existing WASM binary
 
@@ -333,11 +333,63 @@ npm run test:skip-build       # run tests against the existing WASM binary
 bash wasm/build.sh            # same output
 ```
 
-Compile command: `clang++ --target=wasm32-undefined-undefined-wasm -std=c++11 -nostdlib -O3 -flto`  
-Link command: `wasm-ld --no-entry --export-dynamic --allow-undefined --lto-O3`
+- Compile: `clang --target=wasm32-undefined-undefined-wasm -std=c11 -nostdlib -O3 -flto`
+- Link: `wasm-ld --no-entry --export-dynamic --allow-undefined --lto-O3`
 
-No OS, no libc, no Emscripten runtime — the resulting `.wasm` loads in any
-WebAssembly host.
+No OS, no libc, no Emscripten runtime. The JS wrapper supplies the WASM imports.
+Direct WASM hosts using only built-ins can supply
+`{ env: { cortex_emu_custom_v1: () => 0 } }` at instantiation.
+
+### Portability rule
+
+Ship **one `cortex_emu.wasm`** with every supported core and built-in device.
+Do not add per-core or per-chip WASM targets, feature gates, or loader paths.
+Choose the core and memory map with `configure`, and the built-in peripherals
+with `setDevice`, per machine at runtime. Built-in devices must work without
+plugins. Test new built-in profiles against the same artifact as existing ones.
+
+Name internal handlers and state after the hardware behavior they implement,
+not the first chip that uses them. Keep device names on profile data and
+selectors. Select register layouts, clock gates, pin routes, and state-machine
+behavior from the runtime device profile; share handlers for shared behavior.
+Keep distinct hardware semantics distinct rather than forcing them into one
+state machine.
+
+### Custom devices at runtime
+
+For a custom chip on an implemented core, configure its memory map as usual,
+then register a model on an existing machine, even after WASM is instantiated:
+
+```js
+let data = 0
+const status = lib.setCustomDevice(handle, {
+    version: CortexEmu.CUSTOM_ABI_VERSION,
+    read(address, width) { return address === 0x40008000 ? data : 0 },
+    write(address, width, value) { if (address === 0x40008000) data = value },
+    reset() { data = 0 },
+})
+if (status !== 0) throw new Error('Custom device registration failed')
+lib.reset(handle)
+```
+
+Use a separate model and state per machine. `read` and `write` receive the
+original address and access width in bytes for `0x40000000` through `0x5fffffff`,
+including peripheral bit-band aliases. The model defines register semantics;
+the core still handles normal memory and CPU system registers. Optional
+`reset()` runs on full reset, and `tick(cycles)` receives emulated cycles after
+execution and during sleep. A model can call `triggerIrq` for an implemented
+external IRQ. Callbacks are synchronous; do not reenter execution, reset, or
+device selection from a callback. Selecting a built-in or destroying the
+machine detaches the model.
+
+Native hosts can use `cortex_emu_set_custom_device` with a C callback and context.
+Direct WASM hosts can dispatch `env.cortex_emu_custom_v1(handle, operation,
+address, width, value)` through their own per-handle registry; operation IDs
+are `CORTEX_EMU_CUSTOM_*` in the public header. The import is bound at
+instantiation, but its registry can be populated or changed afterward. Weak C
+symbols are resolved at link time and are not a runtime extension API. Device
+headers can supply addresses and bit definitions for a model, but cannot supply
+peripheral behavior or add an unimplemented CPU instruction set.
 
 ### Regression classifications
 

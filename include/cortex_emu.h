@@ -44,6 +44,13 @@ extern "C" {
 #define CORTEX_EMU_DEVICE_STM32C0 2
 #define CORTEX_EMU_DEVICE_MM32F0010 3
 #define CORTEX_EMU_DEVICE_STM32F103 4
+#define CORTEX_EMU_DEVICE_CUSTOM 5
+
+#define CORTEX_EMU_CUSTOM_ABI_VERSION 1u
+#define CORTEX_EMU_CUSTOM_READ 0u
+#define CORTEX_EMU_CUSTOM_WRITE 1u
+#define CORTEX_EMU_CUSTOM_RESET 2u
+#define CORTEX_EMU_CUSTOM_TICK 3u
 
 /* ── HardFault reason codes ──────────────────────────────────────────── */
 #define CORTEX_EMU_FAULT_UNKNOWN 0
@@ -99,6 +106,15 @@ void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base,
 int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device);
 uint32_t cortex_emu_get_device(const cortex_emu_t *emu);
 uint32_t cortex_emu_get_unhandled_peripheral(const cortex_emu_t *emu);
+
+/** Custom device callback. Width is in bytes for MMIO; value is elapsed cycles
+ *  for TICK. Only READ uses the return value. The caller owns context. */
+typedef uint32_t (*cortex_emu_custom_callback_t)(cortex_emu_t *emu, void *context, uint32_t operation,
+                                               uint32_t address, uint32_t width, uint32_t value);
+
+/** Select a native custom device after configure(). Reset explicitly after loading flash. */
+int cortex_emu_set_custom_device(cortex_emu_t *emu, uint32_t version, cortex_emu_custom_callback_t callback,
+                                 void *context);
 
 /** Load a 32-bit word into flash at the given byte offset. */
 void cortex_emu_warm_reset(cortex_emu_t *emu);

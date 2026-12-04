@@ -150,6 +150,7 @@ uint32_t emu_periph_read(cortex_emu_t *emu, uint32_t addr) {
     if (addr >= 0x40010800u && addr < 0x40011400u) return emu_gpio_read(emu, addr);
     if (addr >= 0x40020000u && addr < 0x40020400u) return emu_dma_read(emu, addr);
     if (addr >= 0x40021000u && addr < 0x40021400u) return emu_rcc_read(emu, addr);
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && addr >= 0x40012800u && addr < 0x40012c00u) return emu_adc_read(emu, addr);
     if (addr >= 0x40012400u && addr < 0x40012800u) return emu_adc_read(emu, addr);
     if (addr >= 0x40022000u && addr < 0x40022400u) return emu_flash_read(emu, addr);
     if (addr >= 0x40005400u && addr < 0x40005800u) return emu_i2c_read(emu, addr);
@@ -474,6 +475,10 @@ int emu_periph_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     }
     if (addr >= 0x40021000u && addr < 0x40021400u) {
         emu_rcc_write(emu, addr, val);
+        return 1;
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && addr >= 0x40012800u && addr < 0x40012c00u) {
+        emu_adc_write(emu, addr, val);
         return 1;
     }
     if (addr >= 0x40012400u && addr < 0x40012800u) {

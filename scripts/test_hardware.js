@@ -45,7 +45,9 @@ function parseReport(buffer) {
 }
 
 async function emulateProbe(image, inputs = []) {
-    const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(root, 'wasm/dist/cortex_emu.wasm')), { env: {} });
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(root, 'wasm/dist/cortex_emu.wasm')), {
+        env: { cortex_emu_custom_v1: () => 0 },
+    });
     const api = instance.exports;
     api.initialize();
     const machine = api.cortex_emu_create();

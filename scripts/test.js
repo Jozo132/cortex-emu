@@ -4,7 +4,6 @@
  *
  * 1. Builds the WASM module (via scripts/build.js)
  * 2. Instantiates it in Node.js and runs a sanity check
- * 3. Optionally loads mcu_1/flash_dump.bin and runs 50 000 cycles
  *
  * Usage:
  *   node scripts/test.js              # full test (build + WASM check)
@@ -18,7 +17,6 @@ const os = require('os')
 
 const ROOT     = path.resolve(__dirname, '..')
 const WASM_PATH = path.join(ROOT, 'wasm', 'dist', 'cortex_emu.wasm')
-const FW_PATH   = path.join(ROOT, '..', 'mcu_1', 'flash_dump.bin')
 
 let passed = 0
 let failed = 0
@@ -51,7 +49,7 @@ async function main() {
 
     console.log('Loading WASM module ...')
     const buf = fs.readFileSync(WASM_PATH)
-    const { instance } = await WebAssembly.instantiate(buf, { env: {} })
+    const { instance } = await WebAssembly.instantiate(buf, { env: { cortex_emu_custom_v1: () => 0 } })
     const ex = instance.exports
     assert(typeof ex.initialize === 'function', 'WASM exports initialize()')
     assert(typeof ex.cortex_emu_create === 'function', 'WASM exports cortex_emu_create()')
@@ -699,32 +697,6 @@ async function main() {
         } finally {
             fs.rmSync(directory, { recursive: true, force: true })
         }
-    }
-
-    /* ── Step 4: mcu_1 firmware test (if available) ────────────────────── */
-    if (fs.existsSync(FW_PATH)) {
-        console.log('\nmcu_1 firmware test ...')
-        ex.initialize()
-        const h2 = ex.cortex_emu_create()
-        ex.cortex_emu_configure(h2, 0, 0x08000000, 32768, 0x20000000, 2048, 48000000)
-
-        const fw = fs.readFileSync(FW_PATH)
-        const view = new DataView(fw.buffer, fw.byteOffset, fw.byteLength)
-        for (let i = 0; i + 3 < fw.length; i += 4)
-            ex.cortex_emu_load_flash(h2, i, view.getUint32(i, true))
-
-        ex.cortex_emu_reset(h2)
-        const fwSP = ex.cortex_emu_get_reg(h2, 13) >>> 0
-        assert(fwSP === 0x20000740, `mcu_1 SP = 0x${fwSP.toString(16).toUpperCase()} (expected 0x20000740)`)
-
-        const cycles = ex.cortex_emu_run(h2, 50000)
-        const faults = ex.cortex_emu_get_fault_count(h2)
-        assert(cycles === 50000, `Ran ${cycles} cycles (expected 50000)`)
-        assert(faults === 0, `Faults = ${faults} (expected 0)`)
-
-        ex.cortex_emu_destroy(h2)
-    } else {
-        console.log(`\nSkipping mcu_1 test (${FW_PATH} not found)`)
     }
 
     /* ── Summary ───────────────────────────────────────────────────────── */

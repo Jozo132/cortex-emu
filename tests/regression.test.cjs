@@ -5,8 +5,14 @@ const { describe, test } = require('node:test')
 
 const wasmPath = path.join(__dirname, '..', 'wasm', 'dist', 'cortex_emu.wasm')
 
+const loadWrapper = async () => {
+    const source = await readFile(path.join(__dirname, '..', 'wasm', 'cortex_emu.js'))
+    const { default: CortexEmu } = await import('data:text/javascript;base64,' + source.toString('base64'))
+    return CortexEmu
+}
+
 const create = async (context, core = 3, device = 0) => {
-    const { instance } = await WebAssembly.instantiate(await readFile(wasmPath), { env: {} })
+    const { instance } = await WebAssembly.instantiate(await readFile(wasmPath), { env: { cortex_emu_custom_v1: () => 0 } })
     const emu = instance.exports
     emu.initialize()
     const handle = emu.cortex_emu_create()
@@ -34,20 +40,152 @@ const create = async (context, core = 3, device = 0) => {
 }
 
 describe('behavior: device profile selection', () => {
-    test('JavaScript wrapper exposes neutral legacy-M0 and explicit device selection', async context => {
-        const source = await readFile(path.join(__dirname, '..', 'wasm', 'cortex_emu.js'))
-        const { default: CortexEmu } = await import('data:text/javascript;base64,' + source.toString('base64'))
+    test('one WASM instance serves every built-in device and core', async context => {
+        const CortexEmu = await loadWrapper()
         assert.equal(CortexEmu.DEVICE_LEGACY_M0, CortexEmu.DEVICE_GENERIC)
-        assert.equal(CortexEmu.DEVICE_STM32F401, 1)
-        assert.equal(CortexEmu.DEVICE_STM32F103, 4)
         const library = await new CortexEmu(wasmPath).initialize()
         const handle = library.create()
-        context.after(() => library.destroy(handle))
+        const f103 = library.create()
+        assert.ok(handle && f103)
+        context.after(() => {
+            library.destroy(handle)
+            library.destroy(f103)
+        })
+        const select = (machine, device) => {
+            assert.equal(library.setDevice(machine, device), 0)
+            assert.equal(library.getDevice(machine), device)
+            library.reset(machine)
+        }
         library.configure(handle, CortexEmu.CORE_M0, 0x08000000, 16384, 0x20000000, 2048, 8000000)
-        assert.equal(library.setDevice(handle, CortexEmu.DEVICE_MM32F0010), 0)
-        assert.equal(library.getDevice(handle), CortexEmu.DEVICE_MM32F0010)
-        assert.equal(library.setDevice(handle, CortexEmu.DEVICE_STM32C0), 0)
-        assert.equal(library.getDevice(handle), CortexEmu.DEVICE_STM32C0)
+        select(handle, CortexEmu.DEVICE_GENERIC)
+        library.write32(handle, 0x40021000, 1)
+        assert.equal(library.read32(handle, 0x40021000) & 3, 3)
+        select(handle, CortexEmu.DEVICE_MM32F0010)
+        assert.equal(library.read32(handle, 0x40021018), 0)
+        library.write32(handle, 0x40021018, 0xffffffff)
+        assert.equal(library.read32(handle, 0x40021018), 0)
+
+        library.configure(f103, CortexEmu.CORE_M3, 0x08000000, 65536, 0x20000000, 20480, 72000000)
+        select(f103, CortexEmu.DEVICE_STM32F103)
+        const dmaChannelSevenCount = 0x40020084
+        library.write32(f103, 0x40021014, 1)
+        library.write32(f103, dmaChannelSevenCount, 37)
+
+        library.configure(handle, CortexEmu.CORE_M0PLUS, 0x08000000, 32768, 0x20000000, 6144, 48000000)
+        select(handle, CortexEmu.DEVICE_STM32C0)
+        assert.equal(library.read32(handle, 0x40021000), 0x1540)
+        library.write32(handle, dmaChannelSevenCount, 13)
+        assert.equal(library.read32(handle, dmaChannelSevenCount), 0)
+        library.write32(handle, 0x40020808, 5)
+        assert.equal(library.read32(handle, 0x40020808), 5)
+        library.reset(handle)
+        assert.equal(library.read32(handle, 0x40020808), 0)
+
+        library.configure(handle, CortexEmu.CORE_M4, 0x08000000, 262144, 0x20000000, 65536, 84000000)
+        select(handle, CortexEmu.DEVICE_STM32F401)
+        assert.equal(library.read32(handle, 0x40023800), 0x83)
+        assert.equal(library.read32(f103, dmaChannelSevenCount), 37)
+        library.reset(f103)
+        library.write32(f103, 0x40021014, 1)
+        assert.equal(library.read32(f103, dmaChannelSevenCount), 0)
+    })
+
+    test('custom models register after initialization and handle guest MMIO independently', async context => {
+        const CortexEmu = await loadWrapper()
+        const library = await new CortexEmu(wasmPath).initialize()
+        const address = 0x40021000
+        const machines = [library.create(), library.create()]
+        for (const handle of machines) {
+            assert.ok(handle)
+            context.after(() => library.destroy(handle))
+            library.configure(handle, CortexEmu.CORE_M3, 0x08000000, 16384, 0x20000000, 2048, 8000000)
+            library.loadFlash(handle, 0, 0x20000800)
+            library.loadFlash(handle, 4, 0x08000009)
+            library.loadFlash(handle, 8, 0x68014800)
+            library.loadFlash(handle, 12, address)
+        }
+        const [first, second] = machines
+        const model = initial => ({
+            version: CortexEmu.CUSTOM_ABI_VERSION,
+            value: 0,
+            cycles: 0,
+            read(reg) { return reg === address ? this.value : 0 },
+            write(reg, width, value) {
+                assert.equal(reg, address)
+                this.lastWidth = width
+                this.value = value
+            },
+            reset() { this.value = initial },
+            tick(cycles) { this.cycles += cycles },
+        })
+        const firstModel = model(0xffffffff)
+        const secondModel = model(7)
+        assert.equal(library.setDevice(first, CortexEmu.DEVICE_CUSTOM), -1)
+        assert.equal(library.setCustomDevice(first, { ...firstModel, version: 99 }), -1)
+        assert.equal(library.getDevice(first), CortexEmu.DEVICE_GENERIC)
+        assert.equal(library.setCustomDevice(first, firstModel), 0)
+        assert.equal(library.setCustomDevice(second, secondModel), 0)
+        library.reset(first)
+        library.reset(second)
+        assert.equal(library.read32(first, address), 0xffffffff)
+        assert.equal(library.read8(first, address), 0xff)
+        library.write16(first, address, 0xabcd1234)
+        assert.equal(firstModel.lastWidth, 2)
+        assert.equal(library.read16(first, address), 0x1234)
+        const cycles = library.step(first) + library.step(first)
+        assert.ok(cycles > 0)
+        assert.equal(firstModel.cycles, cycles)
+        assert.equal(library.getReg(first, 1), 0x1234)
+        assert.equal(library.read32(second, address), 7)
+        assert.equal(secondModel.cycles, 0)
+        library.reset(first)
+        assert.equal(library.read32(first, address), 0xffffffff)
+        assert.equal(library.setDevice(first, CortexEmu.DEVICE_STM32F103), 0)
+        library.reset(first)
+        assert.notEqual(library.read32(first, address), 0xffffffff)
+        assert.equal(library.setDevice(first, CortexEmu.DEVICE_CUSTOM), -1)
+        assert.equal(library.read32(second, address), 7)
+    })
+
+    test('pin-serial UARTs use independent clock gates and sample complete frames', async context => {
+        const { emu, handle, read, write, run } = await create(context, 2, 4)
+        const first = 0x40013800
+        const second = 0x40004400
+        write(0x40021018, 1 << 14)
+        write(first + 8, 64)
+        write(second + 8, 64)
+        assert.equal(read(first + 8), 64)
+        assert.equal(read(second + 8), 0)
+        write(0x4002101c, 1 << 17)
+        assert.equal(read(second + 8), 0)
+        write(second + 8, 64)
+        assert.equal(read(second + 8), 64)
+
+        write(first + 0x0c, 0x3404)
+        write(first + 0x10, 2 << 12)
+        const drive = level => emu.cortex_emu_set_gpio_input(handle, 0, level << 10)
+        drive(1)
+        drive(0)
+        run(16)
+        drive(1)
+        run(64)
+        assert.equal(read(first) & 0x3f, 0)
+
+        const transmitBit = level => {
+            drive(level)
+            run(64)
+        }
+        transmitBit(0)
+        const data = 0xa6
+        for (let bit = 0; bit < 8; bit++) transmitBit((data >> bit) & 1)
+        transmitBit(1)
+        transmitBit(0)
+        assert.equal(read(first) & 0x20, 0)
+        transmitBit(1)
+        assert.equal(read(first) & 0x3f, 0x23)
+        assert.equal(read(first + 4), data)
+        assert.equal(read(first) & 0x3f, 0)
+        assert.equal(read(second) & 0x3f, 0)
     })
 
     test('F103 ADC flags follow the measured software-trigger sequence', async context => {

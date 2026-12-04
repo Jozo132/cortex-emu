@@ -19,7 +19,7 @@ static int is_f1_gpio(uint32_t addr) { return addr >= 0x40010800u && addr < 0x40
 
 enum { GPIO_LOCK_KEY = 1u << 16, LOCK_FIRST_KEY = 1, LOCK_WITHOUT_KEY, LOCK_PENDING, LOCK_ACTIVE };
 
-static void f103_lock_write(cortex_emu_t *emu, int port, uint32_t value) {
+static void gpio_write_lock_sequence(cortex_emu_t *emu, int port, uint32_t value) {
     uint8_t *phase = &emu->gpio_f1_lock_phase[port];
     if (*phase == LOCK_ACTIVE) return;
     uint32_t pins = value & 0xffffu;
@@ -34,7 +34,7 @@ static void f103_lock_write(cortex_emu_t *emu, int port, uint32_t value) {
     }
 }
 
-static uint32_t f103_config_write(const cortex_emu_t *emu, int port, unsigned first_pin, uint32_t prior, uint32_t value) {
+static uint32_t gpio_merge_unlocked_config(const cortex_emu_t *emu, int port, unsigned first_pin, uint32_t prior, uint32_t value) {
     if (emu->device_type != CORTEX_EMU_DEVICE_STM32F103 || emu->gpio_f1_lock_phase[port] != LOCK_ACTIVE) return value;
     uint32_t nibbles = 0;
     uint32_t pins = emu->gpio_lckr[port] >> first_pin;
@@ -288,15 +288,15 @@ void emu_gpio_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         emu_gpio_trace_record(emu, port, reg, val); /* trace GPIOA only (matches reference for commutation debug) */
     if (is_f1_gpio(addr)) {
         if (reg == 0x00) {
-            emu->gpio_crl[port] = f103_config_write(emu, port, 0, emu->gpio_crl[port], val);
+            emu->gpio_crl[port] = gpio_merge_unlocked_config(emu, port, 0, emu->gpio_crl[port], val);
             return;
         }
         if (reg == 0x04) {
-            emu->gpio_crh[port] = f103_config_write(emu, port, 8, emu->gpio_crh[port], val);
+            emu->gpio_crh[port] = gpio_merge_unlocked_config(emu, port, 8, emu->gpio_crh[port], val);
             return;
         }
         if (reg == 0x18 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
-            f103_lock_write(emu, port, val);
+            gpio_write_lock_sequence(emu, port, val);
             return;
         }
         if (reg == 0x0C) {
