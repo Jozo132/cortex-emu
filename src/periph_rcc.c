@@ -195,6 +195,8 @@ void emu_rcc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         return;
     }
     if (reg == 0x0C) {
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (val & ~emu->rcc_apb2rstr & (1u << 11)))
+            emu_timer_reset_one(emu, 0);
         if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (val & ~emu->rcc_apb2rstr & (1u << 9)))
             emu_profile_reset_instance(emu, 0x40012400u);
         if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (val & (1u << 10))) {
@@ -205,6 +207,12 @@ void emu_rcc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         return;
     }
     if (reg == 0x10) {
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+            uint32_t rising = val & ~emu->rcc_apb1rstr;
+            if (rising & 1u) emu_timer_reset_one(emu, 3);
+            if (rising & 2u) emu_timer_reset_one(emu, 1);
+            if (rising & 4u) emu_timer_reset_one(emu, 4);
+        }
         emu->rcc_apb1rstr = val;
         return;
     }
@@ -213,10 +221,15 @@ void emu_rcc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         return;
     }
     if (reg == 0x18) {
+        if ((emu->rcc_apb2enr ^ val) & (1u << 11)) emu->tim_encoder[0].valid = 0;
         emu->rcc_apb2enr = val;
         return;
     }
     if (reg == 0x1C) {
+        uint32_t changed = emu->rcc_apb1enr ^ val;
+        if (changed & 1u) emu->tim_encoder[3].valid = 0;
+        if (changed & 2u) emu->tim_encoder[1].valid = 0;
+        if (changed & 4u) emu->tim_encoder[4].valid = 0;
         emu->rcc_apb1enr = val;
         return;
     }

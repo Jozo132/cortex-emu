@@ -2893,7 +2893,9 @@ void cortex_emu_set_gpio_input(cortex_emu_t *e, uint32_t port, uint32_t val) {
         if (!(changed & mask)) continue;
         changed &= ~mask;
         uint32_t mapped = (e->syscfg_exticr[line / 4u] >> ((line % 4u) * 4u)) & 15u;
-        if (mapped == port) cortex_emu_trigger_exti(e, line, (val & mask) != 0u);
+        uint32_t selector = port;
+        if (e->device_type == CORTEX_EMU_DEVICE_STM32F103 && port >= 3) selector = port == 3 ? 5 : port - 1;
+        if (mapped == selector) cortex_emu_trigger_exti(e, line, (val & mask) != 0u);
     }
 }
 uint32_t cortex_emu_get_gpio_input(const cortex_emu_t *e, uint32_t port) {

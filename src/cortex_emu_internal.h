@@ -23,7 +23,7 @@ typedef uint32_t emu_reg_offset_t;
 #define TRACE_REGS 18 /* R0-R15 + xPSR + PRIMASK */
 #define SHADOW_STACK_SIZE 64
 #define STACK_GUARD_SIZE 64
-#define GPIO_PORTS 4 /* A, B, C, F */
+#define GPIO_PORTS 6 /* A, B, C, F, D, E */
 #define DMA_CHANNELS 5
 #define DMA_CHANNEL_CAPACITY 7
 
@@ -444,6 +444,11 @@ struct cortex_emu {
     uint32_t tim_clock_phase[TIM_N];
     uint32_t tim_irq_asserted[TIM_N];
     int32_t tim_dir[TIM_N];
+    struct {
+        uint32_t key;
+        uint16_t phase[2];
+        uint8_t samples[2], captures[2], levels, valid;
+    } tim_encoder[TIM_N];
 
     /* ── UART ───────────────────────────────────────────────────────── */
     uint32_t uart_cr1[UART_COUNT];

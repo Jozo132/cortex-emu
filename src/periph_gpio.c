@@ -1,13 +1,14 @@
 #include "cortex_emu_internal.h"
 static uint32_t gpio_visible_state(const cortex_emu_t *emu, uint32_t port);
 
-/* GPIO port index: 0=A, 1=B, 2=C(F1 only), 3=F */
+/* GPIO port index: 0=A, 1=B, 2=C, 3=F, 4=D, 5=E */
 static int gpio_port_index(uint32_t addr) {
     if (addr >= 0x50000000u && addr < 0x50000800u) return (int)((addr - 0x50000000u) / 0x400u);
     /* STM32F1: GPIOA=0x40010800, GPIOB=0x40010C00, GPIOC=0x40011000 */
     if (addr >= 0x40010800u && addr < 0x40010C00u) return 0;
     if (addr >= 0x40010C00u && addr < 0x40011000u) return 1;
     if (addr >= 0x40011000u && addr < 0x40011400u) return 2;
+    if (addr >= 0x40011400u && addr < 0x40011c00u) return 4 + (int)((addr - 0x40011400u) / 0x400u);
     /* 0x48000xxx Cortex-M0 layout */
     if (addr >= 0x48000000u && addr < 0x48000400u) return 0;
     if (addr >= 0x48000400u && addr < 0x48000800u) return 1;
@@ -15,7 +16,7 @@ static int gpio_port_index(uint32_t addr) {
     return -1;
 }
 
-static int is_f1_gpio(uint32_t addr) { return addr >= 0x40010800u && addr < 0x40011400u; }
+static int is_f1_gpio(uint32_t addr) { return addr >= 0x40010800u && addr < 0x40011c00u; }
 
 enum { GPIO_LOCK_KEY = 1u << 16, LOCK_FIRST_KEY = 1, LOCK_WITHOUT_KEY, LOCK_PENDING, LOCK_ACTIVE };
 
