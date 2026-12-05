@@ -1,6 +1,22 @@
 # Repository Guidelines
 
-- Read and follow this file before changing emulator code or history. Cortex-emu is a reusable emulator; downstream applications and fixtures do not define its abstractions or commit subjects.
-- Name state, parameters, and helpers for the architectural role they represent. Use a device or family prefix only for behavior genuinely specific to that model, such as address maps, signal routing, clock gates, or register quirks. Keep those decisions at the device boundary; reuse shared CPU or peripheral behavior underneath. Do not enable behavior on additional devices without evidence and tests.
-- Preserve regressions as small unit tests in the existing test suite. Use a minimal instruction sequence or register setup rather than a downstream firmware image, demo runner, or application scenario. Keep raw captures and temporary reproducers outside Git.
-- Make independent CPU, peripheral, and policy changes separate commits. Write subjects that name the instruction, peripheral behavior, or rule changed. Use the body for the original evidence, implementation rationale, exact test commands/results, and unverified scope. Verify each commit on the intended local branch and do not rewrite upstream history or push without authorization.
+Read and follow this file before changing emulator code or history. Organize the roadmap around Cortex-M capabilities, not downstream applications. The STM32F103 is one silicon reference; CNC is one external qualification workload.
+
+## Architecture and ownership
+
+| Layer | Owns |
+| --- | --- |
+| Core | Instruction semantics, exceptions, interrupts, memory access, and execution timing. Gate behavior by the architecture that defines it, not by whichever device first exposed a gap. |
+| Peripherals | Reusable state machines for behavior such as output compare and encoder counting. Name shared state, parameters, and helpers by function, such as `tim_oc_ref_latch`. |
+| Device profiles | Register maps, pin routing, clock gates, and device quirks. Keep device-specific names and decisions at this boundary. Qualify each device before enabling shared behavior on it. |
+| External qualification | Probe operations belong in Cortex-probe; G-code, motor models, and stress scenarios belong outside the emulator core and peripheral models. Use them as evidence, not as owners of emulator abstractions. |
+
+## Coverage and evidence
+
+- Track support by core, device, and capability. For each mode, distinguish unit coverage, agreement with silicon, and measured timing bounds. A unit test or a match on one device does not qualify timing or support on another.
+- Add the smallest regression that exposes the behavior in the existing unit suite. Prefer a minimal instruction sequence for core behavior and a minimal register or pin setup for peripheral behavior. Keep demo runners, application images, raw captures, and temporary reproducers outside Git by default. Retain compact physical evidence only where it supports a qualification claim.
+
+## Commits and history
+
+- Commit at major verified checkpoints, one independently testable capability or fix per commit. Separate independent CPU, peripheral, and policy changes. Name the subject for the instruction, peripheral behavior, or defect, not the downstream workload.
+- Document the evidence, design boundary, exact verification commands and results, and remaining limits in the commit body. Verify each commit on the intended local branch. When used as a submodule, commit and verify emulator changes before updating the parent pin. Do not rewrite upstream history or push without authorization.
