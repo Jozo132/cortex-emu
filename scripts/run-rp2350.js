@@ -71,6 +71,12 @@ async function main() {
     const inRom = [false, false]
     const traceFrom = process.env.RP2350_TRACE_FROM ? Number(process.env.RP2350_TRACE_FROM) : Infinity
     const tracePcs = new Set((process.env.RP2350_TRACE_PC || '').split(',').filter(Boolean).map(Number))
+    const traceLimit = Number(process.env.RP2350_TRACE_LIMIT ?? 32)
+    if (!Number.isInteger(traceLimit) || traceLimit < 1 || traceLimit > 1024)
+        throw new Error('RP2350_TRACE_LIMIT must be an integer from 1 to 1024')
+    const traceTail = []
+    let traceCursor = 0
+    const registers = () => Array.from({ length: 13 }, (_, index) => `R${index}=${hex(reg(index))}`).join(' ')
     console.log(`Secure core 0, XIP pre-enabled; reset ${state()}`)
     while (completed < budget && !emu.cortex_emu_is_halted(handle)) {
         core = emu.cortex_emu_get_rp2350_next_core(handle)
@@ -116,10 +122,14 @@ async function main() {
                     attemptedPc = reg(15)
                     if (completed++ >= budget) throw new Error(`${label}: budget exhausted; ${state()}`)
                     if (tracePcs.has(attemptedPc)) {
-                        console.log(`${label}: ${state()} ${Array.from({ length: 5 }, (_, index) => `R${index}=${hex(reg(index))}`).join(' ')}`)
+                        traceTail[traceCursor] = `${label}: ${state()} ${registers()}`
+                        traceCursor = (traceCursor + 1) % traceLimit
                     }
                     if (!emu.cortex_emu_step(handle) || stop(0) || emu.cortex_emu_is_halted(handle)) {
-                        throw new Error(`${label}: ${state(core, attemptedPc)} stop=${stop(0)} address=${hex(stop(1))} width=${stop(2)} value=${hex(stop(3))}`)
+                        const oldest = traceTail.length === traceLimit ? traceCursor : 0
+                        for (let index = 0; index < traceTail.length; ++index)
+                            console.error(traceTail[(oldest + index) % traceTail.length])
+                        throw new Error(`${label}: ${state(core, attemptedPc)} stop=${stop(0)} address=${hex(stop(1))} width=${stop(2)} value=${hex(stop(3))} ${registers()}`)
                     }
                 }
                 await runUsbHost({ emu, handle, step, stage, sdk: process.env.RP2350_MASTER_SDK })

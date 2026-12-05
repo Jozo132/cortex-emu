@@ -93,6 +93,15 @@ async function runUsbHost({ emu, handle, step, stage, sdk }) {
 
     const { CortexProbe } = await import(pathToFileURL(path.resolve(sdk, 'probe.js')))
     const { Decoder } = await import(pathToFileURL(path.resolve(sdk, 'wire.js')))
+    const advanceUs = (duration, label) => {
+        const start = read32(0x400b0028)
+        for (let instruction = 0; instruction < 20000000; ++instruction) {
+            if (((read32(0x400b0028) - start) >>> 0) >= duration) return
+            step(label)
+        }
+        throw new Error(`${label}: timer did not advance ${duration} us within the instruction budget`)
+    }
+    let streamPacketDelayUs = 0, streamStallUs = 0
     let onData
     const transport = {
         onData: callback => { onData = callback },
@@ -111,6 +120,15 @@ async function runUsbHost({ emu, handle, step, stage, sdk }) {
                 const chunk = packet(inEndpoint, undefined, context)
                 decoder.feed(chunk, decoded => { if (decoded.id === request.id && decoded.command === request.command) reply = true })
                 onData(chunk)
+                if (request.command === 0x622 && !reply && chunk.length === 64) {
+                    if (streamStallUs) {
+                        const duration = streamStallUs
+                        streamStallUs = 0
+                        advanceUs(duration, `${context} host stalled between IN packets`)
+                    } else if (streamPacketDelayUs) {
+                        advanceUs(streamPacketDelayUs, `${context} pacing host IN packets`)
+                    }
+                }
             }
             if (!reply) throw new Error(`No complete Master response for command ${request.command}`)
         }
@@ -135,6 +153,57 @@ async function runUsbHost({ emu, handle, step, stage, sdk }) {
             assert.deepEqual(samples, Array.from({ length: count }, (_, index) => 19 - index))
             console.log('Master finite capture:', JSON.stringify({ status, samples }, (_, value) =>
                 typeof value === 'bigint' ? value.toString() : value))
+        }
+        const streamCheck = process.env.RP2350_STREAM_CHECK
+        if (streamCheck === '1' || streamCheck === 'stress') {
+            assert.ok(probe.captureStream, 'Master SDK must provide captureStream')
+            let operation = 'enter observe mode'
+            try {
+                await probe.safety.observe()
+                operation = 'start passive stream'
+                await probe.captureStream.start({ hz: 10000, width: 16, mask: 1 })
+                const readBlock = async (sequence, label) => {
+                    operation = label
+                    for (let attempt = 0; attempt < 128; ++attempt) {
+                        const block = await probe.captureStream.read()
+                        if (block) {
+                            assert.equal(block.sequence, sequence)
+                            assert.equal(block.packed.length, 512)
+                            for (let offset = 0; offset < block.packed.length; offset += 4)
+                                assert.equal(block.packed.readUInt32LE(offset) & ~0x00010001, 0)
+                            return block
+                        }
+                        for (let instruction = 0; instruction < 50000; ++instruction) step('between passive stream reads')
+                    }
+                    throw new Error(`No complete stream block: ${JSON.stringify(await probe.captureStream.status())}`)
+                }
+                const block = await readBlock(0, 'read first stream block')
+                console.log('Master first stream block:', JSON.stringify({ sequence: block.sequence, bytes: block.packed.length }))
+                if (streamCheck === 'stress') {
+                    streamPacketDelayUs = 250
+                    for (let sequence = 1; sequence < 6; ++sequence) await readBlock(sequence, `paced stream block ${sequence}`)
+                    streamPacketDelayUs = 0
+                    streamStallUs = 80000
+                    await readBlock(6, 'drain in-flight block after host stall')
+                    assert.equal(streamStallUs, 0)
+                    operation = 'check overflow after host stall'
+                    const status = await probe.captureStream.status()
+                    assert.equal(status.state, 'overflow')
+                    assert.equal(status.blocksRead, 7)
+                    assert.equal(status.overruns, 1)
+                    await probe.captureStream.cancel()
+                    assert.equal((await probe.captureStream.status()).state, 'idle')
+                    await probe.captureStream.start({ hz: 10000, width: 16, mask: 1 })
+                    await readBlock(0, 'read first block after restart')
+                    console.log('Master stream stress: 7 ordered blocks, paced IN, 80 ms IN stall, overflow, and restart')
+                }
+                operation = 'cancel stream'
+                await probe.captureStream.cancel()
+                operation = 'check Master responsiveness after cancel'
+                await probe.system.info()
+            } catch (error) {
+                throw new Error(`Master passive streaming stopped at ${operation}: ${error.message}`, { cause: error })
+            }
         }
     } finally {
         await probe.close()

@@ -1039,7 +1039,26 @@ static void rp2350_peripheral_stop(cortex_emu_t *emu, uint32_t addr, uint32_t va
     emu->halted = 1;
 }
 
-static int rp2350_pio_step(rp2350_pio_t *pio, unsigned index) {
+static unsigned rp2350_gpio_override(unsigned value, unsigned selector) {
+    return selector < 2u ? value ^ selector : selector & 1u;
+}
+
+static unsigned rp2350_gpio_input(const cortex_emu_t *emu, unsigned pin) {
+    if (pin >= 30u) return 0;
+    uint32_t pad = emu->rp2350_gpio_pad[pin], ctrl = emu->rp2350_gpio_ctrl[pin];
+    unsigned level = 0;
+    if ((pad & 0x140u) == 0x40u) {
+        unsigned sio = (ctrl & 31u) == 5u;
+        unsigned enabled = sio && ((emu->rp2350_gpio_oe >> pin) & 1u);
+        if (!(pad & 0x80u) && rp2350_gpio_override(enabled, (ctrl >> 14) & 3u))
+            level = rp2350_gpio_override(sio ? (emu->rp2350_gpio_out >> pin) & 1u : 0, (ctrl >> 12) & 3u);
+        else
+            level = (pad & 0xcu) == 8u;
+    }
+    return rp2350_gpio_override(level, (ctrl >> 16) & 3u);
+}
+
+static int rp2350_pio_step(cortex_emu_t *emu, rp2350_pio_t *pio, unsigned index) {
     rp2350_pio_sm_t *sm = &pio->sm[index];
     unsigned instruction = pio->program[sm->pc];
     unsigned next = sm->pc == ((sm->execctrl >> 12) & 31u) ? (sm->execctrl >> 7) & 31u : (sm->pc + 1u) & 31u;
@@ -1052,7 +1071,7 @@ static int rp2350_pio_step(rp2350_pio_t *pio, unsigned index) {
             else if (source != 4) return -1;
             break;
         case 2: {
-            if (source != 1 && source != 2) return -1;
+            if (source > 2) return -1;
             unsigned bits = operand ? operand : 32u;
             unsigned threshold = (sm->shiftctrl >> 20) & 31u;
             int push = (sm->shiftctrl & 0x10000u) && sm->shift_count + bits >= (threshold ? threshold : 32u);
@@ -1060,7 +1079,14 @@ static int rp2350_pio_step(rp2350_pio_t *pio, unsigned index) {
                 pio->debug |= 1u << index;
                 return 0;
             }
-            uint32_t value = (source == 1 ? sm->x : sm->y) & (UINT32_MAX >> (32u - bits));
+            uint32_t value = source == 1 ? sm->x : source == 2 ? sm->y : 0;
+            if (!source) {
+                unsigned base = (sm->pinctrl >> 15) & 31u;
+                unsigned count = sm->shiftctrl & 31u;
+                for (unsigned bit = 0; bit < bits && (!count || bit < count); ++bit)
+                    value |= rp2350_gpio_input(emu, pio->gpio_base + ((base + bit) & 31u)) << bit;
+            }
+            value &= UINT32_MAX >> (32u - bits);
             if (bits == 32u) sm->isr = value;
             else if (sm->shiftctrl & 0x40000u) sm->isr = (sm->isr >> bits) | (value << (32u - bits));
             else sm->isr = (sm->isr << bits) | value;
@@ -1108,7 +1134,7 @@ static void rp2350_advance_capture_io(cortex_emu_t *emu, uint64_t cycles) {
             if (!(divisor >> 8)) divisor = 65536u * 256u;
             uint64_t phase = sm->phase + cycles * 256u;
             while (phase >= divisor) {
-                if (rp2350_pio_step(pio, index)) {
+                if (rp2350_pio_step(emu, pio, index)) {
                     rp2350_peripheral_stop(emu, 0x50200048u + (block << 20) + sm->pc * 4u, pio->program[sm->pc]);
                     return;
                 }

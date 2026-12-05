@@ -371,14 +371,16 @@ state machine.
 | Cortex-M33 | Startup instruction subset; unsupported faults and exceptions stop execution |
 | RP2350A startup | Unmodified Cortex-probe ELF reaches `main`; the A2 core 1 ROM launches `core_worker` through SIO FIFO |
 | Virtual USB and Master SDK | TinyUSB enumerates and answers INFO, capabilities and diagnostics |
-| RP2350 PIO and DMA | Finite packed countdown executes PIO instructions and transfers real RX FIFO words to SRAM |
+| RP2350 PIO and DMA | Finite packed countdown and passive pin capture transfer RX FIFO words to SRAM |
 | Asynchronous stimulus and virtual SWD | Not verified; the stimulus path requires a locked external receiver and DMA to PIO TX |
-| Exact-image streaming reproduction and physical validation | Not verified |
+| RP2350 continuous streaming | Archived firmware reproduces its undersized reply-buffer fault; corrected firmware passes virtual USB streaming and host stalls. Physical lockup not attributed. |
 
 The RP2350 RX DMA model and its native register tests use the public
 [RP2350 datasheet](https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf)
-DMA and PIO register descriptions: channel aliases, `MULTI_CHAN_TRIGGER`,
-`CHAIN_TO`, `RING_SIZE`, `INTR`, `CHAN_ABORT`, PIO RX DREQ, and `FLEVEL`.
+DMA, PIO and GPIO descriptions: channel aliases, `MULTI_CHAN_TRIGGER`,
+`CHAIN_TO`, `RING_SIZE`, `INTR`, `CHAN_ABORT`, RX DREQ, `FLEVEL`, `IN PINS`,
+pin selection, pad pulls and GPIO overrides. The GPIO model is digital; it does
+not model electrical contention or arbitrary external drive.
 Out-of-range DMA destinations stop the emulator at the attempted write; this
 diagnostic does not model the RP2350 bus-error recovery sequence.
 
@@ -396,7 +398,9 @@ Set `ELF` to the archived Cortex-probe ELF (SHA-256 `eed9dd1fdab0a02ce49384b5c7a
 
 The runner starts at the application reset vector on Secure privileged core 0, with XIP already available. With a matching `ROM_ELF`, it starts core 1 at the A2 ROM's `core1_boot_path`. The emulator schedules independent CPU states against common virtual time. The firmware and ROM perform the FIFO launch themselves; the emulator does not synthesize handshake replies. This is not a full power-on ROM boot. Boot RAM contains a deterministic virtual board ID, and the RCP uses an emulator-owned canary salt. Timer, GPIO, USB and Secure interrupt behavior are partial, and TrustZone transitions and silicon timing are not modeled.
 
-`RP2350_EXPECT_SERVICE=1` verifies sustained TinyUSB task entry after core 1 launch. The virtual USB host enumerates through EP0 and discovers the Master CDC endpoints from the firmware descriptors. With the SDK configured, it sends real Master requests over those endpoints. `RP2350_USB_TRACE=1` logs virtual USB payloads, and `RP2350_TRACE_PC=0xADDRESS,...` records registers at selected PCs during USB traffic. Add `RP2350_CAPTURE_CHECK=1` to the USB host command to verify a 17-sample packed countdown at 1 MHz through the normal SDK and observe session. The PIO execution subset and DMA RX transfers are sufficient for this test, not general PIO, all DMA modes, external GPIO sampling or streaming. None of these modes replays the archived streaming failure or flashes hardware.
+`RP2350_EXPECT_SERVICE=1` verifies sustained TinyUSB task entry after core 1 launch. The virtual USB host enumerates through EP0 and discovers the Master CDC endpoints from the firmware descriptors. With the SDK configured, it sends real Master requests over those endpoints. `RP2350_USB_TRACE=1` logs virtual USB payloads. `RP2350_TRACE_PC=0xADDRESS,...` retains symbolized register snapshots on either core at selected PCs during USB traffic and dumps them on an emulator stop. `RP2350_TRACE_LIMIT` bounds the tail (default 32, maximum 1024).
+
+Add `RP2350_CAPTURE_CHECK=1` to the USB host command to verify a 17-sample packed countdown at 1 MHz. Use `RP2350_STREAM_CHECK=1` with a 10,000,000-instruction budget for the first 10 kHz passive block, or `RP2350_STREAM_CHECK=stress` with a 120,000,000-instruction budget for the corrected image. The stress check spans DMA rollover, paced CDC IN, an 80 ms IN stall during a response, overflow, cancellation, restart, and a fresh INFO request. The archived image is expected to stop in `probe_put32` at `0x20082000` during its first block. These checks do not flash any hardware or establish timing parity with silicon.
 
 On checked Generic backing, `cortex_emu_configure_irq_count` (WASM: `configureIrqCount`) opts into 1 to 64 external interrupt lines on M3/M4, or 1 to 32 on M0/M0+. Set it after `configure_memory` and before reset. This configures the modeled enable, pending and priority banks; it does not add security targeting, IRQ sources, cores or active-bank behavior. Legacy profile defaults are unchanged.
 
