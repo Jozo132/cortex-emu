@@ -305,6 +305,10 @@ struct cortex_emu {
     uint32_t rp2350_pll[2][4];
     uint64_t rp2350_pll_changed_at[2];
     uint32_t rp2350_ticks[6][2];
+    uint32_t rp2350_watchdog_ctrl, rp2350_watchdog_time, rp2350_watchdog_reason;
+    uint32_t rp2350_watchdog_scratch[8], rp2350_watchdog_select, rp2350_watchdog_pending;
+    uint32_t rp2350_run_control;
+    uint64_t rp2350_watchdog_phase;
     uint32_t rp2350_exclusive_address;
     uint32_t rp2350_exclusive_width;
     uint32_t rp2350_actlr;

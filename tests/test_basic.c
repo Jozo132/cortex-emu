@@ -302,6 +302,61 @@ static void test_rp2350_startup(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_rp2350_watchdog(void) {
+    const uint32_t ctrl = 0x400d8000u, load = ctrl + 4, reason = ctrl + 8, scratch = ctrl + 12;
+    const uint32_t wdsel = 0x40018008u, tick = 0x40108030u;
+    const uint32_t enabled = 1u << 30, pause_mask = 7u << 24;
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine || cortex_emu_configure_rp2350(machine, 4u << 20)) die("RP2350 watchdog configuration");
+    cortex_emu_load_flash(machine, 0, 0x20001000u);
+    cortex_emu_load_flash(machine, 4, 0x10000009u);
+    cortex_emu_load_flash(machine, 8, 0x1044ec40u);
+    cortex_emu_load_flash(machine, 12, 0xe7fee7feu);
+    cortex_emu_reset(machine);
+    if (cortex_emu_read32(machine, ctrl) != pause_mask || cortex_emu_read32(machine, reason))
+        die("RP2350 watchdog cold reset defaults");
+    for (unsigned word = 0; word < 8; ++word) cortex_emu_write32(machine, scratch + 4 * word, 0xfeed0000u + word);
+    cortex_emu_write32(machine, wdsel, 0x01fffff3u);
+    cortex_emu_write32(machine, 0x40028004u, 5);
+    cortex_emu_write32(machine, 0xe000ed88u, 3);
+    cortex_emu_set_reg(machine, 0, 1);
+    cortex_emu_step(machine);
+    if (!(cortex_emu_read32(machine, 0x40028000u) & (1u << 13))) die("RP2350 GPIO status must reflect active output enable");
+    cortex_emu_write32(machine, tick + 4, 4);
+    cortex_emu_write32(machine, load, 0xff000003u);
+    cortex_emu_write32(machine, ctrl, enabled | pause_mask);
+    cortex_emu_set_rp2350_run_control(machine, 1u);
+    cortex_emu_run(machine, 16);
+    if (cortex_emu_read32(machine, ctrl) != (enabled | pause_mask | 3u)) die("RP2350 watchdog tick disabled or LOAD mask");
+    cortex_emu_write32(machine, tick, 1);
+    if (cortex_emu_read32(machine, tick + 8) != 4) die("RP2350 watchdog tick divider starts at CYCLES");
+    for (unsigned pause = 2; pause < 5; ++pause) {
+        cortex_emu_set_rp2350_run_control(machine, 1u | (1u << pause));
+        cortex_emu_run(machine, 16);
+        if (cortex_emu_read32(machine, ctrl) != (enabled | pause_mask | 3u)) die("RP2350 watchdog debug/JTAG pause");
+    }
+    cortex_emu_set_rp2350_run_control(machine, 1u);
+    cortex_emu_run(machine, 11);
+    if (cortex_emu_read32(machine, tick + 8) != 1) die("RP2350 watchdog tick COUNT shows remaining reference cycles");
+    if ((cortex_emu_read32(machine, ctrl) & 0xffffffu) != 1 || cortex_emu_read32(machine, reason))
+        die("RP2350 watchdog must count one unit per tick");
+    cortex_emu_run(machine, 1);
+    if (cortex_emu_read32(machine, reason) != 1 || cortex_emu_read32(machine, ctrl) != pause_mask ||
+        cortex_emu_read32(machine, 0xd0000030u) || (cortex_emu_read32(machine, 0x40028000u) & (1u << 13)))
+        die("RP2350 watchdog timeout must reset GPIO and latch TIMER");
+    for (unsigned word = 0; word < 8; ++word)
+        if (cortex_emu_read32(machine, scratch + 4 * word) != 0xfeed0000u + word) die("RP2350 watchdog must retain scratch");
+    cortex_emu_write32(machine, wdsel, 0x01fffff3u);
+    cortex_emu_write32(machine, ctrl + 0x2000u, 1u << 31);
+    if (cortex_emu_read32(machine, ctrl) & (1u << 31)) die("RP2350 watchdog TRIGGER must self-clear");
+    cortex_emu_step(machine);
+    if (cortex_emu_read32(machine, reason) != 2 || cortex_emu_read32(machine, scratch + 28) != 0xfeed0007u)
+        die("RP2350 watchdog forced reset must latch FORCE and retain scratch");
+    cortex_emu_reset(machine);
+    if (cortex_emu_read32(machine, reason) || cortex_emu_read32(machine, scratch + 28)) die("RP2350 cold reset must clear watchdog retention");
+    cortex_emu_destroy(machine);
+}
+
 static void test_rp2350_pio_dma(void) {
     const uint32_t pio = 0x50200000u, dma = 0x50000000u, target = 0x20081ff8u;
     const uint32_t busy = 1u << 26;
@@ -415,6 +470,7 @@ int main(int argc, char **argv) {
     test_extended_memory();
     test_extended_irq_count();
     test_rp2350_startup();
+    test_rp2350_watchdog();
     test_rp2350_pio_dma();
     test_rp2350_pio_pin_capture();
     test_image_loaders();

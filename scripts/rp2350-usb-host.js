@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 
-async function runUsbHost({ emu, handle, step, stage, sdk }) {
+async function runUsbHost({ emu, handle, step, stage, sdk, onHealthy, recoveryStage, afterRecoveryExit }) {
     let address = 0
     const read32 = addr => emu.cortex_emu_read32(handle, addr) >>> 0
     const wait = (operation, label) => {
@@ -138,7 +138,29 @@ async function runUsbHost({ emu, handle, step, stage, sdk }) {
         console.log('Master INFO:', JSON.stringify(await probe.system.info()))
         console.log('Master capabilities:', JSON.stringify(await probe.system.capabilities()))
         console.log('Master diagnostics:', JSON.stringify(await probe.system.diagnostics()))
-        if (process.env.RP2350_CAPTURE_CHECK === '1') {
+        if (recoveryStage !== undefined) {
+            const recovery = await probe.request(0x000a)
+            assert.equal(recovery.length, 9)
+            assert.equal(recovery.readUInt32LE(0), 1)
+            assert.equal(recovery.readUInt32LE(4), recoveryStage)
+            assert.equal(recovery[8], 1)
+            for (let pin = 0; pin < 29; ++pin) {
+                if (pin >= 23 && pin <= 25) continue
+                const gpio = await probe.gpio.status(pin)
+                assert.equal(gpio.function, 5)
+                assert.equal(gpio.outputEnabled || gpio.pullUp || gpio.pullDown, false)
+                assert.equal(gpio.inputEnabled, true)
+            }
+            await assert.rejects(() => probe.safety.observe(), { status: 4 })
+            await assert.rejects(() => probe.captureStream.start({ hz: 10000, width: 16, mask: 1 }), { status: 4 })
+            await probe.system.info()
+            return
+        }
+        if (afterRecoveryExit) {
+            const recovery = await probe.request(0x000a)
+            assert.deepEqual(recovery, Buffer.alloc(9), 'Power cycle must clear watchdog recovery status')
+        }
+        if (!afterRecoveryExit && process.env.RP2350_CAPTURE_CHECK === '1') {
             const count = 17
             await probe.safety.observe()
             await probe.capture.start({ hz: 1000000, count, width: 8, mode: 5 })
@@ -154,8 +176,8 @@ async function runUsbHost({ emu, handle, step, stage, sdk }) {
             console.log('Master finite capture:', JSON.stringify({ status, samples }, (_, value) =>
                 typeof value === 'bigint' ? value.toString() : value))
         }
-        const streamCheck = process.env.RP2350_STREAM_CHECK
-        if (streamCheck === '1' || streamCheck === 'stress') {
+        const streamCheck = afterRecoveryExit ? 'recovery-exit' : process.env.RP2350_STREAM_CHECK
+        if (afterRecoveryExit || streamCheck === '1' || streamCheck === 'stress') {
             assert.ok(probe.captureStream, 'Master SDK must provide captureStream')
             let operation = 'enter observe mode'
             try {
@@ -179,6 +201,9 @@ async function runUsbHost({ emu, handle, step, stage, sdk }) {
                 }
                 const block = await readBlock(0, 'read first stream block')
                 console.log('Master first stream block:', JSON.stringify({ sequence: block.sequence, bytes: block.packed.length }))
+                if (afterRecoveryExit) {
+                    for (let sequence = 1; sequence < 4; ++sequence) await readBlock(sequence, `post-recovery block ${sequence}`)
+                }
                 if (streamCheck === 'stress') {
                     streamPacketDelayUs = 250
                     for (let sequence = 1; sequence < 6; ++sequence) await readBlock(sequence, `paced stream block ${sequence}`)
@@ -201,10 +226,12 @@ async function runUsbHost({ emu, handle, step, stage, sdk }) {
                 await probe.captureStream.cancel()
                 operation = 'check Master responsiveness after cancel'
                 await probe.system.info()
+                if (afterRecoveryExit) console.log('Master recovery exit: fresh ordered capture blocks 0-3; INFO responds')
             } catch (error) {
                 throw new Error(`Master passive streaming stopped at ${operation}: ${error.message}`, { cause: error })
             }
         }
+        if (onHealthy) await onHealthy(probe)
     } finally {
         await probe.close()
     }

@@ -1,6 +1,7 @@
 'use strict'
 
 const { execFileSync } = require('node:child_process')
+const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { runUsbHost } = require('./rp2350-usb-host.js')
@@ -53,10 +54,13 @@ async function main() {
         const rom = fs.readFileSync(romPath)
         if (emu.cortex_emu_load_rp2350_rom(handle, stage(rom), rom.length)) throw new Error('Mask ROM import failed')
     }
-    emu.cortex_emu_reset(handle)
     const core1Entry = symbols.find(({ name }) => name === 'core1_boot_path')?.address
-    if (romPath && core1Entry !== undefined && emu.cortex_emu_start_rp2350_core1(handle, core1Entry | 1))
-        throw new Error('Core 1 ROM startup failed')
+    const powerCycle = () => {
+        emu.cortex_emu_reset(handle)
+        if (romPath && core1Entry !== undefined && emu.cortex_emu_start_rp2350_core1(handle, core1Entry | 1))
+            throw new Error('Core 1 ROM startup failed')
+    }
+    powerCycle()
 
     let core = 0
     const reg = (index, cpu = core) => emu.cortex_emu_get_rp2350_core_reg(handle, cpu, index) >>> 0
@@ -132,7 +136,82 @@ async function main() {
                         throw new Error(`${label}: ${state(core, attemptedPc)} stop=${stop(0)} address=${hex(stop(1))} width=${stop(2)} value=${hex(stop(3))} ${registers()}`)
                     }
                 }
-                await runUsbHost({ emu, handle, step, stage, sdk: process.env.RP2350_MASTER_SDK })
+                const options = { emu, handle, step, stage, sdk: process.env.RP2350_MASTER_SDK }
+                const fault = process.env.RP2350_WATCHDOG_STALL_CORE
+                if (fault === undefined) {
+                    await runUsbHost(options)
+                    return
+                }
+                assert.ok(options.sdk && (fault === '0' || fault === '1'), 'Watchdog check requires Master SDK and a core (0 or 1)')
+                const watchdog = 0x400d8000, timer = 0x400b0028
+                const read = addr => emu.cortex_emu_read32(handle, addr) >>> 0
+                let lastFeed
+                const recordFeed = () => {
+                    if (!emu.cortex_emu_is_watch_triggered(handle)) return
+                    lastFeed = { cycles: cycles(), timerUs: read(timer), remaining: read(watchdog) & 0xffffff }
+                    emu.cortex_emu_set_watchpoint(handle, watchdog + 4)
+                }
+                emu.cortex_emu_set_watchpoint(handle, watchdog + 4)
+                options.step = label => { step(label); recordFeed() }
+                const runUntil = (label, done, budget = () => 32768) => {
+                    for (let batch = 0; batch < 20000; ++batch) {
+                        if (done()) return
+                        if (!emu.cortex_emu_run(handle, budget()) || stop(0) || emu.cortex_emu_is_halted(handle))
+                            throw new Error(`${label}: ${state()} stop=${stop(0)} address=${hex(stop(1))}`)
+                        recordFeed()
+                    }
+                    throw new Error(`${label}: virtual cycle budget exhausted`)
+                }
+                let expectedStage, interrupted
+                await runUsbHost({ ...options, onHealthy: async probe => {
+                    const initial = await probe.request(0x000a)
+                    assert.equal(initial.length, 9)
+                    assert.equal(initial.readUInt32LE(0), 0)
+                    assert.equal(initial[8], 0)
+                    assert.ok(read(watchdog) & 0x40000000, 'Firmware never armed the watchdog')
+                    const start = read(timer)
+                    runUntil('healthy foreground and worker', () => {
+                        assert.equal(read(watchdog + 8), 0, 'Healthy operation reset unexpectedly')
+                        return ((read(timer) - start) >>> 0) >= 1100000
+                    })
+                    await probe.safety.observe()
+                    await probe.captureStream.start({ hz: 10000, width: 16, mask: 1 })
+                    assert.equal((await probe.captureStream.status()).state, 'running')
+                    const core = Number(fault)
+                    assert.equal(read(watchdog + 0x0c), 0x43505744)
+                    const before = cycles(), stallStartedUs = read(timer)
+                    let remaining, lastTimerUs
+                    emu.cortex_emu_set_rp2350_run_control(handle, 1 << core)
+                    runUntil(`stall core ${core}`, () => read(watchdog + 8) === 1, () => {
+                        expectedStage = read(watchdog + 0x10)
+                        remaining = read(watchdog) & 0xffffff
+                        lastTimerUs = read(timer)
+                        return remaining > 2 ? Math.min(32768, (remaining - 2) * 100) : 1
+                    })
+                    assert.equal(remaining, 1, 'Expected the watchdog countdown to expire on the final tick')
+                    assert.ok(expectedStage >= 2 && expectedStage <= 5, 'Expected a retained foreground stage')
+                    assert.equal(lastFeed?.remaining, 1000000, 'Expected the firmware to reload a 1 s watchdog')
+                    const feedToLastTimerUs = (lastTimerUs - lastFeed.timerUs) >>> 0
+                    assert.ok(Math.abs(feedToLastTimerUs - 1000000) <= 1, 'Expected expiry one second after the last feed')
+                    interrupted = { core, cyclesUntilReset: cycles() - before,
+                        stallToLastTimerUs: (lastTimerUs - stallStartedUs) >>> 0,
+                        lastFeedToResetCycles: cycles() - lastFeed.cycles, feedToLastTimerUs, expectedStage }
+                } })
+                emu.cortex_emu_clear_watchpoint(handle)
+                options.step = step
+                assert.ok(interrupted, 'Watchdog case did not run')
+                const waitForUsb = label => {
+                    for (let attempt = 0; reg(15, 0) !== servicePc; ++attempt) {
+                        assert.ok(attempt < 1000000, `${label}: firmware did not reach TinyUSB service`)
+                        step(label)
+                    }
+                }
+                waitForUsb('watchdog recovery boot')
+                await runUsbHost({ ...options, recoveryStage: expectedStage })
+                powerCycle()
+                waitForUsb('explicit virtual power cycle after watchdog recovery')
+                await runUsbHost({ ...options, afterRecoveryExit: true })
+                console.log('Master watchdog recovery:', JSON.stringify(interrupted))
                 return
             }
             if (usbReset && emu.cortex_emu_rp2350_usb_bus_reset(handle)) throw new Error('Virtual USB bus reset rejected')

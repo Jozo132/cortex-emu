@@ -119,6 +119,8 @@ int cortex_emu_configure_irq_count(cortex_emu_t *emu, uint32_t count);
 int cortex_emu_configure_rp2350(cortex_emu_t *emu, uint32_t flash_size);
 int cortex_emu_load_rp2350_rom(cortex_emu_t *emu, const uint8_t *image, uint32_t size);
 int cortex_emu_start_rp2350_core1(cortex_emu_t *emu, uint32_t rom_thumb_entry);
+/* Bits 0-1 stall cores, bits 2-3 halt them in debug, bit 4 marks JTAG bus access. */
+void cortex_emu_set_rp2350_run_control(cortex_emu_t *emu, uint32_t flags);
 uint32_t cortex_emu_get_rp2350_core_reg(const cortex_emu_t *emu, uint32_t core, uint32_t reg);
 uint32_t cortex_emu_get_rp2350_next_core(const cortex_emu_t *emu);
 double cortex_emu_get_rp2350_instructions(const cortex_emu_t *emu, uint32_t core);
