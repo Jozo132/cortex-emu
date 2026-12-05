@@ -53,6 +53,13 @@ uint32_t emu_hard_fault(cortex_emu_t *emu, uint32_t code) {
     }
     emu->hard_fault_count++;
     emu->hard_fault_code = code;
+    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
+        emu->rp2350_stop[0] = CORTEX_EMU_RP2350_STOP_FAULT;
+        emu->rp2350_stop[1] = emu->last_pc;
+        emu->rp2350_stop[3] = code;
+        emu->halted = 1;
+        return 0;
+    }
     if (emu->active_exception == 3) {
         emu->lockup = 1;
         emu->halted = 1;
@@ -207,6 +214,14 @@ void emu_check_pending_interrupts(cortex_emu_t *emu) {
 }
 
 void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
+        emu->exception_entry_count++;
+        emu->rp2350_stop[0] = CORTEX_EMU_RP2350_STOP_EXCEPTION;
+        emu->rp2350_stop[1] = emu->regs[15];
+        emu->rp2350_stop[3] = (uint32_t)exc_num;
+        emu->halted = 1;
+        return;
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu->exception_entry_count++;
         if (exc_num >= 16 && exc_num < 16 + MAX_IRQ) emu->irq_entry_count[exc_num - 16]++;

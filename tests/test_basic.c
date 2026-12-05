@@ -250,6 +250,29 @@ static void test_archived_probe_images(const char *elf_path, const char *uf2_pat
     printf("Archived Cortex-probe images agree on %u flash bytes; no instructions executed\n", flash_end - flash);
 }
 
+static void test_rp2350_startup(void) {
+    const uint32_t stack = 0x20001000u;
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine || cortex_emu_configure_rp2350(machine, 4u << 20)) die("RP2350 configuration");
+    cortex_emu_load_flash(machine, 0, stack);
+    cortex_emu_load_flash(machine, 4, 0x10000009u);
+    cortex_emu_load_flash(machine, 8, 0xfb04f85du);
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, stack, 0x1000000du);
+    cortex_emu_step(machine);
+    if (cortex_emu_get_reg(machine, 15) != 0x1000000cu || cortex_emu_get_reg(machine, 13) != stack + 4)
+        die("post-indexed LDR PC must write back SP");
+    cortex_emu_write32(machine, 0x4002a004u, 0x1000u);
+    cortex_emu_write32(machine, 0x4003b004u, 0x100u);
+    if (cortex_emu_read32(machine, 0x40028004u) != 0x101fu || cortex_emu_read32(machine, 0x40038004u) != 0x16u)
+        die("RP2350 GPIO atomic aliases");
+    cortex_emu_read32(machine, 0xd0000050u);
+    if (cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND) != CORTEX_EMU_RP2350_STOP_READ ||
+        cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_ADDRESS) != 0xd0000050u)
+        die("RP2350 must report unimplemented FIFO access");
+    cortex_emu_destroy(machine);
+}
+
 int main(int argc, char **argv) {
     if (argc == 3) {
         test_archived_probe_images(argv[1], argv[2]);
@@ -258,6 +281,7 @@ int main(int argc, char **argv) {
     if (argc != 1) die("expected no arguments or the archived Cortex-probe ELF and UF2 paths");
     test_extended_memory();
     test_extended_irq_count();
+    test_rp2350_startup();
     test_image_loaders();
     test_mrs_apsr();
     test_f103_adc_profile();

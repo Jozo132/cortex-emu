@@ -37,6 +37,7 @@ extern "C" {
 #define CORTEX_EMU_CORE_M0PLUS 1
 #define CORTEX_EMU_CORE_M3 2
 #define CORTEX_EMU_CORE_M4 3
+#define CORTEX_EMU_CORE_M33 4
 
 #define CORTEX_EMU_DEVICE_GENERIC 0
 #define CORTEX_EMU_DEVICE_STM32F401 1
@@ -45,6 +46,7 @@ extern "C" {
 #define CORTEX_EMU_DEVICE_MM32F0010 3
 #define CORTEX_EMU_DEVICE_STM32F103 4
 #define CORTEX_EMU_DEVICE_CUSTOM 5
+#define CORTEX_EMU_DEVICE_RP2350 6
 
 #define CORTEX_EMU_CUSTOM_ABI_VERSION 1u
 #define CORTEX_EMU_CUSTOM_READ 0u
@@ -60,6 +62,7 @@ extern "C" {
 #define CORTEX_EMU_FAULT_BAD_COND 4
 #define CORTEX_EMU_FAULT_BAD_MISC 5
 #define CORTEX_EMU_FAULT_UNIMPL_32 6
+#define CORTEX_EMU_FAULT_RCP 7
 
 /* ── Register indices for get_reg / set_reg ──────────────────────────── */
 #define CORTEX_EMU_REG_XPSR 16
@@ -111,6 +114,19 @@ int cortex_emu_configure_memory(cortex_emu_t *emu, uint32_t core, uint32_t flash
 /** Configure 1 to 64 external interrupt lines on checked Generic memory (up to 32 on M0/M0+).
  *  Call after configuring memory and before resetting. Returns 0 or -1 on invalid input. */
 int cortex_emu_configure_irq_count(cortex_emu_t *emu, uint32_t count);
+
+/** Experimental Secure core-0 startup from flash vectors with XIP already available. */
+int cortex_emu_configure_rp2350(cortex_emu_t *emu, uint32_t flash_size);
+int cortex_emu_load_rp2350_rom(cortex_emu_t *emu, const uint8_t *image, uint32_t size);
+uint32_t cortex_emu_get_rp2350_stop(const cortex_emu_t *emu, uint32_t field);
+#define CORTEX_EMU_RP2350_STOP_KIND 0
+#define CORTEX_EMU_RP2350_STOP_ADDRESS 1
+#define CORTEX_EMU_RP2350_STOP_WIDTH 2
+#define CORTEX_EMU_RP2350_STOP_VALUE 3
+#define CORTEX_EMU_RP2350_STOP_READ 1
+#define CORTEX_EMU_RP2350_STOP_WRITE 2
+#define CORTEX_EMU_RP2350_STOP_FAULT 3
+#define CORTEX_EMU_RP2350_STOP_EXCEPTION 4
 
 int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device);
 uint32_t cortex_emu_get_device(const cortex_emu_t *emu);
