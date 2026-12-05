@@ -25,7 +25,9 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
                 uint32_t rd = hw & 7;
                 uint32_t rnVal = emu->regs[rn];
                 uint32_t operand = isImm ? rm_imm : emu->regs[rm_imm];
-                uint32_t result = isSub ? addWithCarry(emu, rnVal, ~operand, 1) : addWithCarry(emu, rnVal, operand, 0);
+                uint32_t result;
+                if (in_it_block) result = isSub ? rnVal - operand : rnVal + operand;
+                else result = isSub ? addWithCarry(emu, rnVal, ~operand, 1) : addWithCarry(emu, rnVal, operand, 0);
                 emu->regs[rd] = result;
                 return 1;
             }
@@ -75,9 +77,9 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
             } else if (op == 1) {
                 addWithCarry(emu, emu->regs[rd], ~imm8, 1);
             } else if (op == 2) {
-                emu->regs[rd] = addWithCarry(emu, emu->regs[rd], imm8, 0);
+                emu->regs[rd] = in_it_block ? emu->regs[rd] + imm8 : addWithCarry(emu, emu->regs[rd], imm8, 0);
             } else {
-                emu->regs[rd] = addWithCarry(emu, emu->regs[rd], ~imm8, 1);
+                emu->regs[rd] = in_it_block ? emu->regs[rd] - imm8 : addWithCarry(emu, emu->regs[rd], ~imm8, 1);
             }
             return 1;
         }
@@ -370,7 +372,9 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
             uint32_t rd = hw & 7;
             uint32_t rnVal = emu->regs[rn];
             uint32_t operand = isImm ? rm_imm : emu->regs[rm_imm];
-            uint32_t result = isSub ? addWithCarry(emu, rnVal, ~operand, 1) : addWithCarry(emu, rnVal, operand, 0);
+            uint32_t result;
+            if (in_it_block) result = isSub ? rnVal - operand : rnVal + operand;
+            else result = isSub ? addWithCarry(emu, rnVal, ~operand, 1) : addWithCarry(emu, rnVal, operand, 0);
             emu->regs[rd] = result;
             return 1;
         }
@@ -420,9 +424,9 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
         } else if (op == 1) {
             addWithCarry(emu, emu->regs[rd], ~imm8, 1);
         } else if (op == 2) {
-            emu->regs[rd] = addWithCarry(emu, emu->regs[rd], imm8, 0);
+            emu->regs[rd] = in_it_block ? emu->regs[rd] + imm8 : addWithCarry(emu, emu->regs[rd], imm8, 0);
         } else {
-            emu->regs[rd] = addWithCarry(emu, emu->regs[rd], ~imm8, 1);
+            emu->regs[rd] = in_it_block ? emu->regs[rd] - imm8 : addWithCarry(emu, emu->regs[rd], ~imm8, 1);
         }
         return 1;
     }

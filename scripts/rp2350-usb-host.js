@@ -133,7 +133,8 @@ async function runUsbHost({ emu, handle, step, stage, sdk }) {
             assert.equal(status.count, count)
             const samples = await probe.capture.read(0, count)
             assert.deepEqual(samples, Array.from({ length: count }, (_, index) => 19 - index))
-            console.log('Master finite capture:', JSON.stringify({ status, samples }))
+            console.log('Master finite capture:', JSON.stringify({ status, samples }, (_, value) =>
+                typeof value === 'bigint' ? value.toString() : value))
         }
     } finally {
         await probe.close()

@@ -76,6 +76,19 @@ typedef struct {
 #define PERIPH_TIM14_LEGACY_OFF 0x5800
 
 /* ── Full emulator state ─────────────────────────────────────────────── */
+typedef struct {
+    uint32_t clkdiv, execctrl, shiftctrl, pinctrl;
+    uint32_t phase, x, y, isr, osr;
+    uint32_t tx[8], rx[8];
+    unsigned pc, shift_count, tx_head, tx_count, rx_head, rx_count;
+} rp2350_pio_sm_t;
+
+typedef struct {
+    uint32_t gpio_base, control, debug;
+    uint16_t program[32];
+    rp2350_pio_sm_t sm[4];
+} rp2350_pio_t;
+
 struct cortex_emu {
     uint32_t exception_return_penalty;
     uint32_t stack_limit;
@@ -281,6 +294,9 @@ struct cortex_emu {
     uint32_t rp2350_usb_regs[39];
     uint64_t rp2350_usb_frame_phase;
     int rp2350_usb_sof_pending;
+    rp2350_pio_t rp2350_pio[3];
+    uint32_t rp2350_dma_channel[16][5];
+    uint32_t rp2350_dma_busy, rp2350_dma_intr, rp2350_dma_inte[4];
     uint32_t rp2350_resus_ctrl;
     uint32_t rp2350_xosc_ctrl;
     uint32_t rp2350_xosc_startup;

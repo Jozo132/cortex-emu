@@ -302,6 +302,36 @@ static void test_rp2350_startup(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_rp2350_pio_dma(void) {
+    const uint32_t pio = 0x50200000u, dma = 0x50000000u, target = 0x20000000u;
+    static const uint16_t program[] = {0x80a0, 0xa047, 0x4048, 0x0082, 0x0004};
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine || cortex_emu_configure_rp2350(machine, 4u << 20)) die("RP2350 configuration");
+    cortex_emu_load_flash(machine, 0, 0x20001000u);
+    cortex_emu_load_flash(machine, 4, 0x10000009u);
+    cortex_emu_load_flash(machine, 8, 0xe7fee7feu);
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0x40023000u, (1u << 11) | 4u);
+    cortex_emu_write32(machine, pio + 0xd0u, 0x00050000u);
+    for (unsigned index = 0; index < sizeof(program) / sizeof(*program); ++index)
+        cortex_emu_write32(machine, pio + 0x48u + index * 4u, program[index]);
+    cortex_emu_write32(machine, pio + 0x10u, 3);
+    cortex_emu_write32(machine, dma, pio + 0x20u);
+    cortex_emu_write32(machine, dma + 4u, target);
+    cortex_emu_write32(machine, dma + 8u, 1);
+    cortex_emu_write32(machine, dma + 12u, 0x80049u);
+    for (unsigned instruction = 0; instruction < 8; ++instruction) cortex_emu_step(machine);
+    if (!(cortex_emu_read32(machine, dma + 12u) & 0x4000000u) || cortex_emu_read32(machine, target))
+        die("RP2350 DMA must wait for a PIO RX request");
+    cortex_emu_write32(machine, pio, 1);
+    for (unsigned instruction = 0; instruction < 16; ++instruction) cortex_emu_step(machine);
+    if (cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND) ||
+        cortex_emu_read32(machine, target) != 0x00010203u || cortex_emu_read32(machine, dma + 8u) ||
+        (cortex_emu_read32(machine, dma + 12u) & 0x4000000u) || cortex_emu_read32(machine, dma + 0x400u) != 1)
+        die("RP2350 PIO RX DMA must transfer the actual packed word and signal completion");
+    cortex_emu_destroy(machine);
+}
+
 int main(int argc, char **argv) {
     if (argc == 3) {
         test_archived_probe_images(argv[1], argv[2]);
@@ -311,6 +341,7 @@ int main(int argc, char **argv) {
     test_extended_memory();
     test_extended_irq_count();
     test_rp2350_startup();
+    test_rp2350_pio_dma();
     test_image_loaders();
     test_mrs_apsr();
     test_f103_adc_profile();

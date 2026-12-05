@@ -371,7 +371,8 @@ state machine.
 | Cortex-M33 | Startup instruction subset; unsupported faults and exceptions stop execution |
 | RP2350A startup | Unmodified Cortex-probe ELF reaches `main`; the A2 core 1 ROM launches `core_worker` through SIO FIFO |
 | Virtual USB and Master SDK | TinyUSB enumerates and answers INFO, capabilities and diagnostics |
-| RP2350 PIO, DMA and virtual SWD | Not implemented; the finite capture check stops at the PIO0 `SM0_EXECCTRL` read |
+| RP2350 PIO and DMA | Finite packed countdown executes PIO instructions and transfers real RX FIFO words to SRAM |
+| Asynchronous stimulus and virtual SWD | Not verified; the stimulus path requires a locked external receiver and DMA to PIO TX |
 | Exact-image streaming reproduction and physical validation | Not verified |
 
 The archive check is specific to build `128b8bd9ebc37234b083d41e`. Run `cortex_emu_test <original.elf> <original.uf2>` from a native build to compare the preserved applications without executing either one. This is image ingestion only; the Generic core is not an RP2350 CPU or peripheral substitute.
@@ -388,7 +389,7 @@ Set `ELF` to the archived Cortex-probe ELF (SHA-256 `eed9dd1fdab0a02ce49384b5c7a
 
 The runner starts at the application reset vector on Secure privileged core 0, with XIP already available. With a matching `ROM_ELF`, it starts core 1 at the A2 ROM's `core1_boot_path`. The emulator schedules independent CPU states against common virtual time. The firmware and ROM perform the FIFO launch themselves; the emulator does not synthesize handshake replies. This is not a full power-on ROM boot. Boot RAM contains a deterministic virtual board ID, and the RCP uses an emulator-owned canary salt. Timer, GPIO, USB and Secure interrupt behavior are partial, and TrustZone transitions and silicon timing are not modeled.
 
-`RP2350_EXPECT_SERVICE=1` verifies sustained TinyUSB task entry after core 1 launch. The virtual USB host enumerates through EP0 and discovers the Master CDC endpoints from the firmware descriptors. With the SDK configured, it sends real Master requests over those endpoints. `RP2350_USB_TRACE=1` logs virtual USB payloads, and `RP2350_TRACE_PC=0xADDRESS,...` records registers at selected PCs during USB traffic. `RP2350_CAPTURE_CHECK=1` attempts a bounded packed countdown capture and compares returned samples; it is not yet a passing check. None of these modes replays the archived streaming failure or flashes hardware.
+`RP2350_EXPECT_SERVICE=1` verifies sustained TinyUSB task entry after core 1 launch. The virtual USB host enumerates through EP0 and discovers the Master CDC endpoints from the firmware descriptors. With the SDK configured, it sends real Master requests over those endpoints. `RP2350_USB_TRACE=1` logs virtual USB payloads, and `RP2350_TRACE_PC=0xADDRESS,...` records registers at selected PCs during USB traffic. Add `RP2350_CAPTURE_CHECK=1` to the USB host command to verify a 17-sample packed countdown at 1 MHz through the normal SDK and observe session. The PIO execution subset and DMA RX transfers are sufficient for this test, not general PIO, all DMA modes, external GPIO sampling or streaming. None of these modes replays the archived streaming failure or flashes hardware.
 
 On checked Generic backing, `cortex_emu_configure_irq_count` (WASM: `configureIrqCount`) opts into 1 to 64 external interrupt lines on M3/M4, or 1 to 32 on M0/M0+. Set it after `configure_memory` and before reset. This configures the modeled enable, pending and priority banks; it does not add security targeting, IRQ sources, cores or active-bank behavior. Legacy profile defaults are unchanged.
 
