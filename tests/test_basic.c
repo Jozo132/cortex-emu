@@ -303,7 +303,8 @@ static void test_rp2350_startup(void) {
 }
 
 static void test_rp2350_pio_dma(void) {
-    const uint32_t pio = 0x50200000u, dma = 0x50000000u, target = 0x20000000u;
+    const uint32_t pio = 0x50200000u, dma = 0x50000000u, target = 0x20081ff8u;
+    const uint32_t busy = 1u << 26;
     static const uint16_t program[] = {0x80a0, 0xa047, 0x4048, 0x0082, 0x0004};
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine || cortex_emu_configure_rp2350(machine, 4u << 20)) die("RP2350 configuration");
@@ -317,18 +318,57 @@ static void test_rp2350_pio_dma(void) {
         cortex_emu_write32(machine, pio + 0x48u + index * 4u, program[index]);
     cortex_emu_write32(machine, pio + 0x10u, 3);
     cortex_emu_write32(machine, dma, pio + 0x20u);
-    cortex_emu_write32(machine, dma + 4u, target);
+    cortex_emu_write32(machine, dma + 4u, target + 4u);
     cortex_emu_write32(machine, dma + 8u, 1);
-    cortex_emu_write32(machine, dma + 12u, 0x80049u);
+    cortex_emu_write32(machine, dma + 0x10u, 0x83349u);
+    for (unsigned channel = 1; channel <= 2; ++channel) {
+        uint32_t base = dma + channel * 64u;
+        cortex_emu_write32(machine, base, pio + 0x20u);
+        cortex_emu_write32(machine, base + 4u, target);
+        cortex_emu_write32(machine, base + 8u, 2);
+        cortex_emu_write32(machine, base + 0x10u, 0x80049u | (channel << 13));
+    }
+    cortex_emu_write32(machine, dma + 0xc8u, 1);
+    if (cortex_emu_read32(machine, dma + 12u) & busy)
+        die("RP2350 DMA non-triggering control alias must not start a transfer");
+    cortex_emu_write32(machine, dma + 0x450u, 0xdu);
+    if (cortex_emu_read32(machine, dma + 0x450u) || !(cortex_emu_read32(machine, dma + 12u) & busy) ||
+        !(cortex_emu_read32(machine, dma + 0x8cu) & busy) || (cortex_emu_read32(machine, dma + 0xccu) & busy))
+        die("RP2350 DMA multi-trigger must start both selected enabled channels and ignore a disabled channel");
+    cortex_emu_write32(machine, dma + 0x464u, 4);
     for (unsigned instruction = 0; instruction < 8; ++instruction) cortex_emu_step(machine);
-    if (!(cortex_emu_read32(machine, dma + 12u) & 0x4000000u) || cortex_emu_read32(machine, target))
+    if (!(cortex_emu_read32(machine, dma + 12u) & busy) || (cortex_emu_read32(machine, dma + 0x8cu) & busy) ||
+        cortex_emu_read32(machine, dma + 0x88u) != 2 || cortex_emu_read32(machine, target + 4u))
         die("RP2350 DMA must wait for a PIO RX request");
     cortex_emu_write32(machine, pio, 1);
     for (unsigned instruction = 0; instruction < 16; ++instruction) cortex_emu_step(machine);
     if (cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND) ||
-        cortex_emu_read32(machine, target) != 0x00010203u || cortex_emu_read32(machine, dma + 8u) ||
-        (cortex_emu_read32(machine, dma + 12u) & 0x4000000u) || cortex_emu_read32(machine, dma + 0x400u) != 1)
-        die("RP2350 PIO RX DMA must transfer the actual packed word and signal completion");
+        cortex_emu_read32(machine, target + 4u) != 0x00010203u || cortex_emu_read32(machine, dma + 4u) != target ||
+        cortex_emu_read32(machine, dma) != pio + 0x20u || cortex_emu_read32(machine, dma + 8u) ||
+        (cortex_emu_read32(machine, dma + 12u) & busy) || cortex_emu_read32(machine, dma + 0x400u) != 1 ||
+        !(cortex_emu_read32(machine, dma + 0x4cu) & busy) || cortex_emu_read32(machine, dma + 0x48u) != 2 ||
+        cortex_emu_read32(machine, target))
+        die("RP2350 PIO RX DMA must write the final SRAM word, wrap, and chain without reusing its DREQ");
+    cortex_emu_write32(machine, dma + 0x400u, 2);
+    if (cortex_emu_read32(machine, dma + 0x400u) != 1) die("RP2350 DMA must acknowledge only selected flags");
+    cortex_emu_write32(machine, dma + 0x400u, 1);
+    cortex_emu_write32(machine, dma + 0x464u, 2);
+    if (cortex_emu_read32(machine, dma + 0x400u) || (cortex_emu_read32(machine, dma + 0x4cu) & busy))
+        die("RP2350 DMA must clear acknowledged flags and abort the waiting channel");
+    cortex_emu_write32(machine, dma + 4u, target + 8u);
+    cortex_emu_write32(machine, dma + 0x450u, 1);
+    cortex_emu_step(machine);
+    if (cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND))
+        die("RP2350 DMA must not access the destination before DREQ");
+    cortex_emu_write32(machine, pio + 0xd8u, 0);
+    cortex_emu_write32(machine, pio + 0x10u, 3);
+    for (unsigned instruction = 0; instruction < 16; ++instruction) cortex_emu_step(machine);
+    if (cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND) != CORTEX_EMU_RP2350_STOP_WRITE ||
+        cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_ADDRESS) != target + 8u ||
+        cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_WIDTH) != 4u ||
+        cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_VALUE) != 0x00010203u ||
+        cortex_emu_read32(machine, dma + 8u) != 1 || (cortex_emu_read32(machine, pio + 0xcu) & 0xf0u) != 0x10u)
+        die("RP2350 DMA must report the first invalid destination, without retiring the transfer");
     cortex_emu_destroy(machine);
 }
 

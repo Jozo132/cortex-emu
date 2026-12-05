@@ -1004,6 +1004,16 @@ static uint32_t *rp2350_pio_sm_config(rp2350_pio_sm_t *sm, uint32_t offset, uint
     }
 }
 
+static void rp2350_memory_stop(cortex_emu_t *emu, uint32_t addr, uint32_t width, uint32_t write, uint32_t value) {
+    if (!emu->rp2350_stop[0]) {
+        emu->rp2350_stop[0] = write ? CORTEX_EMU_RP2350_STOP_WRITE : CORTEX_EMU_RP2350_STOP_READ;
+        emu->rp2350_stop[1] = addr;
+        emu->rp2350_stop[2] = width;
+        emu->rp2350_stop[3] = value;
+    }
+    emu->halted = 1;
+}
+
 static int rp2350_dma_offset(const cortex_emu_t *emu, uint32_t addr) {
     uint32_t offset = addr - 0x50000000u;
     return offset < 0x4000u && !(offset & 3u) && !(emu->rp2350_reset & 4u) ? (int)(offset & 0xfffu) : -1;
@@ -1115,17 +1125,26 @@ static void rp2350_advance_capture_io(cortex_emu_t *emu, uint64_t cycles) {
         unsigned dreq = (regs[3] >> 17) & 63u;
         unsigned block = dreq >> 3, index = dreq & 3u;
         if (block >= 3 || !(dreq & 4u) || regs[0] != 0x50200020u + (block << 20) + index * 4u ||
-            (regs[3] & ~0x00ffe04bu) || (regs[3] & 0xcu) != 8u ||
-            regs[2] >> 28 || !extended_ptr(emu, regs[1], 4, 1)) {
+            (regs[3] & ~0x00ffff4bu) || (regs[3] & 0xcu) != 8u ||
+            regs[2] >> 28) {
             rp2350_peripheral_stop(emu, 0x5000000cu + channel * 64u, regs[3]);
             return;
         }
         rp2350_pio_sm_t *sm = &emu->rp2350_pio[block].sm[index];
         if (!sm->rx_count) continue;
-        cortex_emu_write32(emu, regs[1], sm->rx[sm->rx_head]);
+        uint32_t value = sm->rx[sm->rx_head];
+        if (!extended_ptr(emu, regs[1], 4, 1)) {
+            rp2350_memory_stop(emu, regs[1], 4, 1, value);
+            return;
+        }
+        cortex_emu_write32(emu, regs[1], value);
         sm->rx_head = (sm->rx_head + 1u) & 7u;
         --sm->rx_count;
-        if (regs[3] & 0x40u) regs[1] += 4;
+        if (regs[3] & 0x40u) {
+            unsigned ring_bits = (regs[3] & 0x1000u) ? (regs[3] >> 8) & 15u : 0;
+            uint32_t mask = ring_bits ? (1u << ring_bits) - 1u : UINT32_MAX;
+            regs[1] = (regs[1] & ~mask) | ((regs[1] + 4u) & mask);
+        }
         if (--regs[2] == 0) {
             emu->rp2350_dma_busy &= ~(1u << channel);
             if (!(regs[3] & 0x800000u)) emu->rp2350_dma_intr |= 1u << channel;
@@ -1207,13 +1226,7 @@ static int rp2350_reject_access(cortex_emu_t *emu, uint32_t addr, uint32_t width
         emu->rp2350_exclusive_width = 0;
     if (emu->device_type != CORTEX_EMU_DEVICE_RP2350 || extended_ptr(emu, addr, width, write)) return 0;
     if (width == 4 && addr == 0xe000ed08u) return 0;
-    if (!emu->rp2350_stop[0]) {
-        emu->rp2350_stop[0] = write ? CORTEX_EMU_RP2350_STOP_WRITE : CORTEX_EMU_RP2350_STOP_READ;
-        emu->rp2350_stop[1] = addr;
-        emu->rp2350_stop[2] = width;
-        emu->rp2350_stop[3] = value;
-    }
-    emu->halted = 1;
+    rp2350_memory_stop(emu, addr, width, write, value);
     return 1;
 }
 
@@ -1372,6 +1385,7 @@ uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
             return emu->rp2350_dma_channel[channel][field] | busy;
         }
         if (dma == 0x400) return emu->rp2350_dma_intr;
+        if (dma == 0x450) return 0;
         int pio = rp2350_pio_instance(emu, addr);
         if (pio >= 0) {
             rp2350_pio_t *block = &emu->rp2350_pio[pio];
@@ -1379,6 +1393,12 @@ uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
             if (offset == 0x168u) return block->gpio_base;
             if (offset == 0) return block->control;
             if (offset == 8) return block->debug;
+            if (offset == 0xcu) {
+                uint32_t levels = 0;
+                for (unsigned index = 0; index < 4; ++index)
+                    levels |= ((uint32_t)block->sm[index].tx_count | ((uint32_t)block->sm[index].rx_count << 4)) << (8 * index);
+                return levels;
+            }
             if (offset >= 0xc8u && offset < 0x128u) {
                 rp2350_pio_sm_t *sm = &block->sm[(offset - 0xc8u) / 24u];
                 uint32_t sm_offset = (offset - 0xc8u) % 24u, mask;
@@ -1791,6 +1811,11 @@ void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         if (dma >= 0x404 && dma <= 0x434 && ((dma - 0x404) & 15) == 0) {
             uint32_t *inte = &emu->rp2350_dma_inte[(dma - 0x404) / 16];
             *inte = rp2350_atomic_write(addr, *inte, val) & 0xffffu;
+            return;
+        }
+        if (dma == 0x450 && (addr & 0x3000u) == 0) {
+            for (unsigned channel = 0; channel < 16; ++channel)
+                if (val & (1u << channel)) rp2350_dma_trigger(emu, channel);
             return;
         }
         if (dma == 0x464 && (addr & 0x3000u) == 0) {

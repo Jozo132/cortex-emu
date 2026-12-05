@@ -375,6 +375,13 @@ state machine.
 | Asynchronous stimulus and virtual SWD | Not verified; the stimulus path requires a locked external receiver and DMA to PIO TX |
 | Exact-image streaming reproduction and physical validation | Not verified |
 
+The RP2350 RX DMA model and its native register tests use the public
+[RP2350 datasheet](https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf)
+DMA and PIO register descriptions: channel aliases, `MULTI_CHAN_TRIGGER`,
+`CHAIN_TO`, `RING_SIZE`, `INTR`, `CHAN_ABORT`, PIO RX DREQ, and `FLEVEL`.
+Out-of-range DMA destinations stop the emulator at the attempted write; this
+diagnostic does not model the RP2350 bus-error recovery sequence.
+
 The archive check is specific to build `128b8bd9ebc37234b083d41e`. Run `cortex_emu_test <original.elf> <original.uf2>` from a native build to compare the preserved applications without executing either one. This is image ingestion only; the Generic core is not an RP2350 CPU or peripheral substitute.
 
 To execute that image, build the WASM core with `npm run build`, then run:
