@@ -2926,6 +2926,20 @@ uint32_t cortex_emu_get_gpio_output(const cortex_emu_t *e, uint32_t port) {
             output = (output & ~(1u << pin)) | (level << pin);
         }
         if (!port) {
+            if ((e->rcc_apb2enr & (1u << 11)) && (e->tim_bdtr[0] & (1u << 15)) &&
+                ((e->afio_mapr >> 6) & 3u) < 2u) {
+                for (unsigned channel = 0; channel < 3; ++channel) {
+                    unsigned pin = 8 + channel;
+                    uint32_t gpio = (e->gpio_crh[0] >> (4 * channel)) & 15u;
+                    uint32_t control = e->tim_ccer_eff[0] >> (4 * channel);
+                    uint32_t config = (channel < 2 ? e->tim_ccmr1_eff[0] : e->tim_ccmr2_eff[0]) >> (8 * (channel & 1u));
+                    if (!(gpio & 3u) || (gpio & 12u) != 8u || !(control & 1u) || (config & 3u)) continue;
+                    unsigned mode = (config >> 4) & 7u;
+                    uint32_t level = (e->tim_oc_ref_latch[0] >> channel) & 1u;
+                    if (mode >= 6) level = (e->tim_cnt[0] < e->tim_ccr[channel]) ^ (mode == 7);
+                    output = (output & ~(1u << pin)) | ((level ^ ((control >> 1) & 1u)) << pin);
+                }
+            }
             for (unsigned uart = 0; uart < UART_COUNT; ++uart) {
                 unsigned pin = uart ? 2 : 9;
                 uint32_t config = (pin < 8 ? e->gpio_crl[0] : e->gpio_crh[0]) >> (4 * (pin % 8));

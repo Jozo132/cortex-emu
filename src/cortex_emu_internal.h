@@ -444,6 +444,7 @@ struct cortex_emu {
     uint32_t tim_clock_phase[TIM_N];
     uint32_t tim_irq_asserted[TIM_N];
     int32_t tim_dir[TIM_N];
+    uint8_t tim_oc_ref_latch[TIM_N];
     struct {
         uint32_t key;
         uint16_t phase[2];

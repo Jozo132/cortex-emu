@@ -24,6 +24,41 @@ static void test_thumb2_uxtb(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_f103_tim1_output_compare(void) {
+    const uint32_t tim1 = 0x40012c00u, channels = 0x700u;
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine) die("TIM1 output compare test allocation");
+    cortex_emu_configure(machine, CORTEX_EMU_CORE_M3, 0x08000000, 16384, 0x20000000, 2048, 8000000);
+    if (cortex_emu_set_device(machine, CORTEX_EMU_DEVICE_STM32F103)) die("TIM1 output compare test profile");
+    cortex_emu_load_flash(machine, 0, 0x20000800u);
+    cortex_emu_load_flash(machine, 4, 0x08000009u);
+    for (unsigned offset = 8; offset < 20; offset += 4) cortex_emu_load_flash(machine, offset, 0xbf00bf00u);
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0x40021018u, 0x804u);
+    cortex_emu_write32(machine, 0x40010804u, 0x44444aaau);
+    cortex_emu_write32(machine, tim1 + 0x18, 0x3030u);
+    cortex_emu_write32(machine, tim1 + 0x1c, 0x30u);
+    cortex_emu_write32(machine, tim1 + 0x20, 0x111u);
+    cortex_emu_write32(machine, tim1 + 0x24, 0xfffeu);
+    for (unsigned channel = 0; channel < 3; ++channel) cortex_emu_write32(machine, tim1 + 0x34 + 4 * channel, 1);
+    cortex_emu_write32(machine, tim1 + 0x44, 0x8000u);
+    cortex_emu_write32(machine, tim1, 1);
+    for (unsigned tick = 0; tick < 3; ++tick) {
+        if (cortex_emu_get_gpio_output(machine, 0) & channels) die("TIM1 output toggled before compare");
+        if (!cortex_emu_step(machine)) die("TIM1 output compare test CPU stopped");
+    }
+    if ((cortex_emu_get_gpio_output(machine, 0) & channels) != channels) die("TIM1 outputs did not toggle across rollover");
+    cortex_emu_write32(machine, tim1 + 0x18, 0x5040u);
+    cortex_emu_write32(machine, tim1 + 0x1c, 0x40u);
+    if ((cortex_emu_get_gpio_output(machine, 0) & channels) != 0x200u) die("TIM1 forced output levels");
+    cortex_emu_write32(machine, tim1 + 0x18, 0x3030u);
+    if ((cortex_emu_get_gpio_output(machine, 0) & channels) != 0x200u) die("TIM1 toggled before the next compare");
+    for (unsigned channel = 0; channel < 2; ++channel) cortex_emu_write32(machine, tim1 + 0x34 + 4 * channel, 2);
+    if (!cortex_emu_step(machine)) die("TIM1 output compare test CPU stopped");
+    if ((cortex_emu_get_gpio_output(machine, 0) & channels) != 0x100u) die("TIM1 did not toggle the latched levels");
+    cortex_emu_destroy(machine);
+}
+
 static void test_mrs_apsr(void) {
     for (uint32_t profile = 0; profile < 2; profile++) {
         cortex_emu_t *machine = cortex_emu_create();
@@ -559,6 +594,7 @@ int main(int argc, char **argv) {
     test_image_loaders();
     test_mrs_apsr();
     test_thumb2_uxtb();
+    test_f103_tim1_output_compare();
     test_f103_adc_profile();
     test_f103_gpio_lock();
     test_mm32f0010();

@@ -16,6 +16,8 @@ static void timer_update_transfer(cortex_emu_t *emu, int32_t t);
 static uint32_t f103_encoder_mode(const cortex_emu_t *emu, unsigned slot);
 static void f103_encoder_sample(cortex_emu_t *emu, unsigned slot, unsigned mode, uint32_t ticks);
 static void f103_encoder_irq(cortex_emu_t *emu, unsigned slot);
+static void timer_latch_compare(cortex_emu_t *emu, int32_t timer, uint32_t count);
+static void timer_latch_forced_mode(cortex_emu_t *emu, int32_t timer, unsigned first_channel, uint32_t config);
 enum {
     TIM1_TRACE_UPDATE = 1,
     TIM1_TRACE_COMPARE,
@@ -413,11 +415,15 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (r == 0x18) {
         emu->tim_ccmr1[t] = val;
         if (!is_ccpc(emu, t)) emu->tim_ccmr1_eff[t] = val;
+        if (t == 0 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103)
+            timer_latch_forced_mode(emu, t, 0, emu->tim_ccmr1_eff[t]);
         return;
     }
     if (r == 0x1C) {
         emu->tim_ccmr2[t] = val;
         if (!is_ccpc(emu, t)) emu->tim_ccmr2_eff[t] = val;
+        if (t == 0 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103)
+            timer_latch_forced_mode(emu, t, 2, emu->tim_ccmr2_eff[t]);
         return;
     }
     if (r == 0x20) {
@@ -752,6 +758,7 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                 if (is_ccpc(emu, t) && (emu->tim_cr2[t] & (1u << 2))) timer_com_event(emu, t);
             }
 
+            if (t == 0 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103) timer_latch_compare(emu, t, cnt);
             emu->tim_cnt[t] = cnt;
             emu->tim_sr[t] = sr;
             if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) timer_update_irq(emu, t, profile);
@@ -801,6 +808,7 @@ void emu_timer_reset(cortex_emu_t *emu) {
     for (int32_t t = 0; t < TIM_N; t++) {
         const timer_profile_t *profile = timer_profile(emu, t);
         emu->tim_cr1[t] = 0;
+        emu->tim_oc_ref_latch[t] = 0;
         emu->tim_cr2[t] = 0;
         emu->tim_smcr[t] = 0;
         emu->tim_dier[t] = 0;
@@ -885,6 +893,26 @@ static int channel_preload(const cortex_emu_t *emu, int32_t t, int ch) {
 static int channel_is_input(const cortex_emu_t *emu, int32_t t, int ch) {
     uint32_t ccmr = ch < 2 ? emu->tim_ccmr1[t] : emu->tim_ccmr2[t];
     return ((ccmr >> ((uint32_t)(ch & 1) * 8u)) & 3u) != 0u;
+}
+
+static void timer_latch_forced_mode(cortex_emu_t *emu, int32_t timer, unsigned first_channel, uint32_t config) {
+    for (unsigned channel = first_channel; channel < first_channel + 2; ++channel, config >>= 8) {
+        if (config & 3u) continue;
+        unsigned mode = (config >> 4) & 7u;
+        if (mode == 4) emu->tim_oc_ref_latch[timer] &= ~(1u << channel);
+        if (mode == 5) emu->tim_oc_ref_latch[timer] |= 1u << channel;
+    }
+}
+
+static void timer_latch_compare(cortex_emu_t *emu, int32_t timer, uint32_t count) {
+    for (unsigned channel = 0; channel < 4; ++channel) {
+        uint32_t config = (channel < 2 ? emu->tim_ccmr1_eff[timer] : emu->tim_ccmr2_eff[timer]) >> (8 * (channel & 1u));
+        if ((config & 3u) || count != emu->tim_ccr[4 * timer + channel]) continue;
+        unsigned mode = (config >> 4) & 7u;
+        if (mode == 1) emu->tim_oc_ref_latch[timer] |= 1u << channel;
+        if (mode == 2) emu->tim_oc_ref_latch[timer] &= ~(1u << channel);
+        if (mode == 3) emu->tim_oc_ref_latch[timer] ^= 1u << channel;
+    }
 }
 
 static uint32_t timer_oc_ref(const cortex_emu_t *emu, int32_t t, int ch) {
@@ -1026,6 +1054,7 @@ static void timer_update_transfer(cortex_emu_t *emu, int32_t t) {
 
 void emu_timer_reset_one(cortex_emu_t *emu, int32_t t) {
     if (t < 0 || t >= TIM_N) return;
+    emu->tim_oc_ref_latch[t] = 0;
     emu->tim_cr1[t] = 0;
     emu->tim_cr2[t] = 0;
     emu->tim_smcr[t] = 0;
