@@ -1,0 +1,6 @@
+# Repository Guidelines
+
+- Read and follow this file before changing emulator code or history. Cortex-emu is a reusable emulator; downstream applications and fixtures do not define its abstractions or commit subjects.
+- Name state, parameters, and helpers for the architectural role they represent. Use a device or family prefix only for behavior genuinely specific to that model, such as address maps, signal routing, clock gates, or register quirks. Keep those decisions at the device boundary; reuse shared CPU or peripheral behavior underneath. Do not enable behavior on additional devices without evidence and tests.
+- Preserve regressions as small unit tests in the existing test suite. Use a minimal instruction sequence or register setup rather than a downstream firmware image, demo runner, or application scenario. Keep raw captures and temporary reproducers outside Git.
+- Make independent CPU, peripheral, and policy changes separate commits. Write subjects that name the instruction, peripheral behavior, or rule changed. Use the body for the original evidence, implementation rationale, exact test commands/results, and unverified scope. Verify each commit on the intended local branch and do not rewrite upstream history or push without authorization.
