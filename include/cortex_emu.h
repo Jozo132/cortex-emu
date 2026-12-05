@@ -102,6 +102,11 @@ void cortex_emu_destroy(cortex_emu_t *emu);
  */
 void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base, uint32_t flash_size, uint32_t sram_base,
                           uint32_t sram_size, uint32_t clock_hz);
+/** Configure separately backed generic flash and SRAM, without a zero-address alias.
+ * Use the address-based accessors; the legacy raw memory view does not expose these regions.
+ * Returns -1 for invalid geometry, unsupported cores, or allocation failure. */
+int cortex_emu_configure_memory(cortex_emu_t *emu, uint32_t core, uint32_t flash_base, uint32_t flash_size,
+                                uint32_t sram_base, uint32_t sram_size, uint32_t clock_hz);
 
 int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device);
 uint32_t cortex_emu_get_device(const cortex_emu_t *emu);

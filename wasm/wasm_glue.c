@@ -60,24 +60,24 @@ int memcmp(const void *s1, const void *s2, size_t n) {
 
 /* ── Bump allocator ───────────────────────────────────────────────────── */
 /*
- * Reserve enough heap for several cortex_emu_t instances.
- * Each instance is ~800 KB; 4 MB covers ~5 simultaneous instances.
- * Increase HEAP_SIZE if more instances are needed.
+ * Reserve space for two instances with 4 MiB flash and 520 KiB SRAM each.
  */
-#define HEAP_SIZE (4 * 1024 * 1024)
+#define HEAP_SIZE (12 * 1024 * 1024)
 
 static unsigned char s_heap[HEAP_SIZE] __attribute__((aligned(8)));
 static size_t s_heap_top = 0;
 
 void *malloc(size_t size) {
+    if (size > HEAP_SIZE) return 0;
     size = (size + 7u) & ~(size_t)7u; /* align to 8 bytes */
-    if (s_heap_top + size > HEAP_SIZE) return 0;
+    if (size > HEAP_SIZE - s_heap_top) return 0;
     void *ptr = s_heap + s_heap_top;
     s_heap_top += size;
     return ptr;
 }
 
 void *calloc(size_t n, size_t size) {
+    if (size && n > HEAP_SIZE / size) return 0;
     size_t total = n * size;
     void *ptr = malloc(total);
     if (ptr) memset(ptr, 0, total);

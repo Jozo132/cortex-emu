@@ -198,6 +198,12 @@ class CortexEmu {
                                        sramBase, sramSize, clockHz)
     }
 
+    configureMemory(handle, core, flashBase, flashSize, sramBase, sramSize, clockHz) {
+        const status = this._ex.cortex_emu_configure_memory(handle, core, flashBase, flashSize, sramBase, sramSize, clockHz)
+        if (status === 0) this._customDevices.delete(handle)
+        return status
+    }
+
     setDevice(handle, device) {
         if (device === CortexEmu.DEVICE_CUSTOM && !this._customDevices.has(handle)) return -1
         const status = this._ex.cortex_emu_set_device(handle, device)

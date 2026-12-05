@@ -493,6 +493,7 @@ struct cortex_emu {
     int gpio_trace_enabled;
 
     /* ── Flat Memory Buffer (MUST be last — ~768 KB) ────────────────── */
+    uint8_t *extended_memory;
     uint8_t mem[CORTEX_EMU_MEM_SIZE];
 };
 

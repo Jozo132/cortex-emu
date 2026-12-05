@@ -355,6 +355,12 @@ behavior from the runtime device profile; share handlers for shared behavior.
 Keep distinct hardware semantics distinct rather than forcing them into one
 state machine.
 
+### Extended generic memory
+
+`cortex_emu_configure_memory` (WASM: `configureMemory`) configures non-overlapping, independently bounded flash and SRAM for the Generic device. It has no implicit flash alias at address zero. Use the address-based read/write APIs and `load_flash`; the legacy raw memory view and offset constants are unchanged and do not expose the extended backing. An invalid configuration or allocation failure leaves the previous configuration intact. In WASM, initializing the module again clears the bump heap and invalidates all existing handles.
+
+Native tests execute a synthetic Thumb image from `0x10000000` with 4 MiB flash and 520 KiB SRAM; WASM tests verify that the regions do not alias. These tests do not model RP2350A, ARMv8-M, boot ROM, or multicore execution.
+
 ### Custom devices at runtime
 
 For a custom chip on an implemented core, configure its memory map as usual,

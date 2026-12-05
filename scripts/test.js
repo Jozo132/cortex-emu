@@ -83,6 +83,17 @@ async function main() {
     assert((ex.cortex_emu_read32(h, 0x40021000) & 2) !== 0, 'Legacy RCC HSIRDY is unchanged')
     ex.cortex_emu_destroy(h)
 
+    ex.initialize()
+    const extended = ex.cortex_emu_create()
+    assert(ex.cortex_emu_configure_memory(extended, 2, 0x10000000, 4 << 20, 0x20000000, 520 << 10, 150000000) === 0,
+        'Large nonoverlapping flash and SRAM configure in WASM')
+    ex.cortex_emu_load_flash(extended, (4 << 20) - 4, 0x10203040)
+    ex.cortex_emu_write32(extended, 0x20081ffc, 0x50607080)
+    assert(ex.cortex_emu_read32(extended, 0x103ffffc) === 0x10203040 &&
+        ex.cortex_emu_read32(extended, 0x20081ffc) === 0x50607080 && ex.cortex_emu_read32(extended, 0) === 0,
+        'Extended flash and SRAM do not alias one another or address zero')
+    ex.cortex_emu_destroy(extended)
+
     console.log('\nCross-core interrupt arbitration ...')
     for (const core of [0, 1, 2, 3]) {
         ex.initialize()

@@ -92,7 +92,34 @@ static void test_f103_gpio_lock(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_extended_memory(void) {
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine) die("large memory instance allocation failed");
+    const uint32_t flash = 0x10000000u, sram = 0x20000000u, flash_size = 4u << 20, sram_size = 520u << 10;
+    if (cortex_emu_configure_memory(machine, CORTEX_EMU_CORE_M3, flash, flash_size, sram, sram_size, 150000000u))
+        die("large memory configuration failed");
+    cortex_emu_load_flash(machine, flash_size - 4, 0x12345678u);
+    cortex_emu_write32(machine, sram + sram_size - 4, 0xaabbccddu);
+    cortex_emu_write32(machine, flash + flash_size - 4, 0);
+    cortex_emu_write16(machine, sram + sram_size - 1, 0);
+    if (cortex_emu_read32(machine, flash + flash_size - 4) != 0x12345678u ||
+        cortex_emu_read32(machine, sram + sram_size - 4) != 0xaabbccddu ||
+        cortex_emu_read32(machine, flash) != 0xffffffffu || cortex_emu_read32(machine, 0) ||
+        cortex_emu_read32(machine, sram + sram_size - 3)) die("large memory isolation or bounds failed");
+    if (!cortex_emu_configure_memory(machine, CORTEX_EMU_CORE_M3, flash, flash_size, flash + 4, sram_size, 0) ||
+        cortex_emu_read32(machine, flash + flash_size - 4) != 0x12345678u) die("overlapping configuration corrupted memory");
+    cortex_emu_load_flash(machine, 0, sram + sram_size);
+    cortex_emu_load_flash(machine, 4, flash + 9);
+    cortex_emu_load_flash(machine, 8, 0xe7fe202au);
+    cortex_emu_reset(machine);
+    cortex_emu_step(machine);
+    if (cortex_emu_get_reg(machine, 0) != 42 || cortex_emu_get_reg(machine, 13) != sram + sram_size)
+        die("extended flash reset or instruction fetch failed");
+    cortex_emu_destroy(machine);
+}
+
 int main(void) {
+    test_extended_memory();
     test_mrs_apsr();
     test_f103_adc_profile();
     test_f103_gpio_lock();
