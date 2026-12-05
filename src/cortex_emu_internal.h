@@ -355,6 +355,7 @@ struct cortex_emu {
     uint32_t dmamux_ccr[DMA_CHANNELS];
     uint32_t dma_initial_count[DMA_CHANNEL_CAPACITY];
     uint32_t dma_progress[DMA_CHANNEL_CAPACITY];
+    uint64_t dma_next_cycle[DMA_CHANNEL_CAPACITY];
     uint32_t dma_stream_status;
     uint32_t dma_stream_control;
     uint32_t dma_stream_count;

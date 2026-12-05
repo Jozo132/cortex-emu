@@ -777,6 +777,7 @@ void cortex_emu_reset(cortex_emu_t *emu) {
         emu->dma_cmar[i] = 0;
         emu->dma_initial_count[i] = 0;
         emu->dma_progress[i] = 0;
+        emu->dma_next_cycle[i] = 0;
     }
     emu->dma_stream_status = 0;
     emu->dma_stream_control = 0;

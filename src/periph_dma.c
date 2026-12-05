@@ -185,6 +185,7 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
                 if (profile.request_mode != DMA_REQUEST_NONE && (val & 1u) && !(emu->dma_ccr[ch] & 1u)) {
                     emu->dma_initial_count[ch] = emu->dma_cndtr[ch];
                     emu->dma_progress[ch] = 0u;
+                    emu->dma_next_cycle[ch] = emu->total_cycles + 6u;
                 }
                 emu->dma_ccr[ch] = val;
                 return;
@@ -208,7 +209,11 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
 static int dma_request_ready(const cortex_emu_t *emu, dma_request_mode_t mode, uint32_t channel) {
     uint32_t control = emu->dma_ccr[channel];
     if (!(control & 1u) || !emu->dma_cndtr[channel]) return 0;
-    if (control & 0x4000u) return 1;
+    if (control & 0x4000u) {
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && emu->total_cycles < emu->dma_next_cycle[channel])
+            return 0;
+        return 1;
+    }
     if (mode == DMA_REQUEST_FIXED)
         return !channel && !(control & 0x10u) && emu->dma_cpar[channel] == 0x4001244cu &&
                (emu->adc_cr & 0x101u) == 0x101u && (emu->adc_isr & 2u);
@@ -271,6 +276,9 @@ void emu_dma_tick(cortex_emu_t *emu) {
                     cortex_emu_write32(emu, destination, value);
                 emu->dma_progress[channel]++;
                 emu->dma_cndtr[channel] = --count;
+                if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (control & 0x4000u)) {
+                    emu->dma_next_cycle[channel] += 6u + (((emu->dma_progress[channel] & 3u) == 0u) ? 1u : 0u);
+                }
                 if (count == emu->dma_initial_count[channel] / 2u) flags |= 4u;
                 if (!count) {
                     flags |= 2u;
