@@ -65,6 +65,7 @@ void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base,
         (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && core != CORTEX_EMU_CORE_M3))
         emu->device_type = CORTEX_EMU_DEVICE_GENERIC;
     emu->core_type = core;
+    emu->external_irq_count = 0;
     emu->flash_base = flash_base;
     emu->flash_size = flash_size;
     emu->sram_base = sram_base;
@@ -103,6 +104,14 @@ int cortex_emu_configure_memory(cortex_emu_t *emu, uint32_t core, uint32_t flash
     memset(memory, 0xff, flash_size);
     emu->flash_size = flash_size;
     emu->extended_memory = memory;
+    return 0;
+}
+
+int cortex_emu_configure_irq_count(cortex_emu_t *emu, uint32_t count) {
+    if (!emu || !emu->extended_memory || !count || count > NVIC_IRQ_CAPACITY ||
+        (emu->core_type <= CORTEX_EMU_CORE_M0PLUS && count > MAX_IRQ))
+        return -1;
+    emu->external_irq_count = count;
     return 0;
 }
 
@@ -390,7 +399,7 @@ void cortex_emu_reset(cortex_emu_t *emu) {
     emu->nvic_iabr = 0;
     emu->systick_pending = 0;
     emu->pendsv_pending = 0;
-    for (int i = 0; i < F103_IRQ_COUNT / 4; i++) emu->nvic_ipr[i] = 0;
+    for (int i = 0; i < NVIC_IRQ_CAPACITY / 4; i++) emu->nvic_ipr[i] = 0;
     emu->scb_shpr2 = 0;
     emu->scb_shpr3 = 0;
     emu->scb_ccr = 0x200u;
@@ -1748,16 +1757,7 @@ uint32_t cortex_emu_get_i2c_tx(const cortex_emu_t *e) {
 }
 
 void cortex_emu_trigger_irq(cortex_emu_t *e, uint32_t irq) {
-    if (e->device_type == CORTEX_EMU_DEVICE_STM32F103) {
-        if (irq < F103_IRQ_COUNT) emu_set_pending_exception(e, (int32_t)irq + 16);
-        return;
-    }
-    if (e->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        if (irq < (uint32_t)MAX_IRQ) e->nvic_pending |= (1u << irq);
-        return;
-    }
-
-    if (irq < (uint32_t)MAX_IRQ) e->nvic_pending |= (1u << irq);
+    if (irq < (uint32_t)emu_irq_count(e)) emu_set_pending_exception(e, (int32_t)irq + 16);
 }
 
 void cortex_emu_trigger_exti(cortex_emu_t *e, uint32_t line, int rising) {

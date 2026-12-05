@@ -70,7 +70,7 @@ void emu_set_pending_exception(cortex_emu_t *emu, int32_t exc_num) {
             emu->nvic_pending |= 0x80000000u;
         return;
     }
-    int irq_count = emu->device_type == CORTEX_EMU_DEVICE_STM32F103 ? F103_IRQ_COUNT : MAX_IRQ;
+    int irq_count = emu_irq_count(emu);
     if (exc_num >= 16 && exc_num < 16 + irq_count)
         emu->nvic_pending |= UINT64_C(1) << (exc_num - 16);
     else if (exc_num == 15)
@@ -88,7 +88,7 @@ uint32_t emu_get_irq_priority(const cortex_emu_t *emu, int32_t irqn) {
         if (emu->core_type <= CORTEX_EMU_CORE_M0PLUS) return prio >> 6;
         return prio;
     }
-    int irq_count = emu->device_type == CORTEX_EMU_DEVICE_STM32F103 ? F103_IRQ_COUNT : MAX_IRQ;
+    int irq_count = emu_irq_count(emu);
     if (irqn < 0 || irqn >= irq_count) return 255;
     int byte_idx = irqn >> 2;
     int shift = (irqn & 3) << 3;
@@ -183,7 +183,7 @@ void emu_check_pending_interrupts(cortex_emu_t *emu) {
         best_exception = 15;
     }
     uint64_t pending = emu->nvic_pending & emu->nvic_enabled;
-    int irq_count = emu->device_type == CORTEX_EMU_DEVICE_STM32F103 ? F103_IRQ_COUNT : MAX_IRQ;
+    int irq_count = emu_irq_count(emu);
     for (int i = 0; pending && i < irq_count; i++) {
         if (pending & (UINT64_C(1) << i)) {
             uint32_t prio = emu_get_irq_priority(emu, i);

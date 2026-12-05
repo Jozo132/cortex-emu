@@ -102,6 +102,10 @@ async function main() {
     const family = 0xe48bff59
     assert(imageEmu.configureMemory(imageHandle, CortexEmu.CORE_M3, imageFlash, 4 << 20, 0x20000000, 520 << 10, 0) === 0,
         'WASM image backing configured')
+    assert(imageEmu.configureIrqCount(imageHandle, 52) === 0 && imageEmu.configureIrqCount(imageHandle, 65) === -1,
+        'WASM checked Generic IRQ count is configurable')
+    imageEmu.write32(imageHandle, 0xe000e104, 0xffffffff)
+    assert(imageEmu.read32(imageHandle, 0xe000e104) === 0xfffff, 'WASM IRQ bank masks unimplemented lines')
     const elf = Buffer.alloc(88)
     elf.set([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1])
     for (const [offset, word] of [[16, 0x00280002], [20, 1], [28, 52], [40, 0x00200034], [44, 1],

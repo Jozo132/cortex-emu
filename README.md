@@ -367,12 +367,15 @@ state machine.
 | --- | --- |
 | 4 MiB flash and 520 KiB SRAM at Black Pill addresses | Checked Generic backing, native and WASM |
 | Original Cortex-probe application ELF and UF2 | Imports validated; 56,336 flash bytes and reset vectors agree |
+| 52 external interrupts | Checked Generic single-core enable, pending and priority arbitration; not ARMv8-M NVIC |
 | Cortex-M33, ARMv8-M security and exceptions | Not implemented |
 | RP2350A device profile, boot ROM and post-ROM startup | Not implemented |
 | Multicore scheduling, RP2350 PIO, DMA, USB and virtual SWD | Not implemented |
 | Exact-image streaming reproduction and physical validation | Not verified |
 
 The archive check is specific to build `128b8bd9ebc37234b083d41e`. Run `cortex_emu_test <original.elf> <original.uf2>` from a native build to compare the preserved applications without executing either one. This is image ingestion only; the Generic core is not an RP2350 CPU or peripheral substitute.
+
+On checked Generic backing, `cortex_emu_configure_irq_count` (WASM: `configureIrqCount`) opts into 1 to 64 external interrupt lines on M3/M4, or 1 to 32 on M0/M0+. Set it after `configure_memory` and before reset. This configures the modeled enable, pending and priority banks; it does not add security targeting, IRQ sources, cores or active-bank behavior. Legacy profile defaults are unchanged.
 
 Native tests execute a synthetic Thumb image from `0x10000000` with 4 MiB flash and 520 KiB SRAM; WASM tests verify that the regions do not alias. These tests do not model RP2350A, ARMv8-M, boot ROM, or multicore execution.
 

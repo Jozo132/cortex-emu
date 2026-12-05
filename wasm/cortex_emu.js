@@ -204,6 +204,11 @@ class CortexEmu {
         return status
     }
 
+    configureIrqCount(handle, count) {
+        if (!Number.isInteger(count) || count < 1 || count > 64) return -1
+        return this._ex.cortex_emu_configure_irq_count(handle, count)
+    }
+
     setDevice(handle, device) {
         if (device === CortexEmu.DEVICE_CUSTOM && !this._customDevices.has(handle)) return -1
         const status = this._ex.cortex_emu_set_device(handle, device)

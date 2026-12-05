@@ -108,6 +108,10 @@ void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base,
 int cortex_emu_configure_memory(cortex_emu_t *emu, uint32_t core, uint32_t flash_base, uint32_t flash_size,
                                 uint32_t sram_base, uint32_t sram_size, uint32_t clock_hz);
 
+/** Configure 1 to 64 external interrupt lines on checked Generic memory (up to 32 on M0/M0+).
+ *  Call after configuring memory and before resetting. Returns 0 or -1 on invalid input. */
+int cortex_emu_configure_irq_count(cortex_emu_t *emu, uint32_t count);
+
 int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device);
 uint32_t cortex_emu_get_device(const cortex_emu_t *emu);
 uint32_t cortex_emu_get_unhandled_peripheral(const cortex_emu_t *emu);

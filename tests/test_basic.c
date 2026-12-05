@@ -118,6 +118,46 @@ static void test_extended_memory(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_extended_irq_count(void) {
+    const uint32_t flash = 0x10000000u, sram = 0x20000000u;
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine || cortex_emu_configure_memory(machine, CORTEX_EMU_CORE_M3, flash, 4096, sram, 4096, 0) ||
+        cortex_emu_configure_irq_count(machine, 52) || !cortex_emu_configure_irq_count(machine, 65))
+        die("extended IRQ configuration");
+    cortex_emu_load_flash(machine, 0, sram + 4096);
+    cortex_emu_load_flash(machine, 4, flash + 0x201);
+    cortex_emu_load_flash(machine, 16 * 4, flash + 0x201);
+    cortex_emu_load_flash(machine, (16 + 51) * 4, flash + 0x205);
+    cortex_emu_load_flash(machine, 0x200, 0xe7fee7fe);
+    cortex_emu_load_flash(machine, 0x204, 0xe7fe202au);
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0xe000e100, 1);
+    cortex_emu_write32(machine, 0xe000e104, UINT32_MAX);
+    cortex_emu_write32(machine, 0xe000e400, 0x80);
+    cortex_emu_write32(machine, 0xe000e430, 0x40000000);
+    cortex_emu_write32(machine, 0xe000e434, UINT32_MAX);
+    cortex_emu_trigger_irq(machine, 0);
+    cortex_emu_trigger_irq(machine, 51);
+    cortex_emu_trigger_irq(machine, 52);
+    if (cortex_emu_read32(machine, 0xe000e104) != 0x000fffffu || cortex_emu_read32(machine, 0xe000e204) != 0x00080000u ||
+        cortex_emu_read32(machine, 0xe000e434))
+        die("extended IRQ masks");
+    cortex_emu_step(machine);
+    if ((cortex_emu_get_reg(machine, 16) & 0x1ffu) != 67 || cortex_emu_read32(machine, 0xe000e204) || cortex_emu_get_fault_count(machine))
+        die("extended IRQ arbitration");
+    if (cortex_emu_configure_irq_count(machine, 53)) die("partial priority register configuration");
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0xe000e434, UINT32_MAX);
+    if (cortex_emu_read32(machine, 0xe000e434) != 0xffu) die("unused priority lanes are not masked");
+    if (cortex_emu_configure_irq_count(machine, 64)) die("64-IRQ configuration");
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0xe000e104, UINT32_MAX);
+    cortex_emu_trigger_irq(machine, 63);
+    if (cortex_emu_read32(machine, 0xe000e104) != UINT32_MAX || cortex_emu_read32(machine, 0xe000e204) != 0x80000000u)
+        die("full second IRQ bank");
+    cortex_emu_destroy(machine);
+}
+
 static void put_image_word(uint8_t *bytes, uint32_t word) {
     for (uint32_t index = 0; index < 4; index++) bytes[index] = (uint8_t)(word >> (index * 8));
 }
@@ -217,6 +257,7 @@ int main(int argc, char **argv) {
     }
     if (argc != 1) die("expected no arguments or the archived Cortex-probe ELF and UF2 paths");
     test_extended_memory();
+    test_extended_irq_count();
     test_image_loaders();
     test_mrs_apsr();
     test_f103_adc_profile();

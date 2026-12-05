@@ -18,6 +18,7 @@ typedef uint32_t emu_reg_offset_t;
 #define MAX_BREAKPOINTS 32
 #define MAX_IRQ 32
 #define F103_IRQ_COUNT 0x3c
+#define NVIC_IRQ_CAPACITY 64
 #define PC_TRACE_SIZE 16
 #define TRACE_REGS 18 /* R0-R15 + xPSR + PRIMASK */
 #define SHADOW_STACK_SIZE 64
@@ -248,7 +249,8 @@ struct cortex_emu {
     uint64_t nvic_enabled;
     uint64_t nvic_pending;
     uint32_t nvic_iabr;
-    uint32_t nvic_ipr[F103_IRQ_COUNT / 4];
+    uint32_t nvic_ipr[NVIC_IRQ_CAPACITY / 4];
+    uint32_t external_irq_count;
     uint32_t scb_shpr2;
     uint32_t scb_vtor;
     uint32_t scb_shpr3;
@@ -648,6 +650,11 @@ void emu_crc_write_data(cortex_emu_t *emu, uint32_t value, uint32_t bits);
 void emu_crc_reset(cortex_emu_t *emu);
 
 /* Exception handling */
+static inline int32_t emu_irq_count(const cortex_emu_t *emu) {
+    if (emu->external_irq_count) return (int32_t)emu->external_irq_count;
+    return emu->device_type == CORTEX_EMU_DEVICE_STM32F103 ? F103_IRQ_COUNT : MAX_IRQ;
+}
+
 void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num);
 void emu_exit_exception(cortex_emu_t *emu, uint32_t exc_return);
 void emu_check_pending_interrupts(cortex_emu_t *emu);

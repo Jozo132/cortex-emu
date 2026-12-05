@@ -2,6 +2,8 @@
 
 /* ── NVIC ─────────────────────────────────────────────────────────────── */
 
+static uint32_t nvic_low_bits(uint32_t bits) { return bits >= 32 ? UINT32_MAX : (1u << bits) - 1; }
+
 uint32_t emu_nvic_read(cortex_emu_t *emu, uint32_t addr) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu_reg_offset_t reg = addr & 0xFFF;
@@ -20,19 +22,18 @@ uint32_t emu_nvic_read(cortex_emu_t *emu, uint32_t addr) {
         return 0;
     }
     emu_reg_offset_t reg = addr & 0xFFF;
-    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
-        if (reg == 0x104 || reg == 0x184) return (uint32_t)(emu->nvic_enabled >> 32);
-        if (reg == 0x204 || reg == 0x284) return (uint32_t)(emu->nvic_pending >> 32);
-        if (reg >= 0x420 && reg < 0x400 + F103_IRQ_COUNT) return emu->nvic_ipr[(reg - 0x400) >> 2];
+    uint32_t count = (uint32_t)emu_irq_count(emu);
+    if (count > 32) {
+        uint32_t mask = nvic_low_bits(count - 32);
+        if (reg == 0x104 || reg == 0x184) return (uint32_t)(emu->nvic_enabled >> 32) & mask;
+        if (reg == 0x204 || reg == 0x284) return (uint32_t)(emu->nvic_pending >> 32) & mask;
     }
-    if (reg == 0x100) return emu->nvic_enabled;
-    if (reg == 0x180) return emu->nvic_enabled;
-    if (reg == 0x200) return emu->nvic_pending;
-    if (reg == 0x280) return emu->nvic_pending;
+    if (reg == 0x100 || reg == 0x180) return (uint32_t)emu->nvic_enabled & nvic_low_bits(count);
+    if (reg == 0x200 || reg == 0x280) return (uint32_t)emu->nvic_pending & nvic_low_bits(count);
     if (reg >= 0x300 && reg < 0x320) return emu->nvic_iabr;
-    if (reg >= 0x400 && reg < 0x420) {
+    if (reg >= 0x400 && reg < 0x400 + ((count + 0x03u) & ~0x03u)) {
         uint32_t idx = (reg - 0x400) >> 2;
-        if (idx < 8) return emu->nvic_ipr[idx];
+        return emu->nvic_ipr[idx] & nvic_low_bits((count - idx * 4) * 8);
     }
     return 0;
 }
@@ -69,36 +70,35 @@ void emu_nvic_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         return;
     }
     emu_reg_offset_t reg = addr & 0xFFF;
-    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
-        uint64_t high_mask = (uint64_t)(val & 0x0fffffffu) << 32;
+    uint32_t count = (uint32_t)emu_irq_count(emu);
+    if (count > 32) {
+        uint64_t high_mask = (uint64_t)(val & nvic_low_bits(count - 32)) << 32;
         if (reg == 0x104) { emu->nvic_enabled |= high_mask; return; }
         if (reg == 0x184) { emu->nvic_enabled &= ~high_mask; return; }
         if (reg == 0x204) { emu->nvic_pending |= high_mask; return; }
         if (reg == 0x284) { emu->nvic_pending &= ~high_mask; return; }
-        if (reg >= 0x420 && reg < 0x400 + F103_IRQ_COUNT) {
-            emu->nvic_ipr[(reg - 0x400) >> 2] = val;
-            return;
-        }
     }
+    uint32_t low_mask = val & nvic_low_bits(count);
     if (reg == 0x100) {
-        emu->nvic_enabled |= val;
+        emu->nvic_enabled |= low_mask;
         return;
     }
     if (reg == 0x180) {
-        emu->nvic_enabled &= ~(uint64_t)val;
+        emu->nvic_enabled &= ~(uint64_t)low_mask;
         return;
     }
     if (reg == 0x200) {
-        emu->nvic_pending |= val;
+        emu->nvic_pending |= low_mask;
         return;
     }
     if (reg == 0x280) {
-        emu->nvic_pending &= ~(uint64_t)val;
+        emu->nvic_pending &= ~(uint64_t)low_mask;
         return;
     }
-    if (reg >= 0x400 && reg < 0x420) {
+    if (reg >= 0x400 && reg < 0x400 + ((count + 0x03u) & ~0x03u)) {
         uint32_t idx = (reg - 0x400) >> 2;
-        if (idx < 8) emu->nvic_ipr[idx] = emu->device_type == CORTEX_EMU_DEVICE_STM32C0 ? val & 0xC0C0C0C0u : val;
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) val &= 0xC0C0C0C0u;
+        emu->nvic_ipr[idx] = val & nvic_low_bits((count - idx * 4) * 8);
     }
 }
 
