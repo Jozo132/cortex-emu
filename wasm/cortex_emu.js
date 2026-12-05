@@ -45,6 +45,7 @@ class CortexEmu {
     static DEVICE_STM32F103 = 4
     static DEVICE_CUSTOM = 5
     static CUSTOM_ABI_VERSION = 1
+    static PROFILE_VERSION = 1
 
     // ── Register index constants ───────────────────────────────────────────
     static REG_XPSR    = 16
@@ -58,6 +59,7 @@ class CortexEmu {
     /** @type {Record<string, Function>} */ // @ts-ignore
     _ex   = null   // shorthand for _wasm.exports
     _customDevices = new Map()
+    _runtimeProfiles = new Map()
 
     /** @param {string} wasm_path  Path to cortex_emu.wasm */
     constructor(wasm_path = '') {
@@ -101,6 +103,8 @@ class CortexEmu {
         const wasmImports = {
             env: {
                 cortex_emu_custom_v1: (handle, operation, address, width, value) => {
+                    const profile = this._runtimeProfiles.get(handle)
+                    if (profile) return profile(operation, address >>> 0, width, value >>> 0)
                     const model = this._customDevices.get(handle)
                     if (operation === 0) return model?.read(address >>> 0, width) ?? 0
                     if (operation === 1) model?.write(address >>> 0, width, value >>> 0)
@@ -178,6 +182,7 @@ class CortexEmu {
      */
     destroy(handle) {
         this._customDevices.delete(handle)
+        this._runtimeProfiles.delete(handle)
         this._ex.cortex_emu_destroy(handle)
     }
 
@@ -194,13 +199,17 @@ class CortexEmu {
      * @param {number} clockHz    System clock in Hz   (0 = default 48 MHz)
      */
     configure(handle, core, flashBase, flashSize, sramBase, sramSize, clockHz) {
+        this._runtimeProfiles.delete(handle)
         this._ex.cortex_emu_configure(handle, core, flashBase, flashSize,
                                        sramBase, sramSize, clockHz)
     }
 
     configureMemory(handle, core, flashBase, flashSize, sramBase, sramSize, clockHz) {
         const status = this._ex.cortex_emu_configure_memory(handle, core, flashBase, flashSize, sramBase, sramSize, clockHz)
-        if (status === 0) this._customDevices.delete(handle)
+        if (status === 0) {
+            this._customDevices.delete(handle)
+            this._runtimeProfiles.delete(handle)
+        }
         return status
     }
 
@@ -212,6 +221,7 @@ class CortexEmu {
     setDevice(handle, device) {
         if (device === CortexEmu.DEVICE_CUSTOM && !this._customDevices.has(handle)) return -1
         const status = this._ex.cortex_emu_set_device(handle, device)
+        if (status === 0) this._runtimeProfiles.delete(handle)
         if (status === 0 && device !== CortexEmu.DEVICE_CUSTOM) this._customDevices.delete(handle)
         return status
     }
@@ -224,8 +234,89 @@ class CortexEmu {
             return -1
         }
         const status = this._ex.cortex_emu_set_device(handle, CortexEmu.DEVICE_CUSTOM)
-        if (status === 0) this._customDevices.set(handle, model)
+        if (status === 0) {
+            this._runtimeProfiles.delete(handle)
+            this._customDevices.set(handle, model)
+        }
         return status
+    }
+
+    loadDeviceProfile(handle) {
+        const status = this._ex.cortex_emu_load_device_profile(handle)
+        if (status === 0) this._runtimeProfiles.delete(handle)
+        return status
+    }
+
+    loadRuntimeProfile(handle, family, device = { version: 1, instances: [] }) {
+        if (![family, device].every(layer => layer?.version === CortexEmu.PROFILE_VERSION && Array.isArray(layer.instances))) return -1
+        const operations = ['read', 'write', 'reset', 'tick', 'irq']
+        const instances = new Map()
+        const tables = []
+        for (const layer of [family, device]) {
+            const table = []
+            const seen = new Set()
+            for (const item of layer.instances) {
+                const { base, size, disabled, replace, createState, bindings = {} } = item
+                if (!Number.isInteger(base) || base < 0x40000000 || base >= 0x60000000 ||
+                    !Number.isInteger(size) || size <= 0 || size > 0x60000000 - base || seen.has(base) ||
+                    (createState !== undefined && typeof createState !== 'function') ||
+                    Object.keys(bindings).some(op => !operations.includes(op))) return -1
+                seen.add(base)
+                const inherited = instances.get(base)
+                if (inherited && inherited.size !== size) return -1
+                const overrides = disabled || replace ? Object.fromEntries(operations.map(op => [op, null])) : {}
+                if (!disabled) Object.assign(overrides, bindings)
+                const handlers = operations.map(op => {
+                    if (!Object.hasOwn(overrides, op)) return -1
+                    const binding = overrides[op]
+                    if (binding === null) return 0
+                    if (op === 'irq') return Number.isInteger(binding) && binding >= 0 && binding < 64 ? binding + 1 : -2
+                    if (typeof binding === 'function') return 2
+                    if (binding === 'legacy' && (op === 'read' || op === 'write')) return 1
+                    return binding === 'f103-adc1' ? 3 : -2
+                })
+                if (handlers.includes(-2)) return -1
+                table.push({ base, size, handlers })
+                instances.set(base, { base, size, bindings: { ...inherited?.bindings, ...overrides },
+                    createState: createState ?? (replace || disabled ? undefined : inherited?.createState) })
+            }
+            tables.push(table)
+        }
+        const total = tables[0].length + tables[1].length
+        const scratch = this._ex.cortex_emu_image_scratch(24 + 16 * total)
+        if (!scratch) return -1
+        const view = new DataView(this._ex.memory.buffer)
+        let entry = scratch + 24
+        for (const [index, table] of tables.entries()) {
+            const header = scratch + 12 * index
+            view.setUint32(header, CortexEmu.PROFILE_VERSION, true)
+            view.setUint32(header + 4, table.length, true)
+            view.setUint32(header + 8, entry, true)
+            for (const { base, size, handlers } of table) {
+                view.setUint32(entry, base, true)
+                view.setUint32(entry + 4, size, true)
+                handlers.forEach((handler, op) => view.setInt8(entry + 8 + op, handler))
+                entry += 16
+            }
+        }
+        const active = [...instances.values()].map(item => ({ ...item, state: item.createState?.() ?? {} }))
+        const status = this._ex.cortex_emu_load_profile(handle, scratch, scratch + 12)
+        if (status !== 0) return status
+        this._runtimeProfiles.set(handle, (operation, address, width, value) => {
+            const item = active.find(({ base, size }) => address >= base && address - base < size)
+            const handler = item?.bindings[operations[operation]]
+            if (typeof handler !== 'function') return 0
+            return handler(item.state, address - item.base, width, value, () => this.raiseProfileIrq(handle, item.base)) ?? 0
+        })
+        return 0
+    }
+
+    profileBinding(handle, address, width, operation) {
+        return this._ex.cortex_emu_profile_binding(handle, address, width, operation)
+    }
+
+    raiseProfileIrq(handle, base) {
+        return this._ex.cortex_emu_profile_raise_irq(handle, base)
     }
 
     getDevice(handle) {

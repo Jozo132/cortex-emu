@@ -195,6 +195,8 @@ void emu_rcc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         return;
     }
     if (reg == 0x0C) {
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (val & ~emu->rcc_apb2rstr & (1u << 9)))
+            emu_profile_reset_instance(emu, 0x40012400u);
         if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (val & (1u << 10))) {
             for (unsigned index = 0; index < sizeof emu->adc_secondary_regs / sizeof emu->adc_secondary_regs[0]; ++index)
                 emu->adc_secondary_regs[index] = 0;

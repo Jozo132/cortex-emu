@@ -40,6 +40,100 @@ const create = async (context, core = 3, device = 0) => {
 }
 
 describe('behavior: device profile selection', () => {
+    test('one WASM artifact loads family defaults and explicit runtime device overrides', async context => {
+        const CortexEmu = await loadWrapper()
+        const library = await new CortexEmu(wasmPath).initialize()
+        const primary = 0x40021000, unrelated = 0x40004400, disabled = 0x40012400
+        const unmapped = 0x40023000, added = 0x40001000, replaced = 0x40001400
+        const counter = {
+            read: (state, offset) => offset === 4 ? state.cycles : state.value,
+            write: (state, offset, width, value) => { state.value = value },
+            reset: state => { state.value = state.cycles = 0 },
+            tick: (state, offset, width, cycles) => { state.cycles += cycles },
+        }
+        const family = { version: 1, instances: [
+            { base: primary, size: 16, bindings: { ...counter, irq: 5 } },
+            { base: unrelated, size: 16, bindings: counter },
+            { base: disabled, size: 16, bindings: counter },
+            { base: replaced, size: 16, bindings: counter },
+        ] }
+        const devices = [{ version: 1, instances: [] }, { version: 1, instances: [
+            { base: primary, size: 16, bindings: { read: (state, offset) => offset === 4 ? state.cycles : state.value + 7,
+                tick: null, irq: null } },
+            { base: disabled, size: 16, disabled: true },
+            { base: added, size: 16, bindings: { read: () => 55 } },
+            { base: replaced, size: 16, replace: true, bindings: { read: () => 42 } },
+        ] }]
+        const machines = devices.map((device, index) => {
+            const handle = library.create()
+            assert.ok(handle)
+            context.after(() => library.destroy(handle))
+            library.configure(handle, index ? CortexEmu.CORE_M0 : CortexEmu.CORE_M3,
+                0x08000000, 16384, 0x20000000, 2048, 8000000)
+            library.loadFlash(handle, 0, 0x20000800)
+            library.loadFlash(handle, 4, 0x08000009)
+            library.loadFlash(handle, 8, 0xe7fee7fe)
+            assert.equal(library.loadRuntimeProfile(handle, family, device), 0)
+            assert.equal(library.getDevice(handle), CortexEmu.DEVICE_GENERIC)
+            library.reset(handle)
+            return handle
+        })
+        const [inherited, overridden] = machines
+        assert.equal(library.read32(inherited, primary), 0)
+        assert.equal(library.profileBinding(inherited, primary, 4, 0), 2)
+        assert.equal(library.read32(overridden, primary), 7)
+        assert.equal(library.profileBinding(inherited, unmapped, 4, 0), -1)
+        assert.equal(library.profileBinding(overridden, disabled, 4, 0), 0)
+        assert.equal(library.profileBinding(inherited, primary + 14, 4, 0), -1)
+        assert.equal(library.read32(inherited, added), 0)
+        assert.equal(library.read32(overridden, added), 55)
+        assert.equal(library.read32(overridden, replaced), 42)
+        assert.equal(library.profileBinding(overridden, replaced, 4, 1), 0)
+        for (const [index, handle] of machines.entries()) {
+            library.write32(handle, primary, 12 + index)
+            library.write32(handle, unrelated, 22 + index)
+            library.write32(handle, unmapped, 99)
+            library.write32(handle, disabled, 99)
+            const cycles = library.step(handle)
+            assert.ok(cycles > 0)
+            assert.equal(library.read32(handle, primary + 4), index ? 0 : cycles)
+            assert.equal(library.read32(handle, unrelated + 4), cycles)
+            assert.equal(library.read32(handle, unrelated), 22 + index)
+            assert.equal(library.read32(handle, primary), index ? 20 : 12)
+            assert.equal(library.read32(handle, unmapped), 0)
+            assert.equal(library.read32(handle, disabled), index ? 0 : 99)
+        }
+        assert.equal(library.raiseProfileIrq(inherited, primary), 0)
+        assert.equal(library.raiseProfileIrq(overridden, primary), -1)
+        assert.equal(library.read32(inherited, 0xe000e200), 1 << 5)
+        library.reset(inherited)
+        assert.equal(library.read32(inherited, primary), 0)
+        assert.equal(library.read32(overridden, unrelated), 23)
+        assert.equal(library.read32(overridden, primary), 20)
+        assert.equal(library.loadRuntimeProfile(overridden, family, { version: 1, instances: [
+            { base: primary + 4, size: 4, bindings: { read: () => 1 } },
+        ] }), -1)
+        assert.equal(library.read32(overridden, primary), 20)
+    })
+
+    test('runtime F103 ADC1 preserves the silicon status sequence', async context => {
+        const { emu, handle, read, write } = await create(context, 2, 4)
+        assert.equal(emu.cortex_emu_load_device_profile(handle), 0)
+        emu.cortex_emu_reset(handle)
+        emu.cortex_emu_set_adc_value(handle, 1501)
+        const adc = 0x40012400
+        write(adc + 0x0c, 7 << 21)
+        write(adc + 0x34, 17)
+        for (const control of [0x008e0000, 0x008e0001, 0x008e0009, 0x008e0005]) write(adc + 8, control)
+        assert.equal(read(adc), 0x00)
+        write(adc + 8, 0x00de0001)
+        assert.equal(read(adc), 0x12)
+        assert.equal(read(adc + 0x4c), 1501)
+        assert.equal(read(adc), 0x10)
+        write(0x4002100c, 1 << 9)
+        assert.equal(read(adc), 0x00)
+    })
+
     test('one WASM instance serves every built-in device and core', async context => {
         const CortexEmu = await loadWrapper()
         assert.equal(CortexEmu.DEVICE_LEGACY_M0, CortexEmu.DEVICE_GENERIC)

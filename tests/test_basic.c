@@ -302,6 +302,72 @@ static void test_rp2350_startup(void) {
     cortex_emu_destroy(machine);
 }
 
+typedef struct {
+    uint32_t values[2], ticks, read_bias;
+} profile_state_t;
+
+static uint32_t profile_test_handler(cortex_emu_t *emu, void *context, uint32_t operation,
+                                     uint32_t address, uint32_t width, uint32_t value) {
+    profile_state_t *state = context;
+    unsigned slot = address == 0x40004400u;
+    (void)emu;
+    (void)width;
+    if (operation == CORTEX_EMU_CUSTOM_READ) return state->values[slot] + (slot ? 0u : state->read_bias);
+    if (operation == CORTEX_EMU_CUSTOM_WRITE) state->values[slot] = value;
+    if (operation == CORTEX_EMU_CUSTOM_RESET) {
+        state->values[slot] = 0;
+        if (!slot) state->ticks = 0;
+    }
+    if (operation == CORTEX_EMU_CUSTOM_TICK) state->ticks += value;
+    return 0;
+}
+
+static void test_runtime_profiles(void) {
+    const uint32_t primary = 0x40021000u, unrelated = 0x40004400u, disabled = 0x40012400u;
+    const uint32_t unmapped = 0x40023000u, host = CORTEX_EMU_PROFILE_HOST;
+    static const cortex_emu_profile_instance_t defaults[] = {
+        {0x40021000u, 16, {2, 2, 2, 2, 6}}, {0x40004400u, 16, {2, 2, 2, 0, 0}},
+        {0x40012400u, 16, {2, 2, 2, 0, 0}},
+    };
+    static const cortex_emu_profile_instance_t overrides[] = {
+        {0x40021000u, 16, {2, -1, -1, 0, 0}}, {0x40012400u, 16, {0, 0, 0, 0, 0}},
+    };
+    const cortex_emu_profile_t family = {CORTEX_EMU_PROFILE_VERSION, 3, defaults};
+    const cortex_emu_profile_t device = {CORTEX_EMU_PROFILE_VERSION, 2, overrides};
+    profile_state_t states[2] = {{{0}, 0, 0}, {{0}, 0, 7}};
+    cortex_emu_t *machines[2];
+    for (unsigned index = 0; index < 2; ++index) {
+        cortex_emu_t *machine = machines[index] = cortex_emu_create();
+        if (!machine) die("runtime profile allocation");
+        cortex_emu_configure(machine, index ? CORTEX_EMU_CORE_M0 : CORTEX_EMU_CORE_M3,
+                             0x08000000u, 16384, 0x20000000u, 2048, 8000000);
+        cortex_emu_load_flash(machine, 0, 0x20000800u);
+        cortex_emu_load_flash(machine, 4, 0x08000009u);
+        cortex_emu_load_flash(machine, 8, 0xe7fee7feu);
+        if (cortex_emu_load_profile(machine, &family, index ? &device : NULL) ||
+            cortex_emu_profile_set_callback(machine, profile_test_handler, &states[index])) die("runtime profile load");
+        cortex_emu_reset(machine);
+        if (cortex_emu_profile_binding(machine, primary, 4, CORTEX_EMU_CUSTOM_READ) != (int)host ||
+            cortex_emu_read32(machine, primary) != states[index].read_bias ||
+            cortex_emu_profile_binding(machine, unmapped, 4, CORTEX_EMU_CUSTOM_READ) != -1) die("runtime profile ownership");
+        cortex_emu_write32(machine, unmapped, 99);
+        cortex_emu_write32(machine, primary, 12 + index);
+        cortex_emu_write32(machine, unrelated, 22 + index);
+        cortex_emu_step(machine);
+        if (cortex_emu_read32(machine, primary) != 12 + index + states[index].read_bias ||
+            cortex_emu_read32(machine, unrelated) != 22 + index || cortex_emu_read32(machine, unmapped) ||
+            (index ? states[index].ticks != 0 : states[index].ticks == 0)) die("runtime profile operations");
+    }
+    cortex_emu_write32(machines[1], disabled, 99);
+    if (cortex_emu_read32(machines[1], disabled) || cortex_emu_read32(machines[0], unrelated) != 22 ||
+        cortex_emu_profile_binding(machines[1], disabled, 4, CORTEX_EMU_CUSTOM_READ) != 0 ||
+        cortex_emu_profile_raise_irq(machines[0], primary) || cortex_emu_profile_raise_irq(machines[1], primary) != -1 ||
+        !(cortex_emu_read32(machines[0], 0xe000e200u) & (1u << 5))) die("runtime profile disable, isolation or IRQ routing");
+    cortex_emu_reset(machines[0]);
+    if (cortex_emu_read32(machines[0], primary) || cortex_emu_read32(machines[1], primary) != 20) die("runtime profile reset isolation");
+    for (unsigned index = 0; index < 2; ++index) cortex_emu_destroy(machines[index]);
+}
+
 static void test_rp2350_watchdog(void) {
     const uint32_t ctrl = 0x400d8000u, load = ctrl + 4, reason = ctrl + 8, scratch = ctrl + 12;
     const uint32_t wdsel = 0x40018008u, tick = 0x40108030u;
@@ -471,6 +537,7 @@ int main(int argc, char **argv) {
     test_extended_irq_count();
     test_rp2350_startup();
     test_rp2350_watchdog();
+    test_runtime_profiles();
     test_rp2350_pio_dma();
     test_rp2350_pio_pin_capture();
     test_image_loaders();

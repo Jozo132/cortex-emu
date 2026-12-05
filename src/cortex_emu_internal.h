@@ -239,6 +239,12 @@ struct cortex_emu {
     uint32_t core_type;
     uint32_t device_type;
     cortex_emu_custom_callback_t custom_callback;
+    uint32_t profile_active;
+    uint32_t profile_count;
+    struct {
+        uint32_t base, size;
+        uint8_t bindings[5];
+    } profile_instances[32];
     void *custom_context;
     uint32_t unhandled_peripheral;
     int halted;
@@ -772,6 +778,7 @@ void emu_bldc_tick(cortex_emu_t *emu, uint32_t timer_ticks);
 void emu_adc_trigger(cortex_emu_t *emu);
 void emu_adc_toggle_trigger(cortex_emu_t *emu);
 void emu_adc_tick(cortex_emu_t *emu, uint32_t cycles);
+void emu_profile_reset_instance(cortex_emu_t *emu, uint32_t base);
 void emu_adc_timer_trigger(cortex_emu_t *emu, unsigned timer_slot);
 void emu_uart_note_pa11_sample(cortex_emu_t *emu);
 void emu_timer_reset_one(cortex_emu_t *emu, int32_t timer);

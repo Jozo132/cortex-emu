@@ -442,6 +442,65 @@ symbols are resolved at link time and are not a runtime extension API. Device
 headers can supply addresses and bit definitions for a model, but cannot supply
 peripheral behavior or add an unimplemented CPU instruction set.
 
+### Runtime family and device profiles
+
+Configure the core and memory independently, then install profile data on a
+Generic machine. Profiles do not describe board wiring. Both version-1 tables
+can be supplied after instantiating the same WASM module:
+
+```js
+const base = 0x40008000
+const family = { version: 1, instances: [{ base, size: 4, bindings: {
+    read: state => state.data ?? 0,
+    write: (state, offset, width, value) => { state.data = value },
+    reset: state => { state.data = 0 },
+} }] }
+const inherited = { version: 1, instances: [] }
+const readOverride = { version: 1, instances: [{ base, size: 4, bindings: {
+    read: state => (state.data ?? 0) ^ 1,
+} }] }
+if (lib.loadRuntimeProfile(first, family, inherited) ||
+    lib.loadRuntimeProfile(second, family, readOverride)) throw new Error('Invalid profile')
+lib.reset(first)
+lib.reset(second)
+```
+
+The instance key is its base and size. A device can name a new range or change
+operations on an inherited range; other operations are inherited. Use `null`
+for one disabled operation, `disabled: true` for a disabled instance, or
+`replace: true` to drop all inherited bindings for that instance before
+installing the supplied ones. Ranges may not overlap, and each machine supports
+up to 32 instances. `profileBinding(handle, address, width, operation)` reports
+`-1` for an unmapped access, `0` for a disabled or absent binding, and a positive
+binding ID for an owned operation, even when a read returns zero. An unowned
+peripheral read returns zero and an unowned write does nothing; neither
+falls through to the legacy decoder. M3/M4 bit-band aliases use the underlying
+register binding. Query the canonical address for ownership.
+
+Host callbacks take `(state, offset, width, value, raiseIrq)`. The default state
+is a new object for each machine and instance; `createState` may supply another
+fresh object. Reset and tick use offset and width zero; the tick value is elapsed
+core cycles. IRQ routing is explicit: `irq` is the external IRQ number or `null`;
+calling `raiseIrq()` requests only the resolved line. Callbacks are synchronous
+and must not reenter execution, reset, or profile configuration.
+
+Native callers use `cortex_emu_load_profile` with two `cortex_emu_profile_t`
+tables and `cortex_emu_profile_set_callback` with per-machine context. Native
+bindings are indexed by `CORTEX_EMU_CUSTOM_*`, followed by
+`CORTEX_EMU_PROFILE_IRQ`; `-1` inherits, `0` disables, and IRQ values encode line
+plus one. WASM uses the same resolver and the existing `cortex_emu_custom_v1`
+import; the v1 custom-device API and existing device IDs still work unchanged.
+
+This version supports the Generic host-backed path and the F103 ADC1 registered
+handler. `loadDeviceProfile` opts an existing F103 selection into its runtime
+map. Other F103 windows used by replay explicitly forward to the compatibility
+decoder; their legacy timing and shared reset/IRQ machinery are not independently
+replaceable. The ADC1 handler owns MMIO and clock advancement and handles the
+modeled chip and RCC reset events; new ADC trigger sources and ADC IRQ fidelity
+are not part of this extension. Profiles cannot install a CPU, arbitrary new
+native handlers, clock domains, DMA links, or board connections. New host-backed
+behavior expressible as callbacks and bindings does not require rebuilding WASM.
+
 ### Regression classifications
 
 `tests/regression.test.cjs` runs without connected hardware. Its `behavior`

@@ -53,6 +53,12 @@ extern "C" {
 #define CORTEX_EMU_CUSTOM_WRITE 1u
 #define CORTEX_EMU_CUSTOM_RESET 2u
 #define CORTEX_EMU_CUSTOM_TICK 3u
+#define CORTEX_EMU_PROFILE_VERSION 1u
+#define CORTEX_EMU_PROFILE_DISABLED 0u
+#define CORTEX_EMU_PROFILE_LEGACY 1u
+#define CORTEX_EMU_PROFILE_HOST 2u
+#define CORTEX_EMU_PROFILE_F103_ADC1 3u
+#define CORTEX_EMU_PROFILE_IRQ 4u
 
 /* ── HardFault reason codes ──────────────────────────────────────────── */
 #define CORTEX_EMU_FAULT_UNKNOWN 0
@@ -139,6 +145,20 @@ uint32_t cortex_emu_get_rp2350_stop(const cortex_emu_t *emu, uint32_t field);
 #define CORTEX_EMU_RP2350_STOP_EXCEPTION 4
 
 int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device);
+int cortex_emu_profile_begin(cortex_emu_t *emu, uint32_t version);
+int cortex_emu_profile_map(cortex_emu_t *emu, uint32_t base, uint32_t size, uint32_t operation, uint32_t handler);
+int cortex_emu_profile_binding(const cortex_emu_t *emu, uint32_t address, uint32_t width, uint32_t operation);
+int cortex_emu_profile_raise_irq(cortex_emu_t *emu, uint32_t base);
+typedef struct {
+    uint32_t base, size;
+    int8_t handlers[5];
+} cortex_emu_profile_instance_t;
+typedef struct {
+    uint32_t version, count;
+    const cortex_emu_profile_instance_t *instances;
+} cortex_emu_profile_t;
+int cortex_emu_load_profile(cortex_emu_t *emu, const cortex_emu_profile_t *family, const cortex_emu_profile_t *device);
+int cortex_emu_load_device_profile(cortex_emu_t *emu);
 uint32_t cortex_emu_get_device(const cortex_emu_t *emu);
 uint32_t cortex_emu_get_unhandled_peripheral(const cortex_emu_t *emu);
 
@@ -146,6 +166,7 @@ uint32_t cortex_emu_get_unhandled_peripheral(const cortex_emu_t *emu);
  *  for TICK. Only READ uses the return value. The caller owns context. */
 typedef uint32_t (*cortex_emu_custom_callback_t)(cortex_emu_t *emu, void *context, uint32_t operation,
                                                uint32_t address, uint32_t width, uint32_t value);
+int cortex_emu_profile_set_callback(cortex_emu_t *emu, cortex_emu_custom_callback_t callback, void *context);
 
 /** Select a native custom device after configure(). Reset explicitly after loading flash. */
 int cortex_emu_set_custom_device(cortex_emu_t *emu, uint32_t version, cortex_emu_custom_callback_t callback,
