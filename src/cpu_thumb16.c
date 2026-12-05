@@ -8,7 +8,7 @@
 
 static uint32_t exec_misc(cortex_emu_t *emu, uint32_t hw);
 
-uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw) {
+uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         uint32_t pc = emu->regs[15];
 
@@ -71,7 +71,7 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw) {
             uint32_t imm8 = hw & 0xFF;
             if (op == 0) {
                 emu->regs[rd] = imm8;
-                setNZ(emu, imm8);
+                if (!in_it_block) setNZ(emu, imm8);
             } else if (op == 1) {
                 addWithCarry(emu, emu->regs[rd], ~imm8, 1);
             } else if (op == 2) {
@@ -416,7 +416,7 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw) {
         uint32_t imm8 = hw & 0xFF;
         if (op == 0) {
             emu->regs[rd] = imm8;
-            setNZ(emu, imm8);
+            if (!in_it_block) setNZ(emu, imm8);
         } else if (op == 1) {
             addWithCarry(emu, emu->regs[rd], ~imm8, 1);
         } else if (op == 2) {
@@ -955,7 +955,22 @@ static uint32_t exec_misc(cortex_emu_t *emu, uint32_t hw) {
         }
         /* NOP / WFI / WFE / SEV / YIELD */
         uint32_t hint = (hw >> 4) & 0xF;
-        if (hint == 2 || hint == 3) emu->sleeping = 1;
+        if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
+            if (hint == 2) {
+                if (!emu->rp2350_event) emu->sleeping = 2;
+                emu->rp2350_event = 0;
+            } else if (hint == 3) emu->sleeping = 1;
+            else if (hint == 4) {
+                cortex_emu_t *owner = emu->rp2350_owner ? emu->rp2350_owner : emu;
+                cortex_emu_t *cores[] = {owner, owner->rp2350_core1};
+                for (uint32_t core = 0; core < 2; ++core) {
+                    cortex_emu_t *cpu = cores[core];
+                    if (!cpu || (core && owner->rp2350_core1_off)) continue;
+                    cpu->rp2350_event = cpu->sleeping != 2;
+                    if (cpu->sleeping == 2) cpu->sleeping = 0;
+                }
+            }
+        } else if (hint == 2 || hint == 3) emu->sleeping = 1;
         return 1;
     }
 

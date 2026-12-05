@@ -369,8 +369,9 @@ state machine.
 | Original Cortex-probe application ELF and UF2 | Imports validated; 56,336 flash bytes and reset vectors agree |
 | 52 external interrupts | Checked Generic single-core enable, pending and priority arbitration; not ARMv8-M NVIC |
 | Cortex-M33 | Startup instruction subset; unsupported faults and exceptions stop execution |
-| RP2350A startup | Unmodified Cortex-probe ELF reaches `main` and enters board initialization |
-| Multicore scheduling, RP2350 PIO, DMA, USB and virtual SWD | Not implemented |
+| RP2350A startup | Unmodified Cortex-probe ELF reaches `main`; the A2 core 1 ROM launches `core_worker` through SIO FIFO |
+| Virtual USB and Master SDK | TinyUSB enumerates and answers INFO, capabilities and diagnostics |
+| RP2350 PIO, DMA and virtual SWD | Not implemented; the finite capture check stops at the PIO0 `SM0_EXECCTRL` read |
 | Exact-image streaming reproduction and physical validation | Not verified |
 
 The archive check is specific to build `128b8bd9ebc37234b083d41e`. Run `cortex_emu_test <original.elf> <original.uf2>` from a native build to compare the preserved applications without executing either one. This is image ingestion only; the Generic core is not an RP2350 CPU or peripheral substitute.
@@ -379,13 +380,15 @@ To execute that image, build the WASM core with `npm run build`, then run:
 
 ```sh
 RP2350_EXPECT_MAIN_SP=0x20082000 node scripts/run-rp2350.js "$ELF" 250000 "$ROM" "$ROM_ELF"
+RP2350_USB_HOST=1 RP2350_MASTER_SDK=/path/to/cortex-probe/host/src \
+    node scripts/run-rp2350.js "$ELF" 2000000 "$ROM" "$ROM_ELF"
 ```
 
 Set `ELF` to the archived Cortex-probe ELF (SHA-256 `eed9dd1fdab0a02ce49384b5c7a837c5a970eede19887ce9af6c3a0ffb9c02ee`). Set `ROM` to Raspberry Pi's [A2 combined boot ROM](https://github.com/raspberrypi/pico-bootrom-rp2350/releases/tag/A2) (SHA-256 `196c503fbb17b2ad21a1f496574786af698f9376af9a5f79e5e75293c9e12191`). `ROM_ELF` is the optional `arm-bootrom.elf` symbol file. The runner uses `arm-none-eabi-nm` or `ARM_NM`.
 
-The runner starts at the application reset vector on Secure privileged core 0, with XIP already available. It executes the supplied ROM API code but does not boot from ROM. Boot RAM contains a deterministic virtual board ID, and the RCP uses an emulator-owned canary salt. Reset release is immediate, oscillator and PLL delays are modeled, and timer, GPIO, USB and interrupt behavior is partial. There is no TrustZone or second-core execution model. Modeled cycles are not measured silicon timing.
+The runner starts at the application reset vector on Secure privileged core 0, with XIP already available. With a matching `ROM_ELF`, it starts core 1 at the A2 ROM's `core1_boot_path`. The emulator schedules independent CPU states against common virtual time. The firmware and ROM perform the FIFO launch themselves; the emulator does not synthesize handshake replies. This is not a full power-on ROM boot. Boot RAM contains a deterministic virtual board ID, and the RCP uses an emulator-owned canary salt. Timer, GPIO, USB and Secure interrupt behavior are partial, and TrustZone transitions and silicon timing are not modeled.
 
-Omit `RP2350_EXPECT_MAIN_SP` to continue past `main` and report the first unsupported operation (exit 2). For this image, `main` is at `0x10000770`; execution currently stops in `multicore_launch_core1_raw` at `0x1000b36e` on a read of SIO `FIFO_ST` (`0xd0000050`). The service loop and a Master request have not been reached.
+`RP2350_EXPECT_SERVICE=1` verifies sustained TinyUSB task entry after core 1 launch. The virtual USB host enumerates through EP0 and discovers the Master CDC endpoints from the firmware descriptors. With the SDK configured, it sends real Master requests over those endpoints. `RP2350_USB_TRACE=1` logs virtual USB payloads, and `RP2350_TRACE_PC=0xADDRESS,...` records registers at selected PCs during USB traffic. `RP2350_CAPTURE_CHECK=1` attempts a bounded packed countdown capture and compares returned samples; it is not yet a passing check. None of these modes replays the archived streaming failure or flashes hardware.
 
 On checked Generic backing, `cortex_emu_configure_irq_count` (WASM: `configureIrqCount`) opts into 1 to 64 external interrupt lines on M3/M4, or 1 to 32 on M0/M0+. Set it after `configure_memory` and before reset. This configures the modeled enable, pending and priority banks; it does not add security targeting, IRQ sources, cores or active-bank behavior. Legacy profile defaults are unchanged.
 

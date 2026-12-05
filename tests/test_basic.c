@@ -252,24 +252,53 @@ static void test_archived_probe_images(const char *elf_path, const char *uf2_pat
 
 static void test_rp2350_startup(void) {
     const uint32_t stack = 0x20001000u;
+    static const uint8_t rom[0x8000] = {
+        0x12, 0x34, 0x56, 0x78,
+        [0x10] = 0x01, 0x48, 0x01, 0x68, 0xfe, 0xe7, 0, 0, 0x58, 0x00, 0x00, 0xd0
+    };
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine || cortex_emu_configure_rp2350(machine, 4u << 20)) die("RP2350 configuration");
+    if (cortex_emu_load_rp2350_rom(machine, rom, sizeof(rom))) die("RP2350 ROM import");
     cortex_emu_load_flash(machine, 0, stack);
     cortex_emu_load_flash(machine, 4, 0x10000009u);
     cortex_emu_load_flash(machine, 8, 0xfb04f85du);
+    cortex_emu_load_flash(machine, 12, 0xbf0c2000u);
+    cortex_emu_load_flash(machine, 16, 0x22632140u);
+    cortex_emu_load_flash(machine, 20, 0xe7fe2141u);
     cortex_emu_reset(machine);
     cortex_emu_write32(machine, stack, 0x1000000du);
     cortex_emu_step(machine);
     if (cortex_emu_get_reg(machine, 15) != 0x1000000cu || cortex_emu_get_reg(machine, 13) != stack + 4)
         die("post-indexed LDR PC must write back SP");
+    for (unsigned instruction = 0; instruction < 4; ++instruction) cortex_emu_step(machine);
+    if (cortex_emu_get_reg(machine, 1) != 64 || cortex_emu_get_reg(machine, 2) != 0)
+        die("Thumb MOV immediate inside ITE must preserve the condition flags");
+    cortex_emu_write8(machine, 0, 0);
+    cortex_emu_write16(machine, 2, 0);
+    cortex_emu_write32(machine, 0, 0);
+    if (cortex_emu_read32(machine, 0) != 0x78563412u || cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND))
+        die("RP2350 ROM writes must neither mutate the ROM nor fault");
     cortex_emu_write32(machine, 0x4002a004u, 0x1000u);
     cortex_emu_write32(machine, 0x4003b004u, 0x100u);
     if (cortex_emu_read32(machine, 0x40028004u) != 0x101fu || cortex_emu_read32(machine, 0x40038004u) != 0x16u)
         die("RP2350 GPIO atomic aliases");
-    cortex_emu_read32(machine, 0xd0000050u);
+    if (cortex_emu_read32(machine, 0xd0000050u) != 2) die("RP2350 FIFO reset status");
+    for (unsigned word = 0; word < 9; ++word) cortex_emu_write32(machine, 0xd0000054u, 0xfeed0000u + word);
+    if (cortex_emu_read32(machine, 0xd0000050u) != 4) die("RP2350 FIFO full and overflow status");
+    cortex_emu_write32(machine, 0xd0000050u, 4);
+    if (cortex_emu_start_rp2350_core1(machine, 0x11)) die("RP2350 core 1 test entry");
+    double before = cortex_emu_get_rp2350_time(machine);
+    cortex_emu_step(machine);
+    if (cortex_emu_get_rp2350_time(machine) != before || cortex_emu_get_rp2350_next_core(machine) != 1)
+        die("RP2350 common time must wait for the other core");
+    for (unsigned instruction = 0; instruction < 8; ++instruction) cortex_emu_step(machine);
+    if (cortex_emu_get_rp2350_core_reg(machine, 0, 1) != 65 ||
+        cortex_emu_get_rp2350_core_reg(machine, 1, 1) != 0xfeed0000u || cortex_emu_read32(machine, 0xd0000050u) != 2)
+        die("RP2350 cores must have independent registers and a peer-visible FIFO");
+    cortex_emu_read32(machine, 0xd0000060u);
     if (cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND) != CORTEX_EMU_RP2350_STOP_READ ||
-        cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_ADDRESS) != 0xd0000050u)
-        die("RP2350 must report unimplemented FIFO access");
+        cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_ADDRESS) != 0xd0000060u)
+        die("RP2350 must report unimplemented SIO access");
     cortex_emu_destroy(machine);
 }
 

@@ -251,6 +251,23 @@ struct cortex_emu {
     uint32_t nvic_iabr;
     uint32_t nvic_ipr[NVIC_IRQ_CAPACITY / 4];
     uint32_t external_irq_count;
+    struct cortex_emu *rp2350_owner;
+    struct cortex_emu *rp2350_core1;
+    uint64_t rp2350_time;
+    uint64_t rp2350_instructions;
+    uint32_t rp2350_core1_entry;
+    uint32_t rp2350_core1_off;
+    uint32_t rp2350_event;
+    uint32_t rp2350_scr;
+    uint32_t rp2350_mpu_ctrl;
+    uint32_t rp2350_mpu_rnr;
+    uint32_t rp2350_mpu_rbar[8];
+    uint32_t rp2350_mpu_rlar[8];
+    uint32_t rp2350_fifo[2][8];
+    uint8_t rp2350_fifo_head[2];
+    uint8_t rp2350_fifo_count[2];
+    uint8_t rp2350_fifo_errors[2];
+    uint32_t rp2350_spinlocks;
     uint32_t rp2350_stop[4];
     uint8_t rp2350_rom[0x8000];
     uint32_t rp2350_rom_loaded;
@@ -260,6 +277,10 @@ struct cortex_emu {
     uint32_t rp2350_reset;
     uint32_t rp2350_wdsel;
     uint32_t rp2350_sie_ctrl;
+    uint8_t rp2350_usb_dpram[4096];
+    uint32_t rp2350_usb_regs[39];
+    uint64_t rp2350_usb_frame_phase;
+    int rp2350_usb_sof_pending;
     uint32_t rp2350_resus_ctrl;
     uint32_t rp2350_xosc_ctrl;
     uint32_t rp2350_xosc_startup;
@@ -277,6 +298,8 @@ struct cortex_emu {
     uint32_t rp2350_gpio_oe;
     uint32_t rp2350_timer_armed[2];
     uint32_t rp2350_timer_inte[2];
+    uint64_t rp2350_timer_count[2];
+    uint64_t rp2350_timer_phase[2];
     uint32_t scb_shpr2;
     uint32_t scb_vtor;
     uint32_t scb_shpr3;
@@ -714,7 +737,7 @@ static inline void emu_gpio_trace_record(cortex_emu_t *e, int port, uint32_t reg
 }
 
 /* Instruction decoders */
-uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw);
+uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block);
 uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2);
 
 /* Bit-band helpers (M3/M4) */

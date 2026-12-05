@@ -118,6 +118,14 @@ int cortex_emu_configure_irq_count(cortex_emu_t *emu, uint32_t count);
 /** Experimental Secure core-0 startup from flash vectors with XIP already available. */
 int cortex_emu_configure_rp2350(cortex_emu_t *emu, uint32_t flash_size);
 int cortex_emu_load_rp2350_rom(cortex_emu_t *emu, const uint8_t *image, uint32_t size);
+int cortex_emu_start_rp2350_core1(cortex_emu_t *emu, uint32_t rom_thumb_entry);
+uint32_t cortex_emu_get_rp2350_core_reg(const cortex_emu_t *emu, uint32_t core, uint32_t reg);
+uint32_t cortex_emu_get_rp2350_next_core(const cortex_emu_t *emu);
+double cortex_emu_get_rp2350_instructions(const cortex_emu_t *emu, uint32_t core);
+double cortex_emu_get_rp2350_time(const cortex_emu_t *emu);
+int cortex_emu_rp2350_usb_bus_reset(cortex_emu_t *emu);
+int cortex_emu_rp2350_usb_setup(cortex_emu_t *emu, uint32_t address, const uint8_t setup[8]);
+int cortex_emu_rp2350_usb_packet(cortex_emu_t *emu, uint32_t address, uint32_t endpoint, uint8_t *data, uint32_t size);
 uint32_t cortex_emu_get_rp2350_stop(const cortex_emu_t *emu, uint32_t field);
 #define CORTEX_EMU_RP2350_STOP_KIND 0
 #define CORTEX_EMU_RP2350_STOP_ADDRESS 1

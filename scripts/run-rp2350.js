@@ -3,6 +3,7 @@
 const { execFileSync } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
+const { runUsbHost } = require('./rp2350-usb-host.js')
 
 const hex = value => '0x' + (value >>> 0).toString(16).padStart(8, '0')
 
@@ -10,6 +11,8 @@ async function main() {
     const [imagePath, budgetArg = '250000', romPath, romElf] = process.argv.slice(2)
     const budget = Number(budgetArg)
     const expectedMainSp = process.env.RP2350_EXPECT_MAIN_SP === undefined ? null : Number(process.env.RP2350_EXPECT_MAIN_SP)
+    const expectService = process.env.RP2350_EXPECT_SERVICE === '1'
+    const usbReset = process.env.RP2350_USB_RESET === '1'
     if (!imagePath || !Number.isSafeInteger(budget) || budget <= 0)
         throw new Error('Usage: node scripts/run-rp2350.js <original.elf> [instruction-budget] [mask-rom.bin] [mask-rom.elf]')
     if (expectedMainSp !== null && (!Number.isInteger(expectedMainSp) || expectedMainSp < 0 || expectedMainSp > 0xffffffff))
@@ -30,7 +33,7 @@ async function main() {
         return symbol ? `${symbol.name}+0x${(pc - symbol.address).toString(16)}` : '<no symbol>'
     }
     const checkpoints = new Map(symbols.filter(({ name }) =>
-        ['data_cpy', 'bss_fill_loop', 'platform_entry', 'runtime_init', 'main', 'tud_task_ext'].includes(name))
+        ['data_cpy', 'bss_fill_loop', 'platform_entry', 'runtime_init', 'main', 'core1_launch', 'core_worker', 'tud_task_ext'].includes(name))
         .map(({ address, name }) => [address, name]))
     const image = fs.readFileSync(imagePath)
     const wasm = fs.readFileSync(path.join(__dirname, '../wasm/dist/cortex_emu.wasm'))
@@ -51,36 +54,48 @@ async function main() {
         if (emu.cortex_emu_load_rp2350_rom(handle, stage(rom), rom.length)) throw new Error('Mask ROM import failed')
     }
     emu.cortex_emu_reset(handle)
+    const core1Entry = symbols.find(({ name }) => name === 'core1_boot_path')?.address
+    if (romPath && core1Entry !== undefined && emu.cortex_emu_start_rp2350_core1(handle, core1Entry | 1))
+        throw new Error('Core 1 ROM startup failed')
 
-    const reg = index => emu.cortex_emu_get_reg(handle, index) >>> 0
-    const cycles = () => emu.cortex_emu_get_total_cycles(handle)
-    const state = (pc = reg(15)) => `PC=${hex(pc)} (${symbolAt(pc)}) SP=${hex(reg(13))} LR=${hex(reg(14))} xPSR=${hex(reg(16))}`
+    let core = 0
+    const reg = (index, cpu = core) => emu.cortex_emu_get_rp2350_core_reg(handle, cpu, index) >>> 0
+    const cycles = () => emu.cortex_emu_get_rp2350_time(handle)
+    const state = (cpu = core, pc = reg(15, cpu)) => `core=${cpu} PC=${hex(pc)} (${symbolAt(pc)}) SP=${hex(reg(13, cpu))} LR=${hex(reg(14, cpu))} xPSR=${hex(reg(16, cpu))}`
     const stop = field => emu.cortex_emu_get_rp2350_stop(handle, field) >>> 0
     const visits = new Map()
-    let completed = 0, attemptedPc = reg(15), opcode = '', inRom = false
+    const retired = cpu => emu.cortex_emu_get_rp2350_instructions(handle, cpu)
+    const servicePc = symbols.find(({ name }) => name === 'tud_task_ext')?.address
+    let serviceCalls = 0, workerReached = false
+    let completed = 0, attemptedPc = reg(15), opcode = ''
+    const inRom = [false, false]
     const traceFrom = process.env.RP2350_TRACE_FROM ? Number(process.env.RP2350_TRACE_FROM) : Infinity
+    const tracePcs = new Set((process.env.RP2350_TRACE_PC || '').split(',').filter(Boolean).map(Number))
     console.log(`Secure core 0, XIP pre-enabled; reset ${state()}`)
     while (completed < budget && !emu.cortex_emu_is_halted(handle)) {
+        core = emu.cortex_emu_get_rp2350_next_core(handle)
         attemptedPc = reg(15)
-        if (attemptedPc < 0x8000 && !inRom) {
+        if (attemptedPc < 0x8000 && !inRom[core]) {
             console.log(`Boot ROM call: ${state()} R0=${hex(reg(0))} R1=${hex(reg(1))}`)
             if (!romPath) break
         }
-        inRom = attemptedPc < 0x8000
+        inRom[core] = attemptedPc < 0x8000
         const checkpoint = checkpoints.get(attemptedPc)
         if (checkpoint) {
-            console.log(`Reached ${checkpoint}: ${state()} instructions=${completed} cycles=${cycles()}`)
+            console.log(`Reached ${checkpoint}: ${state()} retired=${retired(core)} cycles=${cycles()}`)
             checkpoints.delete(attemptedPc)
+            if (checkpoint === 'core_worker' && core === 1) workerReached = true
             if (checkpoint === 'main' && expectedMainSp !== null) {
                 if (reg(13) !== expectedMainSp) throw new Error(`Expected main SP=${hex(expectedMainSp)}`)
                 return
             }
         }
-        const visit = (visits.get(attemptedPc) || 0) + 1
-        visits.set(attemptedPc, visit)
+        const key = core * 0x100000000 + attemptedPc
+        const visit = (visits.get(key) || 0) + 1
+        visits.set(key, visit)
         if (visit === 16384) console.log(`Repeated PC (polling or data loop): ${state()} visits=${visit}`)
-        const end = inRom ? 0x8000 : attemptedPc >= 0x20000000 ? 0x20082000 : 0x10400000
-        if (inRom || (attemptedPc >= 0x10000000 && attemptedPc < 0x10400000) ||
+        const end = inRom[core] ? 0x8000 : attemptedPc >= 0x20000000 ? 0x20082000 : 0x10400000
+        if (inRom[core] || (attemptedPc >= 0x10000000 && attemptedPc < 0x10400000) ||
             (attemptedPc >= 0x20000000 && attemptedPc < 0x20082000)) {
             const first = emu.cortex_emu_read16(handle, attemptedPc)
             opcode = first.toString(16).padStart(4, '0')
@@ -92,9 +107,35 @@ async function main() {
         const taken = emu.cortex_emu_step(handle)
         if (!taken || stop(0) || emu.cortex_emu_is_halted(handle)) break
         completed++
+        if (core === 0 && attemptedPc === servicePc && ++serviceCalls === 8) {
+            console.log(`Sustained service loop: ${serviceCalls} TinyUSB task entries, core 0 retired=${retired(0)}, core 1 retired=${retired(1)}, cycles=${cycles()}`)
+            if (expectService && workerReached) return
+            if (process.env.RP2350_USB_HOST === '1') {
+                const step = label => {
+                    core = emu.cortex_emu_get_rp2350_next_core(handle)
+                    attemptedPc = reg(15)
+                    if (completed++ >= budget) throw new Error(`${label}: budget exhausted; ${state()}`)
+                    if (tracePcs.has(attemptedPc)) {
+                        console.log(`${label}: ${state()} ${Array.from({ length: 5 }, (_, index) => `R${index}=${hex(reg(index))}`).join(' ')}`)
+                    }
+                    if (!emu.cortex_emu_step(handle) || stop(0) || emu.cortex_emu_is_halted(handle)) {
+                        throw new Error(`${label}: ${state(core, attemptedPc)} stop=${stop(0)} address=${hex(stop(1))} width=${stop(2)} value=${hex(stop(3))}`)
+                    }
+                }
+                await runUsbHost({ emu, handle, step, stage, sdk: process.env.RP2350_MASTER_SDK })
+                return
+            }
+            if (usbReset && emu.cortex_emu_rp2350_usb_bus_reset(handle)) throw new Error('Virtual USB bus reset rejected')
+        }
+        if (usbReset && serviceCalls === 16 && !(emu.cortex_emu_read32(handle, 0x50110050) & 0x80000)) {
+            console.log('TinyUSB acknowledged virtual bus reset')
+            return
+        }
         if (completed === 1) console.log(`First instruction: ${hex(attemptedPc)} (${symbolAt(attemptedPc)}) ${opcode}; ${state()} cycles=${cycles()}`)
     }
-    console.log(`Stop: ${state()} instructions=${completed} cycles=${cycles()} exceptions=${emu.cortex_emu_get_exception_entry_count(handle)}`)
+    console.log(`Stop: ${state()} steps=${completed} cycles=${cycles()}`)
+    for (const cpu of core1Entry === undefined ? [0] : [0, 1])
+        console.log(`${state(cpu)} retired=${emu.cortex_emu_get_rp2350_instructions(handle, cpu)}`)
     const kind = stop(0), address = stop(1), value = stop(3)
     if (kind === 1 || kind === 2) {
         const region = address < 0x8000 ? 'boot ROM' : address >= 0x40000000 ? 'MMIO' : 'memory'
