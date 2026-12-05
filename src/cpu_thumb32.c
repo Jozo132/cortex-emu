@@ -77,7 +77,8 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
     uint32_t extend_base = hw1 & 15u;
     uint32_t extend_source = hw2 & 15u;
     uint32_t extend_dest = (hw2 >> 8) & 15u;
-    if (emu->core_type == CORTEX_EMU_CORE_M33 && (hw1 & 0xfff0u) == 0xfa50u && extend_base != 13u &&
+    if ((emu->core_type == CORTEX_EMU_CORE_M33 || (emu->core_type >= CORTEX_EMU_CORE_M3 && extend_base == 15u)) &&
+        (hw1 & 0xfff0u) == 0xfa50u && extend_base != 13u &&
         (hw2 & 0xf0c0u) == 0xf080u && extend_source != 13u && extend_source != 15u && extend_dest != 13u && extend_dest != 15u) {
         uint32_t rotate = ((hw2 >> 4) & 3u) * 8u;
         uint32_t byte = (emu->regs[extend_source] >> rotate) & 0xffu;

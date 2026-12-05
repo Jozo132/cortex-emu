@@ -8,6 +8,22 @@ static void die(const char *msg) {
     exit(1);
 }
 
+static void test_thumb2_uxtb(void) {
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine) die("Thumb-2 UXTB test allocation");
+    cortex_emu_configure(machine, CORTEX_EMU_CORE_M3, 0x08000000, 16384, 0x20000000, 2048, 8000000);
+    cortex_emu_load_flash(machine, 0, 0x20000800u);
+    cortex_emu_load_flash(machine, 4, 0x08000009u);
+    cortex_emu_load_flash(machine, 8, 0xfc80fa5fu);
+    cortex_emu_load_flash(machine, 12, 0xf990fa5fu);
+    cortex_emu_reset(machine);
+    cortex_emu_set_reg(machine, 0, 0xabcd1242u);
+    if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 12) != 0x42u) die("UXTB.W r12, r0");
+    if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 9) != 0x12u) die("UXTB.W r9, r0, ROR #8");
+    if (cortex_emu_get_fault_count(machine)) die("UXTB.W faulted");
+    cortex_emu_destroy(machine);
+}
+
 static void test_mrs_apsr(void) {
     for (uint32_t profile = 0; profile < 2; profile++) {
         cortex_emu_t *machine = cortex_emu_create();
@@ -542,6 +558,7 @@ int main(int argc, char **argv) {
     test_rp2350_pio_pin_capture();
     test_image_loaders();
     test_mrs_apsr();
+    test_thumb2_uxtb();
     test_f103_adc_profile();
     test_f103_gpio_lock();
     test_mm32f0010();
