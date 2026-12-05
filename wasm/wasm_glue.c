@@ -86,6 +86,10 @@ void *calloc(size_t n, size_t size) {
 
 void free(void *ptr) { (void)ptr; /* bump allocator: no individual frees */ }
 
+__attribute__((visibility("default"))) void *cortex_emu_image_scratch(size_t size) {
+    return size && size <= HEAP_SIZE - s_heap_top ? s_heap + s_heap_top : 0;
+}
+
 /* ── Module initialization ────────────────────────────────────────────── */
 
 /*

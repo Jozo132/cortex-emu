@@ -94,6 +94,29 @@ async function main() {
         'Extended flash and SRAM do not alias one another or address zero')
     ex.cortex_emu_destroy(extended)
 
+    const wrapper = fs.readFileSync(path.join(ROOT, 'wasm', 'cortex_emu.js'))
+    const { default: CortexEmu } = await import('data:text/javascript;base64,' + wrapper.toString('base64'))
+    const imageEmu = await new CortexEmu(WASM_PATH).initialize()
+    const imageHandle = imageEmu.create()
+    const imageFlash = 0x10000000
+    const family = 0xe48bff59
+    assert(imageEmu.configureMemory(imageHandle, CortexEmu.CORE_M3, imageFlash, 4 << 20, 0x20000000, 520 << 10, 0) === 0,
+        'WASM image backing configured')
+    const elf = Buffer.alloc(88)
+    elf.set([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1])
+    for (const [offset, word] of [[16, 0x00280002], [20, 1], [28, 52], [40, 0x00200034], [44, 1],
+        [52, 1], [56, 84], [64, imageFlash], [68, 4], [72, 4], [84, 0x12345678]]) elf.writeUInt32LE(word, offset)
+    assert(imageEmu.loadElfFlash(imageHandle, elf) === 0 && imageEmu.read32(imageHandle, imageFlash) === 0x12345678,
+        'WASM ELF32 import writes flash at the physical address')
+    const uf2 = Buffer.alloc(512)
+    for (const [offset, word] of [[0, 0x0a324655], [4, 0x9e5d5157], [8, 0x2000], [12, imageFlash], [16, 4],
+        [24, 1], [28, family], [32, 0xdeadbeef], [508, 0x0ab16f30]]) uf2.writeUInt32LE(word, offset)
+    assert(imageEmu.loadUf2Flash(imageHandle, uf2, family + 1) === -1 && imageEmu.read32(imageHandle, imageFlash) === 0x12345678,
+        'WASM UF2 family mismatch leaves flash unchanged')
+    assert(imageEmu.loadUf2Flash(imageHandle, uf2, family) === 0 && imageEmu.read32(imageHandle, imageFlash) === 0xdeadbeef,
+        'WASM UF2 import writes the validated payload')
+    imageEmu.destroy(imageHandle)
+
     console.log('\nCross-core interrupt arbitration ...')
     for (const core of [0, 1, 2, 3]) {
         ex.initialize()

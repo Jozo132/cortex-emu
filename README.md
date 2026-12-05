@@ -359,6 +359,21 @@ state machine.
 
 `cortex_emu_configure_memory` (WASM: `configureMemory`) configures non-overlapping, independently bounded flash and SRAM for the Generic device. It has no implicit flash alias at address zero. Use the address-based read/write APIs and `load_flash`; the legacy raw memory view and offset constants are unchanged and do not expose the extended backing. An invalid configuration or allocation failure leaves the previous configuration intact. In WASM, initializing the module again clears the bump heap and invalidates all existing handles.
 
+`cortex_emu_load_elf_flash` and `cortex_emu_load_uf2_flash` (WASM: `loadElfFlash` and `loadUf2Flash`) import into that checked flash backing. ELF input must be a little-endian ARM ELF32 executable with nonempty `PT_LOAD` segments in ascending, nonoverlapping physical flash order. The loader uses physical addresses, so initializers for sections that run from SRAM are staged in flash. UF2 input must be a complete flash-only image with one matching family ID and blocks in block-number and ascending flash address order. Validation failures leave flash unchanged. Both formats leave holes, SRAM, and CPU state untouched. WASM stages input in available heap space without reserving it permanently.
+
+### RP2350A Readiness
+
+| Capability | Status |
+| --- | --- |
+| 4 MiB flash and 520 KiB SRAM at Black Pill addresses | Checked Generic backing, native and WASM |
+| Original Cortex-probe application ELF and UF2 | Imports validated; 56,336 flash bytes and reset vectors agree |
+| Cortex-M33, ARMv8-M security and exceptions | Not implemented |
+| RP2350A device profile, boot ROM and post-ROM startup | Not implemented |
+| Multicore scheduling, RP2350 PIO, DMA, USB and virtual SWD | Not implemented |
+| Exact-image streaming reproduction and physical validation | Not verified |
+
+The archive check is specific to build `128b8bd9ebc37234b083d41e`. Run `cortex_emu_test <original.elf> <original.uf2>` from a native build to compare the preserved applications without executing either one. This is image ingestion only; the Generic core is not an RP2350 CPU or peripheral substitute.
+
 Native tests execute a synthetic Thumb image from `0x10000000` with 4 MiB flash and 520 KiB SRAM; WASM tests verify that the regions do not alias. These tests do not model RP2350A, ARMv8-M, boot ROM, or multicore execution.
 
 ### Custom devices at runtime

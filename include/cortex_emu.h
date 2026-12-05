@@ -190,6 +190,17 @@ int cortex_emu_set_mm32f0010(cortex_emu_t *emu, uint32_t enabled);
 
 void cortex_emu_load_flash(cortex_emu_t *emu, uint32_t offset, uint32_t value);
 
+/** Load flash-backed PT_LOAD data from a little-endian ARM ELF32 executable into checked memory.
+ *  File-backed segments must be in ascending, nonoverlapping physical flash address order.
+ *  Does not initialize SRAM, reset, or execute the CPU.
+ *  Returns 0 on success or -1 without changing flash on failure. */
+int cortex_emu_load_elf_flash(cortex_emu_t *emu, const uint8_t *image, uint32_t size);
+
+/** Load a complete flash-only UF2 into checked memory. Blocks must carry the specified family ID
+ *  and be in block-number order with ascending, nonoverlapping flash addresses.
+ *  Returns 0 on success or -1 without changing flash on failure. */
+int cortex_emu_load_uf2_flash(cortex_emu_t *emu, const uint8_t *image, uint32_t size, uint32_t family_id);
+
 void cortex_emu_set_stm32c0(cortex_emu_t *emu, uint32_t enabled);
 
 /* ═══════════════════════════════════════════════════════════════════════

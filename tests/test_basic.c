@@ -118,8 +118,107 @@ static void test_extended_memory(void) {
     cortex_emu_destroy(machine);
 }
 
-int main(void) {
+static void put_image_word(uint8_t *bytes, uint32_t word) {
+    for (uint32_t index = 0; index < 4; index++) bytes[index] = (uint8_t)(word >> (index * 8));
+}
+
+static cortex_emu_t *create_image_backing(void) {
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine || cortex_emu_configure_memory(machine, CORTEX_EMU_CORE_M3, 0x10000000u, 4u << 20,
+                                                0x20000000u, 520u << 10, 150000000u)) die("image backing setup");
+    return machine;
+}
+
+static void test_image_loaders(void) {
+    const uint32_t flash = 0x10000000u, sram = 0x20000000u, family = 0xe48bff59u;
+    cortex_emu_t *machine = create_image_backing();
+    uint8_t elf[120] = {0x7f, 'E', 'L', 'F', 1, 1, 1};
+    put_image_word(elf + 16, 0x00280002);
+    put_image_word(elf + 20, 1);
+    put_image_word(elf + 28, 52);
+    elf[40] = 52;
+    elf[42] = 32;
+    elf[44] = 2;
+    for (uint32_t index = 0; index < 2; index++) {
+        uint8_t *header = elf + 52 + index * 32;
+        put_image_word(header, 1);
+        put_image_word(header + 4, 116 + index * 2);
+        put_image_word(header + 8, sram + index * 2);
+        put_image_word(header + 12, flash + index * 2);
+        put_image_word(header + 16, 2);
+        put_image_word(header + 20, 4);
+    }
+    put_image_word(elf + 116, 0x12345678);
+    if (cortex_emu_load_elf_flash(machine, elf, sizeof(elf) - 1) != -1 ||
+        cortex_emu_read32(machine, flash) != 0xffffffffu) die("truncated ELF changed flash");
+    if (cortex_emu_load_elf_flash(machine, elf, sizeof(elf)) ||
+        cortex_emu_read32(machine, flash) != 0x12345678u || cortex_emu_read32(machine, sram))
+        die("ELF did not use physical load addresses");
+
+    uint8_t uf2[1024] = {0};
+    for (uint32_t index = 0; index < 2; index++) {
+        uint8_t *block = uf2 + index * 512;
+        put_image_word(block, 0x0a324655);
+        put_image_word(block + 4, 0x9e5d5157);
+        put_image_word(block + 8, 0x2000);
+        put_image_word(block + 12, flash + index * 4);
+        put_image_word(block + 16, 4);
+        put_image_word(block + 20, index);
+        put_image_word(block + 24, 2);
+        put_image_word(block + 28, family);
+        put_image_word(block + 32, 0xdecafbad);
+        put_image_word(block + 508, 0x0ab16f30);
+    }
+    put_image_word(uf2 + 512 + 12, flash + (4u << 20) - 2);
+    if (cortex_emu_load_uf2_flash(machine, uf2, sizeof(uf2), family) != -1 ||
+        cortex_emu_read32(machine, flash) != 0x12345678u) die("out-of-range UF2 changed flash");
+    put_image_word(uf2 + 512 + 12, flash + 4);
+    if (cortex_emu_load_uf2_flash(machine, uf2, sizeof(uf2), family + 1) != -1 ||
+        cortex_emu_load_uf2_flash(machine, uf2, sizeof(uf2), family) ||
+        cortex_emu_read32(machine, flash) != 0xdecafbadu || cortex_emu_read32(machine, flash + 4) != 0xdecafbadu)
+        die("UF2 family check or import failed");
+    cortex_emu_destroy(machine);
+}
+
+static uint8_t *read_image(const char *path, uint32_t *size) {
+    FILE *file = fopen(path, "rb");
+    if (!file || fseek(file, 0, SEEK_END)) die("cannot open image");
+    long length = ftell(file);
+    if (length <= 0 || (unsigned long)length > UINT32_MAX || fseek(file, 0, SEEK_SET)) die("invalid image length");
+    *size = (uint32_t)length;
+    uint8_t *image = malloc(*size);
+    if (!image || fread(image, 1, *size, file) != *size || fclose(file)) die("cannot read image");
+    return image;
+}
+
+static void test_archived_probe_images(const char *elf_path, const char *uf2_path) {
+    const uint32_t flash = 0x10000000u, flash_end = flash + 0xdc10u;
+    cortex_emu_t *elf_machine = create_image_backing(), *uf2_machine = create_image_backing();
+    uint32_t elf_size, uf2_size;
+    uint8_t *elf = read_image(elf_path, &elf_size), *uf2 = read_image(uf2_path, &uf2_size);
+    if (cortex_emu_load_elf_flash(elf_machine, elf, elf_size) ||
+        cortex_emu_load_uf2_flash(uf2_machine, uf2, uf2_size, 0xe48bff59u)) die("archived image import failed");
+    if (cortex_emu_read32(elf_machine, flash) != 0x20082000u ||
+        cortex_emu_read32(elf_machine, flash + 4) != 0x1000015du) die("archived vector table differs");
+    for (uint32_t address = flash; address < flash_end; address++) {
+        if (cortex_emu_read8(elf_machine, address) != cortex_emu_read8(uf2_machine, address))
+            die("archived ELF and UF2 disagree");
+    }
+    free(elf);
+    free(uf2);
+    cortex_emu_destroy(elf_machine);
+    cortex_emu_destroy(uf2_machine);
+    printf("Archived Cortex-probe images agree on %u flash bytes; no instructions executed\n", flash_end - flash);
+}
+
+int main(int argc, char **argv) {
+    if (argc == 3) {
+        test_archived_probe_images(argv[1], argv[2]);
+        return 0;
+    }
+    if (argc != 1) die("expected no arguments or the archived Cortex-probe ELF and UF2 paths");
     test_extended_memory();
+    test_image_loaders();
     test_mrs_apsr();
     test_f103_adc_profile();
     test_f103_gpio_lock();

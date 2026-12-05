@@ -241,6 +241,24 @@ class CortexEmu {
         this._ex.cortex_emu_load_flash(handle, offset, word)
     }
 
+    _stageFlashImage(bytes) {
+        if (!(bytes instanceof Uint8Array) || bytes.byteLength > 0xffffffff) return 0
+        const pointer = this._ex.cortex_emu_image_scratch(bytes.byteLength)
+        if (pointer) new Uint8Array(this._ex.memory.buffer, pointer, bytes.byteLength).set(bytes)
+        return pointer
+    }
+
+    loadElfFlash(handle, bytes) {
+        const pointer = this._stageFlashImage(bytes)
+        return pointer ? this._ex.cortex_emu_load_elf_flash(handle, pointer, bytes.byteLength) : -1
+    }
+
+    loadUf2Flash(handle, bytes, familyId) {
+        if (!Number.isInteger(familyId) || familyId < 0 || familyId > 0xffffffff) return -1
+        const pointer = this._stageFlashImage(bytes)
+        return pointer ? this._ex.cortex_emu_load_uf2_flash(handle, pointer, bytes.byteLength, familyId) : -1
+    }
+
     /**
      * Load firmware from a Uint8Array or Buffer into flash.
      * @param {EmuHandle}          handle

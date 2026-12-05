@@ -133,6 +133,72 @@ void cortex_emu_load_flash(cortex_emu_t *emu, uint32_t offset, uint32_t value) {
     if (addr < (uint32_t)CORTEX_EMU_MEM_SIZE - 3) mem_store32(emu->mem, addr, value);
 }
 
+static uint32_t image_u32(const uint8_t *bytes) {
+    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) | ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
+}
+
+static uint32_t image_u16(const uint8_t *bytes) {
+    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8);
+}
+
+static int image_range(uint32_t start, uint32_t length, uint32_t base, uint32_t capacity) {
+    return start >= base && start - base <= capacity && length <= capacity - (start - base);
+}
+
+int cortex_emu_load_elf_flash(cortex_emu_t *emu, const uint8_t *image, uint32_t size) {
+    if (!emu || !emu->extended_memory || !image || size < 52 || image_u32(image) != 0x464c457fu ||
+        image[4] != 1 || image[5] != 1 || image[6] != 1 || image_u16(image + 16) != 2 ||
+        image_u16(image + 18) != 40 || image_u32(image + 20) != 1 || image_u16(image + 40) != 52 ||
+        image_u16(image + 42) != 32) return -1;
+
+    uint32_t table = image_u32(image + 28);
+    uint32_t headers = image_u16(image + 44);
+    if (table < 52 || !image_range(table, headers * 32, 0, size)) return -1;
+
+    uint32_t flash_end = emu->flash_base;
+    for (uint32_t index = 0; index < headers; index++) {
+        const uint8_t *header = image + table + index * 32;
+        uint32_t length = image_u32(header + 16);
+        if (image_u32(header) != 1 || !length) continue;
+        uint32_t address = image_u32(header + 12);
+        if (address < flash_end || !image_range(address, length, emu->flash_base, emu->flash_size) ||
+            length > image_u32(header + 20) || !image_range(image_u32(header + 4), length, 0, size)) return -1;
+        flash_end = address + length;
+    }
+    if (flash_end == emu->flash_base) return -1;
+
+    for (uint32_t index = 0; index < headers; index++) {
+        const uint8_t *header = image + table + index * 32;
+        uint32_t length = image_u32(header + 16);
+        if (image_u32(header) != 1 || !length) continue;
+        memcpy(emu->extended_memory + (image_u32(header + 12) - emu->flash_base), image + image_u32(header + 4), length);
+    }
+    return 0;
+}
+
+int cortex_emu_load_uf2_flash(cortex_emu_t *emu, const uint8_t *image, uint32_t size, uint32_t family_id) {
+    if (!emu || !emu->extended_memory || !image || !size || size % 512) return -1;
+
+    uint32_t blocks = size / 512;
+    uint32_t flash_end = emu->flash_base;
+    for (uint32_t index = 0; index < blocks; index++) {
+        const uint8_t *block = image + index * 512;
+        uint32_t address = image_u32(block + 12);
+        uint32_t length = image_u32(block + 16);
+        if (image_u32(block) != 0x0a324655u || image_u32(block + 4) != 0x9e5d5157u ||
+            image_u32(block + 8) != 0x2000u || image_u32(block + 20) != index || image_u32(block + 24) != blocks ||
+            image_u32(block + 28) != family_id || image_u32(block + 508) != 0x0ab16f30u || !length || length > 476 ||
+            address < flash_end || !image_range(address, length, emu->flash_base, emu->flash_size)) return -1;
+        flash_end = address + length;
+    }
+
+    for (uint32_t index = 0; index < blocks; index++) {
+        const uint8_t *block = image + index * 512;
+        memcpy(emu->extended_memory + (image_u32(block + 12) - emu->flash_base), block + 32, image_u32(block + 16));
+    }
+    return 0;
+}
+
 int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device) {
     if (!emu || device > CORTEX_EMU_DEVICE_CUSTOM) return -1;
     if (emu->extended_memory && device != CORTEX_EMU_DEVICE_GENERIC) return -1;
