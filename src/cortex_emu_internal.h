@@ -522,10 +522,12 @@ struct cortex_emu {
     uint32_t exti_swier;
     uint32_t exti_pr;
 
-    /* ── SYSCFG ─────────────────────────────────────────────────────── */
+    /* ── SYSCFG / AFIO ──────────────────────────────────────────────── */
     uint32_t syscfg_cfgr1;
+    uint32_t afio_mapr;
     uint32_t syscfg_exticr[4];
     uint32_t syscfg_cfgr2;
+    uint32_t adc_sqr2;
 
     /* ── PWR ────────────────────────────────────────────────────────── */
     uint32_t pwr_cr;
@@ -772,6 +774,7 @@ uint32_t emu_bitband_read(cortex_emu_t *emu, uint32_t alias_addr);
 void emu_bitband_write(cortex_emu_t *emu, uint32_t alias_addr, uint32_t val);
 
 uint32_t emu_gpio_output_state(const cortex_emu_t *emu, uint32_t port);
+void emu_timers_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint32_t val);
 void emu_clock_update(cortex_emu_t *emu);
 void emu_bldc_reset(cortex_emu_t *emu);
 void emu_bldc_tick(cortex_emu_t *emu, uint32_t timer_ticks);

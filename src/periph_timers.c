@@ -1036,3 +1036,66 @@ void emu_timer_reset_one(cortex_emu_t *emu, int32_t t) {
     emu->tim1_trace_count = 0;
     emu->tim1_trace_enabled = 0;
 }
+
+void emu_timers_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint32_t val) {
+    if (emu->device_type != CORTEX_EMU_DEVICE_STM32F103 || port >= 2u) return;
+    uint32_t changed = (old ^ val) & 0xffffu;
+    if (!changed) return;
+
+    /* TIM1..TIM4 Input Capture on Profile A / LQFP48 default routes */
+    static const struct { uint8_t port, pin, slot, ch; } ic_routes[] = {
+        {0, 8, 0, 0}, {0, 9, 0, 1}, {0, 10, 0, 2},               /* TIM1 CH1..3: PA8..PA10 */
+        {0, 0, 3, 0}, {0, 1, 3, 1}, {0, 2, 3, 2}, {0, 3, 3, 3},  /* TIM2 CH1..4: PA0..PA3 */
+        {0, 6, 1, 0}, {0, 7, 1, 1}, {1, 0, 1, 2},                /* TIM3 CH1..3: PA6,PA7,PB0 */
+        {1, 6, 4, 0}, {1, 7, 4, 1}, {1, 8, 4, 2}, {1, 9, 4, 3}   /* TIM4 CH1..4: PB6..PB9 */
+    };
+    for (unsigned i = 0; i < sizeof(ic_routes) / sizeof(ic_routes[0]); ++i) {
+        if (ic_routes[i].port != port) continue;
+        uint32_t bit = 1u << ic_routes[i].pin;
+        if (!(changed & bit)) continue;
+        unsigned slot = ic_routes[i].slot, ch = ic_routes[i].ch;
+        uint32_t clk = slot == 0u ? (emu->rcc_apb2enr & (1u << 11))
+                                  : (emu->rcc_apb1enr & (1u << (slot == 3u ? 0u : slot == 1u ? 1u : 2u)));
+        if (!clk || !(emu->tim_cr1[slot] & 1u)) continue;
+        uint32_t ccmr = ch < 2u ? emu->tim_ccmr1_eff[slot] : emu->tim_ccmr2_eff[slot];
+        uint32_t ccs = (ccmr >> ((ch & 1u) * 8u)) & 3u;
+        uint32_t ccer = emu->tim_ccer_eff[slot] >> (ch * 4u);
+        if (ccs != 1u || !(ccer & 1u)) continue; /* CCxS=01 (TIx) & CCxE=1 */
+        uint32_t falling = (ccer >> 1u) & 1u;
+        uint32_t is_rise = !(old & bit) && (val & bit);
+        uint32_t is_fall = (old & bit) && !(val & bit);
+        if ((falling && is_fall) || (!falling && is_rise)) {
+            emu->tim_ccr[slot * 4u + ch] = emu->tim_cnt[slot];
+            emu->tim_sr[slot] |= 1u << (ch + 1u);
+        }
+    }
+
+    /* TIM2 ETR External Clock Mode 2 on PA0 (TIM2_REMAP bit 0 == 0) */
+    if (port == 0u && (changed & 1u) && !(emu->afio_mapr & (1u << 8)) &&
+        (emu->rcc_apb1enr & 1u) && (emu->tim_cr1[3] & 1u) && (emu->tim_smcr[3] & (1u << 14))) {
+        uint32_t etp = (emu->tim_smcr[3] >> 15u) & 1u;
+        uint32_t active_edge = etp ? ((old & 1u) && !(val & 1u)) : (!(old & 1u) && (val & 1u));
+        if (active_edge) {
+            uint32_t arr = emu->tim_arr[3] ? emu->tim_arr[3] : 0xffffu;
+            if (emu->tim_cnt[3] >= arr) {
+                emu->tim_cnt[3] = 0u;
+                emu->tim_sr[3] |= 1u;
+            } else {
+                emu->tim_cnt[3]++;
+            }
+        }
+    }
+
+    /* TIM1 BKIN on PA6 (TIM1_REMAP=01) or PB12 (TIM1_REMAP=00) */
+    uint32_t tim1_remap = (emu->afio_mapr >> 6u) & 3u;
+    uint32_t bkin_port = tim1_remap == 1u ? 0u : 1u;
+    uint32_t bkin_pin = tim1_remap == 1u ? 6u : 12u;
+    if (port == bkin_port && (emu->rcc_apb2enr & (1u << 11)) && (emu->tim_bdtr[0] & (1u << 12))) {
+        uint32_t active_high = (emu->tim_bdtr[0] >> 13u) & 1u;
+        uint32_t level = (val >> bkin_pin) & 1u;
+        if (level == active_high) {
+            emu->tim_bdtr[0] &= ~(1u << 15u); /* clear MOE */
+            emu->tim_sr[0] |= 1u << 7u;       /* set BIF */
+        }
+    }
+}

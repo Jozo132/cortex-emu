@@ -114,7 +114,29 @@ uint32_t emu_gpio_read(cortex_emu_t *emu, uint32_t addr) {
     if (is_f1_gpio(addr)) {
         if (reg == 0x00) return emu->gpio_crl[port];
         if (reg == 0x04) return emu->gpio_crh[port];
-        if (reg == 0x08) return emu->gpio_idr[port] | emu->gpio_odr[port];
+        if (reg == 0x08) {
+            if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+                uint32_t idr = emu->gpio_idr[port], odr = emu->gpio_odr[port], state = 0;
+                uint32_t af_out = cortex_emu_get_gpio_output(emu, (uint32_t)port);
+                for (uint32_t pin = 0; pin < 16u; ++pin) {
+                    uint32_t cfg = ((pin < 8u ? emu->gpio_crl[port] : emu->gpio_crh[port]) >> ((pin & 7u) * 4u)) & 0xfu;
+                    uint32_t mode = cfg & 3u, cnf = (cfg >> 2u) & 3u;
+                    uint32_t bit = 1u << pin;
+                    if (mode == 0u) {
+                        if (cnf == 0u) { /* Analog: Schmitt trigger disabled -> reads 0 */ }
+                        else if (cnf == 1u) state |= idr & bit; /* Floating input */
+                        else if (cnf == 2u) state |= (idr | odr) & bit; /* Input PU/PD */
+                    } else {
+                        if (cnf == 0u) state |= odr & bit; /* Output PP */
+                        else if (cnf == 1u) state |= (odr & idr) & bit; /* Output OD: ODR=0 pulls low, ODR=1 releases */
+                        else if (cnf == 2u) state |= af_out & bit; /* AF PP */
+                        else state |= idr & bit; /* AF OD */
+                    }
+                }
+                return state;
+            }
+            return emu->gpio_idr[port] | emu->gpio_odr[port];
+        }
         if (reg == 0x0C) return emu->gpio_odr[port];
         if (reg == 0x18 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
             uint8_t *phase = &emu->gpio_f1_lock_phase[port];

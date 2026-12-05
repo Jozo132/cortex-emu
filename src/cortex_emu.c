@@ -168,6 +168,7 @@ static void reset_primary_adc(cortex_emu_t *emu) {
     emu->adc_chselr = 0;
     emu->adc_dr = 512;
     emu->adc_sqr1 = 0;
+    emu->adc_sqr2 = 0;
     emu->adc_sqr3 = 0;
 }
 
@@ -2879,6 +2880,7 @@ void cortex_emu_set_gpio_input(cortex_emu_t *e, uint32_t port, uint32_t val) {
     e->gpio_idr[port] = val;
     emu_spi_pins_changed(e, port, old, val);
     emu_uart_pins_changed(e, port, old, val);
+    emu_timers_pins_changed(e, port, old, val);
     switch (e->device_type) {
         case CORTEX_EMU_DEVICE_STM32F103:
         case CORTEX_EMU_DEVICE_MM32F0010: break;

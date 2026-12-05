@@ -441,11 +441,11 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
         uint32_t result = 0;
         if (op == 0) {
             result = rdVal & rmVal;
-            setNZ(emu, result);
+            if (!in_it_block) setNZ(emu, result);
             emu->regs[rd] = result;
         } else if (op == 1) {
             result = rdVal ^ rmVal;
-            setNZ(emu, result);
+            if (!in_it_block) setNZ(emu, result);
             emu->regs[rd] = result;
         } else if (op == 2) { /* LSL register */
             uint32_t shift = rmVal & 0xFF;
@@ -453,10 +453,10 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
                 result = rdVal;
             else if (shift < 32) {
                 result = rdVal << shift;
-                setNZC(emu, result, ((rdVal >> (32 - shift)) & 1) != 0);
+                if (!in_it_block) setNZC(emu, result, ((rdVal >> (32 - shift)) & 1) != 0);
             } else {
                 result = 0;
-                setNZC(emu, 0, shift == 32 ? (rdVal & 1) != 0 : 0);
+                if (!in_it_block) setNZC(emu, 0, shift == 32 ? (rdVal & 1) != 0 : 0);
             }
             emu->regs[rd] = result;
         } else if (op == 3) { /* LSR register */
@@ -465,10 +465,10 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
                 result = rdVal;
             else if (shift < 32) {
                 result = rdVal >> shift;
-                setNZC(emu, result, ((rdVal >> (shift - 1)) & 1) != 0);
+                if (!in_it_block) setNZC(emu, result, ((rdVal >> (shift - 1)) & 1) != 0);
             } else {
                 result = 0;
-                setNZC(emu, 0, shift == 32 ? (rdVal >> 31) != 0 : 0);
+                if (!in_it_block) setNZC(emu, 0, shift == 32 ? (rdVal >> 31) != 0 : 0);
             }
             emu->regs[rd] = result;
         } else if (op == 4) { /* ASR register */
@@ -477,17 +477,17 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
                 result = rdVal;
             else if (shift < 32) {
                 result = (uint32_t)((int32_t)rdVal >> shift);
-                setNZC(emu, result, (((int32_t)rdVal >> (shift - 1)) & 1) != 0);
+                if (!in_it_block) setNZC(emu, result, (((int32_t)rdVal >> (shift - 1)) & 1) != 0);
             } else {
                 result = (rdVal & 0x80000000u) ? 0xFFFFFFFFu : 0;
-                setNZC(emu, result, (result & 1) != 0);
+                if (!in_it_block) setNZC(emu, result, (result & 1) != 0);
             }
             emu->regs[rd] = result;
         } else if (op == 5) {
-            result = addWithCarry(emu, rdVal, rmVal, flagC(emu) ? 1 : 0);
+            result = in_it_block ? (rdVal + rmVal + (flagC(emu) ? 1u : 0u)) : addWithCarry(emu, rdVal, rmVal, flagC(emu) ? 1 : 0);
             emu->regs[rd] = result;
         } else if (op == 6) {
-            result = addWithCarry(emu, rdVal, ~rmVal, flagC(emu) ? 1 : 0);
+            result = in_it_block ? (rdVal + ~rmVal + (flagC(emu) ? 1u : 0u)) : addWithCarry(emu, rdVal, ~rmVal, flagC(emu) ? 1 : 0);
             emu->regs[rd] = result;
         } else if (op == 7) { /* ROR register */
             uint32_t shift = rmVal & 0xFF;
@@ -496,14 +496,14 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
             else {
                 uint32_t s = shift & 31;
                 result = s == 0 ? rdVal : ((rdVal >> s) | (rdVal << (32 - s)));
-                setNZC(emu, result, (result >> 31) != 0);
+                if (!in_it_block) setNZC(emu, result, (result >> 31) != 0);
             }
             emu->regs[rd] = result;
         } else if (op == 8) {
             setNZ(emu, rdVal & rmVal);
         } /* TST */
         else if (op == 9) {
-            result = addWithCarry(emu, 0, ~rmVal, 1);
+            result = in_it_block ? (0u - rmVal) : addWithCarry(emu, 0, ~rmVal, 1);
             emu->regs[rd] = result;
         } /* NEG */
         else if (op == 10) {
@@ -514,19 +514,19 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
         } /* CMN */
         else if (op == 12) {
             result = rdVal | rmVal;
-            setNZ(emu, result);
+            if (!in_it_block) setNZ(emu, result);
             emu->regs[rd] = result;
         } else if (op == 13) {
             result = (uint32_t)((uint64_t)rdVal * (uint64_t)rmVal);
-            setNZ(emu, result);
+            if (!in_it_block) setNZ(emu, result);
             emu->regs[rd] = result;
         } else if (op == 14) {
             result = rdVal & ~rmVal;
-            setNZ(emu, result);
+            if (!in_it_block) setNZ(emu, result);
             emu->regs[rd] = result;
         } else if (op == 15) {
             result = ~rmVal;
-            setNZ(emu, result);
+            if (!in_it_block) setNZ(emu, result);
             emu->regs[rd] = result;
         }
         return 1;

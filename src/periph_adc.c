@@ -107,6 +107,7 @@ uint32_t emu_adc_read(cortex_emu_t *emu, uint32_t addr) {
     if (reg == 0x14) return emu->adc_smpr; /* Cortex-M0 0xCC4350D1 profile SMPR */
     if (reg == 0x28) return emu->adc_chselr;
     if (reg == 0x2C) return emu->adc_sqr1;
+    if (reg == 0x30) return emu->adc_sqr2;
     if (reg == 0x34) return emu->adc_sqr3;
     if (reg == 0x40) {
         if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) emu->adc_isr &= ~4u;
@@ -291,6 +292,10 @@ void emu_adc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         emu->adc_sqr1 = val;
         return;
     }
+    if (reg == 0x30) {
+        emu->adc_sqr2 = val;
+        return;
+    }
     if (reg == 0x34) {
         emu->adc_sqr3 = val;
         return;
@@ -333,16 +338,10 @@ void emu_adc_toggle_trigger(cortex_emu_t *emu) {
     emu_adc_trigger(emu);
 }
 
-void emu_adc_timer_trigger(cortex_emu_t *emu, unsigned timer_slot) {
-    switch (emu->device_type) {
-        case CORTEX_EMU_DEVICE_STM32F103:
-            if (timer_slot != 1u || !(emu->rcc_apb1enr & 2u)) return;
-            break;
-        default: return;
-    }
+static void f103_schedule_adc_slot(cortex_emu_t *emu, uint32_t slot) {
     static const uint16_t half_adc_cycles[] = {28, 40, 52, 82, 108, 136, 168, 504};
-    if (!(emu->rcc_apb2enr & (1u << 9)) || (emu->adc_cr & 0x001e0001u) != 0x00180001u || emu->adc_conversion_cycles) return;
-    uint32_t channel = emu->adc_sqr3 & 31u;
+    uint32_t channel = slot < 6u ? ((emu->adc_sqr3 >> (slot * 5u)) & 31u)
+                                 : ((emu->adc_sqr2 >> ((slot - 6u) * 5u)) & 31u);
     if (channel >= ADC_CHANNELS && (!(emu->adc_cr & (1u << 23)) || channel >= ADC_CHANNELS + 2u)) return;
     uint32_t smpr = channel >= 10u ? emu->adc_cfgr1 : emu->adc_smpr;
     uint32_t divider = 2u + 2u * ((emu->rcc_cfgr >> 14) & 3u);
@@ -350,6 +349,18 @@ void emu_adc_timer_trigger(cortex_emu_t *emu, unsigned timer_slot) {
     emu->adc_sample_value = channel < ADC_CHANNELS ? emu->adc_channel_values[channel] : emu->adc_internal_values[channel - ADC_CHANNELS];
     emu->adc_conversion_cycles = half_adc_cycles[sample_time] * divider / 2u;
     emu->adc_isr |= 0x10u;
+}
+
+void emu_adc_timer_trigger(cortex_emu_t *emu, unsigned timer_slot) {
+    switch (emu->device_type) {
+        case CORTEX_EMU_DEVICE_STM32F103:
+            if (timer_slot != 1u || !(emu->rcc_apb1enr & 2u)) return;
+            break;
+        default: return;
+    }
+    if (!(emu->rcc_apb2enr & (1u << 9)) || (emu->adc_cr & 0x001e0001u) != 0x00180001u || emu->adc_conversion_cycles) return;
+    emu->adc_sequence_index = 0u;
+    f103_schedule_adc_slot(emu, 0u);
 }
 
 void emu_adc_tick(cortex_emu_t *emu, uint32_t cycles) {
@@ -363,6 +374,15 @@ void emu_adc_tick(cortex_emu_t *emu, uint32_t cycles) {
         emu->adc_conversion_cycles = 0;
         emu->adc_dr = emu->adc_cr & (1u << 11) ? emu->adc_sample_value << 4 : emu->adc_sample_value;
         emu->adc_isr |= 2u;
+        if (emu->adc_ier & (1u << 8)) { /* SCAN mode */
+            uint32_t seq_len = ((emu->adc_sqr1 >> 20) & 0xfu) + 1u;
+            if (emu->adc_sequence_index + 1u < seq_len) {
+                emu->adc_sequence_index++;
+                f103_schedule_adc_slot(emu, emu->adc_sequence_index);
+            } else {
+                emu->adc_sequence_index = 0u;
+            }
+        }
         return;
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {

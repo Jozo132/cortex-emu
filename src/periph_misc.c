@@ -323,6 +323,7 @@ uint32_t emu_syscfg_read(cortex_emu_t *emu, uint32_t addr) {
     }
     emu_reg_offset_t reg = addr - 0x40010000u;
     if (reg == 0x00) return emu->syscfg_cfgr1;
+    if (reg == 0x04 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103) return emu->afio_mapr;
     if (reg == 0x08) return emu->syscfg_exticr[0];
     if (reg == 0x0C) return emu->syscfg_exticr[1];
     if (reg == 0x10) return emu->syscfg_exticr[2];
@@ -365,6 +366,10 @@ void emu_syscfg_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         emu->syscfg_cfgr1 = val;
         return;
     }
+    if (reg == 0x04 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+        emu->afio_mapr = val & 0x00ffffffu;
+        return;
+    }
     if (reg == 0x08) {
         emu->syscfg_exticr[0] = val;
         return;
@@ -395,6 +400,7 @@ void emu_syscfg_reset(cortex_emu_t *emu) {
         return;
     }
     emu->syscfg_cfgr1 = 0;
+    emu->afio_mapr = 0;
     emu->syscfg_cfgr2 = 0;
     for (int i = 0; i < 4; i++) emu->syscfg_exticr[i] = 0;
 }

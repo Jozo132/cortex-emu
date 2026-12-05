@@ -65,8 +65,13 @@ void emu_uart_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint3
     const uart_profile_t *profiles = uart_profiles(emu);
     for (unsigned uart = 0; uart < UART_COUNT; ++uart) {
         const uart_profile_t *profile = &profiles[uart];
-        if (profile->mode != UART_PIN_SERIAL || profile->gpio_port != port) continue;
-        uint32_t mask = 1u << profile->gpio_pin;
+        uint32_t rx_port = profile->gpio_port, rx_pin = profile->gpio_pin;
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && uart == 0u && (emu->afio_mapr & (1u << 2))) {
+            rx_port = 1u;
+            rx_pin = 7u; /* USART1_REMAP=1 -> PB7 */
+        }
+        if (profile->mode != UART_PIN_SERIAL || rx_port != port) continue;
+        uint32_t mask = 1u << rx_pin;
         uint32_t period = emu->uart_brr[uart];
         uart_serial_rx_t *rx = &emu->uart_serial_rx[uart];
         if (!(old & ~pins & mask) || rx->state != UART_RX_IDLE || !uart_clock_enabled(emu, profile) ||
@@ -96,7 +101,12 @@ static void uart_tick_serial(cortex_emu_t *emu, unsigned uart, const uart_profil
     }
     uart_serial_rx_t *rx = &emu->uart_serial_rx[uart];
     if ((control & 0x2004u) != 0x2004u || rx->state == UART_RX_IDLE) return;
-    unsigned level = (emu->gpio_idr[profile->gpio_port] >> profile->gpio_pin) & 1u;
+    uint32_t rx_port = profile->gpio_port, rx_pin = profile->gpio_pin;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && uart == 0u && (emu->afio_mapr & (1u << 2))) {
+        rx_port = 1u;
+        rx_pin = 7u;
+    }
+    unsigned level = (emu->gpio_idr[rx_port] >> rx_pin) & 1u;
     while (cycles >= rx->wait) {
         cycles -= rx->wait;
         rx->wait = period;
