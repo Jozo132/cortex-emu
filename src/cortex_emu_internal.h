@@ -80,11 +80,11 @@ typedef struct {
     uint32_t clkdiv, execctrl, shiftctrl, pinctrl;
     uint32_t phase, x, y, isr, osr;
     uint32_t tx[8], rx[8];
-    unsigned pc, shift_count, tx_head, tx_count, rx_head, rx_count;
+    unsigned pc, delay, shift_count, tx_head, tx_count, rx_head, rx_count;
 } rp2350_pio_sm_t;
 
 typedef struct {
-    uint32_t gpio_base, control, debug, pin_dirs;
+    uint32_t gpio_base, control, debug, pin_dirs, pin_values;
     uint16_t program[32];
     rp2350_pio_sm_t sm[4];
 } rp2350_pio_t;

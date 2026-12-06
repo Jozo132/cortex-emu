@@ -1230,12 +1230,16 @@ static uint32_t rp2350_gpio_status(const cortex_emu_t *emu, unsigned pin) {
     uint32_t pad = emu->rp2350_gpio_pad[pin], ctrl = emu->rp2350_gpio_ctrl[pin];
     unsigned function = ctrl & 31u, sio = function == 5u;
     unsigned direction = sio && ((emu->rp2350_gpio_oe >> pin) & 1u);
+    unsigned value = sio && ((emu->rp2350_gpio_out >> pin) & 1u);
     if (function >= 6u && function <= 8u) {
         const rp2350_pio_t *pio = &emu->rp2350_pio[function - 6u];
-        if (pin >= pio->gpio_base) direction = (pio->pin_dirs >> (pin - pio->gpio_base)) & 1u;
+        if (pin >= pio->gpio_base) {
+            direction = (pio->pin_dirs >> (pin - pio->gpio_base)) & 1u;
+            value = (pio->pin_values >> (pin - pio->gpio_base)) & 1u;
+        }
     }
     unsigned oe = rp2350_gpio_override(direction, (ctrl >> 14) & 3u);
-    unsigned out = rp2350_gpio_override(sio && ((emu->rp2350_gpio_out >> pin) & 1u), (ctrl >> 12) & 3u);
+    unsigned out = rp2350_gpio_override(value, (ctrl >> 12) & 3u);
     unsigned level = 0;
     if ((pad & 0x140u) == 0x40u) {
         if (!(pad & 0x80u) && oe) level = out;
@@ -1252,15 +1256,24 @@ static unsigned rp2350_gpio_input(const cortex_emu_t *emu, unsigned pin) {
 
 static int rp2350_pio_step(cortex_emu_t *emu, rp2350_pio_t *pio, unsigned index) {
     rp2350_pio_sm_t *sm = &pio->sm[index];
+    if (sm->delay) { --sm->delay; return 0; }
     unsigned instruction = pio->program[sm->pc];
     unsigned next = sm->pc == ((sm->execctrl >> 12) & 31u) ? (sm->execctrl >> 7) & 31u : (sm->pc + 1u) & 31u;
-    if (instruction & 0x1f00u) return -1;
+    if ((sm->pinctrl >> 29) && (instruction & 0x1f00u)) return -1;
     unsigned operand = instruction & 31u;
     unsigned source = (instruction >> 5) & 7u;
     switch (instruction >> 13) {
         case 0:
-            if (source == 0 || (source == 4 && sm->y-- != 0)) next = operand;
-            else if (source != 4) return -1;
+            switch (source) {
+                case 0: next = operand; break;
+                case 1: if (!sm->x) next = operand; break;
+                case 2: if (sm->x-- != 0) next = operand; break;
+                case 3: if (!sm->y) next = operand; break;
+                case 4: if (sm->y-- != 0) next = operand; break;
+                case 5: if (sm->x != sm->y) next = operand; break;
+                case 6: if (rp2350_gpio_input(emu, pio->gpio_base + ((sm->execctrl >> 24) & 31u))) next = operand; break;
+                default: return -1;
+            }
             break;
         case 2: {
             if (source > 2) return -1;
@@ -1291,7 +1304,27 @@ static int rp2350_pio_step(cortex_emu_t *emu, rp2350_pio_t *pio, unsigned index)
             }
             break;
         }
+        case 3: {
+            if (source || (sm->shiftctrl & 0x20000u)) return -1;
+            unsigned bits = operand ? operand : 32u;
+            unsigned base = sm->pinctrl & 31u, count = (sm->pinctrl >> 20) & 63u;
+            int right = (sm->shiftctrl & 0x80000u) != 0;
+            uint32_t value = right ? sm->osr : sm->osr >> (32u - bits);
+            sm->osr = bits == 32u ? 0 : right ? sm->osr >> bits : sm->osr << bits;
+            for (unsigned bit = 0; bit < count && bit < 32u; ++bit) {
+                uint32_t mask = 1u << ((base + bit) & 31u);
+                pio->pin_values = (pio->pin_values & ~mask) | ((bit < bits && (value & (1u << bit))) ? mask : 0);
+            }
+            break;
+        }
         case 4:
+            if ((instruction & 0xffu) == 0) {
+                if (sm->rx_count < rp2350_pio_fifo_capacity(sm, 0))
+                    sm->rx[(sm->rx_head + sm->rx_count++) & 7u] = sm->isr;
+                else pio->debug |= 1u << index;
+                sm->isr = sm->shift_count = 0;
+                break;
+            }
             if ((instruction & 0xffu) != 0xa0u) return -1;
             if (!sm->tx_count) {
                 pio->debug |= 1u << (24u + index);
@@ -1301,10 +1334,30 @@ static int rp2350_pio_step(cortex_emu_t *emu, rp2350_pio_t *pio, unsigned index)
             sm->tx_head = (sm->tx_head + 1u) & 7u;
             --sm->tx_count;
             break;
-        case 5:
-            if ((instruction & 0xffu) != 0x47u) return -1;
-            sm->y = sm->osr;
+        case 5: {
+            uint32_t value;
+            switch (operand & 7u) {
+                case 1: value = sm->x; break;
+                case 2: value = sm->y; break;
+                case 3: value = 0; break;
+                case 5: {
+                    unsigned fifo = (sm->execctrl >> 5) & 3u;
+                    if (fifo > 1) return -1;
+                    value = (fifo ? sm->rx_count : sm->tx_count) < (sm->execctrl & 31u) ? UINT32_MAX : 0;
+                    break;
+                }
+                case 6: value = sm->isr; break;
+                case 7: value = sm->osr; break;
+                default: return -1;
+            }
+            if ((operand >> 3) == 1) value = ~value;
+            else if (operand >> 3) return -1;
+            if (source == 1) sm->x = value;
+            else if (source == 2) sm->y = value;
+            else if (source == 6) { sm->isr = value; sm->shift_count = 0; }
+            else return -1;
             break;
+        }
         case 7:
             if (source == 1) sm->x = operand;
             else if (source == 2) sm->y = operand;
@@ -1313,6 +1366,7 @@ static int rp2350_pio_step(cortex_emu_t *emu, rp2350_pio_t *pio, unsigned index)
             break;
         default: return -1;
     }
+    sm->delay = (instruction >> 8) & 31u;
     sm->pc = next;
     return 0;
 }
@@ -1715,7 +1769,32 @@ uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
             uint32_t offset = addr & 0x3fffu;
             if (offset == 0x168u) return block->gpio_base;
             if (offset == 0) return block->control;
+            if (offset == 4) {
+                uint32_t status = 0;
+                for (unsigned index = 0; index < 4; ++index) {
+                    rp2350_pio_sm_t *sm = &block->sm[index];
+                    if (!sm->rx_count) status |= 1u << (8u + index);
+                    if (!sm->tx_count) status |= 1u << (24u + index);
+                    if (sm->rx_count >= rp2350_pio_fifo_capacity(sm, 0)) status |= 1u << index;
+                    if (sm->tx_count >= rp2350_pio_fifo_capacity(sm, 1)) status |= 1u << (16u + index);
+                }
+                return status;
+            }
             if (offset == 8) return block->debug;
+            if (offset == 0x3cu) return block->pin_values;
+            if (offset == 0x40u) return block->pin_dirs;
+            if (offset >= 0x20u && offset < 0x30u && !(offset & 3u)) {
+                unsigned index = (offset - 0x20u) / 4u;
+                rp2350_pio_sm_t *sm = &block->sm[index];
+                if (!sm->rx_count) {
+                    block->debug |= 1u << (8u + index);
+                    return 0;
+                }
+                uint32_t word = sm->rx[sm->rx_head];
+                sm->rx_head = (sm->rx_head + 1u) & 7u;
+                --sm->rx_count;
+                return word;
+            }
             if (offset == 0xcu) {
                 uint32_t levels = 0;
                 for (unsigned index = 0; index < 4; ++index)
@@ -2122,7 +2201,7 @@ void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
                 block->control = next & 15u;
                 for (unsigned index = 0; index < 4; ++index) {
                     rp2350_pio_sm_t *sm = &block->sm[index];
-                    if (next & (0x10u << index)) sm->isr = sm->shift_count = 0;
+                    if (next & (0x10u << index)) sm->isr = sm->shift_count = sm->delay = 0;
                     if (next & (0x100u << index)) sm->phase = 0;
                 }
                 for (unsigned direction = 0; direction < 2; ++direction) {

@@ -616,6 +616,33 @@ static void test_rp2350_pio_set_pindirs(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_rp2350_pio_clocked_output(void) {
+    const uint32_t pio = 0x50200000u;
+    const uint32_t program[] = {0xa52bu, 0xa0c1u, 0x8000u, 0x80a0u, 0xa0c5u, 0x8000u,
+        0x6001u, 0xe081u, 0xe080u, 0x0009u};
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine || cortex_emu_configure_rp2350(machine, 4u << 20)) die("RP2350 configuration");
+    cortex_emu_load_flash(machine, 0, 0x20001000u);
+    cortex_emu_load_flash(machine, 4, 0x10000009u);
+    cortex_emu_load_flash(machine, 8, 0xe7fee7feu);
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0x40023000u, 1u << 11);
+    cortex_emu_write32(machine, pio + 0xccu, 0x0001f010u);
+    cortex_emu_write32(machine, pio + 0xdcu, (1u << 26) | (1u << 20));
+    for (unsigned index = 0; index < sizeof(program) / sizeof(program[0]); ++index)
+        cortex_emu_write32(machine, pio + 0x48u + index * 4u, program[index]);
+    cortex_emu_write32(machine, pio + 0x10u, 1);
+    cortex_emu_write32(machine, pio, 1);
+    for (unsigned step = 0; step < 2; ++step) cortex_emu_step(machine);
+    if (!(cortex_emu_read32(machine, pio + 4u) & 0x100u)) die("RP2350 PIO delay must defer FIFO publication");
+    for (unsigned step = 0; step < 14; ++step) cortex_emu_step(machine);
+    if (cortex_emu_read32(machine, pio + 0x20u) != UINT32_MAX ||
+        cortex_emu_read32(machine, pio + 0x20u) != UINT32_MAX || !(cortex_emu_read32(machine, pio + 4u) & 0x100u) ||
+        cortex_emu_read32(machine, pio + 0x3cu) != 1 || cortex_emu_read32(machine, pio + 0x40u))
+        die("RP2350 PIO clocked output and CPU FIFO readback");
+    cortex_emu_destroy(machine);
+}
+
 static void test_rp2350_pio_neighbor_control(void) {
     const uint32_t first = 0x50200000u, middle = 0x50300000u, last = 0x50400000u;
     cortex_emu_t *machine = cortex_emu_create();
@@ -666,6 +693,7 @@ int main(int argc, char **argv) {
     test_rp2350_pio_dma();
     test_rp2350_pio_pin_capture();
     test_rp2350_pio_set_pindirs();
+    test_rp2350_pio_clocked_output();
     test_rp2350_pio_neighbor_control();
     test_rp2350_timer_alarm();
     test_image_loaders();
