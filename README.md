@@ -108,6 +108,7 @@ JavaScript hosts install these profiles with `loadRuntimeProfile(handle, family,
 | Inspect CPU and peripheral implementations | [Emulator source](src/) |
 | Run native and WASM regression checks | `npm run test:native` |
 | Build WASM and run the JavaScript regression suite | `npm test` |
+| Compare packed DSP operations with QEMU | `npm run test:differential` (requires QEMU system Arm and GNU Arm assembler and linker) |
 | Replay collected STM32C011 silicon observations | `npm run test:hardware` after `npm run build` |
 | Collect physical evidence or compare two firmware images | [Cortex-probe](https://github.com/Jozo132/cortex-probe) |
 

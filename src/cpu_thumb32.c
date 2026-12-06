@@ -74,6 +74,49 @@ static uint32_t rp2350_exec_rcp(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
 }
 
 uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
+    uint32_t parallel_op = (hw1 >> 4) & 15u;
+    uint32_t parallel_mode = (hw2 >> 4) & 7u;
+    if ((hw1 & 0xff80u) == 0xfa80u && (hw2 & 0xf080u) == 0xf000u &&
+        (parallel_op == 8u || parallel_op == 9u || parallel_op == 10u || parallel_op == 12u || parallel_op == 13u || parallel_op == 14u) &&
+        (parallel_mode == 0u || parallel_mode == 1u || parallel_mode == 2u || parallel_mode == 4u || parallel_mode == 5u ||
+         parallel_mode == 6u)) {
+        uint32_t rn = hw1 & 15u, rm = hw2 & 15u, rd = (hw2 >> 8) & 15u;
+        if (!(emu->cpu_features & EMU_FEATURE_DSP) || rn == 13u || rn == 15u || rm == 13u || rm == 15u || rd == 13u || rd == 15u)
+            return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNDEFINED_INSN);
+        uint32_t bits = parallel_op == 8u || parallel_op == 12u ? 8u : 16u;
+        uint32_t lanes = 32u / bits, mask = (1u << bits) - 1u;
+        uint32_t left = emu->regs[rn], right = emu->regs[rm], result = 0, ge = 0;
+        uint32_t is_unsigned = (parallel_mode & 4u) != 0, kind = parallel_mode & 3u;
+        for (uint32_t lane = 0; lane < lanes; ++lane) {
+            uint32_t exchange = parallel_op == 10u || parallel_op == 14u;
+            uint32_t right_lane = exchange ? 1u - lane : lane;
+            uint32_t left_part = (left >> (lane * bits)) & mask;
+            uint32_t right_part = (right >> (right_lane * bits)) & mask;
+            int subtract =
+                parallel_op == 12u || parallel_op == 13u || (parallel_op == 10u && lane == 0u) || (parallel_op == 14u && lane == 1u);
+            int32_t sign = (int32_t)(1u << (bits - 1u));
+            int32_t left_value = is_unsigned ? (int32_t)left_part : (int32_t)(left_part ^ (uint32_t)sign) - sign;
+            int32_t right_value = is_unsigned ? (int32_t)right_part : (int32_t)(right_part ^ (uint32_t)sign) - sign;
+            int32_t value = subtract ? left_value - right_value : left_value + right_value;
+            if (kind == 0u) {
+                int lane_ge = is_unsigned ? (subtract ? left_part >= right_part : (uint32_t)value > mask) : value >= 0;
+                if (lane_ge) ge |= (bits == 8u ? 1u : 3u) << (lane * (bits / 8u));
+            } else if (kind == 1u) {
+                int32_t minimum = is_unsigned ? 0 : -sign;
+                int32_t maximum = is_unsigned ? (int32_t)mask : sign - 1;
+                if (value < minimum) value = minimum;
+                if (value > maximum) value = maximum;
+            } else if (is_unsigned) {
+                value = (int32_t)(((uint32_t)value & ((1u << (bits + 1u)) - 1u)) >> 1u);
+            } else {
+                value = value < 0 ? -((-value + 1) / 2) : value / 2;
+            }
+            result |= ((uint32_t)value & mask) << (lane * bits);
+        }
+        if (kind == 0u) emu->xpsr = (emu->xpsr & ~(15u << 16)) | (ge << 16);
+        emu->regs[rd] = result;
+        return 1;
+    }
     if (((hw1 & 0xfff0u) == 0xf320u || (hw1 & 0xfff0u) == 0xf3a0u) && !(hw2 & 0xf0f0u)) {
         uint32_t source = hw1 & 15u;
         uint32_t dest = (hw2 >> 8) & 15u;

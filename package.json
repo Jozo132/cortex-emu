@@ -8,6 +8,7 @@
         "format:check": "node scripts/format.js --check",
         "lint:registers": "node scripts/check_registers.js",
         "test:coverage": "node scripts/cpu-coverage.cjs --check && node --test tests/cpu-coverage.test.cjs",
+        "test:differential": "npm run build && node --test tests/parallel-differential.test.cjs",
         "test:targets": "node --test tests/wicro-targets.test.cjs",
         "targets:wicro": "node scripts/wicro-targets.cjs",
         "test:style": "node --test tests/register-style.test.cjs",

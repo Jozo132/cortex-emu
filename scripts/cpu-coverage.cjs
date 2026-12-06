@@ -4,6 +4,8 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const architectures = ['armv6-m', 'armv7-m', 'armv7e-m', 'armv8-m-baseline', 'armv8-m-mainline', 'armv8.1-m-mainline'];
 const tracked = ['SMLABB', 'SMLABT', 'SMLATB', 'SMLATT', 'SMULBB', 'SMULBT', 'SMULTB', 'SMULTT', 'SSAT16', 'USAT16'];
+for (const prefix of ['S', 'Q', 'SH', 'U', 'UQ', 'UH'])
+    for (const form of ['ADD8', 'ADD16', 'ASX', 'SUB8', 'SUB16', 'SAX']) tracked.push(prefix + form);
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 function validate(data) {
     assert(data.schemaVersion === 1 && data.inventoryComplete === false, 'Invalid or prematurely complete CPU inventory');
@@ -25,6 +27,7 @@ function validate(data) {
         const entry = data.entries.find(item => item.id === `${mnemonic}-T1`);
         assert(entry && ['partial', 'complete'].includes(entry.implementation), `Lost tracked implementation ${mnemonic}`);
         assert(entry.conformance !== 'untested', `Lost tracked conformance ${mnemonic}`);
+        if (tracked.indexOf(mnemonic) >= 10) assert(entry.differential !== 'untested', `Lost tracked differential ${mnemonic}`);
     }
 }
 if (require.main === module) {

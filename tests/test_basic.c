@@ -126,6 +126,61 @@ static void test_smla_halfwords(void) {
     }
 }
 
+static void test_parallel_arithmetic(void) {
+    const uint32_t cores[] = {CORTEX_EMU_CORE_M4, CORTEX_EMU_CORE_M33};
+    for (size_t core = 0; core < sizeof cores / sizeof cores[0]; ++core) {
+        cortex_emu_t *machine = cortex_emu_create();
+        if (!machine) die("parallel arithmetic allocation");
+        cortex_emu_configure(machine, cores[core], 0x08000000, 16384, 0x20000000, 2048, 8000000);
+        cortex_emu_load_flash(machine, 0, 0x20000800u);
+        cortex_emu_load_flash(machine, 4, 0x08000009u);
+        cortex_emu_load_flash(machine, 8, 0xf002fa81u);
+        cortex_emu_reset(machine);
+        cortex_emu_set_reg(machine, 1, 0x7f80ff01u);
+        cortex_emu_set_reg(machine, 2, 0x018001ffu);
+        cortex_emu_set_reg(machine, CORTEX_EMU_REG_XPSR, 0xa9000000u);
+        if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 0) != 0x80000000u ||
+            (cortex_emu_get_reg(machine, CORTEX_EMU_REG_XPSR) & 0xf80f0000u) != 0xa80b0000u || cortex_emu_get_fault_count(machine))
+            die("SADD8 lanes and GE flags");
+        cortex_emu_load_flash(machine, 8, 0xfe0efa8eu);
+        cortex_emu_reset(machine);
+        cortex_emu_set_reg(machine, 14, 0x0180ff7fu);
+        if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 14) != 0x0200fefeu ||
+            (cortex_emu_get_reg(machine, CORTEX_EMU_REG_XPSR) & 0x000f0000u) != 0x00090000u || cortex_emu_get_fault_count(machine))
+            die("SADD8 LR aliases");
+        cortex_emu_load_flash(machine, 8, 0xf040faa0u);
+        cortex_emu_reset(machine);
+        cortex_emu_set_reg(machine, 0, 0x7fff8000u);
+        if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 0) != 0xffff0001u ||
+            (cortex_emu_get_reg(machine, CORTEX_EMU_REG_XPSR) & 0x000f0000u) != 0x00030000u || cortex_emu_get_fault_count(machine))
+            die("UASX input and destination aliases");
+        cortex_emu_destroy(machine);
+    }
+    const uint32_t disabled_cores[] = {CORTEX_EMU_CORE_M3, CORTEX_EMU_CORE_M33};
+    const uint32_t ops[] = {8u, 9u, 10u, 12u, 13u, 14u};
+    const uint32_t modes[] = {0u, 1u, 2u, 4u, 5u, 6u};
+    for (size_t core = 0; core < sizeof disabled_cores / sizeof disabled_cores[0]; ++core) {
+        cortex_emu_t *machine = cortex_emu_create();
+        if (!machine) die("parallel disabled allocation");
+        cortex_emu_configure(machine, disabled_cores[core], 0x08000000, 16384, 0x20000000, 2048, 8000000);
+        machine->cpu_features &= ~EMU_FEATURE_DSP;
+        cortex_emu_load_flash(machine, 0, 0x20000800u);
+        cortex_emu_load_flash(machine, 4, 0x08000009u);
+        for (size_t op = 0; op < sizeof ops / sizeof ops[0]; ++op) {
+            for (size_t mode = 0; mode < sizeof modes / sizeof modes[0]; ++mode) {
+                cortex_emu_load_flash(machine, 8, ((0xf002u | (modes[mode] << 4)) << 16) | (0xfa01u | (ops[op] << 4)));
+                cortex_emu_reset(machine);
+                cortex_emu_set_reg(machine, 0, 0x12345678u);
+                uint32_t previous_faults = cortex_emu_get_fault_count(machine);
+                cortex_emu_step(machine);
+                if (cortex_emu_get_fault_count(machine) == previous_faults || cortex_emu_get_reg(machine, 0) != 0x12345678u)
+                    die("parallel arithmetic without DSP must fault");
+            }
+        }
+        cortex_emu_destroy(machine);
+    }
+}
+
 static void test_packed_saturation(void) {
     const uint32_t cores[] = {CORTEX_EMU_CORE_M4, CORTEX_EMU_CORE_M33, CORTEX_EMU_CORE_M3, CORTEX_EMU_CORE_M33};
     const uint32_t instructions[] = {0x0007f321u, 0x0207f3a3u};
@@ -1019,6 +1074,7 @@ int main(int argc, char **argv) {
     test_thumb2_uxtb();
     test_m33_smlabb_lr();
     test_smla_halfwords();
+    test_parallel_arithmetic();
     test_packed_saturation();
     test_pkh_without_dsp();
     test_erased_thumb32();
