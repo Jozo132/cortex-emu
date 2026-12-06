@@ -3200,7 +3200,7 @@ uint32_t cortex_emu_get_gpio_output(const cortex_emu_t *e, uint32_t port) {
                     unsigned mode = (config >> 4) & 7u;
                     uint32_t level = (e->tim_oc_ref_latch[0] >> channel) & 1u;
                     if (mode >= 6) level = (e->tim_cnt[0] < e->tim_ccr[channel]) ^ (mode == 7);
-                    if (mode >= 6 && (control & 4u) && !e->tim_psc[0]) {
+                    if (mode >= 6 && !e->tim_psc[0]) {
                         level = ((emu_tim1_output_state(e) >> (2 * channel)) & 1u) ^ ((control >> 1) & 1u);
                     }
                     output = (output & ~(1u << pin)) | ((level ^ ((control >> 1) & 1u)) << pin);

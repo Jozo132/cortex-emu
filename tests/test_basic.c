@@ -59,7 +59,7 @@ static void test_f103_tim1_output_compare(void) {
     cortex_emu_destroy(machine);
 }
 
-static void test_f103_tim1_complementary_preload(void) {
+static void test_f103_tim1_complementary_preload(int paired) {
     const uint32_t tim1 = 0x40012c00u;
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine) die("TIM1 complementary allocation");
@@ -75,7 +75,7 @@ static void test_f103_tim1_complementary_preload(void) {
     cortex_emu_write32(machine, 0x40010c00u, 0x444444a4u);
     cortex_emu_write32(machine, tim1, 0xe0u);
     cortex_emu_write32(machine, tim1 + 0x1c, 0x78u);
-    cortex_emu_write32(machine, tim1 + 0x20, 0x500u);
+    cortex_emu_write32(machine, tim1 + 0x20, paired ? 0x500u : 0x100u);
     cortex_emu_write32(machine, tim1 + 0x2c, 12);
     cortex_emu_write32(machine, tim1 + 0x3c, 4);
     cortex_emu_write32(machine, tim1 + 0x14, 1);
@@ -85,8 +85,8 @@ static void test_f103_tim1_complementary_preload(void) {
         if (!cortex_emu_step(machine)) die("TIM1 complementary test CPU stopped");
         unsigned main = (cortex_emu_get_gpio_output(machine, 0) >> 10) & 1u;
         unsigned complementary = (cortex_emu_get_gpio_output(machine, 1) >> 1) & 1u;
-        unsigned expected_main = (tick >= 6 && tick < 20) || (tick >= 34 && tick < 40);
-        unsigned expected_complementary = (tick >= 2 && tick < 4) || (tick >= 22 && tick < 32) || tick >= 42;
+        unsigned expected_main = (tick >= (paired ? 6u : 4u) && tick < 20) || (tick >= (paired ? 34u : 32u) && tick < 40);
+        unsigned expected_complementary = paired && ((tick >= 2 && tick < 4) || (tick >= 22 && tick < 32) || tick >= 42);
         if (main != expected_main || complementary != expected_complementary) die("TIM1 partial-remap complementary dead time");
         if (tick == 12) {
             if (!(cortex_emu_read32(machine, tim1) & 0x10u)) die("TIM1 DIR must be down at the top boundary");
@@ -803,7 +803,8 @@ int main(int argc, char **argv) {
     test_mrs_apsr();
     test_thumb2_uxtb();
     test_f103_tim1_output_compare();
-    test_f103_tim1_complementary_preload();
+    test_f103_tim1_complementary_preload(1);
+    test_f103_tim1_complementary_preload(0);
     test_f103_input_capture_counter_wrap();
     test_f103_adc_profile();
     test_f103_gpio_lock();
