@@ -24,6 +24,22 @@ static void test_thumb2_uxtb(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_m33_smlabb_lr(void) {
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine) die("SMLABB test allocation");
+    cortex_emu_configure(machine, CORTEX_EMU_CORE_M33, 0x08000000, 16384, 0x20000000, 2048, 8000000);
+    cortex_emu_load_flash(machine, 0, 0x20000800u);
+    cortex_emu_load_flash(machine, 4, 0x08000009u);
+    cortex_emu_load_flash(machine, 8, 0xe009fb10u);
+    cortex_emu_reset(machine);
+    cortex_emu_set_reg(machine, 0, 3);
+    cortex_emu_set_reg(machine, 9, 0xfffeu);
+    cortex_emu_set_reg(machine, 14, 5);
+    if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 0) != UINT32_MAX || cortex_emu_get_fault_count(machine))
+        die("SMLABB with LR accumulator");
+    cortex_emu_destroy(machine);
+}
+
 static void test_f103_tim1_output_compare(void) {
     const uint32_t tim1 = 0x40012c00u, channels = 0x700u;
     cortex_emu_t *machine = cortex_emu_create();
@@ -803,6 +819,7 @@ int main(int argc, char **argv) {
     test_image_loaders();
     test_mrs_apsr();
     test_thumb2_uxtb();
+    test_m33_smlabb_lr();
     test_f103_tim1_output_compare();
     test_f103_tim1_complementary_preload(1);
     test_f103_tim1_complementary_preload(0);

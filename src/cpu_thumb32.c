@@ -86,7 +86,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         return 1;
     }
     if (emu->core_type == CORTEX_EMU_CORE_M33 && (hw1 & 0xfff0u) == 0xfb10u && !(hw2 & 0xf0u) && (hw1 & 15u) < 13u && (hw2 & 15u) < 13u &&
-        ((hw2 >> 8) & 15u) < 13u && ((hw2 >> 12) < 13u || (hw2 >> 12) == 15u)) {
+        ((hw2 >> 8) & 15u) < 13u && (hw2 >> 12) != 13u) {
         int32_t left = (int16_t)emu->regs[hw1 & 15u];
         int32_t right = (int16_t)emu->regs[hw2 & 15u];
         int32_t accumulate = (hw2 >> 12) == 15u ? 0 : (int32_t)emu->regs[hw2 >> 12];
