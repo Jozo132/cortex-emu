@@ -208,7 +208,9 @@ static void test_dual_multiply(void) {
         cortex_emu_destroy(machine);
     }
     const uint32_t instructions[] = {0x3002fb21u, 0x3012fb21u, 0xf002fb21u, 0xf012fb21u, 0x3002fb41u, 0x3012fb41u, 0xf002fb41u,
-                                     0xf012fb41u, 0x01c3fbc2u, 0x01d3fbc2u, 0x01c3fbd2u, 0x01d3fbd2u, 0xf002fb71u, 0x3002fb71u};
+                                     0xf012fb41u, 0x01c3fbc2u, 0x01d3fbc2u, 0x01c3fbd2u, 0x01d3fbd2u, 0xf002fb71u, 0x3002fb71u,
+                                     0x3002fb31u, 0x3012fb31u, 0xf002fb31u, 0xf012fb31u, 0x3002fb51u, 0x3012fb51u, 0xf002fb51u,
+                                     0xf012fb51u, 0x3002fb61u, 0x3012fb61u, 0x0183fbc2u, 0x0193fbc2u, 0x01a3fbc2u, 0x01b3fbc2u};
     const uint32_t disabled_cores[] = {CORTEX_EMU_CORE_M3, CORTEX_EMU_CORE_M33};
     for (size_t core = 0; core < sizeof disabled_cores / sizeof disabled_cores[0]; ++core) {
         cortex_emu_t *machine = cortex_emu_create();

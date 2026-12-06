@@ -75,7 +75,21 @@
     {"id":"SMLSLD-T1","mnemonic":"SMLSLD","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
     {"id":"SMLSLDX-T1","mnemonic":"SMLSLDX","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
     {"id":"USAD8-T1","mnemonic":"USAD8","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
-    {"id":"USADA8-T1","mnemonic":"USADA8","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"}
+    {"id":"USADA8-T1","mnemonic":"USADA8","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"SMLAWB-T1","mnemonic":"SMLAWB","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"SMLAWT-T1","mnemonic":"SMLAWT","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"SMULWB-T1","mnemonic":"SMULWB","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"SMULWT-T1","mnemonic":"SMULWT","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"SMMLA-T1","mnemonic":"SMMLA","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"SMMLAR-T1","mnemonic":"SMMLAR","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"SMMUL-T1","mnemonic":"SMMUL","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"SMMULR-T1","mnemonic":"SMMULR","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"SMMLS-T1","mnemonic":"SMMLS","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"SMMLSR-T1","mnemonic":"SMMLSR","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"SMLALBB-T1","mnemonic":"SMLALBB","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"SMLALBT-T1","mnemonic":"SMLALBT","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"SMLALTB-T1","mnemonic":"SMLALTB","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"SMLALTT-T1","mnemonic":"SMLALTT","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"}
   ],
   "limitations": [
     "Architecture-wide encoding inventory and optional-extension requirements are incomplete; no coverage denominator is available.",
@@ -84,9 +98,10 @@
     "SSAT16 and USAT16 tests cover all saturation widths and selected deterministic operands, not all restrictions or architecture revisions.",
     "Parallel add/subtract differential testing covers selected operands and flags against QEMU Cortex-M4 and Cortex-M7, not all register restrictions, cores or silicon.",
     "Dual multiply and byte difference differential testing covers selected operands and flags against QEMU Cortex-M4 and Cortex-M7, not all operand restrictions or silicon.",
+    "Word-halfword, high-word and long halfword multiply differential testing covers selected operands and flags against QEMU Cortex-M4 and Cortex-M7, not all operand restrictions or silicon.",
     "Single-precision VLDR and VSTR differential testing covers register and immediate-offset examples, not all faults or addressing conditions.",
     "The Cortex-M7 selector lacks cache, TCM, double-precision floating point, processor-specific system behavior and timing models.",
     "Cortex-M7, M23, M55, M85, MVE and general floating-point execution are not implemented as complete configurations.",
-    "The existing unimplemented-instruction diagnostic currently enters HardFault; it is not an out-of-band stop."
+    "The optional out-of-band Thumb-32 stop reports unclassified instructions, not a complete distinction between unsupported and architecturally invalid encodings."
   ]
 }

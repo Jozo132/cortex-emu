@@ -74,6 +74,35 @@ static uint32_t rp2350_exec_rcp(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
 }
 
 uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
+    uint32_t multiply_op = hw1 & 0xfff0u;
+    if ((multiply_op == 0xfb30u || multiply_op == 0xfb50u || multiply_op == 0xfb60u) && !(hw2 & 0x00e0u)) {
+        uint32_t rn = hw1 & 15u, rm = hw2 & 15u, rd = (hw2 >> 8) & 15u, ra = hw2 >> 12;
+        if (!(emu->cpu_features & EMU_FEATURE_DSP) || rn == 13u || rn == 15u || rm == 13u || rm == 15u || rd == 13u || rd == 15u ||
+            ra == 13u || (multiply_op == 0xfb60u && ra == 15u))
+            return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNDEFINED_INSN);
+        uint32_t left_bits = emu->regs[rn], right_bits = emu->regs[rm];
+        int64_t left = left_bits <= INT32_MAX ? (int64_t)left_bits : (int64_t)left_bits - INT64_C(0x100000000);
+        if (multiply_op == 0xfb30u) {
+            uint32_t halfword = (right_bits >> ((hw2 & 0x10u) ? 16u : 0u)) & 0xffffu;
+            int32_t right = (int32_t)(halfword ^ 0x8000u) - 0x8000;
+            int64_t product = left * right;
+            int64_t result = product < 0 ? -((-product + 65535) / 65536) : product / 65536;
+            if (ra != 15u) {
+                uint32_t accumulator = emu->regs[ra];
+                result += accumulator <= INT32_MAX ? (int64_t)accumulator : (int64_t)accumulator - INT64_C(0x100000000);
+                if (result > INT32_MAX || result < INT32_MIN) emu->xpsr |= 1u << 27;
+            }
+            emu->regs[rd] = (uint32_t)result;
+        } else {
+            int64_t right = right_bits <= INT32_MAX ? (int64_t)right_bits : (int64_t)right_bits - INT64_C(0x100000000);
+            uint64_t product = (uint64_t)(left * right);
+            uint64_t accumulator = ra == 15u ? 0u : (uint64_t)emu->regs[ra] << 32;
+            uint64_t result = multiply_op == 0xfb60u ? accumulator - product : accumulator + product;
+            if (hw2 & 0x10u) result += UINT64_C(0x80000000);
+            emu->regs[rd] = (uint32_t)(result >> 32);
+        }
+        return 1;
+    }
     if ((hw1 & 0xfff0u) == 0xfb70u && !(hw2 & 0x00f0u)) {
         uint32_t rn = hw1 & 15u, rm = hw2 & 15u, rd = (hw2 >> 8) & 15u, ra = hw2 >> 12;
         if (!(emu->cpu_features & EMU_FEATURE_DSP) || rn == 13u || rn == 15u || rm == 13u || rm == 15u || rd == 13u || rd == 15u ||
@@ -87,19 +116,28 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         emu->regs[rd] = result;
         return 1;
     }
-    if ((hw1 & 0xffe0u) == 0xfbc0u && (hw2 & 0x00e0u) == 0x00c0u) {
+    if (((hw1 & 0xffe0u) == 0xfbc0u && (hw2 & 0x00e0u) == 0x00c0u) || ((hw1 & 0xfff0u) == 0xfbc0u && (hw2 & 0x00c0u) == 0x0080u)) {
         uint32_t rn = hw1 & 15u, rm = hw2 & 15u, rd_low = hw2 >> 12, rd_high = (hw2 >> 8) & 15u;
         if (!(emu->cpu_features & EMU_FEATURE_DSP) || rn == 13u || rn == 15u || rm == 13u || rm == 15u || rd_low == 13u || rd_low == 15u ||
             rd_high == 13u || rd_high == 15u || rd_low == rd_high)
             return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNDEFINED_INSN);
         uint32_t left = emu->regs[rn], right = emu->regs[rm];
-        if (hw2 & 0x10u) right = (right << 16) | (right >> 16);
-        int32_t left_low = (int32_t)((left & 0xffffu) ^ 0x8000u) - 0x8000;
-        int32_t left_high = (int32_t)((left >> 16) ^ 0x8000u) - 0x8000;
-        int32_t right_low = (int32_t)((right & 0xffffu) ^ 0x8000u) - 0x8000;
-        int32_t right_high = (int32_t)((right >> 16) ^ 0x8000u) - 0x8000;
-        int64_t product = (int64_t)left_low * right_low;
-        product += (hw1 & 0x10u ? -1 : 1) * (int64_t)left_high * right_high;
+        int64_t product;
+        if (!(hw2 & 0x40u)) {
+            uint32_t left_half = (left >> ((hw2 & 0x20u) ? 16u : 0u)) & 0xffffu;
+            uint32_t right_half = (right >> ((hw2 & 0x10u) ? 16u : 0u)) & 0xffffu;
+            int32_t left_value = (int32_t)(left_half ^ 0x8000u) - 0x8000;
+            int32_t right_value = (int32_t)(right_half ^ 0x8000u) - 0x8000;
+            product = (int64_t)left_value * right_value;
+        } else {
+            if (hw2 & 0x10u) right = (right << 16) | (right >> 16);
+            int32_t left_low = (int32_t)((left & 0xffffu) ^ 0x8000u) - 0x8000;
+            int32_t left_high = (int32_t)((left >> 16) ^ 0x8000u) - 0x8000;
+            int32_t right_low = (int32_t)((right & 0xffffu) ^ 0x8000u) - 0x8000;
+            int32_t right_high = (int32_t)((right >> 16) ^ 0x8000u) - 0x8000;
+            product = (int64_t)left_low * right_low;
+            product += (hw1 & 0x10u ? -1 : 1) * (int64_t)left_high * right_high;
+        }
         uint64_t result = ((uint64_t)emu->regs[rd_high] << 32) | emu->regs[rd_low];
         result += (uint64_t)product;
         emu->regs[rd_low] = (uint32_t)result;

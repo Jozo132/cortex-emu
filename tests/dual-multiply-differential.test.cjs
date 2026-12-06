@@ -30,6 +30,21 @@ test('dual signed multiply forms agree with QEMU M4 and M7', async () => {
                 vectors.push({ ...base, left: next(), right: next(), accumulator: next(), flags: next() & 0xf80f0000 });
         }
     }
+    for (const [mnemonic, opcode, exchange, accumulate] of [
+        ['smlawb', 0xfb30, 0, true], ['smlawt', 0xfb30, 1, true],
+        ['smulwb', 0xfb30, 0, false], ['smulwt', 0xfb30, 1, false],
+        ['smmla', 0xfb50, 0, true], ['smmlar', 0xfb50, 1, true],
+        ['smmul', 0xfb50, 0, false], ['smmulr', 0xfb50, 1, false],
+        ['smmls', 0xfb60, 0, true], ['smmlsr', 0xfb60, 1, true]
+    ]) {
+        const base = { mnemonic, opcode, exchange, accumulate };
+        for (const [left, right, accumulator, flags] of [
+            [0, 0, 0, 0], [0x80000000, 0x80008000, 0, 0], [0x80000000, 0x80008000, 0x7fffffff, 0],
+            [0x7fffffff, 0x7fff7fff, 0x80000000, 0], [0xffffffff, 0x80000001, 0xffffffff, 0xf80f0000]
+        ]) vectors.push({ ...base, left, right, accumulator, flags });
+        for (let sample = 0; sample < 64; ++sample)
+            vectors.push({ ...base, left: next(), right: next(), accumulator: next(), flags: next() & 0xf80f0000 });
+    }
     const instructions = vectors.map(({ mnemonic, accumulate }) => `ldmia r4!, {r1, r2, r3, r7}
 msr APSR_nzcvqg, r7
 ${mnemonic} r0, r1, r2${accumulate ? ', r3' : ''}
@@ -119,6 +134,8 @@ test('long dual multiply and byte differences agree with QEMU M4 and M7', async 
     const next = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return seed >>> 0; };
     const forms = [['smlald', 0xfbc2, 0x01c3, true], ['smlaldx', 0xfbc2, 0x01d3, true],
         ['smlsld', 0xfbd2, 0x01c3, true], ['smlsldx', 0xfbd2, 0x01d3, true],
+        ['smlalbb', 0xfbc2, 0x0183, true], ['smlalbt', 0xfbc2, 0x0193, true],
+        ['smlaltb', 0xfbc2, 0x01a3, true], ['smlaltt', 0xfbc2, 0x01b3, true],
         ['usad8', 0xfb72, 0xf003, false], ['usada8', 0xfb72, 0x1003, false]];
     const vectors = [];
     for (const [mnemonic, hw1, hw2, isLong] of forms) {

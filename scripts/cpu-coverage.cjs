@@ -7,7 +7,8 @@ const tracked = ['SMLABB', 'SMLABT', 'SMLATB', 'SMLATT', 'SMULBB', 'SMULBT', 'SM
 for (const prefix of ['S', 'Q', 'SH', 'U', 'UQ', 'UH'])
     for (const form of ['ADD8', 'ADD16', 'ASX', 'SUB8', 'SUB16', 'SAX']) tracked.push(prefix + form);
 tracked.push('SMLAD', 'SMLADX', 'SMUAD', 'SMUADX', 'SMLSD', 'SMLSDX', 'SMUSD', 'SMUSDX',
-    'SMLALD', 'SMLALDX', 'SMLSLD', 'SMLSLDX', 'USAD8', 'USADA8');
+    'SMLALD', 'SMLALDX', 'SMLSLD', 'SMLSLDX', 'USAD8', 'USADA8', 'SMLAWB', 'SMLAWT', 'SMULWB', 'SMULWT',
+    'SMMLA', 'SMMLAR', 'SMMUL', 'SMMULR', 'SMMLS', 'SMMLSR', 'SMLALBB', 'SMLALBT', 'SMLALTB', 'SMLALTT');
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 function validate(data) {
     assert(data.schemaVersion === 1 && data.inventoryComplete === false, 'Invalid or prematurely complete CPU inventory');
