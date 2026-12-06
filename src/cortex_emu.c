@@ -285,7 +285,7 @@ void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base,
 
 int cortex_emu_configure_memory(cortex_emu_t *emu, uint32_t core, uint32_t flash_base, uint32_t flash_size, uint32_t sram_base,
                                 uint32_t sram_size, uint32_t clock_hz) {
-    if (!emu || core > CORTEX_EMU_CORE_M4 || !flash_size || !sram_size || flash_base >= 0x40000000u ||
+    if (!emu || core > CORTEX_EMU_CORE_M33 || !flash_size || !sram_size || flash_base >= 0x40000000u ||
         flash_size > 0x40000000u - flash_base || sram_base >= 0x40000000u || sram_size > 0x40000000u - sram_base ||
         (flash_base < sram_base + sram_size && sram_base < flash_base + flash_size))
         return -1;

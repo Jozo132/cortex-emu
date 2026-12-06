@@ -100,6 +100,10 @@ async function main() {
     const imageHandle = imageEmu.create()
     const imageFlash = 0x10000000
     const family = 0xe48bff59
+    assert(imageEmu.configureMemory(imageHandle, CortexEmu.CORE_M33, imageFlash, 4096, 0x20000000, 4096, 0) === 0,
+        'WASM checked Generic memory supports Cortex-M33 without an RP2350 profile')
+    assert(imageEmu.configureMemory(imageHandle, CortexEmu.CORE_M33 + 1, imageFlash, 4096, 0x20000000, 4096, 0) === -1,
+        'WASM checked Generic memory rejects an unknown core')
     assert(imageEmu.configureMemory(imageHandle, CortexEmu.CORE_M3, imageFlash, 4 << 20, 0x20000000, 520 << 10, 0) === 0,
         'WASM image backing configured')
     assert(imageEmu.configureIrqCount(imageHandle, 52) === 0 && imageEmu.configureIrqCount(imageHandle, 65) === -1,
