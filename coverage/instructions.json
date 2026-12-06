@@ -21,12 +21,15 @@
     {"id":"SMULBB-T1","mnemonic":"SMULBB","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"untested","silicon":"untested"},
     {"id":"SMULBT-T1","mnemonic":"SMULBT","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"untested","silicon":"untested"},
     {"id":"SMULTB-T1","mnemonic":"SMULTB","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"untested","silicon":"untested"},
-    {"id":"SMULTT-T1","mnemonic":"SMULTT","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"untested","silicon":"untested"}
+    {"id":"SMULTT-T1","mnemonic":"SMULTT","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"untested","silicon":"untested"},
+    {"id":"SSAT16-T1","mnemonic":"SSAT16","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"untested","silicon":"untested"},
+    {"id":"USAT16-T1","mnemonic":"USAT16","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"untested","silicon":"untested"}
   ],
   "limitations": [
     "Architecture-wide encoding inventory and optional-extension requirements are incomplete; no coverage denominator is available.",
     "Existing M33 defaults retain DSP for compatibility and cannot yet model every optional-feature configuration.",
     "SMLA and SMUL tests cover selected operands and deterministic arithmetic cases, not every restriction or architecture revision.",
+    "SSAT16 and USAT16 tests cover all saturation widths and selected deterministic operands, not all restrictions or architecture revisions.",
     "Cortex-M7, M23, M55, M85, MVE and general floating-point execution are not implemented as complete configurations.",
     "The existing unimplemented-instruction diagnostic currently enters HardFault; it is not an out-of-band stop."
   ]

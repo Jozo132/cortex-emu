@@ -74,6 +74,32 @@ static uint32_t rp2350_exec_rcp(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
 }
 
 uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
+    if (((hw1 & 0xfff0u) == 0xf320u || (hw1 & 0xfff0u) == 0xf3a0u) && !(hw2 & 0xf0f0u)) {
+        uint32_t source = hw1 & 15u;
+        uint32_t dest = (hw2 >> 8) & 15u;
+        if (!(emu->cpu_features & EMU_FEATURE_DSP) || source == 13u || source == 15u || dest == 13u || dest == 15u)
+            return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNDEFINED_INSN);
+        uint32_t unsigned_saturation = (hw1 & 0x80u) != 0;
+        uint32_t width = (hw2 & 15u) + (unsigned_saturation ? 0u : 1u);
+        int32_t maximum = (int32_t)((1u << (width - (unsigned_saturation ? 0u : 1u))) - 1u);
+        int32_t minimum = unsigned_saturation ? 0 : -maximum - 1;
+        uint32_t value = emu->regs[source];
+        uint32_t result = 0;
+        for (uint32_t lane = 0; lane < 2; ++lane) {
+            uint32_t halfword = (value >> (lane * 16u)) & 0xffffu;
+            int32_t signed_halfword = (int32_t)(halfword ^ 0x8000u) - 0x8000;
+            if (signed_halfword > maximum) {
+                signed_halfword = maximum;
+                emu->xpsr |= 1u << 27;
+            } else if (signed_halfword < minimum) {
+                signed_halfword = minimum;
+                emu->xpsr |= 1u << 27;
+            }
+            result |= ((uint32_t)signed_halfword & 0xffffu) << (lane * 16u);
+        }
+        emu->regs[dest] = result;
+        return 1;
+    }
     uint32_t extend_base = hw1 & 15u;
     uint32_t extend_source = hw2 & 15u;
     uint32_t extend_dest = (hw2 >> 8) & 15u;
@@ -379,55 +405,6 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
                         emu->xpsr |= (1u << 27);
                     } else
                         emu->regs[rd] = (uint32_t)val;
-                    return 1;
-                }
-                /* SSAT16 */
-                if (op == 0x19 && (hw2 & 0xF0E0u) == 0 && (emu->cpu_features & EMU_FEATURE_DSP)) {
-                    uint32_t sat_imm = (hw2 & 0xF) + 1;
-                    uint32_t rn_val = emu->regs[rn];
-                    int32_t mx = (int32_t)((1u << (sat_imm - 1)) - 1);
-                    int32_t mn = -(int32_t)(1u << (sat_imm - 1));
-                    int32_t lo = (int32_t)(int16_t)(rn_val & 0xFFFF);
-                    int32_t hi = (int32_t)(int16_t)((rn_val >> 16) & 0xFFFF);
-                    if (lo > mx) {
-                        lo = mx;
-                        emu->xpsr |= (1u << 27);
-                    } else if (lo < mn) {
-                        lo = mn;
-                        emu->xpsr |= (1u << 27);
-                    }
-                    if (hi > mx) {
-                        hi = mx;
-                        emu->xpsr |= (1u << 27);
-                    } else if (hi < mn) {
-                        hi = mn;
-                        emu->xpsr |= (1u << 27);
-                    }
-                    emu->regs[rd] = ((uint32_t)(lo) & 0xFFFFu) | (((uint32_t)(hi) & 0xFFFFu) << 16);
-                    return 1;
-                }
-                /* USAT16 */
-                if (op == 0x1D && (hw2 & 0xF0E0u) == 0 && (emu->cpu_features & EMU_FEATURE_DSP)) {
-                    uint32_t sat_imm = hw2 & 0xF;
-                    uint32_t rn_val = emu->regs[rn];
-                    int32_t mx = (int32_t)((1u << sat_imm) - 1);
-                    int32_t lo = (int32_t)(int16_t)(rn_val & 0xFFFF);
-                    int32_t hi = (int32_t)(int16_t)((rn_val >> 16) & 0xFFFF);
-                    if (lo > mx) {
-                        lo = mx;
-                        emu->xpsr |= (1u << 27);
-                    } else if (lo < 0) {
-                        lo = 0;
-                        emu->xpsr |= (1u << 27);
-                    }
-                    if (hi > mx) {
-                        hi = mx;
-                        emu->xpsr |= (1u << 27);
-                    } else if (hi < 0) {
-                        hi = 0;
-                        emu->xpsr |= (1u << 27);
-                    }
-                    emu->regs[rd] = ((uint32_t)(lo) & 0xFFFFu) | (((uint32_t)(hi) & 0xFFFFu) << 16);
                     return 1;
                 }
             }
@@ -1470,55 +1447,6 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
                     emu->xpsr |= (1u << 27);
                 } else
                     emu->regs[rd] = (uint32_t)val;
-                return 1;
-            }
-            /* SSAT16 */
-            if (op == 0x19 && (hw2 & 0xF0E0u) == 0 && (emu->cpu_features & EMU_FEATURE_DSP)) {
-                uint32_t sat_imm = (hw2 & 0xF) + 1;
-                uint32_t rn_val = emu->regs[rn];
-                int32_t mx = (int32_t)((1u << (sat_imm - 1)) - 1);
-                int32_t mn = -(int32_t)(1u << (sat_imm - 1));
-                int32_t lo = (int32_t)(int16_t)(rn_val & 0xFFFF);
-                int32_t hi = (int32_t)(int16_t)((rn_val >> 16) & 0xFFFF);
-                if (lo > mx) {
-                    lo = mx;
-                    emu->xpsr |= (1u << 27);
-                } else if (lo < mn) {
-                    lo = mn;
-                    emu->xpsr |= (1u << 27);
-                }
-                if (hi > mx) {
-                    hi = mx;
-                    emu->xpsr |= (1u << 27);
-                } else if (hi < mn) {
-                    hi = mn;
-                    emu->xpsr |= (1u << 27);
-                }
-                emu->regs[rd] = ((uint32_t)(lo) & 0xFFFFu) | (((uint32_t)(hi) & 0xFFFFu) << 16);
-                return 1;
-            }
-            /* USAT16 */
-            if (op == 0x1D && (hw2 & 0xF0E0u) == 0 && (emu->cpu_features & EMU_FEATURE_DSP)) {
-                uint32_t sat_imm = hw2 & 0xF;
-                uint32_t rn_val = emu->regs[rn];
-                int32_t mx = (int32_t)((1u << sat_imm) - 1);
-                int32_t lo = (int32_t)(int16_t)(rn_val & 0xFFFF);
-                int32_t hi = (int32_t)(int16_t)((rn_val >> 16) & 0xFFFF);
-                if (lo > mx) {
-                    lo = mx;
-                    emu->xpsr |= (1u << 27);
-                } else if (lo < 0) {
-                    lo = 0;
-                    emu->xpsr |= (1u << 27);
-                }
-                if (hi > mx) {
-                    hi = mx;
-                    emu->xpsr |= (1u << 27);
-                } else if (hi < 0) {
-                    hi = 0;
-                    emu->xpsr |= (1u << 27);
-                }
-                emu->regs[rd] = ((uint32_t)(lo) & 0xFFFFu) | (((uint32_t)(hi) & 0xFFFFu) << 16);
                 return 1;
             }
         }

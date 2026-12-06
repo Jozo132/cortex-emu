@@ -83,6 +83,31 @@ async function main() {
     assert((ex.cortex_emu_read32(h, 0x40021000) & 2) !== 0, 'Legacy RCC HSIRDY is unchanged')
     ex.cortex_emu_destroy(h)
 
+    console.log('\nPacked saturation ...')
+    for (const core of [2, 3, 4]) {
+        ex.initialize()
+        const sat = ex.cortex_emu_create()
+        ex.cortex_emu_configure(sat, core, 0x08000000, 16384, 0x20000000, 2048, 8000000)
+        ex.cortex_emu_load_flash(sat, 0, 0x20000800)
+        ex.cortex_emu_load_flash(sat, 4, 0x08000009)
+        for (const [encoding, source, dest, expected] of [
+            [0x0007f321, 1, 0, 0xff80007f], [0x0207f3a3, 3, 2, 0x0000007f],
+        ]) {
+            ex.cortex_emu_load_flash(sat, 8, encoding)
+            ex.cortex_emu_reset(sat)
+            ex.cortex_emu_set_reg(sat, source, 0xff800100)
+            ex.cortex_emu_set_reg(sat, dest, 0x12345678)
+            const previousFaults = ex.cortex_emu_get_fault_count(sat)
+            ex.cortex_emu_step(sat)
+            const actual = ex.cortex_emu_get_reg(sat, dest) >>> 0
+            const faults = ex.cortex_emu_get_fault_count(sat)
+            assert(core === 2 ? faults > previousFaults && actual === 0x12345678 :
+                faults === previousFaults && actual === expected && (ex.cortex_emu_get_reg(sat, 16) & (1 << 27)),
+            `core ${core}: packed saturation ${encoding.toString(16)} respects DSP and Q`)
+        }
+        ex.cortex_emu_destroy(sat)
+    }
+
     ex.initialize()
     const extended = ex.cortex_emu_create()
     assert(ex.cortex_emu_configure_memory(extended, 2, 0x10000000, 4 << 20, 0x20000000, 520 << 10, 150000000) === 0,

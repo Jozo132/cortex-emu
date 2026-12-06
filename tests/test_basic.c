@@ -126,6 +126,84 @@ static void test_smla_halfwords(void) {
     }
 }
 
+static void test_packed_saturation(void) {
+    const uint32_t cores[] = {CORTEX_EMU_CORE_M4, CORTEX_EMU_CORE_M33, CORTEX_EMU_CORE_M3, CORTEX_EMU_CORE_M33};
+    const uint32_t instructions[] = {0x0007f321u, 0x0207f3a3u};
+    const uint32_t expected[] = {0xff80007fu, 0x0000007fu};
+    for (size_t core = 0; core < sizeof cores / sizeof cores[0]; ++core) {
+        cortex_emu_t *machine = cortex_emu_create();
+        if (!machine) die("packed saturation allocation");
+        cortex_emu_configure(machine, cores[core], 0x08000000, 16384, 0x20000000, 2048, 8000000);
+        cortex_emu_load_flash(machine, 0, 0x20000800u);
+        cortex_emu_load_flash(machine, 4, 0x08000009u);
+        for (size_t instruction = 0; instruction < sizeof instructions / sizeof instructions[0]; ++instruction) {
+            cortex_emu_load_flash(machine, 8, instructions[instruction]);
+            cortex_emu_reset(machine);
+            if (core >= 2) machine->cpu_features &= ~EMU_FEATURE_DSP;
+            cortex_emu_set_reg(machine, instruction ? 3 : 1, 0xff800100u);
+            cortex_emu_set_reg(machine, instruction ? 2 : 0, 0x12345678u);
+            uint32_t previous_faults = cortex_emu_get_fault_count(machine);
+            cortex_emu_step(machine);
+            if (core < 2) {
+                if (cortex_emu_get_reg(machine, instruction ? 2 : 0) != expected[instruction] ||
+                    !(cortex_emu_get_reg(machine, CORTEX_EMU_REG_XPSR) & (1u << 27)) ||
+                    cortex_emu_get_fault_count(machine) != previous_faults)
+                    die("packed saturation result and Q");
+            } else if (cortex_emu_get_fault_count(machine) == previous_faults ||
+                       cortex_emu_get_reg(machine, instruction ? 2 : 0) != 0x12345678u)
+                die("packed saturation without DSP must fault");
+        }
+        for (size_t instruction = 0; instruction < sizeof instructions / sizeof instructions[0]; ++instruction) {
+            cortex_emu_load_flash(machine, 8, instructions[instruction] | 0x00400000u);
+            cortex_emu_reset(machine);
+            cortex_emu_set_reg(machine, instruction ? 3 : 1, 0x100u);
+            uint32_t previous_faults = cortex_emu_get_fault_count(machine);
+            uint32_t cycles = cortex_emu_step(machine);
+            if (!cycles || cortex_emu_get_reg(machine, instruction ? 2 : 0) != 0x7fu ||
+                !(cortex_emu_get_reg(machine, CORTEX_EMU_REG_XPSR) & (1u << 27)) || cortex_emu_get_fault_count(machine) != previous_faults)
+                die("scalar saturation with ASR remains available without DSP");
+        }
+        if (core < 2) {
+            uint32_t random = 0x51a71616u;
+            for (uint32_t operation = 0; operation < 2; ++operation) {
+                for (uint32_t immediate = 0; immediate < 16; ++immediate) {
+                    cortex_emu_load_flash(machine, 8, ((0x0000u | immediate) << 16) | (operation ? 0xf3a1u : 0xf321u));
+                    for (uint32_t sample = 0; sample < 32; ++sample) {
+                        random ^= random << 13;
+                        random ^= random >> 17;
+                        random ^= random << 5;
+                        uint32_t result = 0;
+                        uint32_t sticky = sample & 1u;
+                        uint32_t saturated = 0;
+                        int32_t maximum = (int32_t)((1u << immediate) - 1u);
+                        int32_t minimum = operation ? 0 : -maximum - 1;
+                        for (uint32_t lane = 0; lane < 2; ++lane) {
+                            uint32_t halfword = (random >> (16u * lane)) & 0xffffu;
+                            int32_t value = (int32_t)(halfword & 0x7fffu) - (int32_t)(halfword & 0x8000u);
+                            if (value > maximum) {
+                                value = maximum;
+                                saturated = 1;
+                            } else if (value < minimum) {
+                                value = minimum;
+                                saturated = 1;
+                            }
+                            result |= ((uint32_t)value & 0xffffu) << (16u * lane);
+                        }
+                        cortex_emu_reset(machine);
+                        cortex_emu_set_reg(machine, 1, random);
+                        cortex_emu_set_reg(machine, CORTEX_EMU_REG_XPSR, 0x01000000u | (sticky << 27));
+                        if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 0) != result ||
+                            ((cortex_emu_get_reg(machine, CORTEX_EMU_REG_XPSR) >> 27) & 1u) != (sticky || saturated) ||
+                            cortex_emu_get_fault_count(machine))
+                            die("packed saturation seeded lane values and sticky Q");
+                    }
+                }
+            }
+        }
+        cortex_emu_destroy(machine);
+    }
+}
+
 static void test_pkh_without_dsp(void) {
     const uint32_t cores[] = {CORTEX_EMU_CORE_M3, CORTEX_EMU_CORE_M33};
     for (size_t index = 0; index < sizeof cores / sizeof cores[0]; ++index) {
@@ -941,6 +1019,7 @@ int main(int argc, char **argv) {
     test_thumb2_uxtb();
     test_m33_smlabb_lr();
     test_smla_halfwords();
+    test_packed_saturation();
     test_pkh_without_dsp();
     test_erased_thumb32();
     test_f103_tim1_output_compare();

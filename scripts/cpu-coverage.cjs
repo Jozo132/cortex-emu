@@ -3,7 +3,7 @@
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const architectures = ['armv6-m', 'armv7-m', 'armv7e-m', 'armv8-m-baseline', 'armv8-m-mainline', 'armv8.1-m-mainline'];
-const tracked = ['SMLABB', 'SMLABT', 'SMLATB', 'SMLATT', 'SMULBB', 'SMULBT', 'SMULTB', 'SMULTT'];
+const tracked = ['SMLABB', 'SMLABT', 'SMLATB', 'SMLATT', 'SMULBB', 'SMULBT', 'SMULTB', 'SMULTT', 'SSAT16', 'USAT16'];
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 function validate(data) {
     assert(data.schemaVersion === 1 && data.inventoryComplete === false, 'Invalid or prematurely complete CPU inventory');
