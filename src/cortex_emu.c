@@ -1241,11 +1241,11 @@ static void rp2350_peripheral_stop(cortex_emu_t *emu, uint32_t addr, uint32_t va
 
 static unsigned rp2350_gpio_override(unsigned value, unsigned selector) { return selector < 2u ? value ^ selector : selector & 1u; }
 
-static void rp2350_pio_set_pindirs(rp2350_pio_t *pio, const rp2350_pio_sm_t *sm, unsigned value) {
+static void rp2350_pio_set_pins(uint32_t *pins, const rp2350_pio_sm_t *sm, unsigned value) {
     unsigned base = (sm->pinctrl >> 5) & 31u, count = (sm->pinctrl >> 26) & 7u;
     for (unsigned bit = 0; bit < count && bit < 5u; ++bit) {
         uint32_t mask = 1u << ((base + bit) & 31u);
-        pio->pin_dirs = (pio->pin_dirs & ~mask) | ((value & (1u << bit)) ? mask : 0);
+        *pins = (*pins & ~mask) | ((value & (1u << bit)) ? mask : 0);
     }
 }
 
@@ -1316,6 +1316,10 @@ static int rp2350_pio_step(cortex_emu_t *emu, rp2350_pio_t *pio, unsigned index)
                 default: return -1;
             }
             break;
+        case 1:
+            if (source & 3u) return -1;
+            if (rp2350_gpio_input(emu, operand) != (source >> 2)) return 0;
+            break;
         case 2: {
             if (source > 2) return -1;
             unsigned bits = operand ? operand : 32u;
@@ -1349,24 +1353,32 @@ static int rp2350_pio_step(cortex_emu_t *emu, rp2350_pio_t *pio, unsigned index)
             break;
         }
         case 3: {
-            if (source || (sm->shiftctrl & 0x20000u)) return -1;
+            if ((source != 0 && source != 1 && source != 4) || (sm->shiftctrl & 0x20000u)) return -1;
             unsigned bits = operand ? operand : 32u;
             unsigned base = sm->pinctrl & 31u, count = (sm->pinctrl >> 20) & 63u;
             int right = (sm->shiftctrl & 0x80000u) != 0;
             uint32_t value = right ? sm->osr : sm->osr >> (32u - bits);
+            value &= UINT32_MAX >> (32u - bits);
             sm->osr = bits == 32u ? 0 : right ? sm->osr >> bits : sm->osr << bits;
+            if (source == 1) {
+                sm->x = value;
+                break;
+            }
+            uint32_t *pins = source == 4 ? &pio->pin_dirs : &pio->pin_values;
             for (unsigned bit = 0; bit < count && bit < 32u; ++bit) {
                 uint32_t mask = 1u << ((base + bit) & 31u);
-                pio->pin_values = (pio->pin_values & ~mask) | ((bit < bits && (value & (1u << bit))) ? mask : 0);
+                *pins = (*pins & ~mask) | ((value & (1u << bit)) ? mask : 0);
             }
             break;
         }
         case 4:
-            if ((instruction & 0xffu) == 0) {
+            if ((instruction & 0xffu) == 0 || (instruction & 0xffu) == 0x20u) {
                 if (sm->rx_count < rp2350_pio_fifo_capacity(sm, 0))
                     sm->rx[(sm->rx_head + sm->rx_count++) & 7u] = sm->isr;
-                else
+                else {
                     pio->debug |= 1u << index;
+                    if (instruction & 0x20u) return 0;
+                }
                 sm->isr = sm->shift_count = 0;
                 break;
             }
@@ -1406,17 +1418,21 @@ static int rp2350_pio_step(cortex_emu_t *emu, rp2350_pio_t *pio, unsigned index)
             else if (source == 6) {
                 sm->isr = value;
                 sm->shift_count = 0;
-            } else
+            } else if (source == 7)
+                sm->osr = value;
+            else
                 return -1;
             break;
         }
         case 7:
-            if (source == 1)
+            if (source == 0)
+                rp2350_pio_set_pins(&pio->pin_values, sm, operand);
+            else if (source == 1)
                 sm->x = operand;
             else if (source == 2)
                 sm->y = operand;
             else if (source == 4)
-                rp2350_pio_set_pindirs(pio, sm, operand);
+                rp2350_pio_set_pins(&pio->pin_dirs, sm, operand);
             else
                 return -1;
             break;
@@ -2310,8 +2326,8 @@ void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
                     sm->pc = val;
                     return;
                 }
-                if (sm_offset == 16 && (val & ~31u) == 0xe080u && (addr & 0x3000u) == 0) {
-                    rp2350_pio_set_pindirs(block, sm, val & 31u);
+                if (sm_offset == 16 && (val & ~0x9fu) == 0xe000u && (addr & 0x3000u) == 0) {
+                    rp2350_pio_set_pins(val & 0x80u ? &block->pin_dirs : &block->pin_values, sm, val & 31u);
                     return;
                 }
             }
