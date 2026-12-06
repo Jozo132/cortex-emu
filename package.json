@@ -7,13 +7,16 @@
         "format": "node scripts/format.js",
         "format:check": "node scripts/format.js --check",
         "lint:registers": "node scripts/check_registers.js",
+        "test:coverage": "node scripts/cpu-coverage.cjs --check && node --test tests/cpu-coverage.test.cjs",
+        "test:targets": "node --test tests/wicro-targets.test.cjs",
+        "targets:wicro": "node scripts/wicro-targets.cjs",
         "test:style": "node --test tests/register-style.test.cjs",
         "test:hardware": "node scripts/test_hardware.js --replay",
         "build": "node scripts/build.js",
         "build:clean": "node scripts/build.js --clean",
-        "test": "npm run lint:registers && npm run test:style && node scripts/test.js && npm run test:hardware && node --test tests/regression.test.cjs",
-        "test:skip-build": "npm run lint:registers && npm run test:style && node scripts/test.js --skip-build && npm run test:hardware && node --test tests/regression.test.cjs",
-        "test:native": "npm run lint:registers && npm run test:style && node scripts/test.js --native && npm run test:hardware && node --test tests/regression.test.cjs"
+        "test": "npm run test:coverage && npm run test:targets && npm run lint:registers && npm run test:style && node scripts/test.js && npm run test:hardware && node --test tests/regression.test.cjs",
+        "test:skip-build": "npm run test:coverage && npm run test:targets && npm run lint:registers && npm run test:style && node scripts/test.js --skip-build && npm run test:hardware && node --test tests/regression.test.cjs",
+        "test:native": "npm run test:coverage && npm run test:targets && npm run lint:registers && npm run test:style && node scripts/test.js --native && npm run test:hardware && node --test tests/regression.test.cjs"
     },
     "license": "MIT"
 }

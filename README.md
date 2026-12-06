@@ -76,6 +76,10 @@ For a regression test, give the firmware an observable result: a completion word
 
 Cortex-emu has Cortex-M0, M0+, M3, and M4 core selectors, plus an experimental RP2350A execution path. Support depends on the selected device and the operations the firmware uses.
 
+CPU instruction and architecture coverage is incomplete. The [machine-readable inventory](coverage/instructions.json) records the first audited encoding variants and separates implementation, conformance, differential and silicon evidence. Run `node scripts/cpu-coverage.cjs` to generate its tables. No architecture-wide percentage is available until the specification inventory is complete. The current M33 selector retains a legacy DSP-enabled default; optional feature configuration and discovery are not complete.
+
+For an offline target inventory, `node scripts/wicro-targets.cjs` reads Wicro board manifests from a neighboring `wicro` checkout and, when available, the parent project's pinned `tools/mcu_data_generated/data` catalog. Set `WICRO_DIR` or `MCU_CATALOGUE` to override those locations. Core identities missing from the catalog remain unknown. With Wicro's cached LLVM WASM toolchain and a built emulator WASM module, `node scripts/wicro-targets.cjs --build` compiles one freestanding arithmetic workload for each distinct known core and executes it on the corresponding generic emulator core when supported. Set `WICRO_LLVM` to override the cached compiler path. Results are shared by core, not individual device builds; they do not exercise board SDKs, peripheral profiles, optional-feature combinations, silicon or timing. Unavailable cores and failed builds are reported separately.
+
 | Target | What is exercised | Calibration limits |
 | --- | --- | --- |
 | **STM32C011** | Exact silicon observations for CPU operations, exceptions, GPIO, timers, ADC, USART, CRC, EXTI, and DMA. Timing fixtures cover selected SRAM instruction windows, APB reads, timer scaling, and SysTick. | Timing tolerances apply to the measured configurations. Buffered APB writes, flash fetch timing, and general bus contention remain open. |
