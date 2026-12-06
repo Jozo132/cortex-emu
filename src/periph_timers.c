@@ -138,6 +138,8 @@ uint32_t emu_timer_read(cortex_emu_t *emu, uint32_t addr) {
         emu->halted = 1;
         return 0;
     }
+    if (r == 0x00 && t == 0 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (emu->tim_cr1[t] & 0x60u))
+        return (emu->tim_cr1[t] & ~0x10u) | (emu->tim_dir[t] < 0 ? 0x10u : 0u);
     if (r == 0x00) return emu->tim_cr1[t];
     if (r == 0x04) return emu->tim_cr2[t];
     if (r == 0x08) return emu->tim_smcr[t];
@@ -448,7 +450,8 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         emu->tim_rcr[t] = val;
         return;
     }
-    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && r >= 0x34 && r <= 0x40 && !(r & 3u)) {
+    if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0 || (t == 0 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103)) && r >= 0x34 &&
+        r <= 0x40 && !(r & 3u)) {
         uint32_t channel = (r - 0x34) / 4u;
         emu->tim_ccr[t * 4 + channel] = val & 0xFFFFu;
         if (!channel_preload(emu, t, channel)) emu->tim_ccr_eff[t * 4 + channel] = val & 0xFFFFu;
@@ -472,6 +475,7 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     }
     if (r == 0x44) {
         emu->tim_bdtr[t] = val;
+        if (t == 0 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103) timer_update_outputs(emu, 0);
         return;
     }
 }
@@ -681,7 +685,9 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
             remaining -= psc_left;
             pscnt = 0;
 
-            uint32_t arr = emu->device_type == CORTEX_EMU_DEVICE_STM32C0 ? emu->tim_arr_eff[t] : emu->tim_arr[t];
+            int f103_advanced = t == 0 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103;
+            uint32_t arr =
+                emu->device_type == CORTEX_EMU_DEVICE_STM32C0 || (f103_advanced && (cr1 & 0x80u)) ? emu->tim_arr_eff[t] : emu->tim_arr[t];
             if (arr == 0) break;
             uint32_t cnt = emu->tim_cnt[t];
             uint32_t sr = emu->tim_sr[t];
@@ -760,12 +766,14 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                     psc = emu->tim_psc_eff[t];
                     if (cr1 & 8u) emu->tim_cr1[t] &= ~1u;
                 }
+                if (f103_advanced && !(cr1 & 2u)) timer_update_transfer(emu, t);
                 if (is_ccpc(emu, t) && (emu->tim_cr2[t] & (1u << 2))) timer_com_event(emu, t);
             }
 
             if (t == 0 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103) timer_latch_compare(emu, t, cnt);
             emu->tim_cnt[t] = cnt;
             emu->tim_sr[t] = sr;
+            if (f103_advanced && !psc) timer_update_outputs(emu, 1);
             if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) timer_update_irq(emu, t, profile);
 
             uint32_t dier = emu->tim_dier[t];
@@ -929,6 +937,10 @@ static uint32_t timer_oc_ref(const cortex_emu_t *emu, int32_t t, int ch) {
     uint32_t mode = (ccmr >> (shift + 4u)) & 7u;
     uint32_t cnt = emu->tim_cnt[t];
     uint32_t ccr = emu->tim_ccr_eff[t * 4 + ch];
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+        if (mode < 4) return (emu->tim_oc_ref_latch[t] >> ch) & 1u;
+        if (mode >= 6 && (emu->tim_cr1[t] & 0x60u) && emu->tim_dir[t] < 0) return mode == 6 ? cnt <= ccr : cnt > ccr;
+    }
     switch (mode) {
         case 0: return 0;          /* Frozen; match-event state is not retained yet. */
         case 4: return 0;          /* Forced inactive. */
@@ -998,12 +1010,21 @@ static void timer_update_outputs(cortex_emu_t *emu, uint32_t elapsed_ticks) {
     }
     uint32_t desired, desired_enable;
     timer_desired_outputs(emu, &desired, &desired_enable);
-    uint32_t deadtime = timer_deadtime_ticks(emu->tim_bdtr[0] & 0xffu);
+    uint32_t code = emu->tim_bdtr[0] & 0xffu;
+    uint32_t deadtime = timer_deadtime_ticks(code);
+    int f103 = emu->device_type == CORTEX_EMU_DEVICE_STM32F103;
+    if (f103 && code) {
+        uint32_t scale = code < 128 ? 1u : code < 192 ? 2u : code < 224 ? 8u : 16u;
+        uint32_t ckd = (emu->tim_cr1[0] >> 8) & 3u;
+        deadtime = (deadtime - scale) << (ckd < 3 ? ckd : 2u);
+    }
 
     for (int ch = 0; ch < 3; ch++) {
         uint32_t mask = 3u << (ch * 2);
         uint32_t wanted = desired & mask;
         uint32_t enabled = desired_enable & mask;
+        uint32_t inactive =
+            f103 ? (((emu->tim_ccer_eff[0] >> (ch * 4 + 1)) & 1u) | ((emu->tim_ccer_eff[0] >> (ch * 4 + 2)) & 2u)) << (ch * 2) : 0;
         if (enabled == 0) { /* MOE/OSSI shutdown must be asynchronous. */
             emu->tim1_output_state &= ~mask;
             emu->tim1_output_enable &= ~mask;
@@ -1019,6 +1040,11 @@ static void timer_update_outputs(cortex_emu_t *emu, uint32_t elapsed_ticks) {
             continue;
         }
         if (emu->tim1_deadtime_count[ch] != 0) {
+            if (f103 && emu->tim1_pending_state[ch] != wanted) {
+                emu->tim1_pending_state[ch] = wanted;
+                emu->tim1_deadtime_count[ch] = deadtime;
+                continue;
+            }
             emu->tim1_pending_state[ch] = wanted;
             uint32_t count = emu->tim1_deadtime_count[ch];
             count = elapsed_ticks >= count ? 0 : count - elapsed_ticks;
@@ -1027,7 +1053,7 @@ static void timer_update_outputs(cortex_emu_t *emu, uint32_t elapsed_ticks) {
             continue;
         }
         if ((emu->tim1_output_state & mask) != wanted) {
-            emu->tim1_output_state &= ~mask;
+            emu->tim1_output_state = (emu->tim1_output_state & ~mask) | inactive;
             emu->tim1_output_enable = (emu->tim1_output_enable & ~mask) | enabled;
             emu->tim1_pending_state[ch] = wanted;
             emu->tim1_deadtime_count[ch] = deadtime;

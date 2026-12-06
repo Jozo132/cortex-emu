@@ -3200,6 +3200,9 @@ uint32_t cortex_emu_get_gpio_output(const cortex_emu_t *e, uint32_t port) {
                     unsigned mode = (config >> 4) & 7u;
                     uint32_t level = (e->tim_oc_ref_latch[0] >> channel) & 1u;
                     if (mode >= 6) level = (e->tim_cnt[0] < e->tim_ccr[channel]) ^ (mode == 7);
+                    if (mode >= 6 && (control & 4u) && !e->tim_psc[0]) {
+                        level = ((emu_tim1_output_state(e) >> (2 * channel)) & 1u) ^ ((control >> 1) & 1u);
+                    }
                     output = (output & ~(1u << pin)) | ((level ^ ((control >> 1) & 1u)) << pin);
                 }
             }
@@ -3209,6 +3212,21 @@ uint32_t cortex_emu_get_gpio_output(const cortex_emu_t *e, uint32_t port) {
                 if (!(config & 3u) || (config & 12u) != 8u || (e->uart_cr1[uart] & 0x2008u) != 0x2008u) continue;
                 uint32_t level = !e->uart_tx_shift_active[uart] || e->uart_tx_level[uart];
                 output = (output & ~(1u << pin)) | (level << pin);
+            }
+        }
+        if ((e->rcc_apb2enr & (1u << 11)) && (e->tim_bdtr[0] & (1u << 15)) && !e->tim_psc[0]) {
+            unsigned remap = (e->afio_mapr >> 6) & 3u;
+            if (remap < 2u) {
+                for (unsigned channel = 0; channel < 3; ++channel) {
+                    if (port != (remap && !channel ? 0u : 1u)) continue;
+                    unsigned pin = remap ? (channel ? channel - 1u : 7u) : 13u + channel;
+                    uint32_t gpio = (pin < 8 ? e->gpio_crl[port] : e->gpio_crh[port]) >> (4 * (pin % 8));
+                    uint32_t config = (channel < 2 ? e->tim_ccmr1_eff[0] : e->tim_ccmr2_eff[0]) >> (8 * (channel & 1u));
+                    uint32_t enabled = e->tim_ccer_eff[0] >> (4 * channel);
+                    if (!(gpio & 3u) || (gpio & 12u) != 8u || (config & 3u) || ((config >> 4) & 7u) < 6u || !(enabled & 4u)) continue;
+                    uint32_t level = (emu_tim1_output_state(e) >> (2 * channel + 1)) & 1u;
+                    output = (output & ~(1u << pin)) | (level << pin);
+                }
             }
         }
         return output;

@@ -59,6 +59,46 @@ static void test_f103_tim1_output_compare(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_f103_tim1_complementary_preload(void) {
+    const uint32_t tim1 = 0x40012c00u;
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine) die("TIM1 complementary allocation");
+    cortex_emu_configure(machine, CORTEX_EMU_CORE_M3, 0x08000000u, 16384, 0x20000000u, 2048, 8000000u);
+    if (cortex_emu_set_device(machine, CORTEX_EMU_DEVICE_STM32F103)) die("TIM1 complementary profile");
+    cortex_emu_load_flash(machine, 0, 0x20000800u);
+    cortex_emu_load_flash(machine, 4, 0x08000009u);
+    for (unsigned offset = 8; offset < 160; offset += 4) cortex_emu_load_flash(machine, offset, 0xbf00bf00u);
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0x40021018u, 0x80du);
+    cortex_emu_write32(machine, 0x40010004u, 0x40u);
+    cortex_emu_write32(machine, 0x40010804u, 0x44444a44u);
+    cortex_emu_write32(machine, 0x40010c00u, 0x444444a4u);
+    cortex_emu_write32(machine, tim1, 0xe0u);
+    cortex_emu_write32(machine, tim1 + 0x1c, 0x78u);
+    cortex_emu_write32(machine, tim1 + 0x20, 0x500u);
+    cortex_emu_write32(machine, tim1 + 0x2c, 12);
+    cortex_emu_write32(machine, tim1 + 0x3c, 4);
+    cortex_emu_write32(machine, tim1 + 0x14, 1);
+    cortex_emu_write32(machine, tim1 + 0x44, 0x8002u);
+    cortex_emu_write32(machine, tim1, 0xe1u);
+    for (unsigned tick = 1; tick <= 46; ++tick) {
+        if (!cortex_emu_step(machine)) die("TIM1 complementary test CPU stopped");
+        unsigned main = (cortex_emu_get_gpio_output(machine, 0) >> 10) & 1u;
+        unsigned complementary = (cortex_emu_get_gpio_output(machine, 1) >> 1) & 1u;
+        unsigned expected_main = (tick >= 6 && tick < 20) || (tick >= 34 && tick < 40);
+        unsigned expected_complementary = (tick >= 2 && tick < 4) || (tick >= 22 && tick < 32) || tick >= 42;
+        if (main != expected_main || complementary != expected_complementary) die("TIM1 partial-remap complementary dead time");
+        if (tick == 12) {
+            if (!(cortex_emu_read32(machine, tim1) & 0x10u)) die("TIM1 DIR must be down at the top boundary");
+            cortex_emu_write32(machine, tim1 + 0x3c, 8);
+        }
+        if (tick == 24 && (cortex_emu_read32(machine, tim1) & 0x10u)) die("TIM1 DIR must be up at the zero boundary");
+    }
+    cortex_emu_write32(machine, tim1 + 0x44, 2);
+    if (cortex_emu_get_gpio_output(machine, 1) & 2u) die("TIM1 MOE must release PB1");
+    cortex_emu_destroy(machine);
+}
+
 static void test_mrs_apsr(void) {
     for (uint32_t profile = 0; profile < 2; profile++) {
         cortex_emu_t *machine = cortex_emu_create();
@@ -763,6 +803,7 @@ int main(int argc, char **argv) {
     test_mrs_apsr();
     test_thumb2_uxtb();
     test_f103_tim1_output_compare();
+    test_f103_tim1_complementary_preload();
     test_f103_input_capture_counter_wrap();
     test_f103_adc_profile();
     test_f103_gpio_lock();
