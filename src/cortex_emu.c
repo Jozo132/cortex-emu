@@ -264,6 +264,7 @@ void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base,
                             : core == CORTEX_EMU_CORE_M33                                ? EMU_ARCH_V8M_MAIN
                                                                                          : EMU_ARCH_UNKNOWN;
     emu->cpu_features = core == CORTEX_EMU_CORE_M4 || core == CORTEX_EMU_CORE_M33 ? EMU_FEATURE_DSP : 0;
+    if (core == CORTEX_EMU_CORE_M4 && emu->device_type == CORTEX_EMU_DEVICE_STM32F401) emu->cpu_features |= EMU_FEATURE_FPU;
     emu->external_irq_count = 0;
     emu->flash_base = flash_base;
     emu->flash_size = flash_size;
@@ -302,6 +303,17 @@ int cortex_emu_configure_memory(cortex_emu_t *emu, uint32_t core, uint32_t flash
     memset(memory, 0xff, flash_size);
     emu->flash_size = flash_size;
     emu->extended_memory = memory;
+    return 0;
+}
+
+int cortex_emu_configure_fpu(cortex_emu_t *emu, uint32_t enabled) {
+    if (!emu || enabled > 1u || (emu->core_type != CORTEX_EMU_CORE_M4 && emu->core_type != CORTEX_EMU_CORE_M33) ||
+        emu->device_type == CORTEX_EMU_DEVICE_RP2350)
+        return -1;
+    if (enabled)
+        emu->cpu_features |= EMU_FEATURE_FPU;
+    else
+        emu->cpu_features &= ~EMU_FEATURE_FPU;
     return 0;
 }
 
@@ -616,6 +628,8 @@ int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device) {
     uint32_t previous_device = emu->device_type;
     emu->profile_active = emu->profile_count = 0;
     emu->device_type = device;
+    if (previous_device == CORTEX_EMU_DEVICE_STM32F401 && device != previous_device) emu->cpu_features &= ~EMU_FEATURE_FPU;
+    if (device == CORTEX_EMU_DEVICE_STM32F401 && emu->core_type == CORTEX_EMU_CORE_M4) emu->cpu_features |= EMU_FEATURE_FPU;
     if (device != CORTEX_EMU_DEVICE_CUSTOM) {
         emu->custom_callback = NULL;
         emu->custom_context = NULL;

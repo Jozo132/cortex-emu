@@ -78,6 +78,8 @@ Cortex-emu has Cortex-M0, M0+, M3, and M4 core selectors, plus an experimental R
 
 CPU instruction and architecture coverage is incomplete. The [machine-readable inventory](coverage/instructions.json) records the first audited encoding variants and separates implementation, conformance, differential and silicon evidence. Run `node scripts/cpu-coverage.cjs` to generate its tables. No architecture-wide percentage is available until the specification inventory is complete. The current M33 selector retains a legacy DSP-enabled default; optional feature configuration and discovery are not complete.
 
+Generic M4 and M33 instances can opt into the experimental single-precision FPU with `cortex_emu_configure_fpu` or the JavaScript wrapper's `configureFpu`, after configuration and before reset. STM32F401 M4 retains its enabled capability by default. Firmware must still grant access through CPACR. Only a subset of instructions and exact arithmetic is modeled; rounding, exceptional values, FPSCR behavior and complete exception stacking are not implemented.
+
 For an offline target inventory, `node scripts/wicro-targets.cjs` reads Wicro board manifests from a neighboring `wicro` checkout and, when available, the parent project's pinned `tools/mcu_data_generated/data` catalog. Set `WICRO_DIR` or `MCU_CATALOGUE` to override those locations. Core identities missing from the catalog remain unknown. With Wicro's cached LLVM WASM toolchain and a built emulator WASM module, `node scripts/wicro-targets.cjs --build` compiles one freestanding arithmetic workload for each distinct known core and executes it on the corresponding generic emulator core when supported. Set `WICRO_LLVM` to override the cached compiler path. Results are shared by core, not individual device builds; they do not exercise board SDKs, peripheral profiles, optional-feature combinations, silicon or timing. Unavailable cores and failed builds are reported separately.
 
 | Target | What is exercised | Calibration limits |
@@ -108,7 +110,8 @@ JavaScript hosts install these profiles with `loadRuntimeProfile(handle, family,
 | Inspect CPU and peripheral implementations | [Emulator source](src/) |
 | Run native and WASM regression checks | `npm run test:native` |
 | Build WASM and run the JavaScript regression suite | `npm test` |
-| Compare packed DSP operations with QEMU | `npm run test:differential` (requires QEMU system Arm and GNU Arm assembler and linker) |
+| Compare packed DSP and floating-point memory operations with QEMU | `npm run test:differential` (requires QEMU system Arm and GNU Arm assembler and linker) |
+| Compile and execute DSP and hardware-FPU workloads | `npm run test:wicro-extensions` (requires Wicro cached LLVM WASM and GNU Arm objdump) |
 | Replay collected STM32C011 silicon observations | `npm run test:hardware` after `npm run build` |
 | Collect physical evidence or compare two firmware images | [Cortex-probe](https://github.com/Jozo132/cortex-probe) |
 

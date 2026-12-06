@@ -258,7 +258,7 @@ void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num) {
         if (exc_num >= 16 && exc_num < 16 + MAX_IRQ) ++emu->irq_entry_count[exc_num - 16];
     }
     int use_psp = emu->active_exception == 0 && (emu->control & 2u);
-    int extended = emu->core_type == CORTEX_EMU_CORE_M4 && (emu->control & 4u);
+    int extended = (emu->cpu_features & EMU_FEATURE_FPU) && (emu->control & 4u);
     uint32_t sp = emu->regs[13];
     uint32_t alignment = (emu->scb_ccr & 0x200u) && (sp & 4u) ? 4u : 0u;
     sp -= (extended ? 104u : 32u) + alignment;
@@ -290,7 +290,7 @@ void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num) {
     }
     emu->regs[14] = emu->active_exception != 0 ? 0xFFFFFFF1u : use_psp ? 0xFFFFFFFDu : 0xFFFFFFF9u;
     if (extended) emu->regs[14] &= ~0x10u;
-    if (emu->core_type == CORTEX_EMU_CORE_M4) emu->control &= ~4u;
+    if (emu->cpu_features & EMU_FEATURE_FPU) emu->control &= ~4u;
     uint32_t vector_addr = cortex_emu_read32(emu, emu->scb_vtor + (uint32_t)(exc_num * 4));
     emu->regs[15] = vector_addr & ~1u;
     emu->active_exception = exc_num;
@@ -354,7 +354,7 @@ void emu_exit_exception(cortex_emu_t *emu, uint32_t exc_return) {
     } else if (exc_return & 8u) {
         emu->control &= ~2u;
     }
-    if (emu->core_type == CORTEX_EMU_CORE_M4) {
+    if (emu->cpu_features & EMU_FEATURE_FPU) {
         if (exc_return & 0x10u)
             emu->control &= ~4u;
         else

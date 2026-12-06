@@ -690,7 +690,7 @@ describe('behavior: target isolation and peripheral contracts', () => {
         }
     })
 
-    test('FPU execution requires the selected F401 Cortex-M4 profile', async context => {
+    test('FPU is absent by default outside the F401 Cortex-M4 profile', async context => {
         for (const [core, device] of [[0, 1], [1, 1], [2, 1], [3, 0]]) {
             const { emu, handle, load, write, step, active } = await create(context, core, device)
             load(3 * 4, 0x08000209)
@@ -700,6 +700,54 @@ describe('behavior: target isolation and peripheral contracts', () => {
             assert.equal(active(), 3)
             assert.equal(emu.cortex_emu_get_fault_count(handle), 1)
         }
+    })
+
+    test('generic optional FPU executes shared instructions and enforces CPACR', async context => {
+        for (const core of [3, 4]) {
+            for (const [access, unprivileged, allowed] of [[0, 0, false], [0x00500000, 0, true],
+                [0x00500000, 1, false], [0x00f00000, 1, true]]) {
+                const { emu, handle, load, read, write, step, active } = await create(context, core, 0)
+                assert.equal(emu.cortex_emu_configure_fpu(handle, 1), 0)
+                emu.cortex_emu_reset(handle)
+                load(3 * 4, 0x08000209)
+                load(0x200, 0x0a00eeb7)
+                load(0x204, 0x0a00ee30)
+                load(0x208, 0x0a10ee10)
+                write(0xe000ed88, access)
+                assert.equal(read(0xe000ed88), access)
+                emu.cortex_emu_set_reg(handle, 18, unprivileged)
+                step()
+                assert.equal(active(), allowed ? 0 : 3)
+                if (allowed) {
+                    step()
+                    step()
+                    assert.equal(emu.cortex_emu_get_reg(handle, 0) >>> 0, 0x40000000)
+                    assert.equal(emu.cortex_emu_get_fault_count(handle), 0)
+                }
+            }
+            const { emu, handle, load, write, step, active } = await create(context, core, 0)
+            assert.equal(emu.cortex_emu_configure_fpu(handle, 1), 0)
+            assert.equal(emu.cortex_emu_configure_fpu(handle, 0), 0)
+            assert.equal(emu.cortex_emu_configure_fpu(handle, 2), -1)
+            load(3 * 4, 0x08000209)
+            load(0x200, 0x0a00eeb7)
+            write(0xe000ed88, 0x00f00000)
+            step()
+            assert.equal(active(), 3)
+        }
+        const { emu, handle } = await create(context, 2, 0)
+        assert.equal(emu.cortex_emu_configure_fpu(handle, 1), -1)
+    })
+
+    test('JavaScript wrapper configures the optional FPU', async context => {
+        const CortexEmu = await loadWrapper()
+        const library = await new CortexEmu(wasmPath).initialize()
+        const handle = library.create()
+        context.after(() => library.destroy(handle))
+        library.configure(handle, CortexEmu.CORE_M4, 0x08000000, 16384, 0x20000000, 2048, 8000000)
+        assert.equal(library.configureFpu(handle, true), 0)
+        assert.equal(library.configureFpu(handle, false), 0)
+        assert.equal(library.configureFpu(handle, 1), -1)
     })
 
     test('F401 FPU state is isolated per instance and cleared on reset', async context => {

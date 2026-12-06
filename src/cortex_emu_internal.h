@@ -32,6 +32,7 @@ typedef uint32_t emu_reg_offset_t;
 #define EMU_ARCH_V7EM 3u
 #define EMU_ARCH_V8M_MAIN 4u
 #define EMU_FEATURE_DSP (1u << 0)
+#define EMU_FEATURE_FPU (1u << 1)
 
 typedef enum { UART_RX_IDLE, UART_RX_START, UART_RX_DATA, UART_RX_PARITY, UART_RX_STOP } uart_rx_state_t;
 

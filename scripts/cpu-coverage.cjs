@@ -29,6 +29,11 @@ function validate(data) {
         assert(entry.conformance !== 'untested', `Lost tracked conformance ${mnemonic}`);
         if (tracked.indexOf(mnemonic) >= 10) assert(entry.differential !== 'untested', `Lost tracked differential ${mnemonic}`);
     }
+    for (const id of ['VLDR-single-imm', 'VSTR-single-imm']) {
+        const entry = data.entries.find(item => item.id === id);
+        assert(entry && ['partial', 'complete'].includes(entry.implementation) && entry.conformance !== 'untested' &&
+            entry.differential !== 'untested', `Lost tracked floating-point coverage ${id}`);
+    }
 }
 if (require.main === module) {
     const data = JSON.parse(readFileSync(join(__dirname, '../coverage/instructions.json'), 'utf8'));

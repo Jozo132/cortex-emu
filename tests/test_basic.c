@@ -126,6 +126,52 @@ static void test_smla_halfwords(void) {
     }
 }
 
+static void test_generic_fpu(void) {
+    const uint32_t cores[] = {CORTEX_EMU_CORE_M4, CORTEX_EMU_CORE_M33};
+    for (size_t core = 0; core < sizeof cores / sizeof cores[0]; ++core) {
+        cortex_emu_t *machine = cortex_emu_create();
+        if (!machine) die("generic FPU allocation");
+        cortex_emu_configure(machine, cores[core], 0x08000000, 16384, 0x20000000, 2048, 8000000);
+        if (cortex_emu_configure_fpu(machine, 1)) die("generic FPU configuration");
+        cortex_emu_load_flash(machine, 0, 0x20000800u);
+        cortex_emu_load_flash(machine, 4, 0x08000009u);
+        cortex_emu_load_flash(machine, 8, 0x0a00eeb7u);
+        cortex_emu_load_flash(machine, 12, 0x0a00ee30u);
+        cortex_emu_load_flash(machine, 16, 0x0a10ee10u);
+        cortex_emu_reset(machine);
+        cortex_emu_write32(machine, 0xe000ed88u, 0x00f00000u);
+        if (cortex_emu_read32(machine, 0xe000ed88u) != 0x00f00000u) die("generic FPU CPACR");
+        for (size_t instruction = 0; instruction < 3; ++instruction) cortex_emu_step(machine);
+        if (cortex_emu_get_reg(machine, 0) != 0x40000000u || cortex_emu_get_fault_count(machine)) die("generic FPU addition");
+        cortex_emu_load_flash(machine, 8, 0x0affed53u);
+        cortex_emu_load_flash(machine, 12, 0xfaffedccu);
+        cortex_emu_load_flash(machine, 16, 0x2a02ed9fu);
+        cortex_emu_load_flash(machine, 28, 0x13579bdfu);
+        cortex_emu_reset(machine);
+        cortex_emu_write32(machine, 0xe000ed88u, 0x00f00000u);
+        cortex_emu_write32(machine, 0x20000004u, 0xdeadbeefu);
+        cortex_emu_set_reg(machine, 3, 0x20000400u);
+        cortex_emu_set_reg(machine, 12, 0x20000000u);
+        machine->fpu_registers[31] = 0xabcdef01u;
+        if (!cortex_emu_step(machine) || machine->fpu_registers[1] != 0xdeadbeefu) die("VLDR negative offset and odd register");
+        if (!cortex_emu_step(machine) || cortex_emu_read32(machine, 0x200003fcu) != 0xabcdef01u) die("VSTR positive offset and S31");
+        if (!cortex_emu_step(machine) || machine->fpu_registers[4] != 0x13579bdfu) die("VLDR aligned PC-relative literal");
+        machine->fpu_registers[0] = 0x12345678u;
+        emu_enter_exception(machine, 3);
+        if (cortex_emu_get_reg(machine, 13) != 0x20000800u - 104u || cortex_emu_read32(machine, 0x20000800u - 72u) != 0x12345678u ||
+            (cortex_emu_get_reg(machine, 14) & 0x10u))
+            die("generic FPU exception frame");
+        machine->fpu_registers[0] = 0;
+        emu_exit_exception(machine, cortex_emu_get_reg(machine, 14));
+        if (machine->fpu_registers[0] != 0x12345678u || cortex_emu_get_reg(machine, 13) != 0x20000800u) die("generic FPU exception return");
+        cortex_emu_reset(machine);
+        uint32_t previous_faults = cortex_emu_get_fault_count(machine);
+        cortex_emu_step(machine);
+        if (cortex_emu_get_fault_count(machine) == previous_faults) die("VLDR requires CPACR access");
+        cortex_emu_destroy(machine);
+    }
+}
+
 static void test_parallel_arithmetic(void) {
     const uint32_t cores[] = {CORTEX_EMU_CORE_M4, CORTEX_EMU_CORE_M33};
     for (size_t core = 0; core < sizeof cores / sizeof cores[0]; ++core) {
@@ -1075,6 +1121,7 @@ int main(int argc, char **argv) {
     test_m33_smlabb_lr();
     test_smla_halfwords();
     test_parallel_arithmetic();
+    test_generic_fpu();
     test_packed_saturation();
     test_pkh_without_dsp();
     test_erased_thumb32();

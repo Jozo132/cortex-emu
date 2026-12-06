@@ -1,0 +1,113 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+
+function command(program, args, options) {
+    const result = spawnSync(program, args, { ...options, timeout: 30000 });
+    if (result.error) throw result.error;
+    assert.equal(result.status, 0, `${program}: ${String(result.stderr)}`);
+    return result.stdout;
+}
+
+test('single-precision VLDR and VSTR agree with QEMU Cortex-M4', async () => {
+    let seed = 0x6a09e667;
+    const next = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return seed >>> 0; };
+    const vectors = Array.from({ length: 128 }, (_, index) => ({
+        reg: index % 32, input: ((next() % 511) - 255) * 4, output: ((next() % 511) - 255) * 4, value: next()
+    }));
+    const instructions = vectors.map(({ reg, input, output, value }) => `
+movw r0, #${value & 65535}
+movt r0, #${value >>> 16}
+${input < 0 ? 'sub' : 'add'}.w r1, r6, #${Math.abs(input)}
+str r0, [r1]
+vldr s${reg}, [r6, #${input}]
+vstr s${reg}, [r6, #${output}]
+${output < 0 ? 'sub' : 'add'}.w r1, r6, #${Math.abs(output)}
+ldr r0, [r1]
+str r0, [r5]
+adds r5, #4`).join('\n');
+    const source = `.syntax unified
+.thumb
+.fpu fpv4-sp-d16
+.section .vectors,"a"
+.word 0x20010000, Reset_Handler
+.section .text,"ax"
+.global Reset_Handler
+.thumb_func
+Reset_Handler:
+ldr r0, =0xe000ed88
+ldr r1, =0x00f00000
+str r1, [r0]
+dsb
+isb
+ldr r6, =0x20001000
+ldr r5, =0x20003000
+b start
+.ltorg
+start:
+${instructions}
+ldr r1, =0x20000000
+movs r0, #1
+str r0, [r1]
+ldr r1, =open_args
+movs r0, #1
+bkpt 0xab
+ldr r1, =0x20000004
+str r0, [r1]
+ldr r2, =0x20003000
+str r2, [r1, #4]
+ldr r2, =${vectors.length * 4}
+str r2, [r1, #8]
+movs r0, #5
+bkpt 0xab
+movs r0, #0x18
+ldr r1, =0x20026
+bkpt 0xab
+.ltorg
+.section .rodata,"a"
+.align 2
+open_args: .word tty, 4, 3
+tty: .asciz ":tt"
+`;
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-emu-fpu-'));
+    try {
+        fs.writeFileSync(path.join(directory, 'test.s'), source);
+        fs.writeFileSync(path.join(directory, 'test.ld'), 'ENTRY(Reset_Handler)\nSECTIONS { . = 0; .vectors : { KEEP(*(.vectors)) } .text : { *(.text*) *(.rodata*) } }\n');
+        command('arm-none-eabi-as', ['-mcpu=cortex-m4', '-o', 'test.o', 'test.s'], { cwd: directory });
+        command('arm-none-eabi-ld', ['-T', 'test.ld', '-o', 'test.elf', 'test.o'], { cwd: directory });
+        const qemu = command('qemu-system-arm', ['-M', 'mps2-an386', '-nographic', '-monitor', 'none', '-serial', 'none',
+            '-semihosting-config', 'enable=on,target=native', '-kernel', 'test.elf'], { cwd: directory });
+        assert.equal(qemu.length, vectors.length * 4);
+        vectors.forEach((vector, index) => assert.equal(qemu.readUInt32LE(index * 4), vector.value, `QEMU vector ${index}`));
+        const binary = fs.readFileSync(path.join(__dirname, '../wasm/dist/cortex_emu.wasm'));
+        const { instance } = await WebAssembly.instantiate(binary, { env: { cortex_emu_custom_v1: () => 0 } });
+        const emu = instance.exports;
+        for (const core of [3, 4]) {
+            emu.initialize();
+            const handle = emu.cortex_emu_create();
+            assert.equal(emu.cortex_emu_configure_memory(handle, core, 0, 65536, 0x20000000, 65536, 0), 0);
+            assert.equal(emu.cortex_emu_configure_fpu(handle, 1), 0);
+            const image = fs.readFileSync(path.join(directory, 'test.elf'));
+            const address = emu.cortex_emu_image_scratch(image.length);
+            new Uint8Array(emu.memory.buffer, address, image.length).set(image);
+            assert.equal(emu.cortex_emu_load_elf_flash(handle, address, image.length), 0);
+            emu.cortex_emu_reset(handle);
+            for (let step = 0; step < 3000 && emu.cortex_emu_read32(handle, 0x20000000) !== 1; ++step) {
+                const pc = emu.cortex_emu_get_reg(handle, 15) >>> 0;
+                emu.cortex_emu_step(handle);
+                assert.equal(emu.cortex_emu_get_fault_count(handle), 0, `core ${core}, PC ${pc.toString(16)}`);
+            }
+            assert.equal(emu.cortex_emu_read32(handle, 0x20000000), 1, `core ${core} did not complete`);
+            vectors.forEach((vector, index) => assert.equal(emu.cortex_emu_read32(handle, 0x20003000 + index * 4) >>> 0,
+                qemu.readUInt32LE(index * 4), `core ${core}, S${vector.reg}, load ${vector.input}, store ${vector.output}`));
+            emu.cortex_emu_destroy(handle);
+        }
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
+});

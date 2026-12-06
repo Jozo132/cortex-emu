@@ -59,7 +59,9 @@
     {"id":"UHASX-T1","mnemonic":"UHASX","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
     {"id":"UHSUB8-T1","mnemonic":"UHSUB8","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
     {"id":"UHSUB16-T1","mnemonic":"UHSUB16","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
-    {"id":"UHSAX-T1","mnemonic":"UHSAX","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"}
+    {"id":"UHSAX-T1","mnemonic":"UHSAX","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"VLDR-single-imm","mnemonic":"VLDR","encoding":"single-imm","requires":"FPU single-precision","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"VSTR-single-imm","mnemonic":"VSTR","encoding":"single-imm","requires":"FPU single-precision","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"}
   ],
   "limitations": [
     "Architecture-wide encoding inventory and optional-extension requirements are incomplete; no coverage denominator is available.",
@@ -67,6 +69,7 @@
     "SMLA and SMUL tests cover selected operands and deterministic arithmetic cases, not every restriction or architecture revision.",
     "SSAT16 and USAT16 tests cover all saturation widths and selected deterministic operands, not all restrictions or architecture revisions.",
     "Parallel add/subtract differential testing covers selected operands and flags against QEMU Cortex-M4, not all register restrictions, cores or silicon.",
+    "Single-precision VLDR and VSTR differential testing covers register and immediate-offset examples, not all faults or addressing conditions.",
     "Cortex-M7, M23, M55, M85, MVE and general floating-point execution are not implemented as complete configurations.",
     "The existing unimplemented-instruction diagnostic currently enters HardFault; it is not an out-of-band stop."
   ]

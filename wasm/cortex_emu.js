@@ -219,6 +219,11 @@ class CortexEmu {
         return this._ex.cortex_emu_configure_irq_count(handle, count)
     }
 
+    configureFpu(handle, enabled) {
+        if (typeof enabled !== 'boolean') return -1
+        return this._ex.cortex_emu_configure_fpu(handle, enabled ? 1 : 0)
+    }
+
     setDevice(handle, device) {
         if (device === CortexEmu.DEVICE_CUSTOM && !this._customDevices.has(handle)) return -1
         const status = this._ex.cortex_emu_set_device(handle, device)

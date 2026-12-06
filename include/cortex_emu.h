@@ -117,6 +117,9 @@ void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base,
 int cortex_emu_configure_memory(cortex_emu_t *emu, uint32_t core, uint32_t flash_base, uint32_t flash_size, uint32_t sram_base,
                                 uint32_t sram_size, uint32_t clock_hz);
 
+/** Configure the optional single-precision FPU on M4/M33 before reset; returns 0 or -1. */
+int cortex_emu_configure_fpu(cortex_emu_t *emu, uint32_t enabled);
+
 /** Configure 1 to 64 external interrupt lines on checked Generic memory (up to 32 on M0/M0+).
  *  Call after configuring memory and before resetting. Returns 0 or -1 on invalid input. */
 int cortex_emu_configure_irq_count(cortex_emu_t *emu, uint32_t count);

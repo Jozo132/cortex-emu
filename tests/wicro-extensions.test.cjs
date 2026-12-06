@@ -1,0 +1,83 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
+const test = require('node:test');
+
+const source = `
+typedef unsigned int word;
+_Static_assert(sizeof(word) == 4 && sizeof(float) == 4, "32-bit types required");
+void Reset_Handler(void) {
+    volatile word *mailbox = (volatile word *)0x20000000;
+    word left = mailbox[0], right = mailbox[1], sum, saturated, exchanged;
+    __asm__ volatile("sadd8 %0, %1, %2" : "=r"(sum) : "r"(left), "r"(right));
+    __asm__ volatile("qsub16 %0, %1, %2" : "=r"(saturated) : "r"(mailbox[2]), "r"(mailbox[3]));
+    __asm__ volatile("uasx %0, %1, %2" : "=r"(exchanged) : "r"(mailbox[2]), "r"(mailbox[2]));
+    volatile float *values = (volatile float *)mailbox;
+    float result = values[4] + values[5];
+    mailbox[6] = sum;
+    mailbox[7] = saturated;
+    mailbox[8] = exchanged;
+    values[9] = result;
+    mailbox[10] = 0x50415353u;
+    for (;;) {}
+}
+__attribute__((section(".vectors"), used)) const word vectors[] = { 0x20004000u, (word)Reset_Handler };
+`;
+const linker = `ENTRY(Reset_Handler)
+SECTIONS { .vectors 0x08000000 : { KEEP(*(.vectors)) } .text : { *(.text*) *(.rodata*) } .ARM.exidx : { *(.ARM.exidx*) } }
+`;
+
+test('Wicro hard-float DSP and FPU workloads execute on generic cores', async () => {
+    const wicro = process.env.WICRO_DIR || path.resolve(__dirname, '../../../../wicro');
+    const llvmPath = process.env.WICRO_LLVM || path.join(wicro, 'toolchain/llvm-wasm/cache/llvm.wasm');
+    const { LlvmWasmToolchain } = await import(pathToFileURL(path.join(wicro, 'packages/runtime/src/index.js')).href);
+    const toolchain = new LlvmWasmToolchain({ llvmPath });
+    const binary = fs.readFileSync(path.join(__dirname, '../wasm/dist/cortex_emu.wasm'));
+    const { instance } = await WebAssembly.instantiate(binary, { env: { cortex_emu_custom_v1: () => 0 } });
+    const emu = instance.exports;
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-emu-wicro-'));
+    try {
+        for (const [cpu, core, target, fpu] of [['cortex-m4', 3, 'armv7e-m', 'fpv4-sp-d16'],
+            ['cortex-m33', 4, 'armv8m-mainline', 'fpv5-sp-d16']]) {
+            const compiled = await toolchain.compileSource(source, target, { mcpu: cpu },
+                { compilerFlags: ['-ffreestanding', '-fno-builtin', '-Os', `-mfpu=${fpu}`, '-mfloat-abi=hard'] });
+            const linked = await toolchain.linkElf({ objects: [compiled.object], target, targetOptions: { mcpu: cpu },
+                linkerScripts: { 'generic.ld': linker }, entry: 'Reset_Handler', emitBinary: false });
+            const elf = path.join(directory, `${cpu}.elf`);
+            fs.writeFileSync(elf, linked.elf);
+            const disassembly = spawnSync('arm-none-eabi-objdump', ['-d', elf], { encoding: 'utf8' });
+            assert.equal(disassembly.status, 0, disassembly.stderr);
+            for (const instruction of ['sadd8', 'qsub16', 'uasx', 'vadd.f32'])
+                assert.ok(disassembly.stdout.includes(instruction), `${cpu} did not emit ${instruction}`);
+            emu.initialize();
+            const handle = emu.cortex_emu_create();
+            assert.equal(emu.cortex_emu_configure_memory(handle, core, 0x08000000, 65536, 0x20000000, 16384, 0), 0);
+            assert.equal(emu.cortex_emu_configure_fpu(handle, 1), 0);
+            const imageAddress = emu.cortex_emu_image_scratch(linked.elf.length);
+            new Uint8Array(emu.memory.buffer, imageAddress, linked.elf.length).set(linked.elf);
+            assert.equal(emu.cortex_emu_load_elf_flash(handle, imageAddress, linked.elf.length), 0);
+            emu.cortex_emu_reset(handle);
+            emu.cortex_emu_write32(handle, 0xe000ed88, 0x00f00000);
+            const values = [0x7f80ff01, 0x018001ff, 0x7fff8000, 0xffff0001, 0x3fc00000, 0x40100000];
+            values.forEach((value, index) => emu.cortex_emu_write32(handle, 0x20000000 + index * 4, value));
+            let faultPc = 0;
+            for (let step = 0; step < 2000; ++step) {
+                faultPc = emu.cortex_emu_get_reg(handle, 15) >>> 0;
+                emu.cortex_emu_step(handle);
+                if (emu.cortex_emu_get_fault_count(handle) || (emu.cortex_emu_read32(handle, 0x20000028) >>> 0) === 0x50415353) break;
+            }
+            const actual = [6, 7, 8, 9, 10].map(index => emu.cortex_emu_read32(handle, 0x20000000 + index * 4) >>> 0);
+            assert.deepEqual(actual, [0x80000000, 0x7fff8000, 0xffff0001, 0x40700000, 0x50415353],
+                `${cpu}: faults=${emu.cortex_emu_get_fault_count(handle)}, instruction PC=${faultPc.toString(16)}\n${disassembly.stdout}`);
+            assert.equal(emu.cortex_emu_get_fault_count(handle), 0);
+            emu.cortex_emu_destroy(handle);
+        }
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
+});

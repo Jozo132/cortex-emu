@@ -90,10 +90,10 @@ uint32_t emu_periph_read(cortex_emu_t *emu, uint32_t addr) {
     if (emu->core_type >= CORTEX_EMU_CORE_M3 && addr == 0xe0001000u) return emu->dwt_control;
     if (emu->core_type >= CORTEX_EMU_CORE_M3 && addr == 0xe0001004u) return dwt_cycles(emu);
     if (emu->core_type >= CORTEX_EMU_CORE_M3 && addr == 0xe000edfcu) return emu->debug_control;
-    if (emu->core_type == CORTEX_EMU_CORE_M4 && addr == 0xe000ef34u) return emu->fpu_fpccr;
+    if ((emu->core_type == CORTEX_EMU_CORE_M4 || (emu->cpu_features & EMU_FEATURE_FPU)) && addr == 0xe000ef34u) return emu->fpu_fpccr;
     if (emu_timer_index(emu, addr) >= 0) return emu_timer_read(emu, addr);
     if (emu_uart_index(emu, addr) >= 0) return emu_uart_read(emu, addr);
-    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && addr == 0xe000ed88u) return emu_scb_read(emu, addr);
+    if ((emu->cpu_features & EMU_FEATURE_FPU) && addr == 0xe000ed88u) return emu_scb_read(emu, addr);
     if (addr >= 0x40013000u && addr < 0x40013400u) return emu_spi_read(emu, addr);
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && addr >= 0x40026400u && addr < 0x40026800u) return emu_dma_read(emu, addr);
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401) {
@@ -274,7 +274,7 @@ int emu_periph_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             emu->debug_control = val & 0x01000000u;
         return 1;
     }
-    if (emu->core_type == CORTEX_EMU_CORE_M4 && addr == 0xe000ef34u) {
+    if ((emu->core_type == CORTEX_EMU_CORE_M4 || (emu->cpu_features & EMU_FEATURE_FPU)) && addr == 0xe000ef34u) {
         emu->fpu_fpccr = val & 0xc0000000u;
         return 1;
     }
@@ -286,7 +286,7 @@ int emu_periph_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         emu_uart_write(emu, addr, val);
         return 1;
     }
-    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && addr == 0xe000ed88u) {
+    if ((emu->cpu_features & EMU_FEATURE_FPU) && addr == 0xe000ed88u) {
         emu_scb_write(emu, addr, val);
         return 1;
     }
