@@ -641,7 +641,7 @@ static void test_rp2350_pio_clocked_output(void) {
 }
 
 static void test_rp2350_pio_gpio_wait_and_output(void) {
-    const uint32_t pio = 0x50200000u;
+    const uint32_t pio = 0x50200000u, dma = 0x50000000u, source = 0x20000000u;
     const uint32_t program[] = {0x2087u, 0x80a0u, 0x6082u, 0x6022u, 0xa0c1u, 0x8020u, 0x2007u, 0xa0e3u, 0x6082u, 0x0009u};
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine || cortex_emu_configure_rp2350(machine, 4u << 20)) die("RP2350 configuration");
@@ -649,7 +649,7 @@ static void test_rp2350_pio_gpio_wait_and_output(void) {
     cortex_emu_load_flash(machine, 4, 0x10000009u);
     cortex_emu_load_flash(machine, 8, 0xe7fee7feu);
     cortex_emu_reset(machine);
-    cortex_emu_write32(machine, 0x40023000u, 1u << 11);
+    cortex_emu_write32(machine, 0x40023000u, (1u << 11) | 4u);
     cortex_emu_write32(machine, 0x40038020u, 0x40u);
     cortex_emu_write32(machine, pio + 0xd0u, 1u << 19);
     cortex_emu_write32(machine, pio + 0xdcu, (2u << 20) | (2u << 26));
@@ -658,14 +658,20 @@ static void test_rp2350_pio_gpio_wait_and_output(void) {
     for (unsigned index = 0; index < sizeof(program) / sizeof(program[0]); ++index)
         cortex_emu_write32(machine, pio + 0x48u + index * 4u, program[index]);
     cortex_emu_set_rp2350_gpio_drive(machine, 1u << 7, 0);
-    cortex_emu_write32(machine, pio + 0x10u, 13);
+    cortex_emu_write32(machine, source, 13);
+    cortex_emu_write32(machine, dma, source);
+    cortex_emu_write32(machine, dma + 4u, pio + 0x10u);
+    cortex_emu_write32(machine, dma + 8u, 5);
+    cortex_emu_write32(machine, dma + 12u, 0x19u);
     cortex_emu_write32(machine, pio, 1);
     for (unsigned step = 0; step < 12; ++step) cortex_emu_step(machine);
-    if (!(cortex_emu_read32(machine, pio + 4u) & 0x100u) || cortex_emu_read32(machine, pio + 0x40u))
+    if (!(cortex_emu_read32(machine, pio + 4u) & 0x100u) || cortex_emu_read32(machine, pio + 0x40u) ||
+        cortex_emu_read32(machine, dma + 8u) != 1 || cortex_emu_read32(machine, dma) != source + 16u)
         die("RP2350 WAIT GPIO must stall at the opposite pad level");
     cortex_emu_set_rp2350_gpio_drive(machine, 1u << 7, 1u << 7);
     for (unsigned step = 0; step < 12; ++step) cortex_emu_step(machine);
-    if (cortex_emu_read32(machine, pio + 0x40u) != 1 || cortex_emu_read32(machine, pio + 0x20u) != 3)
+    if (cortex_emu_read32(machine, pio + 0x40u) != 1 || cortex_emu_read32(machine, pio + 0x20u) != 3 ||
+        cortex_emu_read32(machine, dma + 8u) || cortex_emu_read32(machine, dma) != source + 20u)
         die("RP2350 OUT PINDIRS, OUT X and blocking PUSH");
     cortex_emu_set_rp2350_gpio_drive(machine, 1u << 7, 0);
     for (unsigned step = 0; step < 12; ++step) cortex_emu_step(machine);

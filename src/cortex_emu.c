@@ -1469,25 +1469,37 @@ static void rp2350_advance_capture_io(cortex_emu_t *emu, uint64_t cycles) {
         if (!(ready & (1u << channel)) || !(regs[3] & 1u)) continue;
         unsigned dreq = (regs[3] >> 17) & 63u;
         unsigned block = dreq >> 3, index = dreq & 3u;
-        if (block >= 3 || !(dreq & 4u) || regs[0] != 0x50200020u + (block << 20) + index * 4u || (regs[3] & ~0x00ffff4bu) ||
-            (regs[3] & 0xcu) != 8u || regs[2] >> 28) {
+        int receive = (dreq & 4u) != 0;
+        uint32_t fifo = 0x50200010u + (block << 20) + index * 4u + (receive ? 0x10u : 0);
+        if (block >= 3 || regs[receive ? 0 : 1] != fifo || (regs[3] & ~(receive ? 0x00ffff4bu : 0x00ffe01bu)) || (regs[3] & 0xcu) != 8u ||
+            regs[2] >> 28) {
             rp2350_peripheral_stop(emu, 0x5000000cu + channel * 64u, regs[3]);
             return;
         }
         rp2350_pio_sm_t *sm = &emu->rp2350_pio[block].sm[index];
-        if (!sm->rx_count) continue;
-        uint32_t value = sm->rx[sm->rx_head];
-        if (!extended_ptr(emu, regs[1], 4, 1)) {
-            rp2350_memory_stop(emu, regs[1], 4, 1, value);
-            return;
-        }
-        cortex_emu_write32(emu, regs[1], value);
-        sm->rx_head = (sm->rx_head + 1u) & 7u;
-        --sm->rx_count;
-        if (regs[3] & 0x40u) {
-            unsigned ring_bits = (regs[3] & 0x1000u) ? (regs[3] >> 8) & 15u : 0;
-            uint32_t mask = ring_bits ? (1u << ring_bits) - 1u : UINT32_MAX;
-            regs[1] = (regs[1] & ~mask) | ((regs[1] + 4u) & mask);
+        if (receive) {
+            if (!sm->rx_count) continue;
+            uint32_t value = sm->rx[sm->rx_head];
+            if (!extended_ptr(emu, regs[1], 4, 1)) {
+                rp2350_memory_stop(emu, regs[1], 4, 1, value);
+                return;
+            }
+            cortex_emu_write32(emu, regs[1], value);
+            sm->rx_head = (sm->rx_head + 1u) & 7u;
+            --sm->rx_count;
+            if (regs[3] & 0x40u) {
+                unsigned ring_bits = (regs[3] & 0x1000u) ? (regs[3] >> 8) & 15u : 0;
+                uint32_t mask = ring_bits ? (1u << ring_bits) - 1u : UINT32_MAX;
+                regs[1] = (regs[1] & ~mask) | ((regs[1] + 4u) & mask);
+            }
+        } else {
+            if (sm->tx_count >= rp2350_pio_fifo_capacity(sm, 1)) continue;
+            if (!extended_ptr(emu, regs[0], 4, 0)) {
+                rp2350_memory_stop(emu, regs[0], 4, 0, 0);
+                return;
+            }
+            sm->tx[(sm->tx_head + sm->tx_count++) & 7u] = cortex_emu_read32(emu, regs[0]);
+            if (regs[3] & 0x10u) regs[0] += 4u;
         }
         if (--regs[2] == 0) {
             emu->rp2350_dma_busy &= ~(1u << channel);
