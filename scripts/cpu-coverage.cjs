@@ -6,6 +6,8 @@ const architectures = ['armv6-m', 'armv7-m', 'armv7e-m', 'armv8-m-baseline', 'ar
 const tracked = ['SMLABB', 'SMLABT', 'SMLATB', 'SMLATT', 'SMULBB', 'SMULBT', 'SMULTB', 'SMULTT', 'SSAT16', 'USAT16'];
 for (const prefix of ['S', 'Q', 'SH', 'U', 'UQ', 'UH'])
     for (const form of ['ADD8', 'ADD16', 'ASX', 'SUB8', 'SUB16', 'SAX']) tracked.push(prefix + form);
+tracked.push('SMLAD', 'SMLADX', 'SMUAD', 'SMUADX', 'SMLSD', 'SMLSDX', 'SMUSD', 'SMUSDX',
+    'SMLALD', 'SMLALDX', 'SMLSLD', 'SMLSLDX', 'USAD8', 'USADA8');
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 function validate(data) {
     assert(data.schemaVersion === 1 && data.inventoryComplete === false, 'Invalid or prematurely complete CPU inventory');

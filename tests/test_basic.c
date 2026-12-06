@@ -175,6 +175,61 @@ static void test_generic_fpu(void) {
     }
 }
 
+static void test_dual_multiply(void) {
+    const uint32_t cores[] = {CORTEX_EMU_CORE_M4, CORTEX_EMU_CORE_M7, CORTEX_EMU_CORE_M33};
+    for (size_t core = 0; core < sizeof cores / sizeof cores[0]; ++core) {
+        cortex_emu_t *machine = cortex_emu_create();
+        if (!machine) die("dual multiply allocation");
+        cortex_emu_configure(machine, cores[core], 0x08000000, 16384, 0x20000000, 2048, 8000000);
+        cortex_emu_load_flash(machine, 0, 0x20000800u);
+        cortex_emu_load_flash(machine, 4, 0x08000009u);
+        cortex_emu_load_flash(machine, 8, 0xf002fb21u);
+        cortex_emu_reset(machine);
+        cortex_emu_set_reg(machine, 1, 0xfffe0003u);
+        cortex_emu_set_reg(machine, 2, 0x00040005u);
+        if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 0) != 7u || cortex_emu_get_fault_count(machine))
+            die("SMUAD dual signed halfword multiply");
+        cortex_emu_load_flash(machine, 8, 0x3002fb71u);
+        cortex_emu_reset(machine);
+        cortex_emu_set_reg(machine, 1, 0xfffe0003u);
+        cortex_emu_set_reg(machine, 2, 0x00040005u);
+        cortex_emu_set_reg(machine, 3, 10u);
+        if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 0) != 517u || cortex_emu_get_fault_count(machine))
+            die("USADA8 byte differences and accumulator");
+        cortex_emu_load_flash(machine, 8, 0x01c3fbc2u);
+        cortex_emu_reset(machine);
+        cortex_emu_set_reg(machine, 0, 0xffffffffu);
+        cortex_emu_set_reg(machine, 1, 0xffffffffu);
+        cortex_emu_set_reg(machine, 2, 0xfffe0003u);
+        cortex_emu_set_reg(machine, 3, 0x00040005u);
+        if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 0) != 6u || cortex_emu_get_reg(machine, 1) != 0u ||
+            cortex_emu_get_fault_count(machine))
+            die("SMLALD dual multiply with 64-bit accumulator");
+        cortex_emu_destroy(machine);
+    }
+    const uint32_t instructions[] = {0x3002fb21u, 0x3012fb21u, 0xf002fb21u, 0xf012fb21u, 0x3002fb41u, 0x3012fb41u, 0xf002fb41u,
+                                     0xf012fb41u, 0x01c3fbc2u, 0x01d3fbc2u, 0x01c3fbd2u, 0x01d3fbd2u, 0xf002fb71u, 0x3002fb71u};
+    const uint32_t disabled_cores[] = {CORTEX_EMU_CORE_M3, CORTEX_EMU_CORE_M33};
+    for (size_t core = 0; core < sizeof disabled_cores / sizeof disabled_cores[0]; ++core) {
+        cortex_emu_t *machine = cortex_emu_create();
+        if (!machine) die("dual multiply disabled allocation");
+        cortex_emu_configure(machine, disabled_cores[core], 0x08000000, 16384, 0x20000000, 2048, 8000000);
+        machine->cpu_features &= ~EMU_FEATURE_DSP;
+        cortex_emu_load_flash(machine, 0, 0x20000800u);
+        cortex_emu_load_flash(machine, 4, 0x08000009u);
+        for (size_t index = 0; index < sizeof instructions / sizeof instructions[0]; ++index) {
+            cortex_emu_load_flash(machine, 8, instructions[index]);
+            cortex_emu_reset(machine);
+            cortex_emu_set_reg(machine, 0, 0x12345678u);
+            uint32_t previous_faults = cortex_emu_get_fault_count(machine);
+            cortex_emu_step(machine);
+            if (cortex_emu_get_fault_count(machine) == previous_faults || cortex_emu_get_reg(machine, 0) != 0x12345678u)
+                die("dual multiply and byte differences require DSP");
+        }
+        cortex_emu_destroy(machine);
+    }
+}
+
 static void test_parallel_arithmetic(void) {
     const uint32_t cores[] = {CORTEX_EMU_CORE_M4, CORTEX_EMU_CORE_M33, CORTEX_EMU_CORE_M7};
     for (size_t core = 0; core < sizeof cores / sizeof cores[0]; ++core) {
@@ -1124,6 +1179,7 @@ int main(int argc, char **argv) {
     test_m33_smlabb_lr();
     test_smla_halfwords();
     test_parallel_arithmetic();
+    test_dual_multiply();
     test_generic_fpu();
     test_packed_saturation();
     test_pkh_without_dsp();
