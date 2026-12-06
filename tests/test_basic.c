@@ -592,6 +592,30 @@ static void test_rp2350_pio_pin_capture(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_rp2350_pio_set_pindirs(void) {
+    const uint32_t pio = 0x50300000u, gpio16 = 0x40028080u, gpio17 = gpio16 + 8u;
+    const uint32_t oe = 1u << 13, input = 1u << 17;
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine || cortex_emu_configure_rp2350(machine, 4u << 20)) die("RP2350 configuration");
+    cortex_emu_write32(machine, 0x40038044u, 0x48u);
+    cortex_emu_write32(machine, pio + 0x168u, 16);
+    cortex_emu_write32(machine, pio + 0xdcu, 2u << 26);
+    cortex_emu_write32(machine, pio + 0xd8u, 0xe081u);
+    cortex_emu_write32(machine, gpio16 + 4u, 6);
+    if ((cortex_emu_read32(machine, gpio16) & (oe | input)) != input)
+        die("RP2350 PIO pin direction must only appear on the selected block");
+    cortex_emu_write32(machine, gpio16 + 4u, 7);
+    cortex_emu_write32(machine, gpio17 + 4u, 7);
+    if ((cortex_emu_read32(machine, gpio16) & (oe | input)) != oe ||
+        (cortex_emu_read32(machine, gpio17) & oe)) die("RP2350 SET PINDIRS must map the immediate bits");
+    cortex_emu_write32(machine, pio + 0xd8u, 0xe082u);
+    if ((cortex_emu_read32(machine, gpio16) & (oe | input)) != input ||
+        !(cortex_emu_read32(machine, gpio17) & oe) ||
+        cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND))
+        die("RP2350 SET PINDIRS must clear the previous direction bit");
+    cortex_emu_destroy(machine);
+}
+
 int main(int argc, char **argv) {
     if (argc == 3) {
         test_archived_probe_images(argv[1], argv[2]);
@@ -605,6 +629,7 @@ int main(int argc, char **argv) {
     test_runtime_profiles();
     test_rp2350_pio_dma();
     test_rp2350_pio_pin_capture();
+    test_rp2350_pio_set_pindirs();
     test_image_loaders();
     test_mrs_apsr();
     test_thumb2_uxtb();

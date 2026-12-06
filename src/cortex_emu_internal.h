@@ -84,7 +84,7 @@ typedef struct {
 } rp2350_pio_sm_t;
 
 typedef struct {
-    uint32_t gpio_base, control, debug;
+    uint32_t gpio_base, control, debug, pin_dirs;
     uint16_t program[32];
     rp2350_pio_sm_t sm[4];
 } rp2350_pio_t;
