@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "inventoryComplete": false,
+  "references": {
+    "armv7m": "https://developer.arm.com/documentation/ddi0403/latest/",
+    "armv8m": "https://developer.arm.com/documentation/ddi0553/latest/"
+  },
+  "architectures": [
+    {"id": "armv6-m", "inventory": "incomplete"},
+    {"id": "armv7-m", "inventory": "incomplete"},
+    {"id": "armv7e-m", "inventory": "incomplete"},
+    {"id": "armv8-m-baseline", "inventory": "incomplete"},
+    {"id": "armv8-m-mainline", "inventory": "incomplete"},
+    {"id": "armv8.1-m-mainline", "inventory": "incomplete"}
+  ],
+  "entries": [
+    {"id":"SMLABB-T1","mnemonic":"SMLABB","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"untested","silicon":"untested"},
+    {"id":"SMLABT-T1","mnemonic":"SMLABT","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"untested","silicon":"untested"},
+    {"id":"SMLATB-T1","mnemonic":"SMLATB","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"untested","silicon":"untested"},
+    {"id":"SMLATT-T1","mnemonic":"SMLATT","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"untested","silicon":"untested"},
+    {"id":"SMULBB-T1","mnemonic":"SMULBB","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"untested","silicon":"untested"},
+    {"id":"SMULBT-T1","mnemonic":"SMULBT","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"untested","silicon":"untested"},
+    {"id":"SMULTB-T1","mnemonic":"SMULTB","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"untested","silicon":"untested"},
+    {"id":"SMULTT-T1","mnemonic":"SMULTT","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"untested","silicon":"untested"}
+  ],
+  "limitations": [
+    "Architecture-wide encoding inventory and optional-extension requirements are incomplete; no coverage denominator is available.",
+    "Existing M33 defaults retain DSP for compatibility and cannot yet model every optional-feature configuration.",
+    "SMLA and SMUL tests cover selected operands and deterministic arithmetic cases, not every restriction or architecture revision.",
+    "Cortex-M7, M23, M55, M85, MVE and general floating-point execution are not implemented as complete configurations.",
+    "The existing unimplemented-instruction diagnostic currently enters HardFault; it is not an out-of-band stop."
+  ]
+}

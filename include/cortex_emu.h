@@ -1,8 +1,8 @@
 /*
  * cortex-emu — Portable ARM Cortex-M Emulator
  *
- * Supports: Cortex-M0, M0+, M3, M4 (ARMv6-M / ARMv7-M)
- * Features: Full Thumb/Thumb-2 ISA, NVIC, SysTick, GPIO, Timers,
+ * Supports partial Cortex-M0, M0+, M3, M4 and experimental M33 configurations.
+ * Features: Partial Thumb/Thumb-2 ISA, NVIC, SysTick, GPIO, Timers,
  *           UART, SPI, I2C, DMA, EXTI, CRC, watchdogs, and more.
  *
  * Build targets:

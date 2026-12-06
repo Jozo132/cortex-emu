@@ -258,6 +258,12 @@ void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base,
         (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && core != CORTEX_EMU_CORE_M3))
         emu->device_type = CORTEX_EMU_DEVICE_GENERIC;
     emu->core_type = core;
+    emu->cpu_architecture = core == CORTEX_EMU_CORE_M0 || core == CORTEX_EMU_CORE_M0PLUS ? EMU_ARCH_V6M
+                            : core == CORTEX_EMU_CORE_M3                                 ? EMU_ARCH_V7M
+                            : core == CORTEX_EMU_CORE_M4                                 ? EMU_ARCH_V7EM
+                            : core == CORTEX_EMU_CORE_M33                                ? EMU_ARCH_V8M_MAIN
+                                                                                         : EMU_ARCH_UNKNOWN;
+    emu->cpu_features = core == CORTEX_EMU_CORE_M4 || core == CORTEX_EMU_CORE_M33 ? EMU_FEATURE_DSP : 0;
     emu->external_irq_count = 0;
     emu->flash_base = flash_base;
     emu->flash_size = flash_size;
@@ -312,6 +318,8 @@ int cortex_emu_configure_rp2350(cortex_emu_t *emu, uint32_t flash_size) {
         cortex_emu_configure_memory(emu, CORTEX_EMU_CORE_M3, 0x10000000u, flash_size, 0x20000000u, 520u << 10, 125000000u))
         return -1;
     emu->core_type = CORTEX_EMU_CORE_M33;
+    emu->cpu_architecture = EMU_ARCH_V8M_MAIN;
+    emu->cpu_features = EMU_FEATURE_DSP;
     emu->external_irq_count = 52;
     emu->device_type = CORTEX_EMU_DEVICE_RP2350;
     emu->rp2350_rom_loaded = 0;
@@ -348,6 +356,8 @@ int cortex_emu_start_rp2350_core1(cortex_emu_t *emu, uint32_t rom_thumb_entry) {
     core->rp2350_owner = emu;
     core->device_type = emu->device_type;
     core->core_type = emu->core_type;
+    core->cpu_architecture = emu->cpu_architecture;
+    core->cpu_features = emu->cpu_features;
     core->extended_memory = emu->extended_memory;
     core->sram_base = emu->sram_base;
     core->sram_size = emu->sram_size;
@@ -2561,16 +2571,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         }
 
         uint32_t cycles;
-        if (hw == 0xFFFF) {
-            uint32_t hw2 = cortex_emu_read16(emu, pc + 2);
-            if (hw2 == 0xFFFF) {
-                emu->regs[15] = pc + 4;
-                cycles = 1;
-            } else {
-                emu->regs[15] = pc + 2;
-                cycles = 1;
-            }
-        } else if ((hw >> 11) >= 0x1D) {
+        if ((hw >> 11) >= 0x1D) {
             uint32_t hw2 = cortex_emu_read16(emu, pc + 2);
             emu->regs[15] = pc + 4;
             cycles = emu_exec_thumb32(emu, hw, hw2);
@@ -2695,20 +2696,8 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
     }
 
     uint32_t cycles;
-    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && (emu->halted || hw == 0xffff)) {
-        if (!emu->halted) emu_hard_fault(emu, CORTEX_EMU_FAULT_UNDEFINED_INSN);
-        return 0;
-    }
-    if (hw == 0xFFFF) {
-        uint32_t hw2 = cortex_emu_read16(emu, pc + 2);
-        if (hw2 == 0xFFFF) {
-            emu->regs[15] = pc + 4;
-            cycles = 1;
-        } else {
-            emu->regs[15] = pc + 2;
-            cycles = 1;
-        }
-    } else if ((hw >> 11) >= 0x1D) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && emu->halted) return 0;
+    if ((hw >> 11) >= 0x1D) {
         uint32_t hw2 = cortex_emu_read16(emu, pc + 2);
         if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && emu->halted) return 0;
         emu->regs[15] = pc + 4;

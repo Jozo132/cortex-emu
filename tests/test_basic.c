@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include "cortex_emu.h"
+#include "cortex_emu_internal.h"
 
 static void die(const char *msg) {
     fprintf(stderr, "FAIL: %s\n", msg);
@@ -37,7 +38,126 @@ static void test_m33_smlabb_lr(void) {
     cortex_emu_set_reg(machine, 14, 5);
     if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 0) != UINT32_MAX || cortex_emu_get_fault_count(machine))
         die("SMLABB with LR accumulator");
+    cortex_emu_reset(machine);
+    machine->cpu_features &= ~EMU_FEATURE_DSP;
+    cortex_emu_set_reg(machine, 0, 3);
+    cortex_emu_set_reg(machine, 9, 0xfffeu);
+    cortex_emu_set_reg(machine, 14, 5);
+    cortex_emu_step(machine);
+    if (!cortex_emu_get_fault_count(machine)) die("SMLABB without DSP must not execute");
     cortex_emu_destroy(machine);
+}
+
+static void test_smla_halfwords(void) {
+    const uint32_t cores[] = {CORTEX_EMU_CORE_M4, CORTEX_EMU_CORE_M33};
+    const uint32_t expected[] = {(uint32_t)(-1073709056 + 5), 1073741829u, (uint32_t)(-32767 + 5), 32773u};
+    for (size_t core = 0; core < sizeof cores / sizeof cores[0]; ++core) {
+        cortex_emu_t *machine = cortex_emu_create();
+        if (!machine) die("SMLA halfword test allocation");
+        cortex_emu_configure(machine, cores[core], 0x08000000, 16384, 0x20000000, 2048, 8000000);
+        cortex_emu_load_flash(machine, 0, 0x20000800u);
+        cortex_emu_load_flash(machine, 4, 0x08000009u);
+        for (uint32_t variant = 0; variant < 4; ++variant) {
+            cortex_emu_load_flash(machine, 8, ((0xe009u | (variant << 4)) << 16) | 0xfb10u);
+            cortex_emu_reset(machine);
+            cortex_emu_set_reg(machine, 0, 0xffff8000u);
+            cortex_emu_set_reg(machine, 9, 0x80007fffu);
+            cortex_emu_set_reg(machine, 14, 5);
+            if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 0) != expected[variant] || cortex_emu_get_fault_count(machine))
+                die("SMLA halfword selection");
+        }
+        for (uint32_t variant = 0; variant < 4; ++variant) {
+            cortex_emu_load_flash(machine, 8, ((0xf009u | (variant << 4)) << 16) | 0xfb10u);
+            cortex_emu_reset(machine);
+            cortex_emu_set_reg(machine, 0, 0xffff8000u);
+            cortex_emu_set_reg(machine, 9, 0x80007fffu);
+            cortex_emu_set_reg(machine, CORTEX_EMU_REG_XPSR, 0x09000000u);
+            if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 0) != expected[variant] - 5u ||
+                !(cortex_emu_get_reg(machine, CORTEX_EMU_REG_XPSR) & (1u << 27)) || cortex_emu_get_fault_count(machine))
+                die("SMUL halfword selection and preserved Q");
+        }
+        cortex_emu_load_flash(machine, 8, 0xfe1efb1eu);
+        cortex_emu_reset(machine);
+        cortex_emu_set_reg(machine, 14, 0x00020003u);
+        if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 14) != 6 || cortex_emu_get_fault_count(machine))
+            die("SMULBT LR register alias");
+        cortex_emu_load_flash(machine, 8, 0xe009fb10u);
+        cortex_emu_reset(machine);
+        cortex_emu_set_reg(machine, 0, 0x00007fffu);
+        cortex_emu_set_reg(machine, 9, 0x00007fffu);
+        cortex_emu_set_reg(machine, 14, 0x7fffffffu);
+        if (!cortex_emu_step(machine) || !(cortex_emu_get_reg(machine, CORTEX_EMU_REG_XPSR) & (1u << 27))) die("SMLABB sticky Q overflow");
+        uint32_t random = 0x57a1c0deu;
+        for (uint32_t variant = 0; variant < 4; ++variant) {
+            cortex_emu_load_flash(machine, 8, ((0xe009u | (variant << 4)) << 16) | 0xfb10u);
+            for (unsigned sample = 0; sample < 64; ++sample) {
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                uint32_t left = random;
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                uint32_t right = random;
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                uint32_t accumulator = random;
+                uint32_t left_half = (left >> ((variant & 2u) ? 16u : 0u)) & 0xffffu;
+                uint32_t right_half = (right >> ((variant & 1u) ? 16u : 0u)) & 0xffffu;
+                int64_t left_signed = (int64_t)(left_half & 0x7fffu) - (int64_t)(left_half & 0x8000u);
+                int64_t right_signed = (int64_t)(right_half & 0x7fffu) - (int64_t)(right_half & 0x8000u);
+                int64_t addend = (int64_t)(accumulator & 0x7fffffffu) - (int64_t)(accumulator & 0x80000000u);
+                int64_t reference = left_signed * right_signed + addend;
+                uint32_t sticky = sample & 1u;
+                cortex_emu_reset(machine);
+                cortex_emu_set_reg(machine, 0, left);
+                cortex_emu_set_reg(machine, 9, right);
+                cortex_emu_set_reg(machine, 14, accumulator);
+                cortex_emu_set_reg(machine, CORTEX_EMU_REG_XPSR, 0x01000000u | (sticky << 27));
+                if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 0) != (uint32_t)reference ||
+                    ((cortex_emu_get_reg(machine, CORTEX_EMU_REG_XPSR) >> 27) & 1u) !=
+                        (sticky || reference > INT32_MAX || reference < INT32_MIN) ||
+                    cortex_emu_get_fault_count(machine))
+                    die("SMLA seeded arithmetic and sticky Q");
+            }
+        }
+        cortex_emu_destroy(machine);
+    }
+}
+
+static void test_pkh_without_dsp(void) {
+    const uint32_t cores[] = {CORTEX_EMU_CORE_M3, CORTEX_EMU_CORE_M33};
+    for (size_t index = 0; index < sizeof cores / sizeof cores[0]; ++index) {
+        cortex_emu_t *machine = cortex_emu_create();
+        if (!machine) die("PKH feature test allocation");
+        cortex_emu_configure(machine, cores[index], 0x08000000, 16384, 0x20000000, 2048, 8000000);
+        cortex_emu_load_flash(machine, 0, 0x20000800u);
+        cortex_emu_load_flash(machine, 4, 0x08000009u);
+        cortex_emu_load_flash(machine, 8, 0x2002eac1u);
+        cortex_emu_reset(machine);
+        machine->cpu_features &= ~EMU_FEATURE_DSP;
+        cortex_emu_step(machine);
+        if (!cortex_emu_get_fault_count(machine) || cortex_emu_get_fault_code(machine) != CORTEX_EMU_FAULT_UNDEFINED_INSN)
+            die("PKH without DSP must fault");
+        cortex_emu_destroy(machine);
+    }
+}
+
+static void test_erased_thumb32(void) {
+    const uint32_t cores[] = {CORTEX_EMU_CORE_M3, CORTEX_EMU_CORE_M33};
+    for (size_t index = 0; index < sizeof cores / sizeof cores[0]; ++index) {
+        cortex_emu_t *machine = cortex_emu_create();
+        if (!machine) die("erased instruction test allocation");
+        cortex_emu_configure(machine, cores[index], 0x08000000, 16384, 0x20000000, 2048, 8000000);
+        cortex_emu_load_flash(machine, 0, 0x20000800u);
+        cortex_emu_load_flash(machine, 4, 0x08000009u);
+        cortex_emu_reset(machine);
+        cortex_emu_step(machine);
+        if (!cortex_emu_get_fault_count(machine) || cortex_emu_get_fault_code(machine) != CORTEX_EMU_FAULT_UNIMPL_32)
+            die("erased Thumb-32 must report emulator limitation");
+        cortex_emu_destroy(machine);
+    }
 }
 
 static void test_f103_tim1_output_compare(void) {
@@ -820,6 +940,9 @@ int main(int argc, char **argv) {
     test_mrs_apsr();
     test_thumb2_uxtb();
     test_m33_smlabb_lr();
+    test_smla_halfwords();
+    test_pkh_without_dsp();
+    test_erased_thumb32();
     test_f103_tim1_output_compare();
     test_f103_tim1_complementary_preload(1);
     test_f103_tim1_complementary_preload(0);

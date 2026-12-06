@@ -85,12 +85,15 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         emu->regs[extend_dest] = (extend_base == 15u ? 0u : emu->regs[extend_base]) + byte;
         return 1;
     }
-    if (emu->core_type == CORTEX_EMU_CORE_M33 && (hw1 & 0xfff0u) == 0xfb10u && !(hw2 & 0xf0u) && (hw1 & 15u) < 13u && (hw2 & 15u) < 13u &&
-        ((hw2 >> 8) & 15u) < 13u && (hw2 >> 12) != 13u) {
-        int32_t left = (int16_t)emu->regs[hw1 & 15u];
-        int32_t right = (int16_t)emu->regs[hw2 & 15u];
-        int32_t accumulate = (hw2 >> 12) == 15u ? 0 : (int32_t)emu->regs[hw2 >> 12];
-        int64_t result = (int64_t)left * right + accumulate;
+    if ((emu->cpu_features & EMU_FEATURE_DSP) && (hw1 & 0xfff0u) == 0xfb10u && !(hw2 & 0xc0u) && (hw1 & 15u) != 13u && (hw1 & 15u) != 15u &&
+        (hw2 & 15u) != 13u && (hw2 & 15u) != 15u && ((hw2 >> 8) & 15u) != 13u && ((hw2 >> 8) & 15u) != 15u && (hw2 >> 12) != 13u) {
+        uint32_t left_half = (emu->regs[hw1 & 15u] >> ((hw2 & 0x20u) ? 16u : 0u)) & 0xffffu;
+        uint32_t right_half = (emu->regs[hw2 & 15u] >> ((hw2 & 0x10u) ? 16u : 0u)) & 0xffffu;
+        int32_t left = (int32_t)(left_half ^ 0x8000u) - 0x8000;
+        int32_t right = (int32_t)(right_half ^ 0x8000u) - 0x8000;
+        uint32_t accumulator = (hw2 >> 12) == 15u ? 0 : emu->regs[hw2 >> 12];
+        int64_t signed_accumulator = accumulator <= INT32_MAX ? (int64_t)accumulator : (int64_t)accumulator - INT64_C(0x100000000);
+        int64_t result = (int64_t)left * right + signed_accumulator;
         if (result > INT32_MAX || result < INT32_MIN) emu->xpsr |= 1u << 27;
         emu->regs[(hw2 >> 8) & 15u] = (uint32_t)result;
         return 1;
@@ -177,7 +180,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         uint32_t pc = emu->regs[15];
 
-        if (hw1 == 0xFFFF && hw2 == 0xFFFF) return 1;
+        if (hw1 == 0xFFFF && hw2 == 0xFFFF) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
 
         /* BL / B.W — hw1[15:11] == 0b11110 */
         if ((hw1 >> 11) == 0x1Eu) {
@@ -379,7 +382,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
                     return 1;
                 }
                 /* SSAT16 */
-                if (op == 0x19 && (hw2 & 0xF0E0u) == 0 && emu->core_type >= CORTEX_EMU_CORE_M4) {
+                if (op == 0x19 && (hw2 & 0xF0E0u) == 0 && (emu->cpu_features & EMU_FEATURE_DSP)) {
                     uint32_t sat_imm = (hw2 & 0xF) + 1;
                     uint32_t rn_val = emu->regs[rn];
                     int32_t mx = (int32_t)((1u << (sat_imm - 1)) - 1);
@@ -404,7 +407,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
                     return 1;
                 }
                 /* USAT16 */
-                if (op == 0x1D && (hw2 & 0xF0E0u) == 0 && emu->core_type >= CORTEX_EMU_CORE_M4) {
+                if (op == 0x1D && (hw2 & 0xF0E0u) == 0 && (emu->cpu_features & EMU_FEATURE_DSP)) {
                     uint32_t sat_imm = hw2 & 0xF;
                     uint32_t rn_val = emu->regs[rn];
                     int32_t mx = (int32_t)((1u << sat_imm) - 1);
@@ -1021,7 +1024,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
                     result = rn_val ^ rm_val;
                     if (rd != 15) emu->regs[rd] = result;
                     if (S) setNZC(emu, result, carry);
-                } else if (op == 6 && emu->core_type >= CORTEX_EMU_CORE_M4) {
+                } else if (op == 6 && (emu->cpu_features & EMU_FEATURE_DSP)) {
                     if (shtype < 2)
                         emu->regs[rd] = (rn_val & 0xFFFFu) | (rm_val & 0xFFFF0000u);
                     else
@@ -1043,7 +1046,8 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
                 } else if (op == 14) {
                     result = S ? addWithCarry(emu, ~rn_val, rm_val, 1) : addNoFlags(~rn_val, rm_val, 1);
                     if (rd != 15) emu->regs[rd] = result;
-                }
+                } else
+                    return emu_hard_fault(emu, op == 6 ? CORTEX_EMU_FAULT_UNDEFINED_INSN : CORTEX_EMU_FAULT_UNIMPL_32);
                 return 1;
             }
         }
@@ -1138,7 +1142,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
             return 1;
         }
         /* Saturating arith M4: QADD/QDADD/QSUB/QDSUB */
-        if ((hw1 & 0xFFF0u) == 0xFA80u && (hw2 & 0xF0C0u) == 0xF080u && emu->core_type >= CORTEX_EMU_CORE_M4) {
+        if ((hw1 & 0xFFF0u) == 0xFA80u && (hw2 & 0xF0C0u) == 0xF080u && (emu->cpu_features & EMU_FEATURE_DSP)) {
             uint32_t rn = hw1 & 0xF, rd = (hw2 >> 8) & 0xF, rm = hw2 & 0xF;
             uint32_t op = (hw2 >> 4) & 3;
             int64_t rn_v = (int64_t)(int32_t)emu->regs[rn], rm_v = (int64_t)(int32_t)emu->regs[rm];
@@ -1156,7 +1160,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
             return 1;
         }
         /* SEL */
-        if ((hw1 & 0xFFF0u) == 0xFAA0u && (hw2 & 0xF0F0u) == 0xF080u && emu->core_type >= CORTEX_EMU_CORE_M4) {
+        if ((hw1 & 0xFFF0u) == 0xFAA0u && (hw2 & 0xF0F0u) == 0xF080u && (emu->cpu_features & EMU_FEATURE_DSP)) {
             uint32_t rn = hw1 & 0xF, rd = (hw2 >> 8) & 0xF, rm = hw2 & 0xF;
             uint32_t rn_v = emu->regs[rn], rm_v = emu->regs[rm];
             uint32_t ge = (emu->xpsr >> 16) & 0xF, res = 0;
@@ -1168,13 +1172,13 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
             return 1;
         }
         /* SXTAH/UXTAH */
-        if ((hw1 & 0xFFF0u) == 0xFA00u && (hw2 & 0xF0C0u) == 0xF080u && (hw1 & 0xF) != 0xF && emu->core_type >= CORTEX_EMU_CORE_M4) {
+        if ((hw1 & 0xFFF0u) == 0xFA00u && (hw2 & 0xF0C0u) == 0xF080u && (hw1 & 0xF) != 0xF && (emu->cpu_features & EMU_FEATURE_DSP)) {
             uint32_t rn = hw1 & 0xF, rd = (hw2 >> 8) & 0xF, rm = hw2 & 0xF, rot = ((hw2 >> 4) & 3) << 3;
             uint32_t v = emu->regs[rm], rotv = rot == 0 ? v : ((v >> rot) | (v << (32 - rot)));
             emu->regs[rd] = emu->regs[rn] + (uint32_t)(int32_t)(int16_t)(rotv & 0xFFFF);
             return 1;
         }
-        if ((hw1 & 0xFFF0u) == 0xFA10u && (hw2 & 0xF0C0u) == 0xF080u && (hw1 & 0xF) != 0xF && emu->core_type >= CORTEX_EMU_CORE_M4) {
+        if ((hw1 & 0xFFF0u) == 0xFA10u && (hw2 & 0xF0C0u) == 0xF080u && (hw1 & 0xF) != 0xF && (emu->cpu_features & EMU_FEATURE_DSP)) {
             uint32_t rn = hw1 & 0xF, rd = (hw2 >> 8) & 0xF, rm = hw2 & 0xF, rot = ((hw2 >> 4) & 3) << 3;
             uint32_t v = emu->regs[rm], rotv = rot == 0 ? v : ((v >> rot) | (v << (32 - rot)));
             emu->regs[rd] = emu->regs[rn] + (rotv & 0xFFFFu);
@@ -1185,7 +1189,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
     }
     uint32_t pc = emu->regs[15];
 
-    if (hw1 == 0xFFFF && hw2 == 0xFFFF) return 1;
+    if (hw1 == 0xFFFF && hw2 == 0xFFFF) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
 
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && emu->core_type == CORTEX_EMU_CORE_M4 &&
         ((hw1 & 0xfff0u) == 0xed20u || (hw1 & 0xfff0u) == 0xecb0u) && (hw2 & 0x0f00u) == 0x0a00u) {
@@ -1469,7 +1473,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
                 return 1;
             }
             /* SSAT16 */
-            if (op == 0x19 && (hw2 & 0xF0E0u) == 0 && emu->core_type >= CORTEX_EMU_CORE_M4) {
+            if (op == 0x19 && (hw2 & 0xF0E0u) == 0 && (emu->cpu_features & EMU_FEATURE_DSP)) {
                 uint32_t sat_imm = (hw2 & 0xF) + 1;
                 uint32_t rn_val = emu->regs[rn];
                 int32_t mx = (int32_t)((1u << (sat_imm - 1)) - 1);
@@ -1494,7 +1498,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
                 return 1;
             }
             /* USAT16 */
-            if (op == 0x1D && (hw2 & 0xF0E0u) == 0 && emu->core_type >= CORTEX_EMU_CORE_M4) {
+            if (op == 0x1D && (hw2 & 0xF0E0u) == 0 && (emu->cpu_features & EMU_FEATURE_DSP)) {
                 uint32_t sat_imm = hw2 & 0xF;
                 uint32_t rn_val = emu->regs[rn];
                 int32_t mx = (int32_t)((1u << sat_imm) - 1);
@@ -2135,7 +2139,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
                 result = rn_val ^ rm_val;
                 if (rd != 15) emu->regs[rd] = result;
                 if (S) setNZC(emu, result, carry);
-            } else if (op == 6 && emu->core_type >= CORTEX_EMU_CORE_M4) {
+            } else if (op == 6 && (emu->cpu_features & EMU_FEATURE_DSP)) {
                 if (shtype < 2)
                     emu->regs[rd] = (rn_val & 0xFFFFu) | (rm_val & 0xFFFF0000u);
                 else
@@ -2157,7 +2161,8 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
             } else if (op == 14) {
                 result = S ? addWithCarry(emu, ~rn_val, rm_val, 1) : addNoFlags(~rn_val, rm_val, 1);
                 if (rd != 15) emu->regs[rd] = result;
-            }
+            } else
+                return emu_hard_fault(emu, op == 6 ? CORTEX_EMU_FAULT_UNDEFINED_INSN : CORTEX_EMU_FAULT_UNIMPL_32);
             return 1;
         }
     }
@@ -2252,7 +2257,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         return 1;
     }
     /* Saturating arith M4: QADD/QDADD/QSUB/QDSUB */
-    if ((hw1 & 0xFFF0u) == 0xFA80u && (hw2 & 0xF0C0u) == 0xF080u && emu->core_type >= CORTEX_EMU_CORE_M4) {
+    if ((hw1 & 0xFFF0u) == 0xFA80u && (hw2 & 0xF0C0u) == 0xF080u && (emu->cpu_features & EMU_FEATURE_DSP)) {
         uint32_t rn = hw1 & 0xF, rd = (hw2 >> 8) & 0xF, rm = hw2 & 0xF;
         uint32_t op = (hw2 >> 4) & 3;
         int64_t rn_v = (int64_t)(int32_t)emu->regs[rn], rm_v = (int64_t)(int32_t)emu->regs[rm];
@@ -2270,7 +2275,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         return 1;
     }
     /* SEL */
-    if ((hw1 & 0xFFF0u) == 0xFAA0u && (hw2 & 0xF0F0u) == 0xF080u && emu->core_type >= CORTEX_EMU_CORE_M4) {
+    if ((hw1 & 0xFFF0u) == 0xFAA0u && (hw2 & 0xF0F0u) == 0xF080u && (emu->cpu_features & EMU_FEATURE_DSP)) {
         uint32_t rn = hw1 & 0xF, rd = (hw2 >> 8) & 0xF, rm = hw2 & 0xF;
         uint32_t rn_v = emu->regs[rn], rm_v = emu->regs[rm];
         uint32_t ge = (emu->xpsr >> 16) & 0xF, res = 0;
@@ -2288,13 +2293,13 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         return 1;
     }
     /* SXTAH/UXTAH */
-    if ((hw1 & 0xFFF0u) == 0xFA00u && (hw2 & 0xF0C0u) == 0xF080u && (hw1 & 0xF) != 0xF && emu->core_type >= CORTEX_EMU_CORE_M4) {
+    if ((hw1 & 0xFFF0u) == 0xFA00u && (hw2 & 0xF0C0u) == 0xF080u && (hw1 & 0xF) != 0xF && (emu->cpu_features & EMU_FEATURE_DSP)) {
         uint32_t rn = hw1 & 0xF, rd = (hw2 >> 8) & 0xF, rm = hw2 & 0xF, rot = ((hw2 >> 4) & 3) << 3;
         uint32_t v = emu->regs[rm], rotv = rot == 0 ? v : ((v >> rot) | (v << (32 - rot)));
         emu->regs[rd] = emu->regs[rn] + (uint32_t)(int32_t)(int16_t)(rotv & 0xFFFF);
         return 1;
     }
-    if ((hw1 & 0xFFF0u) == 0xFA10u && (hw2 & 0xF0C0u) == 0xF080u && (hw1 & 0xF) != 0xF && emu->core_type >= CORTEX_EMU_CORE_M4) {
+    if ((hw1 & 0xFFF0u) == 0xFA10u && (hw2 & 0xF0C0u) == 0xF080u && (hw1 & 0xF) != 0xF && (emu->cpu_features & EMU_FEATURE_DSP)) {
         uint32_t rn = hw1 & 0xF, rd = (hw2 >> 8) & 0xF, rm = hw2 & 0xF, rot = ((hw2 >> 4) & 3) << 3;
         uint32_t v = emu->regs[rm], rotv = rot == 0 ? v : ((v >> rot) | (v << (32 - rot)));
         emu->regs[rd] = emu->regs[rn] + (rotv & 0xFFFFu);

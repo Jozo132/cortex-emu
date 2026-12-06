@@ -26,6 +26,12 @@ typedef uint32_t emu_reg_offset_t;
 #define GPIO_PORTS 6 /* A, B, C, F, D, E */
 #define DMA_CHANNELS 5
 #define DMA_CHANNEL_CAPACITY 7
+#define EMU_ARCH_UNKNOWN 0u
+#define EMU_ARCH_V6M 1u
+#define EMU_ARCH_V7M 2u
+#define EMU_ARCH_V7EM 3u
+#define EMU_ARCH_V8M_MAIN 4u
+#define EMU_FEATURE_DSP (1u << 0)
 
 typedef enum { UART_RX_IDLE, UART_RX_START, UART_RX_DATA, UART_RX_PARITY, UART_RX_STOP } uart_rx_state_t;
 
@@ -237,6 +243,8 @@ struct cortex_emu {
 
     /* ── CPU State ──────────────────────────────────────────────────── */
     uint32_t core_type;
+    uint32_t cpu_architecture;
+    uint32_t cpu_features;
     uint32_t device_type;
     cortex_emu_custom_callback_t custom_callback;
     uint32_t profile_active;
