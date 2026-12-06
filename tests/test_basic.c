@@ -91,9 +91,9 @@ static void test_f103_adc_profile(void) {
     cortex_emu_write32(machine, 0x40012408u, 0x008e0001u);
     if (cortex_emu_read32(machine, 0x40012400u)) die("F103 ADC flags before trigger");
     cortex_emu_write32(machine, 0x40012408u, 0x00de0001u);
-    if (cortex_emu_read32(machine, 0x40012400u) != 0x12u ||
-        cortex_emu_read32(machine, 0x4001244cu) != 1501 ||
-        cortex_emu_read32(machine, 0x40012400u) != 0x10u) die("F103 ADC conversion status");
+    if (cortex_emu_read32(machine, 0x40012400u) != 0x12u || cortex_emu_read32(machine, 0x4001244cu) != 1501 ||
+        cortex_emu_read32(machine, 0x40012400u) != 0x10u)
+        die("F103 ADC conversion status");
     cortex_emu_write32(machine, 0x40012400u, 0);
     if (cortex_emu_read32(machine, 0x40012400u)) die("F103 ADC status clear");
     cortex_emu_configure(machine, CORTEX_EMU_CORE_M0, 0x08000000, 65536, 0x20000000, 20480, 8000000);
@@ -134,8 +134,7 @@ static void test_f103_gpio_lock(void) {
     cortex_emu_write32(machine, lock, 0x10001u);
     cortex_emu_write32(machine, lock, 1);
     cortex_emu_write32(machine, lock, 0x10001u);
-    if (cortex_emu_read32(machine, lock) != 0x10001u || cortex_emu_read32(machine, lock) != 0x10001u)
-        die("F103 GPIO lock readback");
+    if (cortex_emu_read32(machine, lock) != 0x10001u || cortex_emu_read32(machine, lock) != 0x10001u) die("F103 GPIO lock readback");
     cortex_emu_write32(machine, crl, 0x44444488u);
     if (cortex_emu_read32(machine, crl) != 0x44444484u) die("F103 GPIO lock filtered write");
     cortex_emu_reset(machine);
@@ -154,11 +153,12 @@ static void test_extended_memory(void) {
     cortex_emu_write32(machine, flash + flash_size - 4, 0);
     cortex_emu_write16(machine, sram + sram_size - 1, 0);
     if (cortex_emu_read32(machine, flash + flash_size - 4) != 0x12345678u ||
-        cortex_emu_read32(machine, sram + sram_size - 4) != 0xaabbccddu ||
-        cortex_emu_read32(machine, flash) != 0xffffffffu || cortex_emu_read32(machine, 0) ||
-        cortex_emu_read32(machine, sram + sram_size - 3)) die("large memory isolation or bounds failed");
+        cortex_emu_read32(machine, sram + sram_size - 4) != 0xaabbccddu || cortex_emu_read32(machine, flash) != 0xffffffffu ||
+        cortex_emu_read32(machine, 0) || cortex_emu_read32(machine, sram + sram_size - 3))
+        die("large memory isolation or bounds failed");
     if (!cortex_emu_configure_memory(machine, CORTEX_EMU_CORE_M3, flash, flash_size, flash + 4, sram_size, 0) ||
-        cortex_emu_read32(machine, flash + flash_size - 4) != 0x12345678u) die("overlapping configuration corrupted memory");
+        cortex_emu_read32(machine, flash + flash_size - 4) != 0x12345678u)
+        die("overlapping configuration corrupted memory");
     cortex_emu_load_flash(machine, 0, sram + sram_size);
     cortex_emu_load_flash(machine, 4, flash + 9);
     cortex_emu_load_flash(machine, 8, 0xe7fe202au);
@@ -303,10 +303,7 @@ static void test_archived_probe_images(const char *elf_path, const char *uf2_pat
 
 static void test_rp2350_startup(void) {
     const uint32_t stack = 0x20001000u;
-    static const uint8_t rom[0x8000] = {
-        0x12, 0x34, 0x56, 0x78,
-        [0x10] = 0x01, 0x48, 0x01, 0x68, 0xfe, 0xe7, 0, 0, 0x58, 0x00, 0x00, 0xd0
-    };
+    static const uint8_t rom[0x8000] = {0x12, 0x34, 0x56, 0x78, [0x10] = 0x01, 0x48, 0x01, 0x68, 0xfe, 0xe7, 0, 0, 0x58, 0x00, 0x00, 0xd0};
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine || cortex_emu_configure_rp2350(machine, 4u << 20)) die("RP2350 configuration");
     if (cortex_emu_load_rp2350_rom(machine, rom, sizeof(rom))) die("RP2350 ROM import");
@@ -343,8 +340,8 @@ static void test_rp2350_startup(void) {
     if (cortex_emu_get_rp2350_time(machine) != before || cortex_emu_get_rp2350_next_core(machine) != 1)
         die("RP2350 common time must wait for the other core");
     for (unsigned instruction = 0; instruction < 8; ++instruction) cortex_emu_step(machine);
-    if (cortex_emu_get_rp2350_core_reg(machine, 0, 1) != 65 ||
-        cortex_emu_get_rp2350_core_reg(machine, 1, 1) != 0xfeed0000u || cortex_emu_read32(machine, 0xd0000050u) != 2)
+    if (cortex_emu_get_rp2350_core_reg(machine, 0, 1) != 65 || cortex_emu_get_rp2350_core_reg(machine, 1, 1) != 0xfeed0000u ||
+        cortex_emu_read32(machine, 0xd0000050u) != 2)
         die("RP2350 cores must have independent registers and a peer-visible FIFO");
     cortex_emu_read32(machine, 0xd0000060u);
     if (cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND) != CORTEX_EMU_RP2350_STOP_READ ||
@@ -357,8 +354,8 @@ typedef struct {
     uint32_t values[2], ticks, read_bias;
 } profile_state_t;
 
-static uint32_t profile_test_handler(cortex_emu_t *emu, void *context, uint32_t operation,
-                                     uint32_t address, uint32_t width, uint32_t value) {
+static uint32_t profile_test_handler(cortex_emu_t *emu, void *context, uint32_t operation, uint32_t address, uint32_t width,
+                                     uint32_t value) {
     profile_state_t *state = context;
     unsigned slot = address == 0x40004400u;
     (void)emu;
@@ -377,11 +374,13 @@ static void test_runtime_profiles(void) {
     const uint32_t primary = 0x40021000u, unrelated = 0x40004400u, disabled = 0x40012400u;
     const uint32_t unmapped = 0x40023000u, host = CORTEX_EMU_PROFILE_HOST;
     static const cortex_emu_profile_instance_t defaults[] = {
-        {0x40021000u, 16, {2, 2, 2, 2, 6}}, {0x40004400u, 16, {2, 2, 2, 0, 0}},
+        {0x40021000u, 16, {2, 2, 2, 2, 6}},
+        {0x40004400u, 16, {2, 2, 2, 0, 0}},
         {0x40012400u, 16, {2, 2, 2, 0, 0}},
     };
     static const cortex_emu_profile_instance_t overrides[] = {
-        {0x40021000u, 16, {2, -1, -1, 0, 0}}, {0x40012400u, 16, {0, 0, 0, 0, 0}},
+        {0x40021000u, 16, {2, -1, -1, 0, 0}},
+        {0x40012400u, 16, {0, 0, 0, 0, 0}},
     };
     const cortex_emu_profile_t family = {CORTEX_EMU_PROFILE_VERSION, 3, defaults};
     const cortex_emu_profile_t device = {CORTEX_EMU_PROFILE_VERSION, 2, overrides};
@@ -390,30 +389,33 @@ static void test_runtime_profiles(void) {
     for (unsigned index = 0; index < 2; ++index) {
         cortex_emu_t *machine = machines[index] = cortex_emu_create();
         if (!machine) die("runtime profile allocation");
-        cortex_emu_configure(machine, index ? CORTEX_EMU_CORE_M0 : CORTEX_EMU_CORE_M3,
-                             0x08000000u, 16384, 0x20000000u, 2048, 8000000);
+        cortex_emu_configure(machine, index ? CORTEX_EMU_CORE_M0 : CORTEX_EMU_CORE_M3, 0x08000000u, 16384, 0x20000000u, 2048, 8000000);
         cortex_emu_load_flash(machine, 0, 0x20000800u);
         cortex_emu_load_flash(machine, 4, 0x08000009u);
         cortex_emu_load_flash(machine, 8, 0xe7fee7feu);
         if (cortex_emu_load_profile(machine, &family, index ? &device : NULL) ||
-            cortex_emu_profile_set_callback(machine, profile_test_handler, &states[index])) die("runtime profile load");
+            cortex_emu_profile_set_callback(machine, profile_test_handler, &states[index]))
+            die("runtime profile load");
         cortex_emu_reset(machine);
         if (cortex_emu_profile_binding(machine, primary, 4, CORTEX_EMU_CUSTOM_READ) != (int)host ||
             cortex_emu_read32(machine, primary) != states[index].read_bias ||
-            cortex_emu_profile_binding(machine, unmapped, 4, CORTEX_EMU_CUSTOM_READ) != -1) die("runtime profile ownership");
+            cortex_emu_profile_binding(machine, unmapped, 4, CORTEX_EMU_CUSTOM_READ) != -1)
+            die("runtime profile ownership");
         cortex_emu_write32(machine, unmapped, 99);
         cortex_emu_write32(machine, primary, 12 + index);
         cortex_emu_write32(machine, unrelated, 22 + index);
         cortex_emu_step(machine);
         if (cortex_emu_read32(machine, primary) != 12 + index + states[index].read_bias ||
             cortex_emu_read32(machine, unrelated) != 22 + index || cortex_emu_read32(machine, unmapped) ||
-            (index ? states[index].ticks != 0 : states[index].ticks == 0)) die("runtime profile operations");
+            (index ? states[index].ticks != 0 : states[index].ticks == 0))
+            die("runtime profile operations");
     }
     cortex_emu_write32(machines[1], disabled, 99);
     if (cortex_emu_read32(machines[1], disabled) || cortex_emu_read32(machines[0], unrelated) != 22 ||
         cortex_emu_profile_binding(machines[1], disabled, 4, CORTEX_EMU_CUSTOM_READ) != 0 ||
         cortex_emu_profile_raise_irq(machines[0], primary) || cortex_emu_profile_raise_irq(machines[1], primary) != -1 ||
-        !(cortex_emu_read32(machines[0], 0xe000e200u) & (1u << 5))) die("runtime profile disable, isolation or IRQ routing");
+        !(cortex_emu_read32(machines[0], 0xe000e200u) & (1u << 5)))
+        die("runtime profile disable, isolation or IRQ routing");
     cortex_emu_reset(machines[0]);
     if (cortex_emu_read32(machines[0], primary) || cortex_emu_read32(machines[1], primary) != 20) die("runtime profile reset isolation");
     for (unsigned index = 0; index < 2; ++index) cortex_emu_destroy(machines[index]);
@@ -430,8 +432,7 @@ static void test_rp2350_watchdog(void) {
     cortex_emu_load_flash(machine, 8, 0x1044ec40u);
     cortex_emu_load_flash(machine, 12, 0xe7fee7feu);
     cortex_emu_reset(machine);
-    if (cortex_emu_read32(machine, ctrl) != pause_mask || cortex_emu_read32(machine, reason))
-        die("RP2350 watchdog cold reset defaults");
+    if (cortex_emu_read32(machine, ctrl) != pause_mask || cortex_emu_read32(machine, reason)) die("RP2350 watchdog cold reset defaults");
     const uint32_t pad = 0x40038004u, gpio_status = 0x40028000u, gpio_in = 0xd0000004u;
     cortex_emu_set_rp2350_gpio_drive(machine, 1, 1);
     if (cortex_emu_read32(machine, gpio_in) & 1u) die("RP2350 isolated pad must not sample external drive");
@@ -484,7 +485,8 @@ static void test_rp2350_watchdog(void) {
     if (cortex_emu_read32(machine, reason) != 2 || cortex_emu_read32(machine, scratch + 28) != 0xfeed0007u)
         die("RP2350 watchdog forced reset must latch FORCE and retain scratch");
     cortex_emu_reset(machine);
-    if (cortex_emu_read32(machine, reason) || cortex_emu_read32(machine, scratch + 28)) die("RP2350 cold reset must clear watchdog retention");
+    if (cortex_emu_read32(machine, reason) || cortex_emu_read32(machine, scratch + 28))
+        die("RP2350 cold reset must clear watchdog retention");
     cortex_emu_destroy(machine);
 }
 
@@ -515,8 +517,7 @@ static void test_rp2350_pio_dma(void) {
         cortex_emu_write32(machine, base + 0x10u, 0x80049u | (channel << 13));
     }
     cortex_emu_write32(machine, dma + 0xc8u, 1);
-    if (cortex_emu_read32(machine, dma + 12u) & busy)
-        die("RP2350 DMA non-triggering control alias must not start a transfer");
+    if (cortex_emu_read32(machine, dma + 12u) & busy) die("RP2350 DMA non-triggering control alias must not start a transfer");
     cortex_emu_write32(machine, dma + 0x450u, 0xdu);
     if (cortex_emu_read32(machine, dma + 0x450u) || !(cortex_emu_read32(machine, dma + 12u) & busy) ||
         !(cortex_emu_read32(machine, dma + 0x8cu) & busy) || (cortex_emu_read32(machine, dma + 0xccu) & busy))
@@ -528,12 +529,11 @@ static void test_rp2350_pio_dma(void) {
         die("RP2350 DMA must wait for a PIO RX request");
     cortex_emu_write32(machine, pio, 1);
     for (unsigned instruction = 0; instruction < 16; ++instruction) cortex_emu_step(machine);
-    if (cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND) ||
-        cortex_emu_read32(machine, target + 4u) != 0x00010203u || cortex_emu_read32(machine, dma + 4u) != target ||
-        cortex_emu_read32(machine, dma) != pio + 0x20u || cortex_emu_read32(machine, dma + 8u) ||
-        (cortex_emu_read32(machine, dma + 12u) & busy) || cortex_emu_read32(machine, dma + 0x400u) != 1 ||
-        !(cortex_emu_read32(machine, dma + 0x4cu) & busy) || cortex_emu_read32(machine, dma + 0x48u) != 2 ||
-        cortex_emu_read32(machine, target))
+    if (cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND) || cortex_emu_read32(machine, target + 4u) != 0x00010203u ||
+        cortex_emu_read32(machine, dma + 4u) != target || cortex_emu_read32(machine, dma) != pio + 0x20u ||
+        cortex_emu_read32(machine, dma + 8u) || (cortex_emu_read32(machine, dma + 12u) & busy) ||
+        cortex_emu_read32(machine, dma + 0x400u) != 1 || !(cortex_emu_read32(machine, dma + 0x4cu) & busy) ||
+        cortex_emu_read32(machine, dma + 0x48u) != 2 || cortex_emu_read32(machine, target))
         die("RP2350 PIO RX DMA must write the final SRAM word, wrap, and chain without reusing its DREQ");
     cortex_emu_write32(machine, dma + 0x400u, 2);
     if (cortex_emu_read32(machine, dma + 0x400u) != 1) die("RP2350 DMA must acknowledge only selected flags");
@@ -544,16 +544,15 @@ static void test_rp2350_pio_dma(void) {
     cortex_emu_write32(machine, dma + 4u, target + 8u);
     cortex_emu_write32(machine, dma + 0x450u, 1);
     cortex_emu_step(machine);
-    if (cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND))
-        die("RP2350 DMA must not access the destination before DREQ");
+    if (cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND)) die("RP2350 DMA must not access the destination before DREQ");
     cortex_emu_write32(machine, pio + 0xd8u, 0);
     cortex_emu_write32(machine, pio + 0x10u, 3);
     for (unsigned instruction = 0; instruction < 16; ++instruction) cortex_emu_step(machine);
     if (cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND) != CORTEX_EMU_RP2350_STOP_WRITE ||
         cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_ADDRESS) != target + 8u ||
         cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_WIDTH) != 4u ||
-        cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_VALUE) != 0x00010203u ||
-        cortex_emu_read32(machine, dma + 8u) != 1 || (cortex_emu_read32(machine, pio + 0xcu) & 0xf0u) != 0x10u)
+        cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_VALUE) != 0x00010203u || cortex_emu_read32(machine, dma + 8u) != 1 ||
+        (cortex_emu_read32(machine, pio + 0xcu) & 0xf0u) != 0x10u)
         die("RP2350 DMA must report the first invalid destination, without retiring the transfer");
     cortex_emu_destroy(machine);
 }
@@ -586,8 +585,8 @@ static void test_rp2350_pio_pin_capture(void) {
     cortex_emu_write32(machine, pads + 7u * 4u, 0x48u);
     cortex_emu_write32(machine, pio + 0xd8u, 0);
     for (unsigned instruction = 0; instruction < 8; ++instruction) cortex_emu_step(machine);
-    if (cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND) ||
-        cortex_emu_read32(machine, target + 4u) != 2 || cortex_emu_read32(machine, dma + 0x400u) != 1)
+    if (cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND) || cortex_emu_read32(machine, target + 4u) != 2 ||
+        cortex_emu_read32(machine, dma + 0x400u) != 1)
         die("RP2350 PIO IN PINS must sample pulled-high GPIO7 as bit one in the next DMA word");
     cortex_emu_destroy(machine);
 }
@@ -606,11 +605,10 @@ static void test_rp2350_pio_set_pindirs(void) {
         die("RP2350 PIO pin direction must only appear on the selected block");
     cortex_emu_write32(machine, gpio16 + 4u, 7);
     cortex_emu_write32(machine, gpio17 + 4u, 7);
-    if ((cortex_emu_read32(machine, gpio16) & (oe | input)) != oe ||
-        (cortex_emu_read32(machine, gpio17) & oe)) die("RP2350 SET PINDIRS must map the immediate bits");
+    if ((cortex_emu_read32(machine, gpio16) & (oe | input)) != oe || (cortex_emu_read32(machine, gpio17) & oe))
+        die("RP2350 SET PINDIRS must map the immediate bits");
     cortex_emu_write32(machine, pio + 0xd8u, 0xe082u);
-    if ((cortex_emu_read32(machine, gpio16) & (oe | input)) != input ||
-        !(cortex_emu_read32(machine, gpio17) & oe) ||
+    if ((cortex_emu_read32(machine, gpio16) & (oe | input)) != input || !(cortex_emu_read32(machine, gpio17) & oe) ||
         cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND))
         die("RP2350 SET PINDIRS must clear the previous direction bit");
     cortex_emu_destroy(machine);
@@ -618,8 +616,7 @@ static void test_rp2350_pio_set_pindirs(void) {
 
 static void test_rp2350_pio_clocked_output(void) {
     const uint32_t pio = 0x50200000u;
-    const uint32_t program[] = {0xa52bu, 0xa0c1u, 0x8000u, 0x80a0u, 0xa0c5u, 0x8000u,
-        0x6001u, 0xe081u, 0xe080u, 0x0009u};
+    const uint32_t program[] = {0xa52bu, 0xa0c1u, 0x8000u, 0x80a0u, 0xa0c5u, 0x8000u, 0x6001u, 0xe081u, 0xe080u, 0x0009u};
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine || cortex_emu_configure_rp2350(machine, 4u << 20)) die("RP2350 configuration");
     cortex_emu_load_flash(machine, 0, 0x20001000u);
@@ -636,9 +633,9 @@ static void test_rp2350_pio_clocked_output(void) {
     for (unsigned step = 0; step < 2; ++step) cortex_emu_step(machine);
     if (!(cortex_emu_read32(machine, pio + 4u) & 0x100u)) die("RP2350 PIO delay must defer FIFO publication");
     for (unsigned step = 0; step < 14; ++step) cortex_emu_step(machine);
-    if (cortex_emu_read32(machine, pio + 0x20u) != UINT32_MAX ||
-        cortex_emu_read32(machine, pio + 0x20u) != UINT32_MAX || !(cortex_emu_read32(machine, pio + 4u) & 0x100u) ||
-        cortex_emu_read32(machine, pio + 0x3cu) != 1 || cortex_emu_read32(machine, pio + 0x40u))
+    if (cortex_emu_read32(machine, pio + 0x20u) != UINT32_MAX || cortex_emu_read32(machine, pio + 0x20u) != UINT32_MAX ||
+        !(cortex_emu_read32(machine, pio + 4u) & 0x100u) || cortex_emu_read32(machine, pio + 0x3cu) != 1 ||
+        cortex_emu_read32(machine, pio + 0x40u))
         die("RP2350 PIO clocked output and CPU FIFO readback");
     cortex_emu_destroy(machine);
 }
@@ -648,11 +645,11 @@ static void test_rp2350_pio_neighbor_control(void) {
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine || cortex_emu_configure_rp2350(machine, 4u << 20)) die("RP2350 configuration");
     cortex_emu_write32(machine, first + 0x2000u, 0x05240101u);
-    if (cortex_emu_read32(machine, first) != 1 || cortex_emu_read32(machine, middle) != 2 ||
-        cortex_emu_read32(machine, last) != 4) die("RP2350 PIO neighbor enable must wrap the block order");
+    if (cortex_emu_read32(machine, first) != 1 || cortex_emu_read32(machine, middle) != 2 || cortex_emu_read32(machine, last) != 4)
+        die("RP2350 PIO neighbor enable must wrap the block order");
     cortex_emu_write32(machine, first + 0x2000u, 0x03040000u);
-    if (cortex_emu_read32(machine, first) != 1 || cortex_emu_read32(machine, middle) != 2 ||
-        cortex_emu_read32(machine, last) != 0) die("RP2350 PIO neighbor disable must take precedence");
+    if (cortex_emu_read32(machine, first) != 1 || cortex_emu_read32(machine, middle) != 2 || cortex_emu_read32(machine, last) != 0)
+        die("RP2350 PIO neighbor disable must take precedence");
     cortex_emu_destroy(machine);
 }
 

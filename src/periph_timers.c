@@ -396,8 +396,7 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
                     if (!(emu->tim_cr1[t] & 4u)) emu->tim_sr[t] |= 1u;
                 }
             } else {
-                if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && !(emu->tim_cr1[t] & 2u))
-                    timer_update_transfer(emu, t);
+                if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && !(emu->tim_cr1[t] & 2u)) timer_update_transfer(emu, t);
                 emu->tim_sr[t] |= 1;
             }
             if (profile->update_only) emu->tim_active_psc[t] = emu->tim_psc[t];
@@ -415,15 +414,13 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (r == 0x18) {
         emu->tim_ccmr1[t] = val;
         if (!is_ccpc(emu, t)) emu->tim_ccmr1_eff[t] = val;
-        if (t == 0 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103)
-            timer_latch_forced_mode(emu, t, 0, emu->tim_ccmr1_eff[t]);
+        if (t == 0 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103) timer_latch_forced_mode(emu, t, 0, emu->tim_ccmr1_eff[t]);
         return;
     }
     if (r == 0x1C) {
         emu->tim_ccmr2[t] = val;
         if (!is_ccpc(emu, t)) emu->tim_ccmr2_eff[t] = val;
-        if (t == 0 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103)
-            timer_latch_forced_mode(emu, t, 2, emu->tim_ccmr2_eff[t]);
+        if (t == 0 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103) timer_latch_forced_mode(emu, t, 2, emu->tim_ccmr2_eff[t]);
         return;
     }
     if (r == 0x20) {
@@ -443,7 +440,8 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (r == 0x2C) {
         emu->tim_arr[t] = val;
         if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0 || emu->device_type == CORTEX_EMU_DEVICE_STM32F103) &&
-            !(emu->tim_cr1[t] & 0x80u)) emu->tim_arr_eff[t] = val;
+            !(emu->tim_cr1[t] & 0x80u))
+            emu->tim_arr_eff[t] = val;
         return;
     }
     if (r == 0x30) {
@@ -819,7 +817,8 @@ void emu_timer_reset(cortex_emu_t *emu) {
         emu->tim_cnt[t] = 0;
         emu->tim_psc[t] = 0;
         emu->tim_arr[t] = emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (t == 0 || t == 1 || t == 3 || t == 4)
-                      ? 0xffffu : (profile ? profile->reset_arr : 0);
+                              ? 0xffffu
+                              : (profile ? profile->reset_arr : 0);
         emu->tim_rcr[t] = 0;
         emu->tim_bdtr[t] = 0;
         emu->tim_pscnt[t] = 0;
@@ -1065,8 +1064,7 @@ void emu_timer_reset_one(cortex_emu_t *emu, int32_t t) {
     emu->tim_ccer[t] = 0;
     emu->tim_cnt[t] = 0;
     emu->tim_psc[t] = 0;
-    emu->tim_arr[t] = (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 ||
-                       emu->device_type == CORTEX_EMU_DEVICE_STM32F103) ? 0xffffu : 0;
+    emu->tim_arr[t] = (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 || emu->device_type == CORTEX_EMU_DEVICE_STM32F103) ? 0xffffu : 0;
     emu->tim_rcr[t] = 0;
     emu->tim_bdtr[t] = 0;
     emu->tim_pscnt[t] = 0;
@@ -1101,7 +1099,9 @@ void emu_timer_reset_one(cortex_emu_t *emu, int32_t t) {
     emu->tim1_trace_enabled = 0;
 }
 
-typedef struct { uint8_t port, pin; } f103_timer_pin;
+typedef struct {
+    uint8_t port, pin;
+} f103_timer_pin;
 
 static bool f103_encoder_routes(const cortex_emu_t *emu, unsigned slot, f103_timer_pin pins[3]) {
     uint32_t remap = emu->afio_mapr;
@@ -1136,8 +1136,8 @@ static bool f103_encoder_routes(const cortex_emu_t *emu, unsigned slot, f103_tim
     }
 }
 
-static uint32_t f103_input_levels(const cortex_emu_t *emu, unsigned slot, const f103_timer_pin pins[3],
-                                  unsigned changed_port, uint32_t snapshot) {
+static uint32_t f103_input_levels(const cortex_emu_t *emu, unsigned slot, const f103_timer_pin pins[3], unsigned changed_port,
+                                  uint32_t snapshot) {
     uint32_t raw[3];
     for (unsigned channel = 0; channel < 3; ++channel) {
         f103_timer_pin pin = pins[channel];
@@ -1154,8 +1154,7 @@ static uint32_t f103_input_levels(const cortex_emu_t *emu, unsigned slot, const 
 }
 
 static bool f103_encoder_clock(const cortex_emu_t *emu, unsigned slot) {
-    return slot == 0 ? (emu->rcc_apb2enr & (1u << 11)) != 0 :
-           (emu->rcc_apb1enr & (1u << (slot == 3 ? 0 : slot == 1 ? 1 : 2))) != 0;
+    return slot == 0 ? (emu->rcc_apb2enr & (1u << 11)) != 0 : (emu->rcc_apb1enr & (1u << (slot == 3 ? 0 : slot == 1 ? 1 : 2))) != 0;
 }
 
 static void f103_encoder_irq(cortex_emu_t *emu, unsigned slot) {
@@ -1170,8 +1169,7 @@ static void f103_encoder_irq(cortex_emu_t *emu, unsigned slot) {
     }
 }
 
-static void f103_encoder_edge(cortex_emu_t *emu, unsigned slot, uint32_t mode,
-                              uint32_t changed, uint32_t levels) {
+static void f103_encoder_edge(cortex_emu_t *emu, unsigned slot, uint32_t mode, uint32_t changed, uint32_t levels) {
     if (changed != 1u && changed != 2u) return;
 
     bool equal = levels == 0 || levels == 3;
@@ -1186,7 +1184,8 @@ static void f103_encoder_edge(cortex_emu_t *emu, unsigned slot, uint32_t mode,
             bool wrap = up ? count >= arr : count == 0;
             emu->tim_cnt[slot] = up ? (wrap ? 0 : count + 1) : (wrap ? arr : count - 1);
             if (wrap) {
-                if (slot == 0 && emu->tim_rcr_cnt[slot]) --emu->tim_rcr_cnt[slot];
+                if (slot == 0 && emu->tim_rcr_cnt[slot])
+                    --emu->tim_rcr_cnt[slot];
                 else if (!(cr1 & 2u)) {
                     emu->tim_rcr_cnt[slot] = emu->tim_rcr[slot] & 255u;
                     timer_update_transfer(emu, (int32_t)slot);
@@ -1200,8 +1199,8 @@ static void f103_encoder_edge(cortex_emu_t *emu, unsigned slot, uint32_t mode,
             }
             for (unsigned channel = 2; channel < 4; ++channel)
                 if (!channel_is_input(emu, (int32_t)slot, (int)channel) &&
-                    emu->tim_cnt[slot] == (channel_preload(emu, (int32_t)slot, (int)channel)
-                                              ? emu->tim_ccr_eff[4 * slot + channel] : emu->tim_ccr[4 * slot + channel]))
+                    emu->tim_cnt[slot] == (channel_preload(emu, (int32_t)slot, (int)channel) ? emu->tim_ccr_eff[4 * slot + channel]
+                                                                                             : emu->tim_ccr[4 * slot + channel]))
                     emu->tim_sr[slot] |= 2u << channel;
         }
     }
@@ -1211,8 +1210,7 @@ static void f103_encoder_edge(cortex_emu_t *emu, unsigned slot, uint32_t mode,
     for (unsigned channel = 0; channel < 2; ++channel) {
         unsigned config = emu->tim_ccmr1_eff[slot] >> (8 * channel);
         unsigned control = ccer >> (4 * channel);
-        if ((config & 3u) != (source == channel ? 1u : 2u) || !(control & 1u) ||
-            physical == ((control >> 1) & 1u)) continue;
+        if ((config & 3u) != (source == channel ? 1u : 2u) || !(control & 1u) || physical == ((control >> 1) & 1u)) continue;
         unsigned prescale = (config >> 2) & 3u;
         if (++emu->tim_encoder[slot].captures[channel] == (1u << prescale)) {
             emu->tim_encoder[slot].captures[channel] = 0;
@@ -1277,14 +1275,18 @@ static void f103_encoder_sample(cortex_emu_t *emu, unsigned slot, unsigned mode,
         if (samples >= remaining) {
             when[channel] = (uint64_t)remaining * period - phase;
             emu->tim_encoder[slot].samples[channel] = 0;
-        } else emu->tim_encoder[slot].samples[channel] += (uint8_t)samples;
+        } else
+            emu->tim_encoder[slot].samples[channel] += (uint8_t)samples;
     }
     for (unsigned event = 0; event < 2; ++event) {
         uint64_t next = when[0] < when[1] ? when[0] : when[1];
         if (next == UINT64_MAX) break;
         unsigned changed = 0;
         for (unsigned channel = 0; channel < 2; ++channel)
-            if (when[channel] == next) { changed |= 1u << channel; when[channel] = UINT64_MAX; }
+            if (when[channel] == next) {
+                changed |= 1u << channel;
+                when[channel] = UINT64_MAX;
+            }
         stable ^= changed;
         if (emu->tim_cr1[slot] & 1u) f103_encoder_edge(emu, slot, mode, changed, stable);
     }
@@ -1299,33 +1301,32 @@ void emu_timers_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uin
     for (unsigned slot = 0; slot <= 4; ++slot) {
         unsigned mode = f103_encoder_mode(emu, slot);
         f103_timer_pin pins[3];
-        if (!mode || !(emu->tim_cr1[slot] & 1u) || !f103_encoder_clock(emu, slot) ||
-            !f103_encoder_routes(emu, slot, pins)) continue;
+        if (!mode || !(emu->tim_cr1[slot] & 1u) || !f103_encoder_clock(emu, slot) || !f103_encoder_routes(emu, slot, pins)) continue;
         uint32_t before = f103_input_levels(emu, slot, pins, port, old);
         uint32_t after = f103_input_levels(emu, slot, pins, port, val);
         f103_filter_sync(emu, slot, mode, before);
         unsigned stable = emu->tim_encoder[slot].levels;
-        unsigned immediate = (f103_filter_code(emu, slot, 0) ? 0u : 1u) |
-                     (f103_filter_code(emu, slot, 1) ? 0u : 2u);
+        unsigned immediate = (f103_filter_code(emu, slot, 0) ? 0u : 1u) | (f103_filter_code(emu, slot, 1) ? 0u : 2u);
         unsigned next = (stable & ~immediate) | (after & immediate);
         f103_encoder_edge(emu, slot, mode, stable ^ next, next);
         emu->tim_encoder[slot].levels = (uint8_t)next;
     }
 
     /* TIM1..TIM4 Input Capture on Profile A / LQFP48 default routes */
-    static const struct { uint8_t port, pin, slot, ch; } ic_routes[] = {
+    static const struct {
+        uint8_t port, pin, slot, ch;
+    } ic_routes[] = {
         {0, 8, 0, 0}, {0, 9, 0, 1}, {0, 10, 0, 2},               /* TIM1 CH1..3: PA8..PA10 */
-        {0, 0, 3, 0}, {0, 1, 3, 1}, {0, 2, 3, 2}, {0, 3, 3, 3},  /* TIM2 CH1..4: PA0..PA3 */
+        {0, 0, 3, 0}, {0, 1, 3, 1}, {0, 2, 3, 2},  {0, 3, 3, 3}, /* TIM2 CH1..4: PA0..PA3 */
         {0, 6, 1, 0}, {0, 7, 1, 1}, {1, 0, 1, 2},                /* TIM3 CH1..3: PA6,PA7,PB0 */
-        {1, 6, 4, 0}, {1, 7, 4, 1}, {1, 8, 4, 2}, {1, 9, 4, 3}   /* TIM4 CH1..4: PB6..PB9 */
+        {1, 6, 4, 0}, {1, 7, 4, 1}, {1, 8, 4, 2},  {1, 9, 4, 3}  /* TIM4 CH1..4: PB6..PB9 */
     };
     for (unsigned i = 0; i < sizeof(ic_routes) / sizeof(ic_routes[0]); ++i) {
         if (ic_routes[i].port != port) continue;
         uint32_t bit = 1u << ic_routes[i].pin;
         if (!(changed & bit)) continue;
         unsigned slot = ic_routes[i].slot, ch = ic_routes[i].ch;
-        uint32_t clk = slot == 0u ? (emu->rcc_apb2enr & (1u << 11))
-                                  : (emu->rcc_apb1enr & (1u << (slot == 3u ? 0u : slot == 1u ? 1u : 2u)));
+        uint32_t clk = slot == 0u ? (emu->rcc_apb2enr & (1u << 11)) : (emu->rcc_apb1enr & (1u << (slot == 3u ? 0u : slot == 1u ? 1u : 2u)));
         if (!clk || !(emu->tim_cr1[slot] & 1u)) continue;
         if (f103_encoder_mode(emu, slot) && ch < 2u) continue;
         uint32_t ccmr = ch < 2u ? emu->tim_ccmr1_eff[slot] : emu->tim_ccmr2_eff[slot];
@@ -1342,8 +1343,8 @@ void emu_timers_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uin
     }
 
     /* TIM2 ETR External Clock Mode 2 on PA0 (TIM2_REMAP bit 0 == 0) */
-    if (port == 0u && (changed & 1u) && !(emu->afio_mapr & (1u << 8)) && !f103_encoder_mode(emu, 3) &&
-        (emu->rcc_apb1enr & 1u) && (emu->tim_cr1[3] & 1u) && (emu->tim_smcr[3] & (1u << 14))) {
+    if (port == 0u && (changed & 1u) && !(emu->afio_mapr & (1u << 8)) && !f103_encoder_mode(emu, 3) && (emu->rcc_apb1enr & 1u) &&
+        (emu->tim_cr1[3] & 1u) && (emu->tim_smcr[3] & (1u << 14))) {
         uint32_t etp = (emu->tim_smcr[3] >> 15u) & 1u;
         uint32_t active_edge = etp ? ((old & 1u) && !(val & 1u)) : (!(old & 1u) && (val & 1u));
         if (active_edge) {

@@ -158,7 +158,9 @@ void emu_spi_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
 }
 
 void emu_spi_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint32_t pins) {
-    static const struct { uint32_t port, nss, sck, mosi, clock_mask, irq; } pin_routes[] = {
+    static const struct {
+        uint32_t port, nss, sck, mosi, clock_mask, irq;
+    } pin_routes[] = {
         [CORTEX_EMU_DEVICE_STM32F103] = {0, 1u << 4, 1u << 5, 1u << 7, 1u << 12, 35},
     };
     if (emu->device_type >= sizeof pin_routes / sizeof pin_routes[0]) return;
@@ -175,10 +177,13 @@ void emu_spi_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint32
     if (!((old ^ pins) & sck) || leading == (control & 1u)) return;
     unsigned bit = (pins & mosi) != 0u;
     unsigned position = emu->spi_slave_rx_bits++;
-    if (control & (1u << 7)) emu->spi_slave_rx_shift |= bit << position;
-    else emu->spi_slave_rx_shift = (emu->spi_slave_rx_shift << 1) | bit;
+    if (control & (1u << 7))
+        emu->spi_slave_rx_shift |= bit << position;
+    else
+        emu->spi_slave_rx_shift = (emu->spi_slave_rx_shift << 1) | bit;
     if (emu->spi_slave_rx_bits != ((control & (1u << 11)) ? 16u : 8u)) return;
-    if (emu->spi_sr & 1u) emu->spi_sr |= 1u << 6;
+    if (emu->spi_sr & 1u)
+        emu->spi_sr |= 1u << 6;
     else {
         emu->spi_rx_data = emu->spi_slave_rx_shift;
         emu->spi_sr |= 1u;

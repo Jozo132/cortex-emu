@@ -124,14 +124,20 @@ uint32_t emu_gpio_read(cortex_emu_t *emu, uint32_t addr) {
                     uint32_t mode = cfg & 3u, cnf = (cfg >> 2u) & 3u;
                     uint32_t bit = 1u << pin;
                     if (mode == 0u) {
-                        if (cnf == 0u) { /* Analog: Schmitt trigger disabled -> reads 0 */ }
-                        else if (cnf == 1u) state |= idr & bit; /* Floating input */
-                        else if (cnf == 2u) state |= (idr | odr) & bit; /* Input PU/PD */
+                        if (cnf == 0u) { /* Analog: Schmitt trigger disabled -> reads 0 */
+                        } else if (cnf == 1u)
+                            state |= idr & bit; /* Floating input */
+                        else if (cnf == 2u)
+                            state |= (idr | odr) & bit; /* Input PU/PD */
                     } else {
-                        if (cnf == 0u) state |= odr & bit; /* Output PP */
-                        else if (cnf == 1u) state |= (odr & idr) & bit; /* Output OD: ODR=0 pulls low, ODR=1 releases */
-                        else if (cnf == 2u) state |= af_out & bit; /* AF PP */
-                        else state |= idr & bit; /* AF OD */
+                        if (cnf == 0u)
+                            state |= odr & bit; /* Output PP */
+                        else if (cnf == 1u)
+                            state |= (odr & idr) & bit; /* Output OD: ODR=0 pulls low, ODR=1 releases */
+                        else if (cnf == 2u)
+                            state |= af_out & bit; /* AF PP */
+                        else
+                            state |= idr & bit; /* AF OD */
                     }
                 }
                 return state;
@@ -141,8 +147,10 @@ uint32_t emu_gpio_read(cortex_emu_t *emu, uint32_t addr) {
         if (reg == 0x0C) return emu->gpio_odr[port];
         if (reg == 0x18 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
             uint8_t *phase = &emu->gpio_f1_lock_phase[port];
-            if (*phase == LOCK_PENDING) *phase = LOCK_ACTIVE;
-            else if (*phase != LOCK_ACTIVE) *phase = 0;
+            if (*phase == LOCK_PENDING)
+                *phase = LOCK_ACTIVE;
+            else if (*phase != LOCK_ACTIVE)
+                *phase = 0;
             return emu->gpio_lckr[port] | (*phase == LOCK_ACTIVE ? GPIO_LOCK_KEY : 0);
         }
         return 0;

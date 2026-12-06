@@ -125,8 +125,10 @@ void emu_adc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         uint32_t offset = addr - 0x40012800u;
         if (!(emu->rcc_apb2enr & (1u << 10)) || offset >= 0x4cu || (offset & 3u)) return;
         uint32_t *registers = emu->adc_secondary_regs;
-        if (!offset) registers[0] &= val;
-        else registers[offset / 4u] = val;
+        if (!offset)
+            registers[0] &= val;
+        else
+            registers[offset / 4u] = val;
         if (offset == 8u) {
             registers[2] &= ~12u;
             if ((val & 0x005e0001u) == 0x005e0001u) {
@@ -224,8 +226,10 @@ void emu_adc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             emu->adc_cr &= ~((1u << 3) | (1u << 2));
             if ((val & 0x005e0001u) == 0x005e0001u) {
                 uint32_t channel = emu->adc_sqr3 & 0x1fu;
-                if (channel < ADC_CHANNELS) emu->adc_dr = emu->adc_channel_values[channel];
-                else if (channel < ADC_CHANNELS + 2u) emu->adc_dr = emu->adc_internal_values[channel - ADC_CHANNELS];
+                if (channel < ADC_CHANNELS)
+                    emu->adc_dr = emu->adc_channel_values[channel];
+                else if (channel < ADC_CHANNELS + 2u)
+                    emu->adc_dr = emu->adc_internal_values[channel - ADC_CHANNELS];
                 emu->adc_isr |= 0x12u;
                 emu->adc_cr &= ~(1u << 22);
             }
@@ -340,8 +344,7 @@ void emu_adc_toggle_trigger(cortex_emu_t *emu) {
 
 static void f103_schedule_adc_slot(cortex_emu_t *emu, uint32_t slot) {
     static const uint16_t half_adc_cycles[] = {28, 40, 52, 82, 108, 136, 168, 504};
-    uint32_t channel = slot < 6u ? ((emu->adc_sqr3 >> (slot * 5u)) & 31u)
-                                 : ((emu->adc_sqr2 >> ((slot - 6u) * 5u)) & 31u);
+    uint32_t channel = slot < 6u ? ((emu->adc_sqr3 >> (slot * 5u)) & 31u) : ((emu->adc_sqr2 >> ((slot - 6u) * 5u)) & 31u);
     if (channel >= ADC_CHANNELS && (!(emu->adc_cr & (1u << 23)) || channel >= ADC_CHANNELS + 2u)) return;
     uint32_t smpr = channel >= 10u ? emu->adc_cfgr1 : emu->adc_smpr;
     uint32_t divider = 2u + 2u * ((emu->rcc_cfgr >> 14) & 3u);

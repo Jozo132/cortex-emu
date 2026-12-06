@@ -26,8 +26,10 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
                 uint32_t rnVal = emu->regs[rn];
                 uint32_t operand = isImm ? rm_imm : emu->regs[rm_imm];
                 uint32_t result;
-                if (in_it_block) result = isSub ? rnVal - operand : rnVal + operand;
-                else result = isSub ? addWithCarry(emu, rnVal, ~operand, 1) : addWithCarry(emu, rnVal, operand, 0);
+                if (in_it_block)
+                    result = isSub ? rnVal - operand : rnVal + operand;
+                else
+                    result = isSub ? addWithCarry(emu, rnVal, ~operand, 1) : addWithCarry(emu, rnVal, operand, 0);
                 emu->regs[rd] = result;
                 return 1;
             }
@@ -373,8 +375,10 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
             uint32_t rnVal = emu->regs[rn];
             uint32_t operand = isImm ? rm_imm : emu->regs[rm_imm];
             uint32_t result;
-            if (in_it_block) result = isSub ? rnVal - operand : rnVal + operand;
-            else result = isSub ? addWithCarry(emu, rnVal, ~operand, 1) : addWithCarry(emu, rnVal, operand, 0);
+            if (in_it_block)
+                result = isSub ? rnVal - operand : rnVal + operand;
+            else
+                result = isSub ? addWithCarry(emu, rnVal, ~operand, 1) : addWithCarry(emu, rnVal, operand, 0);
             emu->regs[rd] = result;
             return 1;
         }
@@ -963,7 +967,8 @@ static uint32_t exec_misc(cortex_emu_t *emu, uint32_t hw) {
             if (hint == 2) {
                 if (!emu->rp2350_event) emu->sleeping = 2;
                 emu->rp2350_event = 0;
-            } else if (hint == 3) emu->sleeping = 1;
+            } else if (hint == 3)
+                emu->sleeping = 1;
             else if (hint == 4) {
                 cortex_emu_t *owner = emu->rp2350_owner ? emu->rp2350_owner : emu;
                 cortex_emu_t *cores[] = {owner, owner->rp2350_core1};
@@ -974,7 +979,8 @@ static uint32_t exec_misc(cortex_emu_t *emu, uint32_t hw) {
                     if (cpu->sleeping == 2) cpu->sleeping = 0;
                 }
             }
-        } else if (hint == 2 || hint == 3) emu->sleeping = 1;
+        } else if (hint == 2 || hint == 3)
+            emu->sleeping = 1;
         return 1;
     }
 

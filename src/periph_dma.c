@@ -210,13 +210,12 @@ static int dma_request_ready(const cortex_emu_t *emu, dma_request_mode_t mode, u
     uint32_t control = emu->dma_ccr[channel];
     if (!(control & 1u) || !emu->dma_cndtr[channel]) return 0;
     if (control & 0x4000u) {
-        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && emu->total_cycles < emu->dma_next_cycle[channel])
-            return 0;
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && emu->total_cycles < emu->dma_next_cycle[channel]) return 0;
         return 1;
     }
     if (mode == DMA_REQUEST_FIXED)
-        return !channel && !(control & 0x10u) && emu->dma_cpar[channel] == 0x4001244cu &&
-               (emu->adc_cr & 0x101u) == 0x101u && (emu->adc_isr & 2u);
+        return !channel && !(control & 0x10u) && emu->dma_cpar[channel] == 0x4001244cu && (emu->adc_cr & 0x101u) == 0x101u &&
+               (emu->adc_isr & 2u);
     uint32_t request = emu->dmamux_ccr[channel] & 0x7Fu;
     uint32_t peripheral = emu->dma_cpar[channel];
     if (request == 5u && !(control & 0x10u) && peripheral == 0x40012440u) return (emu->adc_cfgr1 & 1u) && (emu->adc_isr & 4u);
@@ -292,7 +291,9 @@ void emu_dma_tick(cortex_emu_t *emu) {
             uint32_t previous = (emu->dma_isr >> shift) & 0x0Fu;
             if (flags) emu->dma_isr |= (flags | 1u) << shift;
             if ((flags & ~previous & control & 0x0Eu) != 0u)
-                emu_set_pending_exception(emu, 16u + (profile.request_mode == DMA_REQUEST_FIXED ? 11u + channel : channel == 0u ? 9u : 10u));
+                emu_set_pending_exception(emu, 16u + (profile.request_mode == DMA_REQUEST_FIXED ? 11u + channel
+                                                      : channel == 0u                           ? 9u
+                                                                                                : 10u));
         }
         return;
     }

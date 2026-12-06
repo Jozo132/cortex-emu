@@ -78,16 +78,15 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
     uint32_t extend_source = hw2 & 15u;
     uint32_t extend_dest = (hw2 >> 8) & 15u;
     if ((emu->core_type == CORTEX_EMU_CORE_M33 || (emu->core_type >= CORTEX_EMU_CORE_M3 && extend_base == 15u)) &&
-        (hw1 & 0xfff0u) == 0xfa50u && extend_base != 13u &&
-        (hw2 & 0xf0c0u) == 0xf080u && extend_source != 13u && extend_source != 15u && extend_dest != 13u && extend_dest != 15u) {
+        (hw1 & 0xfff0u) == 0xfa50u && extend_base != 13u && (hw2 & 0xf0c0u) == 0xf080u && extend_source != 13u && extend_source != 15u &&
+        extend_dest != 13u && extend_dest != 15u) {
         uint32_t rotate = ((hw2 >> 4) & 3u) * 8u;
         uint32_t byte = (emu->regs[extend_source] >> rotate) & 0xffu;
         emu->regs[extend_dest] = (extend_base == 15u ? 0u : emu->regs[extend_base]) + byte;
         return 1;
     }
-    if (emu->core_type == CORTEX_EMU_CORE_M33 && (hw1 & 0xfff0u) == 0xfb10u && !(hw2 & 0xf0u) &&
-        (hw1 & 15u) < 13u && (hw2 & 15u) < 13u && ((hw2 >> 8) & 15u) < 13u &&
-        ((hw2 >> 12) < 13u || (hw2 >> 12) == 15u)) {
+    if (emu->core_type == CORTEX_EMU_CORE_M33 && (hw1 & 0xfff0u) == 0xfb10u && !(hw2 & 0xf0u) && (hw1 & 15u) < 13u && (hw2 & 15u) < 13u &&
+        ((hw2 >> 8) & 15u) < 13u && ((hw2 >> 12) < 13u || (hw2 >> 12) == 15u)) {
         int32_t left = (int16_t)emu->regs[hw1 & 15u];
         int32_t right = (int16_t)emu->regs[hw2 & 15u];
         int32_t accumulate = (hw2 >> 12) == 15u ? 0 : (int32_t)emu->regs[hw2 >> 12];
@@ -106,8 +105,8 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         emu->xpsr = (emu->xpsr & 0x0fffffffu) | 0xa0000000u;
         return 1;
     }
-    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && hw1 == 0xee60u &&
-        (hw2 & 0x0fffu) == 0x0014u && (hw2 >> 12) < 13u && (emu->fpu_cpacr & 3u) == 3u) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && hw1 == 0xee60u && (hw2 & 0x0fffu) == 0x0014u && (hw2 >> 12) < 13u &&
+        (emu->fpu_cpacr & 3u) == 3u) {
         emu->rp2350_gpio_oe &= ~emu->regs[hw2 >> 12];
         return 1;
     }
@@ -128,8 +127,8 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && (hw1 & 0xef00u) == 0xee00u && (hw2 & 0x0f10u) == 0x0710u)
         return rp2350_exec_rcp(emu, hw1, hw2);
-    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && (hw1 & 0xeff0u) == 0xec40u && (hw2 & 0x0fffu) == 0x0770u &&
-        (hw1 & 15u) < 13u && (hw2 >> 12) < 13u)
+    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && (hw1 & 0xeff0u) == 0xec40u && (hw2 & 0x0fffu) == 0x0770u && (hw1 & 15u) < 13u &&
+        (hw2 >> 12) < 13u)
         return emu->regs[hw1 & 15u] == emu->regs[hw2 >> 12] ? 1 : emu_hard_fault(emu, CORTEX_EMU_FAULT_RCP);
     if (emu->core_type == CORTEX_EMU_CORE_M33 && (hw1 & 0xffe0u) == 0xe8c0u && (hw2 & 0x0f00u) == 0x0f00u) {
         uint32_t encoding = hw2 & 0xffu;
@@ -139,9 +138,8 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         uint32_t result = encoding & 0xfu;
         int load = (hw1 & 0x10u) != 0;
         int exclusive = (op >= 4u && op <= 5u) || (op >= 12u && op <= 14u);
-        if (reg == 13u || reg == 15u || (exclusive && reg == 14u) || base == 15u ||
-            ((!exclusive || load) && result != 15u) || (!exclusive && (op < 8u || op > 10u)) ||
-            (exclusive && !load && (result >= 13u || result == reg || result == base)))
+        if (reg == 13u || reg == 15u || (exclusive && reg == 14u) || base == 15u || ((!exclusive || load) && result != 15u) ||
+            (!exclusive && (op < 8u || op > 10u)) || (exclusive && !load && (result >= 13u || result == reg || result == base)))
             return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
         uint32_t address = emu->regs[base];
         uint32_t width = 1u << (op & 3u);

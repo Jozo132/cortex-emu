@@ -195,8 +195,7 @@ void emu_rcc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         return;
     }
     if (reg == 0x0C) {
-        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (val & ~emu->rcc_apb2rstr & (1u << 11)))
-            emu_timer_reset_one(emu, 0);
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (val & ~emu->rcc_apb2rstr & (1u << 11))) emu_timer_reset_one(emu, 0);
         if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (val & ~emu->rcc_apb2rstr & (1u << 9)))
             emu_profile_reset_instance(emu, 0x40012400u);
         if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (val & (1u << 10))) {

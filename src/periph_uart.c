@@ -20,16 +20,12 @@ typedef struct {
 } uart_profile_t;
 
 static const uart_profile_t generic_uarts[UART_COUNT] = {{.base = 0x40013800u}, {.base = 0x40004400u}};
-static const uart_profile_t stm32c0_uarts[UART_COUNT] = {
-    {0x40013800u, 1u << 14, 1, 6, 0, UART_FIFO, UART_CLOCK_APB2}, {0}};
-static const uart_profile_t stm32f401_uarts[UART_COUNT] = {
-    {0}, {0x40004400u, 1u << 17, 0, 2, 7, UART_CAPTURE, UART_CLOCK_APB1}};
-static const uart_profile_t stm32f103_uarts[UART_COUNT] = {
-    {0x40013800u, 1u << 14, 0, 10, 0, UART_PIN_SERIAL, UART_CLOCK_APB2},
-    {0x40004400u, 1u << 17, 0, 3, 0, UART_PIN_SERIAL, UART_CLOCK_APB1}};
-static const uart_profile_t mm32f0010_uarts[UART_COUNT] = {
-    {0x40013800u, 1u << 16, 0, 0, 0, UART_BUFFERED, UART_CLOCK_APB1},
-    {0x40004400u, 1u << 17, 0, 0, 0, UART_BUFFERED, UART_CLOCK_APB1}};
+static const uart_profile_t stm32c0_uarts[UART_COUNT] = {{0x40013800u, 1u << 14, 1, 6, 0, UART_FIFO, UART_CLOCK_APB2}, {0}};
+static const uart_profile_t stm32f401_uarts[UART_COUNT] = {{0}, {0x40004400u, 1u << 17, 0, 2, 7, UART_CAPTURE, UART_CLOCK_APB1}};
+static const uart_profile_t stm32f103_uarts[UART_COUNT] = {{0x40013800u, 1u << 14, 0, 10, 0, UART_PIN_SERIAL, UART_CLOCK_APB2},
+                                                           {0x40004400u, 1u << 17, 0, 3, 0, UART_PIN_SERIAL, UART_CLOCK_APB1}};
+static const uart_profile_t mm32f0010_uarts[UART_COUNT] = {{0x40013800u, 1u << 16, 0, 0, 0, UART_BUFFERED, UART_CLOCK_APB1},
+                                                           {0x40004400u, 1u << 17, 0, 0, 0, UART_BUFFERED, UART_CLOCK_APB1}};
 static const uart_profile_t absent_uarts[UART_COUNT] = {{0}};
 
 static const uart_profile_t *uart_profiles(const cortex_emu_t *emu) {
@@ -51,9 +47,7 @@ static int uart_clock_enabled(const cortex_emu_t *emu, const uart_profile_t *pro
     }
 }
 
-static unsigned uart_serial_width(uint32_t control) {
-    return 8u + ((control >> 12) & 1u) - ((control >> 10) & 1u);
-}
+static unsigned uart_serial_width(uint32_t control) { return 8u + ((control >> 12) & 1u) - ((control >> 10) & 1u); }
 
 static unsigned uart_serial_parity(uint32_t data, unsigned width, uint32_t control) {
     unsigned parity = (control >> 9) & 1u;
@@ -75,7 +69,8 @@ void emu_uart_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint3
         uint32_t period = emu->uart_brr[uart];
         uart_serial_rx_t *rx = &emu->uart_serial_rx[uart];
         if (!(old & ~pins & mask) || rx->state != UART_RX_IDLE || !uart_clock_enabled(emu, profile) ||
-            (emu->uart_cr1[uart] & 0x2004u) != 0x2004u || period < 16u) continue;
+            (emu->uart_cr1[uart] & 0x2004u) != 0x2004u || period < 16u)
+            continue;
         *rx = (uart_serial_rx_t){.wait = period / 2u, .state = UART_RX_START};
     }
 }
@@ -90,9 +85,12 @@ static void uart_tick_serial(cortex_emu_t *emu, unsigned uart, const uart_profil
         while (emu->uart_tx_phase[uart] >= period && emu->uart_tx_shift_active[uart]) {
             emu->uart_tx_phase[uart] -= period;
             unsigned index = ++emu->uart_tx_bit[uart];
-            if (index <= width) emu->uart_tx_level[uart] = (emu->uart_tx_shift[uart] >> (index - 1)) & 1u;
-            else if (parity && index == width + 1u) emu->uart_tx_level[uart] = uart_serial_parity(emu->uart_tx_shift[uart], width, control);
-            else emu->uart_tx_level[uart] = 1;
+            if (index <= width)
+                emu->uart_tx_level[uart] = (emu->uart_tx_shift[uart] >> (index - 1)) & 1u;
+            else if (parity && index == width + 1u)
+                emu->uart_tx_level[uart] = uart_serial_parity(emu->uart_tx_shift[uart], width, control);
+            else
+                emu->uart_tx_level[uart] = 1;
             if (index >= 1u + width + parity + stops) {
                 emu->uart_tx_shift_active[uart] = 0;
                 emu->uart_isr[uart] |= 0xc0u;
@@ -111,9 +109,7 @@ static void uart_tick_serial(cortex_emu_t *emu, unsigned uart, const uart_profil
         cycles -= rx->wait;
         rx->wait = period;
         switch (rx->state) {
-            case UART_RX_START:
-                rx->state = level ? UART_RX_IDLE : UART_RX_DATA;
-                break;
+            case UART_RX_START: rx->state = level ? UART_RX_IDLE : UART_RX_DATA; break;
             case UART_RX_DATA:
                 rx->data |= level << rx->index++;
                 if (rx->index >= width) {
@@ -128,7 +124,8 @@ static void uart_tick_serial(cortex_emu_t *emu, unsigned uart, const uart_profil
             case UART_RX_STOP:
                 if (!level) rx->errors |= 2u;
                 if (++rx->index < stops) break;
-                if (emu->uart_isr[uart] & 0x20u) emu->uart_isr[uart] |= 8u;
+                if (emu->uart_isr[uart] & 0x20u)
+                    emu->uart_isr[uart] |= 8u;
                 else {
                     emu->uart_rdr[uart] = rx->data;
                     emu->uart_isr[uart] |= 0x20u | rx->errors;
@@ -433,8 +430,7 @@ void emu_uart_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         return;
     }
     if (reg == 0x08) {
-        if (profile->mode == UART_FIFO && (emu->uart_cr1[u] & 1u))
-            val = (val & ~0xEE000000u) | (emu->uart_cr3[u] & 0xEE000000u);
+        if (profile->mode == UART_FIFO && (emu->uart_cr1[u] & 1u)) val = (val & ~0xEE000000u) | (emu->uart_cr3[u] & 0xEE000000u);
         emu->uart_cr3[u] = val;
         if (profile->mode == UART_FIFO) uart_update_fifo_status(emu, u);
         return;
@@ -639,8 +635,7 @@ void emu_uart_tick(cortex_emu_t *emu, uint32_t cycles) {
 }
 
 static int uart_transmitter_enabled(const cortex_emu_t *emu, int32_t u) {
-    return uart_clock_enabled(emu, &uart_profiles(emu)[u]) &&
-           (emu->uart_cr3[u] & ((1u << 0) | (1u << 4))) == ((1u << 0) | (1u << 4));
+    return uart_clock_enabled(emu, &uart_profiles(emu)[u]) && (emu->uart_cr3[u] & ((1u << 0) | (1u << 4))) == ((1u << 0) | (1u << 4));
 }
 
 static void uart_update_status(cortex_emu_t *emu, int32_t u) {

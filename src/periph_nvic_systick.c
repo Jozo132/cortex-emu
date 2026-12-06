@@ -73,10 +73,22 @@ void emu_nvic_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     uint32_t count = (uint32_t)emu_irq_count(emu);
     if (count > 32) {
         uint64_t high_mask = (uint64_t)(val & nvic_low_bits(count - 32)) << 32;
-        if (reg == 0x104) { emu->nvic_enabled |= high_mask; return; }
-        if (reg == 0x184) { emu->nvic_enabled &= ~high_mask; return; }
-        if (reg == 0x204) { emu->nvic_pending |= high_mask; return; }
-        if (reg == 0x284) { emu->nvic_pending &= ~high_mask; return; }
+        if (reg == 0x104) {
+            emu->nvic_enabled |= high_mask;
+            return;
+        }
+        if (reg == 0x184) {
+            emu->nvic_enabled &= ~high_mask;
+            return;
+        }
+        if (reg == 0x204) {
+            emu->nvic_pending |= high_mask;
+            return;
+        }
+        if (reg == 0x284) {
+            emu->nvic_pending &= ~high_mask;
+            return;
+        }
     }
     uint32_t low_mask = val & nvic_low_bits(count);
     if (reg == 0x100) {

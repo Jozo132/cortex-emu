@@ -214,8 +214,7 @@ void emu_check_pending_interrupts(cortex_emu_t *emu) {
 }
 
 void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num) {
-    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && exc_num != 15 &&
-        (exc_num < 16 || exc_num >= 16 + emu_irq_count(emu))) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && exc_num != 15 && (exc_num < 16 || exc_num >= 16 + emu_irq_count(emu))) {
         emu->exception_entry_count++;
         emu->rp2350_stop[0] = CORTEX_EMU_RP2350_STOP_EXCEPTION;
         emu->rp2350_stop[1] = emu->regs[15];

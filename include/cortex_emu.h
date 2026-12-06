@@ -114,8 +114,8 @@ void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base,
 /** Configure separately backed generic flash and SRAM, without a zero-address alias.
  * Use the address-based accessors; the legacy raw memory view does not expose these regions.
  * Returns -1 for invalid geometry, unsupported cores, or allocation failure. */
-int cortex_emu_configure_memory(cortex_emu_t *emu, uint32_t core, uint32_t flash_base, uint32_t flash_size,
-                                uint32_t sram_base, uint32_t sram_size, uint32_t clock_hz);
+int cortex_emu_configure_memory(cortex_emu_t *emu, uint32_t core, uint32_t flash_base, uint32_t flash_size, uint32_t sram_base,
+                                uint32_t sram_size, uint32_t clock_hz);
 
 /** Configure 1 to 64 external interrupt lines on checked Generic memory (up to 32 on M0/M0+).
  *  Call after configuring memory and before resetting. Returns 0 or -1 on invalid input. */
@@ -166,13 +166,12 @@ uint32_t cortex_emu_get_unhandled_peripheral(const cortex_emu_t *emu);
 
 /** Custom device callback. Width is in bytes for MMIO; value is elapsed cycles
  *  for TICK. Only READ uses the return value. The caller owns context. */
-typedef uint32_t (*cortex_emu_custom_callback_t)(cortex_emu_t *emu, void *context, uint32_t operation,
-                                               uint32_t address, uint32_t width, uint32_t value);
+typedef uint32_t (*cortex_emu_custom_callback_t)(cortex_emu_t *emu, void *context, uint32_t operation, uint32_t address, uint32_t width,
+                                                 uint32_t value);
 int cortex_emu_profile_set_callback(cortex_emu_t *emu, cortex_emu_custom_callback_t callback, void *context);
 
 /** Select a native custom device after configure(). Reset explicitly after loading flash. */
-int cortex_emu_set_custom_device(cortex_emu_t *emu, uint32_t version, cortex_emu_custom_callback_t callback,
-                                 void *context);
+int cortex_emu_set_custom_device(cortex_emu_t *emu, uint32_t version, cortex_emu_custom_callback_t callback, void *context);
 
 /** Load a 32-bit word into flash at the given byte offset. */
 void cortex_emu_warm_reset(cortex_emu_t *emu);
