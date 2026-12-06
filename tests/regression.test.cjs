@@ -750,6 +750,24 @@ describe('behavior: target isolation and peripheral contracts', () => {
         assert.equal(library.configureFpu(handle, 1), -1)
     })
 
+    test('JavaScript wrapper reports unclassified instructions outside guest exceptions', async context => {
+        const CortexEmu = await loadWrapper()
+        const library = await new CortexEmu(wasmPath).initialize()
+        const handle = library.create()
+        context.after(() => library.destroy(handle))
+        library.configure(handle, CortexEmu.CORE_M4, 0x08000000, 16384, 0x20000000, 2048, 8000000)
+        assert.equal(library.configureUnimplementedStop(handle, true), 0)
+        assert.equal(library.configureUnimplementedStop(handle, 1), -1)
+        library.loadFlash(handle, 0, 0x20000800)
+        library.loadFlash(handle, 4, 0x08000009)
+        library.reset(handle)
+        library.step(handle)
+        assert.equal(library.getExecutionStop(handle), CortexEmu.STOP_UNCLASSIFIED_INSN)
+        assert.equal(library.getExecutionStopAddress(handle), 0x08000008)
+        library.reset(handle)
+        assert.equal(library.getExecutionStop(handle), CortexEmu.STOP_NONE)
+    })
+
     test('F401 FPU state is isolated per instance and cleared on reset', async context => {
         const { emu, handle, load, read, write, step } = await create(context, 3, 1)
         const second = emu.cortex_emu_create()
@@ -977,7 +995,7 @@ describe('behavior: target isolation and peripheral contracts', () => {
         load(0x200, 0x0a00ee30)
         step()
         assert.equal(active(), 3)
-        assert.equal(emu.cortex_emu_get_fault_code(handle), 6)
+        assert.equal(emu.cortex_emu_get_fault_code(handle), 8)
         assert.equal(emu.cortex_emu_get_fault_count(handle), 1)
     })
 

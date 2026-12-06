@@ -256,6 +256,9 @@ struct cortex_emu {
     } profile_instances[32];
     void *custom_context;
     uint32_t unhandled_peripheral;
+    uint32_t stop_on_unimplemented;
+    uint32_t execution_stop;
+    uint32_t execution_stop_address;
     int halted;
     int sleeping;
     int lockup;

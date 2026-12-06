@@ -40,6 +40,12 @@ int emu_evaluate_condition(const cortex_emu_t *emu, uint32_t cond) {
 }
 
 uint32_t emu_hard_fault(cortex_emu_t *emu, uint32_t code) {
+    if (code == CORTEX_EMU_FAULT_UNIMPL_32 && emu->stop_on_unimplemented) {
+        emu->execution_stop = CORTEX_EMU_STOP_UNCLASSIFIED_INSN;
+        emu->execution_stop_address = emu->last_pc;
+        emu->halted = 1;
+        return 0;
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu->hard_fault_count++;
         emu->hard_fault_code = code;

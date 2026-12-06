@@ -258,6 +258,8 @@ void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base,
         (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && core != CORTEX_EMU_CORE_M3))
         emu->device_type = CORTEX_EMU_DEVICE_GENERIC;
     emu->core_type = core;
+    emu->stop_on_unimplemented = 0;
+    emu->execution_stop = CORTEX_EMU_STOP_NONE;
     emu->cpu_architecture = core == CORTEX_EMU_CORE_M0 || core == CORTEX_EMU_CORE_M0PLUS ? EMU_ARCH_V6M
                             : core == CORTEX_EMU_CORE_M3                                 ? EMU_ARCH_V7M
                             : core == CORTEX_EMU_CORE_M4 || core == CORTEX_EMU_CORE_M7   ? EMU_ARCH_V7EM
@@ -305,6 +307,15 @@ int cortex_emu_configure_memory(cortex_emu_t *emu, uint32_t core, uint32_t flash
     emu->extended_memory = memory;
     return 0;
 }
+
+int cortex_emu_configure_unimplemented_stop(cortex_emu_t *emu, uint32_t enabled) {
+    if (!emu || enabled > 1u || emu->device_type == CORTEX_EMU_DEVICE_RP2350) return -1;
+    emu->stop_on_unimplemented = enabled;
+    return 0;
+}
+
+uint32_t cortex_emu_get_execution_stop(const cortex_emu_t *emu) { return emu ? emu->execution_stop : CORTEX_EMU_STOP_NONE; }
+uint32_t cortex_emu_get_execution_stop_address(const cortex_emu_t *emu) { return emu ? emu->execution_stop_address : 0; }
 
 int cortex_emu_configure_fpu(cortex_emu_t *emu, uint32_t enabled) {
     if (!emu || enabled > 1u ||
@@ -793,6 +804,8 @@ void cortex_emu_reset(cortex_emu_t *emu) {
     emu->psp = 0;
     emu->it_state = 0;
     emu->halted = 0;
+    emu->execution_stop = CORTEX_EMU_STOP_NONE;
+    emu->execution_stop_address = 0;
     emu->sleeping = 0;
     emu->lockup = 0;
     emu->unhandled_peripheral = 0;

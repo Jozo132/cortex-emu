@@ -381,6 +381,41 @@ static void test_pkh_without_dsp(void) {
     }
 }
 
+static void test_unimplemented_stop(void) {
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine) die("unimplemented stop allocation");
+    cortex_emu_configure(machine, CORTEX_EMU_CORE_M4, 0x08000000, 16384, 0x20000000, 2048, 8000000);
+    if (cortex_emu_configure_unimplemented_stop(machine, 1)) die("unimplemented stop configuration");
+    cortex_emu_load_flash(machine, 0, 0x20000800u);
+    cortex_emu_load_flash(machine, 4, 0x08000009u);
+    cortex_emu_reset(machine);
+    cortex_emu_step(machine);
+    if (!cortex_emu_is_halted(machine) || cortex_emu_get_execution_stop(machine) != CORTEX_EMU_STOP_UNCLASSIFIED_INSN ||
+        cortex_emu_get_execution_stop_address(machine) != 0x08000008u || cortex_emu_get_fault_count(machine) || machine->active_exception)
+        die("unimplemented instruction must stop outside guest exception handling");
+    cortex_emu_load_flash(machine, 8, 0x2002eac1u);
+    cortex_emu_reset(machine);
+    machine->cpu_features &= ~EMU_FEATURE_DSP;
+    cortex_emu_step(machine);
+    if (cortex_emu_get_execution_stop(machine) != CORTEX_EMU_STOP_NONE ||
+        cortex_emu_get_fault_code(machine) != CORTEX_EMU_FAULT_UNDEFINED_INSN || machine->active_exception != 3)
+        die("architectural DSP fault must remain a guest exception");
+    if (cortex_emu_configure_fpu(machine, 1)) die("stop test FPU configuration");
+    cortex_emu_load_flash(machine, 8, 0x0a00eeb7u);
+    cortex_emu_reset(machine);
+    cortex_emu_step(machine);
+    if (cortex_emu_get_execution_stop(machine) != CORTEX_EMU_STOP_NONE ||
+        cortex_emu_get_fault_code(machine) != CORTEX_EMU_FAULT_NO_COPROCESSOR || machine->active_exception != 3)
+        die("FPU CPACR denial must remain a guest exception");
+    if (cortex_emu_configure_fpu(machine, 0)) die("stop test FPU disable");
+    cortex_emu_reset(machine);
+    cortex_emu_step(machine);
+    if (cortex_emu_get_execution_stop(machine) != CORTEX_EMU_STOP_NONE ||
+        cortex_emu_get_fault_code(machine) != CORTEX_EMU_FAULT_NO_COPROCESSOR || machine->active_exception != 3)
+        die("missing FPU must remain a guest exception");
+    cortex_emu_destroy(machine);
+}
+
 static void test_erased_thumb32(void) {
     const uint32_t cores[] = {CORTEX_EMU_CORE_M3, CORTEX_EMU_CORE_M33};
     for (size_t index = 0; index < sizeof cores / sizeof cores[0]; ++index) {
@@ -1184,6 +1219,7 @@ int main(int argc, char **argv) {
     test_packed_saturation();
     test_pkh_without_dsp();
     test_erased_thumb32();
+    test_unimplemented_stop();
     test_f103_tim1_output_compare();
     test_f103_tim1_complementary_preload(1);
     test_f103_tim1_complementary_preload(0);

@@ -39,6 +39,8 @@ class CortexEmu {
     static CORE_M4     = 3
     static CORE_M33    = 4
     static CORE_M7     = 5
+    static STOP_NONE = 0
+    static STOP_UNCLASSIFIED_INSN = 1
     static DEVICE_GENERIC = 0
     static DEVICE_STM32F401 = 1
     static DEVICE_LEGACY_M0 = 0
@@ -224,6 +226,14 @@ class CortexEmu {
         if (typeof enabled !== 'boolean') return -1
         return this._ex.cortex_emu_configure_fpu(handle, enabled ? 1 : 0)
     }
+
+    configureUnimplementedStop(handle, enabled) {
+        if (typeof enabled !== 'boolean') return -1
+        return this._ex.cortex_emu_configure_unimplemented_stop(handle, enabled ? 1 : 0)
+    }
+
+    getExecutionStop(handle) { return this._ex.cortex_emu_get_execution_stop(handle) >>> 0 }
+    getExecutionStopAddress(handle) { return this._ex.cortex_emu_get_execution_stop_address(handle) >>> 0 }
 
     setDevice(handle, device) {
         if (device === CortexEmu.DEVICE_CUSTOM && !this._customDevices.has(handle)) return -1

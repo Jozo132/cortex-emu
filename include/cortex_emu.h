@@ -70,6 +70,10 @@ extern "C" {
 #define CORTEX_EMU_FAULT_BAD_MISC 5
 #define CORTEX_EMU_FAULT_UNIMPL_32 6
 #define CORTEX_EMU_FAULT_RCP 7
+#define CORTEX_EMU_FAULT_NO_COPROCESSOR 8
+
+#define CORTEX_EMU_STOP_NONE 0u
+#define CORTEX_EMU_STOP_UNCLASSIFIED_INSN 1u
 
 /* ── Register indices for get_reg / set_reg ──────────────────────────── */
 #define CORTEX_EMU_REG_XPSR 16
@@ -120,6 +124,12 @@ int cortex_emu_configure_memory(cortex_emu_t *emu, uint32_t core, uint32_t flash
 
 /** Configure the optional single-precision FPU on M4/M7/M33 before reset; returns 0 or -1. */
 int cortex_emu_configure_fpu(cortex_emu_t *emu, uint32_t enabled);
+/** Stop on unclassified Thumb-32 execution instead of entering a guest HardFault.
+ * Configure after selecting the core and device. Reset is required after a stop.
+ * Returns -1 for invalid arguments or the RP2350 multicore profile. */
+int cortex_emu_configure_unimplemented_stop(cortex_emu_t *emu, uint32_t enabled);
+uint32_t cortex_emu_get_execution_stop(const cortex_emu_t *emu);
+uint32_t cortex_emu_get_execution_stop_address(const cortex_emu_t *emu);
 
 /** Configure 1 to 64 external interrupt lines on checked Generic memory (up to 32 on M0/M0+).
  *  Call after configuring memory and before resetting. Returns 0 or -1 on invalid input. */
