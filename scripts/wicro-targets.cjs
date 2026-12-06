@@ -6,10 +6,10 @@ const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 
-const supportedCores = new Set(['cortex-m0', 'cortex-m0plus', 'cortex-m3', 'cortex-m4', 'cortex-m33']);
+const supportedCores = new Set(['cortex-m0', 'cortex-m0plus', 'cortex-m3', 'cortex-m4', 'cortex-m7', 'cortex-m33']);
 const compilerTargets = { 'cortex-m0': 'armv6m', 'cortex-m0plus': 'armv6m', 'cortex-m3': 'armv7-m',
     'cortex-m4': 'armv7e-m', 'cortex-m7': 'armv7e-m', 'cortex-m33': 'armv8m-mainline' };
-const coreIds = { 'cortex-m0': 0, 'cortex-m0plus': 1, 'cortex-m3': 2, 'cortex-m4': 3, 'cortex-m33': 4 };
+const coreIds = { 'cortex-m0': 0, 'cortex-m0plus': 1, 'cortex-m3': 2, 'cortex-m4': 3, 'cortex-m33': 4, 'cortex-m7': 5 };
 const workload = `
 typedef unsigned int word;
 _Static_assert(sizeof(word) == 4, "word must be 32-bit");

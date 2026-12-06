@@ -43,6 +43,7 @@ test('Wicro hard-float DSP and FPU workloads execute on generic cores', async ()
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-emu-wicro-'));
     try {
         for (const [cpu, core, target, fpu] of [['cortex-m4', 3, 'armv7e-m', 'fpv4-sp-d16'],
+            ['cortex-m7', 5, 'armv7e-m', 'fpv5-sp-d16'],
             ['cortex-m33', 4, 'armv8m-mainline', 'fpv5-sp-d16']]) {
             const compiled = await toolchain.compileSource(source, target, { mcpu: cpu },
                 { compilerFlags: ['-ffreestanding', '-fno-builtin', '-Os', `-mfpu=${fpu}`, '-mfloat-abi=hard'] });

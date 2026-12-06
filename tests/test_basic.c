@@ -127,11 +127,14 @@ static void test_smla_halfwords(void) {
 }
 
 static void test_generic_fpu(void) {
-    const uint32_t cores[] = {CORTEX_EMU_CORE_M4, CORTEX_EMU_CORE_M33};
+    const uint32_t cores[] = {CORTEX_EMU_CORE_M4, CORTEX_EMU_CORE_M33, CORTEX_EMU_CORE_M7};
     for (size_t core = 0; core < sizeof cores / sizeof cores[0]; ++core) {
         cortex_emu_t *machine = cortex_emu_create();
         if (!machine) die("generic FPU allocation");
         cortex_emu_configure(machine, cores[core], 0x08000000, 16384, 0x20000000, 2048, 8000000);
+        if (cores[core] == CORTEX_EMU_CORE_M7 &&
+            (machine->cpu_architecture != EMU_ARCH_V7EM || cortex_emu_read32(machine, 0xe000ed00u) != 0x410fc270u))
+            die("M7 architecture and CPUID");
         if (cortex_emu_configure_fpu(machine, 1)) die("generic FPU configuration");
         cortex_emu_load_flash(machine, 0, 0x20000800u);
         cortex_emu_load_flash(machine, 4, 0x08000009u);
@@ -173,7 +176,7 @@ static void test_generic_fpu(void) {
 }
 
 static void test_parallel_arithmetic(void) {
-    const uint32_t cores[] = {CORTEX_EMU_CORE_M4, CORTEX_EMU_CORE_M33};
+    const uint32_t cores[] = {CORTEX_EMU_CORE_M4, CORTEX_EMU_CORE_M33, CORTEX_EMU_CORE_M7};
     for (size_t core = 0; core < sizeof cores / sizeof cores[0]; ++core) {
         cortex_emu_t *machine = cortex_emu_create();
         if (!machine) die("parallel arithmetic allocation");

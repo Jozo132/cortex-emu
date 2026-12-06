@@ -248,6 +248,7 @@ uint32_t emu_scb_read(cortex_emu_t *emu, uint32_t addr) {
         if (emu->core_type == CORTEX_EMU_CORE_M0PLUS) return 0x410CC601u;
         if (emu->core_type == CORTEX_EMU_CORE_M3) return 0x412FC230u;
         if (emu->core_type == CORTEX_EMU_CORE_M4) return 0x410FC241u;
+        if (emu->core_type == CORTEX_EMU_CORE_M7) return 0x410FC270u;
     }
     if (reg == 0x04) return (uint32_t)emu->active_exception | (emu->pendsv_pending << 28) | (emu->systick_pending << 26);
     if (reg == 0x14) return emu->scb_ccr;

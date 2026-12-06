@@ -84,10 +84,13 @@ tty: .asciz ":tt"
             '-semihosting-config', 'enable=on,target=native', '-kernel', 'test.elf'], { cwd: directory });
         assert.equal(qemu.length, vectors.length * 4);
         vectors.forEach((vector, index) => assert.equal(qemu.readUInt32LE(index * 4), vector.value, `QEMU vector ${index}`));
+        const qemuM7 = command('qemu-system-arm', ['-M', 'mps2-an500', '-nographic', '-monitor', 'none', '-serial', 'none',
+            '-semihosting-config', 'enable=on,target=native', '-kernel', 'test.elf'], { cwd: directory });
+        assert.deepEqual(qemuM7, qemu);
         const binary = fs.readFileSync(path.join(__dirname, '../wasm/dist/cortex_emu.wasm'));
         const { instance } = await WebAssembly.instantiate(binary, { env: { cortex_emu_custom_v1: () => 0 } });
         const emu = instance.exports;
-        for (const core of [3, 4]) {
+        for (const core of [3, 4, 5]) {
             emu.initialize();
             const handle = emu.cortex_emu_create();
             assert.equal(emu.cortex_emu_configure_memory(handle, core, 0, 65536, 0x20000000, 65536, 0), 0);

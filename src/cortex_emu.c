@@ -260,10 +260,10 @@ void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base,
     emu->core_type = core;
     emu->cpu_architecture = core == CORTEX_EMU_CORE_M0 || core == CORTEX_EMU_CORE_M0PLUS ? EMU_ARCH_V6M
                             : core == CORTEX_EMU_CORE_M3                                 ? EMU_ARCH_V7M
-                            : core == CORTEX_EMU_CORE_M4                                 ? EMU_ARCH_V7EM
+                            : core == CORTEX_EMU_CORE_M4 || core == CORTEX_EMU_CORE_M7   ? EMU_ARCH_V7EM
                             : core == CORTEX_EMU_CORE_M33                                ? EMU_ARCH_V8M_MAIN
                                                                                          : EMU_ARCH_UNKNOWN;
-    emu->cpu_features = core == CORTEX_EMU_CORE_M4 || core == CORTEX_EMU_CORE_M33 ? EMU_FEATURE_DSP : 0;
+    emu->cpu_features = core == CORTEX_EMU_CORE_M4 || core == CORTEX_EMU_CORE_M7 || core == CORTEX_EMU_CORE_M33 ? EMU_FEATURE_DSP : 0;
     if (core == CORTEX_EMU_CORE_M4 && emu->device_type == CORTEX_EMU_DEVICE_STM32F401) emu->cpu_features |= EMU_FEATURE_FPU;
     emu->external_irq_count = 0;
     emu->flash_base = flash_base;
@@ -292,7 +292,7 @@ void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base,
 
 int cortex_emu_configure_memory(cortex_emu_t *emu, uint32_t core, uint32_t flash_base, uint32_t flash_size, uint32_t sram_base,
                                 uint32_t sram_size, uint32_t clock_hz) {
-    if (!emu || core > CORTEX_EMU_CORE_M33 || !flash_size || !sram_size || flash_base >= 0x40000000u ||
+    if (!emu || core > CORTEX_EMU_CORE_M7 || !flash_size || !sram_size || flash_base >= 0x40000000u ||
         flash_size > 0x40000000u - flash_base || sram_base >= 0x40000000u || sram_size > 0x40000000u - sram_base ||
         (flash_base < sram_base + sram_size && sram_base < flash_base + flash_size))
         return -1;
@@ -307,7 +307,8 @@ int cortex_emu_configure_memory(cortex_emu_t *emu, uint32_t core, uint32_t flash
 }
 
 int cortex_emu_configure_fpu(cortex_emu_t *emu, uint32_t enabled) {
-    if (!emu || enabled > 1u || (emu->core_type != CORTEX_EMU_CORE_M4 && emu->core_type != CORTEX_EMU_CORE_M33) ||
+    if (!emu || enabled > 1u ||
+        (emu->core_type != CORTEX_EMU_CORE_M4 && emu->core_type != CORTEX_EMU_CORE_M7 && emu->core_type != CORTEX_EMU_CORE_M33) ||
         emu->device_type == CORTEX_EMU_DEVICE_RP2350)
         return -1;
     if (enabled)

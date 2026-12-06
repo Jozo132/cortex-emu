@@ -38,6 +38,7 @@ class CortexEmu {
     static CORE_M3     = 2
     static CORE_M4     = 3
     static CORE_M33    = 4
+    static CORE_M7     = 5
     static DEVICE_GENERIC = 0
     static DEVICE_STM32F401 = 1
     static DEVICE_LEGACY_M0 = 0

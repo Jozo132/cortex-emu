@@ -68,8 +68,9 @@
     "Existing M33 defaults retain DSP for compatibility and cannot yet model every optional-feature configuration.",
     "SMLA and SMUL tests cover selected operands and deterministic arithmetic cases, not every restriction or architecture revision.",
     "SSAT16 and USAT16 tests cover all saturation widths and selected deterministic operands, not all restrictions or architecture revisions.",
-    "Parallel add/subtract differential testing covers selected operands and flags against QEMU Cortex-M4, not all register restrictions, cores or silicon.",
+    "Parallel add/subtract differential testing covers selected operands and flags against QEMU Cortex-M4 and Cortex-M7, not all register restrictions, cores or silicon.",
     "Single-precision VLDR and VSTR differential testing covers register and immediate-offset examples, not all faults or addressing conditions.",
+    "The Cortex-M7 selector lacks cache, TCM, double-precision floating point, processor-specific system behavior and timing models.",
     "Cortex-M7, M23, M55, M85, MVE and general floating-point execution are not implemented as complete configurations.",
     "The existing unimplemented-instruction diagnostic currently enters HardFault; it is not an out-of-band stop."
   ]

@@ -38,6 +38,7 @@ extern "C" {
 #define CORTEX_EMU_CORE_M3 2
 #define CORTEX_EMU_CORE_M4 3
 #define CORTEX_EMU_CORE_M33 4
+#define CORTEX_EMU_CORE_M7 5
 
 #define CORTEX_EMU_DEVICE_GENERIC 0
 #define CORTEX_EMU_DEVICE_STM32F401 1
@@ -102,7 +103,7 @@ void cortex_emu_destroy(cortex_emu_t *emu);
  * ═══════════════════════════════════════════════════════════════════════ */
 
 /** Configure the emulator for a specific device.
- *  @param core       One of CORTEX_EMU_CORE_M0..M4.
+ *  @param core       One of the CORTEX_EMU_CORE_* selectors.
  *  @param flash_base Flash start address (e.g. 0x08000000).
  *  @param flash_size Flash size in bytes.
  *  @param sram_base  SRAM start address (e.g. 0x20000000).
@@ -117,7 +118,7 @@ void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base,
 int cortex_emu_configure_memory(cortex_emu_t *emu, uint32_t core, uint32_t flash_base, uint32_t flash_size, uint32_t sram_base,
                                 uint32_t sram_size, uint32_t clock_hz);
 
-/** Configure the optional single-precision FPU on M4/M33 before reset; returns 0 or -1. */
+/** Configure the optional single-precision FPU on M4/M7/M33 before reset; returns 0 or -1. */
 int cortex_emu_configure_fpu(cortex_emu_t *emu, uint32_t enabled);
 
 /** Configure 1 to 64 external interrupt lines on checked Generic memory (up to 32 on M0/M0+).

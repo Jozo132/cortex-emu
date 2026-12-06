@@ -83,10 +83,13 @@ ${inputs}
         const qemu = command('qemu-system-arm', ['-M', 'mps2-an386', '-nographic', '-monitor', 'none', '-serial', 'none',
             '-semihosting-config', 'enable=on,target=native', '-kernel', 'test.elf'], { cwd: directory, maxBuffer: 1024 * 1024 });
         assert.equal(qemu.length, vectors.length * 8);
+        const qemuM7 = command('qemu-system-arm', ['-M', 'mps2-an500', '-nographic', '-monitor', 'none', '-serial', 'none',
+            '-semihosting-config', 'enable=on,target=native', '-kernel', 'test.elf'], { cwd: directory, maxBuffer: 1024 * 1024 });
+        assert.deepEqual(qemuM7, qemu);
         const binary = fs.readFileSync(path.join(__dirname, '../wasm/dist/cortex_emu.wasm'));
         const { instance } = await WebAssembly.instantiate(binary, { env: { cortex_emu_custom_v1: () => 0 } });
         const emu = instance.exports;
-        for (const core of [3, 4]) {
+        for (const core of [3, 4, 5]) {
             emu.initialize();
             const handle = emu.cortex_emu_create();
             emu.cortex_emu_configure(handle, core, 0x08000000, 16384, 0x20000000, 2048, 8000000);

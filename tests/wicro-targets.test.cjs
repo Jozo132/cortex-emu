@@ -12,7 +12,7 @@ test('Wicro targets preserve distinct support and evidence states', () => {
     assert.equal(board.fpu, null);
     assert.equal(board.execution, 'not-run');
     assert.equal(board.siliconAgreement, 'not-tested');
-    assert.equal(describeBoard({ name: 'm7', kind: 'board', metadata: { cpu: 'cortex-m7' } }).genericCpu, 'unsupported-or-unknown');
+    assert.equal(describeBoard({ name: 'm7', kind: 'board', metadata: { cpu: 'cortex-m7' } }).genericCpu, 'available-partial');
     assert.equal(describeBoard({ name: 'unknown', kind: 'board', metadata: { architecture: 'armv7-m' } }).classification, 'arm-core-unknown');
     assert.equal(describeBoard({ name: 'sdk', kind: 'platform' }), null);
     const unknown = describeCatalogueCore('stm32', 'example', 'stm32u5', { name: 'cm33', type_full: null });

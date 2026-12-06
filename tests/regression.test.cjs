@@ -703,7 +703,7 @@ describe('behavior: target isolation and peripheral contracts', () => {
     })
 
     test('generic optional FPU executes shared instructions and enforces CPACR', async context => {
-        for (const core of [3, 4]) {
+        for (const core of [3, 4, 5]) {
             for (const [access, unprivileged, allowed] of [[0, 0, false], [0x00500000, 0, true],
                 [0x00500000, 1, false], [0x00f00000, 1, true]]) {
                 const { emu, handle, load, read, write, step, active } = await create(context, core, 0)
