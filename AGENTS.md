@@ -18,5 +18,6 @@ Read and follow this file before changing emulator code or history. Organize the
 
 ## Commits and history
 
+- Use repository-relative paths in commit subjects, bodies, and newly added text. Do not record Linux, macOS, Windows, or UNC workstation checkout paths. URLs and legitimate system tool paths are allowed.
 - Commit at major verified checkpoints, one independently testable capability or fix per commit. Separate independent CPU, peripheral, and policy changes. Name the subject for the instruction, peripheral behavior, or defect, not the downstream workload.
 - Document the evidence, design boundary, exact verification commands and results, and remaining limits in the commit body. Verify each commit on the intended local branch. When used as a submodule, commit and verify emulator changes before updating the parent pin. Do not rewrite upstream history or push without authorization.
