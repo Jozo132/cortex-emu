@@ -2117,13 +2117,23 @@ void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
                 block->gpio_base = rp2350_atomic_write(addr, block->gpio_base, val) & 0x10u;
                 return;
             }
-            if (pio_register == 0 && !(val & ~0xfffu)) {
+            if (pio_register == 0 && !(val & ~0x07ff0fffu)) {
                 uint32_t next = rp2350_atomic_write(addr, block->control, val);
                 block->control = next & 15u;
                 for (unsigned index = 0; index < 4; ++index) {
                     rp2350_pio_sm_t *sm = &block->sm[index];
                     if (next & (0x10u << index)) sm->isr = sm->shift_count = 0;
                     if (next & (0x100u << index)) sm->phase = 0;
+                }
+                for (unsigned direction = 0; direction < 2; ++direction) {
+                    rp2350_pio_t *neighbor = &emu->rp2350_pio[(pio + 2u - direction) % 3u];
+                    unsigned mask = (next >> (16u + 4u * direction)) & 15u;
+                    if (next & (1u << 25)) neighbor->control &= ~mask;
+                    else if (next & (1u << 24)) neighbor->control |= mask;
+                    if (next & (1u << 26)) {
+                        for (unsigned index = 0; index < 4; ++index)
+                            if (mask & (1u << index)) neighbor->sm[index].phase = 0;
+                    }
                 }
                 return;
             }

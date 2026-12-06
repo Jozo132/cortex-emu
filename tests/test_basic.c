@@ -616,6 +616,19 @@ static void test_rp2350_pio_set_pindirs(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_rp2350_pio_neighbor_control(void) {
+    const uint32_t first = 0x50200000u, middle = 0x50300000u, last = 0x50400000u;
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine || cortex_emu_configure_rp2350(machine, 4u << 20)) die("RP2350 configuration");
+    cortex_emu_write32(machine, first + 0x2000u, 0x05240101u);
+    if (cortex_emu_read32(machine, first) != 1 || cortex_emu_read32(machine, middle) != 2 ||
+        cortex_emu_read32(machine, last) != 4) die("RP2350 PIO neighbor enable must wrap the block order");
+    cortex_emu_write32(machine, first + 0x2000u, 0x03040000u);
+    if (cortex_emu_read32(machine, first) != 1 || cortex_emu_read32(machine, middle) != 2 ||
+        cortex_emu_read32(machine, last) != 0) die("RP2350 PIO neighbor disable must take precedence");
+    cortex_emu_destroy(machine);
+}
+
 static void test_rp2350_timer_alarm(void) {
     const uint32_t timer = 0x400b0000u, pending = 0xe000e200u;
     cortex_emu_t *machine = cortex_emu_create();
@@ -653,6 +666,7 @@ int main(int argc, char **argv) {
     test_rp2350_pio_dma();
     test_rp2350_pio_pin_capture();
     test_rp2350_pio_set_pindirs();
+    test_rp2350_pio_neighbor_control();
     test_rp2350_timer_alarm();
     test_image_loaders();
     test_mrs_apsr();
