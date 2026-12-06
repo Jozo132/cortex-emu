@@ -62,6 +62,9 @@
     {"id":"UHSAX-T1","mnemonic":"UHSAX","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
     {"id":"VLDR-single-imm","mnemonic":"VLDR","encoding":"single-imm","requires":"FPU single-precision","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
     {"id":"VSTR-single-imm","mnemonic":"VSTR","encoding":"single-imm","requires":"FPU single-precision","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"VMOV-single-register","mnemonic":"VMOV","encoding":"single-register","requires":"FPU single-precision","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"VABS-single-register","mnemonic":"VABS","encoding":"single-register","requires":"FPU single-precision","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"VNEG-single-register","mnemonic":"VNEG","encoding":"single-register","requires":"FPU single-precision","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
     {"id":"SMLAD-T1","mnemonic":"SMLAD","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
     {"id":"SMLADX-T1","mnemonic":"SMLADX","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
     {"id":"SMUAD-T1","mnemonic":"SMUAD","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
@@ -100,6 +103,7 @@
     "Dual multiply and byte difference differential testing covers selected operands and flags against QEMU Cortex-M4 and Cortex-M7, not all operand restrictions or silicon.",
     "Word-halfword, high-word and long halfword multiply differential testing covers selected operands and flags against QEMU Cortex-M4 and Cortex-M7, not all operand restrictions or silicon.",
     "Single-precision VLDR and VSTR differential testing covers register and immediate-offset examples, not all faults or addressing conditions.",
+    "Single-precision VMOV register, VABS and VNEG differential testing covers selected bit patterns and register aliases, not silicon or every context.",
     "The Cortex-M7 selector lacks cache, TCM, double-precision floating point, processor-specific system behavior and timing models.",
     "Cortex-M7, M23, M55, M85, MVE and general floating-point execution are not implemented as complete configurations.",
     "The optional out-of-band Thumb-32 stop reports unclassified instructions, not a complete distinction between unsupported and architecturally invalid encodings."

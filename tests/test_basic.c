@@ -171,6 +171,23 @@ static void test_generic_fpu(void) {
         uint32_t previous_faults = cortex_emu_get_fault_count(machine);
         cortex_emu_step(machine);
         if (cortex_emu_get_fault_count(machine) == previous_faults) die("VLDR requires CPACR access");
+        const uint32_t unary[] = {0x0a60eeb0u, 0x1ae1eeb0u, 0x2a62eeb1u};
+        for (size_t instruction = 0; instruction < sizeof unary / sizeof unary[0]; ++instruction) {
+            cortex_emu_load_flash(machine, 8, unary[instruction]);
+            cortex_emu_reset(machine);
+            previous_faults = cortex_emu_get_fault_count(machine);
+            cortex_emu_step(machine);
+            if (cortex_emu_get_fault_count(machine) == previous_faults ||
+                cortex_emu_get_fault_code(machine) != CORTEX_EMU_FAULT_NO_COPROCESSOR)
+                die("FPU unary instruction requires CPACR access");
+            cortex_emu_reset(machine);
+            cortex_emu_write32(machine, 0xe000ed88u, 0x00f00000u);
+            machine->fpu_fpscr = 0xa000009fu;
+            uint32_t xpsr = machine->xpsr;
+            cortex_emu_step(machine);
+            if (machine->fpu_fpscr != 0xa000009fu || machine->xpsr != xpsr || cortex_emu_get_fault_count(machine) != previous_faults + 1u)
+                die("FPU unary instruction preserves status");
+        }
         cortex_emu_destroy(machine);
     }
 }

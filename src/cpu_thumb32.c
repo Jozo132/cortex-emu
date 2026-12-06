@@ -1341,13 +1341,24 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         return 2;
     }
 
-    if (((hw1 & 0xffb0u) == 0xeeb0u && (hw2 & 0x0ff0u) == 0x0a00u) || ((hw1 & 0xffe0u) == 0xee00u && (hw2 & 0x0f7fu) == 0x0a10u) ||
+    int fp_unary = (hw1 & 0xffbeu) == 0xeeb0u && (hw2 & 0x0f50u) == 0x0a40u && !((hw1 & 1u) && (hw2 & 0x80u));
+    if (fp_unary || ((hw1 & 0xffb0u) == 0xeeb0u && (hw2 & 0x0ff0u) == 0x0a00u) ||
+        ((hw1 & 0xffe0u) == 0xee00u && (hw2 & 0x0f7fu) == 0x0a10u) ||
         (((hw1 & 0xffb0u) == 0xee30u || (hw1 & 0xffb0u) == 0xee20u || (hw1 & 0xffb0u) == 0xee80u) && (hw2 & 0x0f10u) == 0x0a00u)) {
         if (!(emu->cpu_features & EMU_FEATURE_FPU)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_NO_COPROCESSOR);
         uint32_t access = (emu->fpu_cpacr >> 20) & 15u;
         if (access != 15u && !(access == 5u && (emu->active_exception || !(emu->control & 1u))))
             return emu_hard_fault(emu, CORTEX_EMU_FAULT_NO_COPROCESSOR);
         if (emu->fpu_fpccr & 0x80000000u) emu->control |= 4u;
+        if (fp_unary) {
+            uint32_t destination = (((hw2 >> 12) & 15u) << 1) | ((hw1 >> 6) & 1u);
+            uint32_t source = ((hw2 & 15u) << 1) | ((hw2 >> 5) & 1u);
+            uint32_t value = emu->fpu_registers[source];
+            if (hw2 & 0x80u) value &= 0x7fffffffu;
+            if (hw1 & 1u) value ^= 0x80000000u;
+            emu->fpu_registers[destination] = value;
+            return 1;
+        }
         if ((hw1 & 0xffb0u) == 0xeeb0u) {
             uint32_t immediate = ((hw1 & 15u) << 4) | (hw2 & 15u);
             uint32_t exponent = ((immediate & 0x40u) ? 0x7cu : 0x80u) | ((immediate >> 4) & 3u);

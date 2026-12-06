@@ -20,13 +20,22 @@ test('single-precision VLDR and VSTR agree with QEMU Cortex-M4', async () => {
     const vectors = Array.from({ length: 128 }, (_, index) => ({
         reg: index % 32, input: ((next() % 511) - 255) * 4, output: ((next() % 511) - 255) * 4, value: next()
     }));
-    const instructions = vectors.map(({ reg, input, output, value }) => `
+    for (const op of ['vmov', 'vabs', 'vneg']) {
+        for (let index = 0; index < 32; ++index) {
+            const special = [0, 0x80000000, 0x7f800000, 0xff800000, 0x7fc00001, 0x7f800001, 0xffc00001, 1];
+            for (const dest of [index, (index + 7) % 32])
+                vectors.push({ reg: index, dest, op, input: 0, output: 4,
+                    value: index < special.length ? special[index] : next() });
+        }
+    }
+    const instructions = vectors.map(({ reg, dest, op, input, output, value }) => `
 movw r0, #${value & 65535}
 movt r0, #${value >>> 16}
 ${input < 0 ? 'sub' : 'add'}.w r1, r6, #${Math.abs(input)}
 str r0, [r1]
 vldr s${reg}, [r6, #${input}]
-vstr s${reg}, [r6, #${output}]
+${op ? `${op}.f32 s${dest}, s${reg}` : ''}
+vstr s${op ? dest : reg}, [r6, #${output}]
 ${output < 0 ? 'sub' : 'add'}.w r1, r6, #${Math.abs(output)}
 ldr r0, [r1]
 str r0, [r5]
@@ -83,7 +92,11 @@ tty: .asciz ":tt"
         const qemu = command('qemu-system-arm', ['-M', 'mps2-an386', '-nographic', '-monitor', 'none', '-serial', 'none',
             '-semihosting-config', 'enable=on,target=native', '-kernel', 'test.elf'], { cwd: directory });
         assert.equal(qemu.length, vectors.length * 4);
-        vectors.forEach((vector, index) => assert.equal(qemu.readUInt32LE(index * 4), vector.value, `QEMU vector ${index}`));
+        vectors.forEach((vector, index) => {
+            const expected = vector.op === 'vabs' ? vector.value & 0x7fffffff :
+                vector.op === 'vneg' ? (vector.value ^ 0x80000000) >>> 0 : vector.value;
+            assert.equal(qemu.readUInt32LE(index * 4), expected, `QEMU vector ${index}`);
+        });
         const qemuM7 = command('qemu-system-arm', ['-M', 'mps2-an500', '-nographic', '-monitor', 'none', '-serial', 'none',
             '-semihosting-config', 'enable=on,target=native', '-kernel', 'test.elf'], { cwd: directory });
         assert.deepEqual(qemuM7, qemu);
@@ -100,7 +113,7 @@ tty: .asciz ":tt"
             new Uint8Array(emu.memory.buffer, address, image.length).set(image);
             assert.equal(emu.cortex_emu_load_elf_flash(handle, address, image.length), 0);
             emu.cortex_emu_reset(handle);
-            for (let step = 0; step < 3000 && emu.cortex_emu_read32(handle, 0x20000000) !== 1; ++step) {
+            for (let step = 0; step < 5000 && emu.cortex_emu_read32(handle, 0x20000000) !== 1; ++step) {
                 const pc = emu.cortex_emu_get_reg(handle, 15) >>> 0;
                 emu.cortex_emu_step(handle);
                 assert.equal(emu.cortex_emu_get_fault_count(handle), 0, `core ${core}, PC ${pc.toString(16)}`);

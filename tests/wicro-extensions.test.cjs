@@ -23,6 +23,8 @@ void Reset_Handler(void) {
     __asm__ volatile("smmlar %0, %1, %2, %3" : "=r"(high) : "r"(left), "r"(right), "r"(mailbox[2]));
     volatile float *values = (volatile float *)mailbox;
     float result = values[4] + values[5];
+    float negated;
+    __asm__ volatile("vneg.f32 %0, %1" : "=t"(negated) : "t"(values[4]));
     mailbox[6] = sum;
     mailbox[7] = saturated;
     mailbox[8] = exchanged;
@@ -31,6 +33,7 @@ void Reset_Handler(void) {
     mailbox[12] = differences;
     mailbox[13] = halfword;
     mailbox[14] = high;
+    values[15] = negated;
     mailbox[10] = 0x50415353u;
     for (;;) {}
 }
@@ -61,7 +64,7 @@ test('Wicro hard-float DSP and FPU workloads execute on generic cores', async ()
             fs.writeFileSync(elf, linked.elf);
             const disassembly = spawnSync('arm-none-eabi-objdump', ['-d', elf], { encoding: 'utf8' });
             assert.equal(disassembly.status, 0, disassembly.stderr);
-            for (const instruction of ['sadd8', 'qsub16', 'uasx', 'smuad', 'usad8', 'smlawb', 'smmlar', 'vadd.f32'])
+            for (const instruction of ['sadd8', 'qsub16', 'uasx', 'smuad', 'usad8', 'smlawb', 'smmlar', 'vadd.f32', 'vneg.f32'])
                 assert.ok(disassembly.stdout.includes(instruction), `${cpu} did not emit ${instruction}`);
             emu.initialize();
             const handle = emu.cortex_emu_create();
@@ -80,8 +83,8 @@ test('Wicro hard-float DSP and FPU workloads execute on generic cores', async ()
                 emu.cortex_emu_step(handle);
                 if (emu.cortex_emu_get_fault_count(handle) || (emu.cortex_emu_read32(handle, 0x20000028) >>> 0) === 0x50415353) break;
             }
-            const actual = [6, 7, 8, 9, 10, 11, 12, 13, 14].map(index => emu.cortex_emu_read32(handle, 0x20000000 + index * 4) >>> 0);
-            assert.deepEqual(actual, [0x80000000, 0x7fff8000, 0xffff0001, 0x40700000, 0x50415353, 0x00bd42ff, 634, 0x80fe027d, 0x80bec27d],
+            const actual = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(index => emu.cortex_emu_read32(handle, 0x20000000 + index * 4) >>> 0);
+            assert.deepEqual(actual, [0x80000000, 0x7fff8000, 0xffff0001, 0x40700000, 0x50415353, 0x00bd42ff, 634, 0x80fe027d, 0x80bec27d, 0xbfc00000],
                 `${cpu}: faults=${emu.cortex_emu_get_fault_count(handle)}, instruction PC=${faultPc.toString(16)}\n${disassembly.stdout}`);
             assert.equal(emu.cortex_emu_get_fault_count(handle), 0);
             emu.cortex_emu_destroy(handle);
