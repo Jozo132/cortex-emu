@@ -291,7 +291,14 @@ int cortex_emu_configure_rp2350(cortex_emu_t *emu, uint32_t flash_size) {
     emu->external_irq_count = 52;
     emu->device_type = CORTEX_EMU_DEVICE_RP2350;
     emu->rp2350_rom_loaded = 0;
+    cortex_emu_set_rp2350_gpio_drive(emu, 0, 0);
     return 0;
+}
+
+void cortex_emu_set_rp2350_gpio_drive(cortex_emu_t *emu, uint32_t mask, uint32_t levels) {
+    if (!emu || emu->device_type != CORTEX_EMU_DEVICE_RP2350) return;
+    emu->rp2350_gpio_external_mask = mask & 0x3fffffffu;
+    emu->rp2350_gpio_external_levels = levels & emu->rp2350_gpio_external_mask;
 }
 
 int cortex_emu_load_rp2350_rom(cortex_emu_t *emu, const uint8_t *image, uint32_t size) {
@@ -1214,7 +1221,11 @@ static uint32_t rp2350_gpio_status(const cortex_emu_t *emu, unsigned pin) {
     unsigned oe = rp2350_gpio_override(sio && ((emu->rp2350_gpio_oe >> pin) & 1u), (ctrl >> 14) & 3u);
     unsigned out = rp2350_gpio_override(sio && ((emu->rp2350_gpio_out >> pin) & 1u), (ctrl >> 12) & 3u);
     unsigned level = 0;
-    if ((pad & 0x140u) == 0x40u) level = !(pad & 0x80u) && oe ? out : (pad & 0xcu) == 8u;
+    if ((pad & 0x140u) == 0x40u) {
+        if (!(pad & 0x80u) && oe) level = out;
+        else if (emu->rp2350_gpio_external_mask & (1u << pin)) level = (emu->rp2350_gpio_external_levels >> pin) & 1u;
+        else level = (pad & 0xcu) == 8u;
+    }
     return (out << 9) | (oe << 13) | (level << 17);
 }
 

@@ -123,6 +123,8 @@ int cortex_emu_configure_irq_count(cortex_emu_t *emu, uint32_t count);
 
 /** Experimental Secure core-0 startup from flash vectors with XIP already available. */
 int cortex_emu_configure_rp2350(cortex_emu_t *emu, uint32_t flash_size);
+/** Set external digital drive on RP2350 GPIO 0-29. Unmasked pins are released; fixture drive survives device reset. */
+void cortex_emu_set_rp2350_gpio_drive(cortex_emu_t *emu, uint32_t mask, uint32_t levels);
 int cortex_emu_load_rp2350_rom(cortex_emu_t *emu, const uint8_t *image, uint32_t size);
 int cortex_emu_start_rp2350_core1(cortex_emu_t *emu, uint32_t rom_thumb_entry);
 /* Bits 0-1 stall cores, bits 2-3 halt them in debug, bit 4 marks JTAG bus access. */

@@ -432,6 +432,18 @@ static void test_rp2350_watchdog(void) {
     cortex_emu_reset(machine);
     if (cortex_emu_read32(machine, ctrl) != pause_mask || cortex_emu_read32(machine, reason))
         die("RP2350 watchdog cold reset defaults");
+    const uint32_t pad = 0x40038004u, gpio_status = 0x40028000u, gpio_in = 0xd0000004u;
+    cortex_emu_set_rp2350_gpio_drive(machine, 1, 1);
+    if (cortex_emu_read32(machine, gpio_in) & 1u) die("RP2350 isolated pad must not sample external drive");
+    cortex_emu_write32(machine, pad, 0x44u);
+    if (!(cortex_emu_read32(machine, gpio_in) & 1u) || cortex_emu_read32(machine, gpio_status) != (1u << 17))
+        die("RP2350 external high must override pull-down without asserting output enable");
+    cortex_emu_write32(machine, pad, 0x48u);
+    cortex_emu_set_rp2350_gpio_drive(machine, 1, 0);
+    if (cortex_emu_read32(machine, gpio_in) & 1u) die("RP2350 external low must override pull-up");
+    cortex_emu_set_rp2350_gpio_drive(machine, 0, 0);
+    if (!(cortex_emu_read32(machine, gpio_in) & 1u)) die("RP2350 released external drive must restore pull-up");
+    cortex_emu_set_rp2350_gpio_drive(machine, 1, 1);
     for (unsigned word = 0; word < 8; ++word) cortex_emu_write32(machine, scratch + 4 * word, 0xfeed0000u + word);
     cortex_emu_write32(machine, wdsel, 0x01fffff3u);
     cortex_emu_write32(machine, 0x40028004u, 5);
@@ -461,6 +473,8 @@ static void test_rp2350_watchdog(void) {
     if (cortex_emu_read32(machine, reason) != 1 || cortex_emu_read32(machine, ctrl) != pause_mask ||
         cortex_emu_read32(machine, 0xd0000030u) || (cortex_emu_read32(machine, 0x40028000u) & (1u << 13)))
         die("RP2350 watchdog timeout must reset GPIO and latch TIMER");
+    cortex_emu_write32(machine, pad, 0x44u);
+    if (!(cortex_emu_read32(machine, gpio_in) & 1u)) die("RP2350 watchdog reset must preserve external drive");
     for (unsigned word = 0; word < 8; ++word)
         if (cortex_emu_read32(machine, scratch + 4 * word) != 0xfeed0000u + word) die("RP2350 watchdog must retain scratch");
     cortex_emu_write32(machine, wdsel, 0x01fffff3u);
