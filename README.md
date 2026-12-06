@@ -1,17 +1,3 @@
-# Local Git checks
-
-With Node 22 and clang-format 21.1.7 installed, run `node scripts/git-checks.cjs install`
-once in each clone, including a clone used as a submodule. Set `CLANG_FORMAT` before
-setup if that formatter is not on the normal Git client's `PATH`; use an executable
-path that works from any directory. Setup keeps and chains existing `commit-msg`
-and `pre-push` hooks in the active hooks directory. Rerun setup after moving the
-clone or changing the Node or formatter installation.
-
-An ordinary push lists outgoing commit SHAs and scans each message and added text.
-It then runs `node scripts/ci.cjs` in a clean checkout of each outgoing tip. New
-refs use advertised remote refs to distinguish published history. Configure the
-GitHub ruleset to require the Formatting workflow's `clang-format` check on the
-protected branches: local hooks are not a server-side enforcement mechanism.
 # Cortex-emu
 
 Cortex-emu runs compiled ARM Cortex-M firmware on a development machine or in a browser. Use it to test a firmware patch before flashing a board: load the baseline and candidate images into separate emulator instances, apply the same inputs, and compare the results your application cares about.
@@ -122,6 +108,21 @@ JavaScript hosts install these profiles with `loadRuntimeProfile(handle, family,
 | Collect physical evidence or compare two firmware images | [Cortex-probe](https://github.com/Jozo132/cortex-probe) |
 
 For a peripheral change, keep device-specific behavior in the appropriate profile and retain a regression for existing callers. For a calibration change, preserve the physical measurements and validate the model on separate cases. Native/WASM agreement checks that the two builds behave consistently. Silicon replay checks whether that behavior matches the measured device.
+
+## Local Git checks
+
+With Node 22 and clang-format 21.1.7 installed, run `node scripts/git-checks.cjs install`
+once in each clone, including a clone used as a submodule. Set `CLANG_FORMAT` before
+setup if that formatter is not on the normal Git client's `PATH`; use an executable
+path that works from any directory. Setup keeps and chains existing `commit-msg`
+and `pre-push` hooks in the active hooks directory. Rerun setup after moving the
+clone or changing the Node or formatter installation.
+
+An ordinary push lists outgoing commit SHAs and scans each message and added text.
+It then runs `node scripts/ci.cjs` in a clean checkout of each outgoing tip. New
+refs use advertised remote refs to distinguish published history. Configure the
+GitHub ruleset to require the Formatting workflow's `clang-format` check on the
+protected branches: local hooks are not a server-side enforcement mechanism.
 
 ## License
 

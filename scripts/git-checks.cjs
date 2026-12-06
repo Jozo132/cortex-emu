@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
-const portable = /(?:^|[^\w./\\-])(?:-[IL])?(?:\/(?:home|mnt|media|Volumes|Users|workspace|workspaces)\/[\w.$~-]|[a-z]:\/+Users\/+[\w.$~-]|(?:\\{2,}|\/{2})[\w.-]+[\\/]+[\w.$~-])/i;
+const portable = /(?:^|[^\w./\\-])(?:-[IL])?(?:\/(?:home|root|mnt|media|Volumes|Users|workspace|workspaces)\/[\w.$~-]|[a-z]:\/+(?:Users|Documents and Settings|workspaces?)\/+[\w.$~-]|(?:\\{2,}|\/{2})[\w.-]+[\\/]+[\w.$~-])/i;
 const hasPath = text => {
     const local = text.replace(/\b([a-z][a-z\d+.-]*):\/\/[^\s<>"'`]+/gi,
         (url, scheme) => scheme.toLowerCase() === 'file' ? url.slice(url[7] === '/' ? 7 : 5) : scheme.length === 1 ? url : 'URL');
@@ -30,7 +30,7 @@ function addedLocations(diff) {
     const locations = [];
     for (const row of diff.split('\n')) {
         if (row.startsWith('diff --git ')) inHunk = false;
-        if (!inHunk && row.startsWith('+++ ')) file = row.slice(4).replace(/^b\//, '');
+        if (!inHunk && row.startsWith('+++ ')) file = row.slice(4).trimEnd().replace(/^b\//, '');
         const hunk = row.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
         if (hunk) { line = Number(hunk[1]); inHunk = true; }
         else if (inHunk && row.startsWith('+')) {
@@ -73,12 +73,13 @@ function revisions(input, remote) {
 function validateTip(tip) {
     const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-push-'));
     const checkout = path.join(temporary, 'checkout');
+    const noHooks = ['-c', `core.hooksPath=${path.join(temporary, 'no-hooks')}`];
     const env = { ...process.env };
     for (const name of git('rev-parse', '--local-env-vars').trim().split('\n')) delete env[name];
     try {
         console.error(`Local CI: ${tip.slice(0, 12)}`);
-        run('git', ['clone', '--quiet', '--shared', '--no-checkout', '--', root, checkout], { env });
-        run('git', ['checkout', '--quiet', '--detach', tip], { cwd: checkout, env });
+        run('git', [...noHooks, 'clone', '--quiet', '--shared', '--no-checkout', '--', root, checkout], { env });
+        run('git', [...noHooks, 'checkout', '--quiet', '--detach', tip], { cwd: checkout, env });
         run(process.execPath, ['scripts/ci.cjs'], { cwd: checkout, env });
     } finally {
         fs.rmSync(temporary, { recursive: true, force: true });
@@ -114,11 +115,12 @@ function main([mode, first, second, ...args]) {
     if (mode === 'dispatch') {
         const input = first === 'pre-push' ? fs.readFileSync(0) : undefined;
         const options = { input, stdio: [input ? 'pipe' : 'inherit', 'inherit', 'inherit'] };
-        if (fs.existsSync(second)) run('sh', ['-c', 'exec "$0" "$@"', second, ...args], options);
+        if (fs.existsSync(second) && (process.platform === 'win32' || fs.statSync(second).mode & 0o111))
+            run('sh', ['-c', 'exec "$0" "$@"', second, ...args], options);
         run('sh', [`.githooks/${first}`, ...args], options);
         return;
     }
-    const diffArgs = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '-U0'];
+    const diffArgs = ['--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--src-prefix=a/', '--dst-prefix=b/', '-U0'];
     if (mode === 'commit-msg') {
         const message = fs.readFileSync(first, 'utf8');
         const locations = messageLocations(message);
