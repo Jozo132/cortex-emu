@@ -325,6 +325,7 @@ struct cortex_emu {
     uint32_t rp2350_gpio_external_mask;
     uint32_t rp2350_gpio_external_levels;
     uint32_t rp2350_timer_armed[2];
+    uint32_t rp2350_timer_alarm[2][4], rp2350_timer_intr[2], rp2350_timer_intf[2];
     uint32_t rp2350_timer_inte[2];
     uint64_t rp2350_timer_count[2];
     uint64_t rp2350_timer_phase[2];

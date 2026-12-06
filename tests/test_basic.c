@@ -616,6 +616,29 @@ static void test_rp2350_pio_set_pindirs(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_rp2350_timer_alarm(void) {
+    const uint32_t timer = 0x400b0000u, pending = 0xe000e200u;
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine || cortex_emu_configure_rp2350(machine, 4u << 20)) die("RP2350 configuration");
+    cortex_emu_load_flash(machine, 0, 0x20001000u);
+    cortex_emu_load_flash(machine, 4, 0x10000009u);
+    cortex_emu_load_flash(machine, 8, 0xe7fee7feu);
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0x40023000u, 1u << 23);
+    cortex_emu_write32(machine, 0x4010801cu, 1);
+    cortex_emu_write32(machine, 0x40108018u, 1);
+    cortex_emu_write32(machine, timer + 0x14u, 2);
+    cortex_emu_write32(machine, timer + 0x40u, 2);
+    if (cortex_emu_read32(machine, timer + 0x20u) != 2) die("RP2350 alarm must arm on write");
+    for (unsigned step = 0; step < 512; ++step) cortex_emu_step(machine);
+    if (cortex_emu_read32(machine, timer + 0x20u) || cortex_emu_read32(machine, timer + 0x3cu) != 2 ||
+        cortex_emu_read32(machine, timer + 0x48u) != 2 || !(cortex_emu_read32(machine, pending) & 2))
+        die("RP2350 alarm must disarm and raise its interrupt at compare");
+    cortex_emu_write32(machine, timer + 0x3cu, 2);
+    if (cortex_emu_read32(machine, timer + 0x48u)) die("RP2350 alarm raw IRQ must clear on write-one");
+    cortex_emu_destroy(machine);
+}
+
 int main(int argc, char **argv) {
     if (argc == 3) {
         test_archived_probe_images(argv[1], argv[2]);
@@ -630,6 +653,7 @@ int main(int argc, char **argv) {
     test_rp2350_pio_dma();
     test_rp2350_pio_pin_capture();
     test_rp2350_pio_set_pindirs();
+    test_rp2350_timer_alarm();
     test_image_loaders();
     test_mrs_apsr();
     test_thumb2_uxtb();
