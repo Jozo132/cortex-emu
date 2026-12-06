@@ -152,10 +152,12 @@ uint32_t emu_timer_read(cortex_emu_t *emu, uint32_t addr) {
     if (r == 0x28) return emu->tim_psc[t];
     if (r == 0x2C) return emu->tim_arr[t];
     if (r == 0x30) return emu->tim_rcr[t];
-    if (r == 0x34) return emu->tim_ccr[t * 4 + 0];
-    if (r == 0x38) return emu->tim_ccr[t * 4 + 1];
-    if (r == 0x3C) return emu->tim_ccr[t * 4 + 2];
-    if (r == 0x40) return emu->tim_ccr[t * 4 + 3];
+    if (r >= 0x34 && r <= 0x40 && !(r & 3u)) {
+        unsigned channel = (r - 0x34) / 4;
+        uint32_t mode = (channel < 2 ? emu->tim_ccmr1[t] : emu->tim_ccmr2[t]) >> (8 * (channel & 1u));
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (mode & 3u)) emu->tim_sr[t] &= ~(2u << channel);
+        return emu->tim_ccr[t * 4 + channel];
+    }
     if (r == 0x44) return emu->tim_bdtr[t];
     return 0;
 }

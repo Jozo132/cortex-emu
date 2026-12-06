@@ -653,6 +653,7 @@ static void test_f103_input_capture_counter_wrap(void) {
     cortex_emu_set_gpio_input(machine, 0, 1u << 7);
     if (!(cortex_emu_read32(machine, tim3 + 16) & 4) || cortex_emu_read32(machine, tim3 + 56) != count)
         die("TIM3 input capture must latch CNT on PA7 rising edge");
+    if (cortex_emu_read32(machine, tim3 + 16) & 4) die("TIM3 CCR2 read must clear CC2IF in input mode");
     cortex_emu_destroy(machine);
 }
 
