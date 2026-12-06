@@ -687,6 +687,13 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
             uint32_t sr = emu->tim_sr[t];
             uint32_t cms = (cr1 >> 5) & 3;
             int update_event = 0;
+            uint32_t output_channels = 0xf;
+            if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+                for (unsigned channel = 0; channel < 4; ++channel) {
+                    uint32_t ccmr = channel < 2 ? emu->tim_ccmr1_eff[t] : emu->tim_ccmr2_eff[t];
+                    if ((ccmr >> (8u * (channel & 1u))) & 3u) output_channels &= ~(1u << channel);
+                }
+            }
 
             if (cms != 0) {
                 /* Center-aligned */
@@ -722,7 +729,7 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                 int can_fire = (cms == 3) || (cms == 1 && !was_up) || (cms == 2 && was_up);
                 if (can_fire) {
                     for (int ch = 0; ch < 4; ch++) {
-                        if (cnt == emu->tim_ccr[t * 4 + ch]) sr |= (uint32_t)(1u << (ch + 1));
+                        if ((output_channels & (1u << ch)) && cnt == emu->tim_ccr[t * 4 + ch]) sr |= (uint32_t)(1u << (ch + 1));
                     }
                 }
             } else {
@@ -740,7 +747,7 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                     emu->tim_rcr_cnt[t] = rcr_cnt;
                 }
                 for (int ch = 0; ch < 4; ch++) {
-                    if (cnt == emu->tim_ccr[t * 4 + ch]) sr |= (uint32_t)(1u << (ch + 1));
+                    if ((output_channels & (1u << ch)) && cnt == emu->tim_ccr[t * 4 + ch]) sr |= (uint32_t)(1u << (ch + 1));
                 }
             }
 

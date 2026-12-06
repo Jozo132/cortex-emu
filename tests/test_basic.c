@@ -591,6 +591,31 @@ static void test_rp2350_pio_pin_capture(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_f103_input_capture_counter_wrap(void) {
+    const uint32_t tim3 = 0x40000400u;
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine) die("STM32 configuration");
+    cortex_emu_configure(machine, CORTEX_EMU_CORE_M3, 0x08000000u, 65536u, 0x20000000u, 20480u, 8000000u);
+    if (cortex_emu_set_device(machine, CORTEX_EMU_DEVICE_STM32F103) || cortex_emu_load_device_profile(machine))
+        die("STM32F103 timer profile");
+    cortex_emu_load_flash(machine, 0, 0x20005000u);
+    cortex_emu_load_flash(machine, 4, 0x08000009u);
+    cortex_emu_load_flash(machine, 8, 0xe7fee7feu);
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0x4002101cu, 2);
+    cortex_emu_write32(machine, tim3 + 24, 0x100);
+    cortex_emu_write32(machine, tim3 + 32, 0x10);
+    cortex_emu_write32(machine, tim3 + 36, 0xfffe);
+    cortex_emu_write32(machine, tim3, 1);
+    cortex_emu_run(machine, 16);
+    const uint32_t count = cortex_emu_read32(machine, tim3 + 36);
+    if (count >= 0xfffe || (cortex_emu_read32(machine, tim3 + 16) & 4)) die("TIM3 input capture must not fire on wrap");
+    cortex_emu_set_gpio_input(machine, 0, 1u << 7);
+    if (!(cortex_emu_read32(machine, tim3 + 16) & 4) || cortex_emu_read32(machine, tim3 + 56) != count)
+        die("TIM3 input capture must latch CNT on PA7 rising edge");
+    cortex_emu_destroy(machine);
+}
+
 static void test_rp2350_pio_set_pindirs(void) {
     const uint32_t pio = 0x50300000u, gpio16 = 0x40028080u, gpio17 = gpio16 + 8u;
     const uint32_t oe = 1u << 13, input = 1u << 17;
@@ -738,6 +763,7 @@ int main(int argc, char **argv) {
     test_mrs_apsr();
     test_thumb2_uxtb();
     test_f103_tim1_output_compare();
+    test_f103_input_capture_counter_wrap();
     test_f103_adc_profile();
     test_f103_gpio_lock();
     test_mm32f0010();
