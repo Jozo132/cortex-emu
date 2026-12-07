@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { buildImage } = require('./wicro-build.cjs');
 
 const forms = [['add8', 8], ['add16', 9], ['asx', 10], ['sub8', 12], ['sub16', 13], ['sax', 14]];
 const modes = [['s', 0], ['q', 1], ['sh', 2], ['u', 4], ['uq', 5], ['uh', 6]];
@@ -76,10 +77,7 @@ ${inputs}
 `;
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-emu-dsp-'));
     try {
-        fs.writeFileSync(path.join(directory, 'test.s'), source);
-        fs.writeFileSync(path.join(directory, 'test.ld'), 'ENTRY(Reset_Handler)\nSECTIONS { . = 0; .vectors : { KEEP(*(.vectors)) } .text : { *(.text*) *(.rodata*) } }\n');
-        command('arm-none-eabi-as', ['-mcpu=cortex-m4', '-o', 'test.o', 'test.s'], { cwd: directory });
-        command('arm-none-eabi-ld', ['-T', 'test.ld', '-o', 'test.elf', 'test.o'], { cwd: directory });
+        fs.writeFileSync(path.join(directory, 'test.elf'), await buildImage(source));
         const qemu = command('qemu-system-arm', ['-M', 'mps2-an386', '-nographic', '-monitor', 'none', '-serial', 'none',
             '-semihosting-config', 'enable=on,target=native', '-kernel', 'test.elf'], { cwd: directory, maxBuffer: 1024 * 1024 });
         assert.equal(qemu.length, vectors.length * 8);

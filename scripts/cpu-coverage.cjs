@@ -35,7 +35,8 @@ function validate(data) {
     for (const id of ['VLDR-single-imm', 'VSTR-single-imm', 'VMOV-single-register', 'VABS-single-register', 'VNEG-single-register',
         'VADD-single-register', 'VSUB-single-register', 'VMUL-single-register', 'VDIV-single-register', 'VSQRT-single-register',
         'VCMP-single-register-or-zero', 'VCMPE-single-register-or-zero', 'VFMA-single-register', 'VFMS-single-register',
-        'VFNMA-single-register', 'VFNMS-single-register', 'VCVT-single-integer', 'VCVTR-single-integer']) {
+        'VFNMA-single-register', 'VFNMS-single-register', 'VMLA-single-register', 'VMLS-single-register', 'VNMLA-single-register',
+        'VNMLS-single-register', 'VNMUL-single-register', 'VCVT-single-integer', 'VCVTR-single-integer']) {
         const entry = data.entries.find(item => item.id === id);
         assert(entry && ['partial', 'complete'].includes(entry.implementation) && entry.conformance !== 'untested' &&
             entry.differential !== 'untested', `Lost tracked floating-point coverage ${id}`);

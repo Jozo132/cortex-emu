@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { buildImage } = require('./wicro-build.cjs');
 
 function command(program, args, options) {
     const result = spawnSync(program, args, { ...options, timeout: 30000 });
@@ -85,10 +86,7 @@ tty: .asciz ":tt"
 `;
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-emu-fpu-'));
     try {
-        fs.writeFileSync(path.join(directory, 'test.s'), source);
-        fs.writeFileSync(path.join(directory, 'test.ld'), 'ENTRY(Reset_Handler)\nSECTIONS { . = 0; .vectors : { KEEP(*(.vectors)) } .text : { *(.text*) *(.rodata*) } }\n');
-        command('arm-none-eabi-as', ['-mcpu=cortex-m4', '-o', 'test.o', 'test.s'], { cwd: directory });
-        command('arm-none-eabi-ld', ['-T', 'test.ld', '-o', 'test.elf', 'test.o'], { cwd: directory });
+        fs.writeFileSync(path.join(directory, 'test.elf'), await buildImage(source));
         const qemu = command('qemu-system-arm', ['-M', 'mps2-an386', '-nographic', '-monitor', 'none', '-serial', 'none',
             '-semihosting-config', 'enable=on,target=native', '-kernel', 'test.elf'], { cwd: directory });
         assert.equal(qemu.length, vectors.length * 4);
@@ -137,17 +135,21 @@ test('single-precision arithmetic and FPSCR agree with QEMU M4 and M7', async ()
         0xcf000000, 0xcf000001, 0x4f7fffff, 0x4f800000, 0x00ffffff, 0x01000001, 0x7fffffff, 0x80000001, 0xffffffff];
     const vectors = [];
     for (const op of ['vadd', 'vsub', 'vmul', 'vdiv', 'vsqrt', 'vcmp', 'vcmpe', 'vcmp-zero', 'vcmpe-zero',
-        'vfma', 'vfms', 'vfnma', 'vfnms', 'vcvt.s32.f32', 'vcvt.u32.f32', 'vcvtr.s32.f32', 'vcvtr.u32.f32',
+        'vfma', 'vfms', 'vfnma', 'vfnms', 'vmla', 'vmls', 'vnmla', 'vnmls', 'vnmul', 'vcvt.s32.f32', 'vcvt.u32.f32', 'vcvtr.s32.f32', 'vcvtr.u32.f32',
         'vcvt.f32.s32', 'vcvt.f32.u32']) {
         for (let mode = 0; mode < 4; ++mode) {
             for (let options = 0; options < 4; ++options) {
                 const fpscr = (mode << 22) | (options << 24);
+                const nonfused = ['vmla', 'vmls', 'vnmla', 'vnmls', 'vnmul'].includes(op);
                 for (const [leftIndex, left] of (op.startsWith('vcvt') ? conversionSpecial : special).entries())
-                    for (const [rightIndex, right] of (op.startsWith('vcvt') ? [0] : special).entries())
+                    for (const [rightIndex, right] of (op.startsWith('vcvt') ? [0] : nonfused && fpscr ?
+                        [0, 0x3f000000, 0x3f800000, 0x7f800000, 0x7fc00001] : special).entries())
                         vectors.push({ op, fpscr, left, right, accumulator: special[(leftIndex * 3 + rightIndex) % special.length] });
                 for (let index = 0; index < 32; ++index)
                     vectors.push({ op, fpscr, left: next(), right: next(), accumulator: next() });
-                if (op.startsWith('vf') && fpscr === 0) {
+                if (op === 'vmla' || op === 'vfma')
+                    vectors.push({ op, fpscr, left: 0x3f800001, right: 0x3f7ffffe, accumulator: 0xbf800000 });
+                if ((op.startsWith('vf') || nonfused) && fpscr === 0) {
                     const exceptional = [0, 0x7f800000, 0xff800000, 0x7fc00001, 0xffc00012, 0x7f800001, 0xff800012];
                     for (const left of exceptional)
                         for (const right of exceptional)
@@ -216,10 +218,7 @@ ${inputs}
 `;
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-emu-fpu-arithmetic-'));
     try {
-        fs.writeFileSync(path.join(directory, 'test.s'), source);
-        fs.writeFileSync(path.join(directory, 'test.ld'), 'ENTRY(Reset_Handler)\nSECTIONS { . = 0; .vectors : { KEEP(*(.vectors)) } .text : { *(.text*) *(.rodata*) } }\n');
-        command('arm-none-eabi-as', ['-mcpu=cortex-m4', '-o', 'test.o', 'test.s'], { cwd: directory });
-        command('arm-none-eabi-ld', ['-T', 'test.ld', '-o', 'test.elf', 'test.o'], { cwd: directory });
+        fs.writeFileSync(path.join(directory, 'test.elf'), await buildImage(source));
         const runQemu = machine => command('qemu-system-arm', ['-M', machine, '-nographic', '-monitor', 'none', '-serial', 'none',
             '-semihosting-config', 'enable=on,target=native', '-kernel', 'test.elf'], { cwd: directory });
         const qemu = runQemu('mps2-an386');

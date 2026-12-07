@@ -1459,9 +1459,10 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
     int fp_sqrt = (hw1 & 0xffbfu) == 0xeeb1u && (hw2 & 0x0fd0u) == 0x0ac0u;
     int fp_compare = (hw1 & 0xffbeu) == 0xeeb4u && (hw2 & 0x0f50u) == 0x0a40u;
     int fp_fused = ((hw1 & 0xffb0u) == 0xee90u || (hw1 & 0xffb0u) == 0xeea0u) && (hw2 & 0x0f10u) == 0x0a00u;
+    int fp_accumulate = ((hw1 & 0xffb0u) == 0xee00u || (hw1 & 0xffb0u) == 0xee10u) && (hw2 & 0x0f10u) == 0x0a00u;
     int fp_convert = ((hw1 & 0xffbfu) == 0xeeb8u || (hw1 & 0xffbeu) == 0xeebcu) && (hw2 & 0x0f50u) == 0x0a40u;
     int fp_unary = (hw1 & 0xffbeu) == 0xeeb0u && (hw2 & 0x0f50u) == 0x0a40u && !((hw1 & 1u) && (hw2 & 0x80u));
-    if (fp_status || fp_sqrt || fp_compare || fp_fused || fp_convert || fp_unary ||
+    if (fp_status || fp_sqrt || fp_compare || fp_fused || fp_accumulate || fp_convert || fp_unary ||
         ((hw1 & 0xffb0u) == 0xeeb0u && (hw2 & 0x0ff0u) == 0x0a00u) || ((hw1 & 0xffe0u) == 0xee00u && (hw2 & 0x0f7fu) == 0x0a10u) ||
         (((hw1 & 0xffb0u) == 0xee30u || (hw1 & 0xffb0u) == 0xee20u || (hw1 & 0xffb0u) == 0xee80u) && (hw2 & 0x0f10u) == 0x0a00u)) {
         if (!(emu->cpu_features & EMU_FEATURE_FPU)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_NO_COPROCESSOR);
@@ -1486,6 +1487,17 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
                 if ((hw1 & 1u) && (hw2 & 0x2fu)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNDEFINED_INSN);
                 fpu_compare32(emu, emu->fpu_registers[destination], hw1 & 1u ? 0u : emu->fpu_registers[source], (hw2 & 0x80u) != 0);
             }
+            return 1;
+        }
+        if (fp_accumulate) {
+            uint32_t destination = (((hw2 >> 12) & 15u) << 1) | ((hw1 >> 6) & 1u);
+            uint32_t left = ((hw1 & 15u) << 1) | ((hw2 >> 7) & 1u);
+            uint32_t right = ((hw2 & 15u) << 1) | ((hw2 >> 5) & 1u);
+            uint32_t product = fpu_arithmetic32(emu, 2u, emu->fpu_registers[left], emu->fpu_registers[right], 0u);
+            uint32_t accumulator = emu->fpu_registers[destination];
+            if (hw2 & 0x40u) product ^= 0x80000000u;
+            if ((hw1 & 0xffb0u) == 0xee10u) accumulator ^= 0x80000000u;
+            emu->fpu_registers[destination] = fpu_arithmetic32(emu, 0u, accumulator, product, 0u);
             return 1;
         }
         if (fp_fused) {
@@ -1540,9 +1552,10 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         uint32_t left = ((hw1 & 15u) << 1) | ((hw2 >> 7) & 1u);
         uint32_t right = ((hw2 & 15u) << 1) | ((hw2 >> 5) & 1u);
         uint32_t operation = hw1 & 0xffb0u;
-        if (operation != 0xee30u && (hw2 & 0x40u)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
+        if (operation == 0xee80u && (hw2 & 0x40u)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
         uint32_t binary_op = operation == 0xee30u ? ((hw2 & 0x40u) ? 1u : 0u) : operation == 0xee20u ? 2u : 3u;
         emu->fpu_registers[destination] = fpu_arithmetic32(emu, binary_op, emu->fpu_registers[left], emu->fpu_registers[right], 0u);
+        if (operation == 0xee20u && (hw2 & 0x40u)) emu->fpu_registers[destination] ^= 0x80000000u;
         return 1;
     }
 

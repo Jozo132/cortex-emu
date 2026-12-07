@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { buildImage } = require('./wicro-build.cjs');
 
 function command(program, args, options) {
     const result = spawnSync(program, args, { ...options, timeout: 30000 });
@@ -90,10 +91,7 @@ ${inputs}
 `;
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-emu-dual-'));
     try {
-        fs.writeFileSync(path.join(directory, 'test.s'), source);
-        fs.writeFileSync(path.join(directory, 'test.ld'), 'ENTRY(Reset_Handler)\nSECTIONS { . = 0; .vectors : { KEEP(*(.vectors)) } .text : { *(.text*) *(.rodata*) } }\n');
-        command('arm-none-eabi-as', ['-mcpu=cortex-m4', '-o', 'test.o', 'test.s'], { cwd: directory });
-        command('arm-none-eabi-ld', ['-T', 'test.ld', '-o', 'test.elf', 'test.o'], { cwd: directory });
+        fs.writeFileSync(path.join(directory, 'test.elf'), await buildImage(source));
         const runQemu = machine => command('qemu-system-arm', ['-M', machine, '-nographic', '-monitor', 'none', '-serial', 'none',
             '-semihosting-config', 'enable=on,target=native', '-kernel', 'test.elf'], { cwd: directory });
         const qemu = runQemu('mps2-an386');
@@ -190,10 +188,7 @@ ${inputs}
 `;
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-emu-dual-long-'));
     try {
-        fs.writeFileSync(path.join(directory, 'test.s'), source);
-        fs.writeFileSync(path.join(directory, 'test.ld'), 'ENTRY(Reset_Handler)\nSECTIONS { . = 0; .vectors : { KEEP(*(.vectors)) } .text : { *(.text*) *(.rodata*) } }\n');
-        command('arm-none-eabi-as', ['-mcpu=cortex-m4', '-o', 'test.o', 'test.s'], { cwd: directory });
-        command('arm-none-eabi-ld', ['-T', 'test.ld', '-o', 'test.elf', 'test.o'], { cwd: directory });
+        fs.writeFileSync(path.join(directory, 'test.elf'), await buildImage(source));
         const runQemu = machine => command('qemu-system-arm', ['-M', machine, '-nographic', '-monitor', 'none', '-serial', 'none',
             '-semihosting-config', 'enable=on,target=native', '-kernel', 'test.elf'], { cwd: directory });
         const qemu = runQemu('mps2-an386');
