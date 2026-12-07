@@ -199,6 +199,16 @@ static void test_generic_fpu(void) {
         if (machine->fpu_registers[0] != 0x3f800001u || machine->fpu_fpscr != 0xa0400010u) die("FPU rounding and inexact status");
         cortex_emu_step(machine);
         if ((machine->xpsr & 0xf0000000u) != 0xa0000000u) die("VMRS copies FPSCR condition flags");
+        const uint32_t additional_fpu[] = {0x1ae1eeb1u, 0x1a61eeb4u, 0x1a03eea2u, 0x1ae1eebdu};
+        for (size_t instruction = 0; instruction < sizeof additional_fpu / sizeof additional_fpu[0]; ++instruction) {
+            cortex_emu_load_flash(machine, 8, additional_fpu[instruction]);
+            cortex_emu_reset(machine);
+            previous_faults = cortex_emu_get_fault_count(machine);
+            cortex_emu_step(machine);
+            if (cortex_emu_get_fault_count(machine) != previous_faults + 1u ||
+                cortex_emu_get_fault_code(machine) != CORTEX_EMU_FAULT_NO_COPROCESSOR)
+                die("FPU instruction requires CPACR access");
+        }
         cortex_emu_destroy(machine);
     }
 }

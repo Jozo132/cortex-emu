@@ -132,33 +132,47 @@ test('single-precision arithmetic and FPSCR agree with QEMU M4 and M7', async ()
     let seed = 0x510e527f;
     const next = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return seed >>> 0; };
     const special = [0, 0x80000000, 1, 0x807fffff, 0x00800000, 0x3f000000, 0x3f7fffff, 0x3f800000, 0xbf800000,
-        0x7f7fffff, 0xff7fffff, 0x7f800000, 0xff800000, 0x7fc00001, 0x7f800001];
+        0x7f7fffff, 0xff7fffff, 0x7f800000, 0xff800000, 0x7fc00001, 0x7f800001, 0xffc00012, 0xff800012];
+    const conversionSpecial = [...special, 0x3f000001, 0xbf000001, 0x3fc00000, 0xbfc00000, 0x4effffff, 0x4f000000,
+        0xcf000000, 0xcf000001, 0x4f7fffff, 0x4f800000, 0x00ffffff, 0x01000001, 0x7fffffff, 0x80000001, 0xffffffff];
     const vectors = [];
-    for (const op of ['vadd', 'vsub', 'vmul', 'vdiv']) {
+    for (const op of ['vadd', 'vsub', 'vmul', 'vdiv', 'vsqrt', 'vcmp', 'vcmpe', 'vcmp-zero', 'vcmpe-zero',
+        'vfma', 'vfms', 'vfnma', 'vfnms', 'vcvt.s32.f32', 'vcvt.u32.f32', 'vcvtr.s32.f32', 'vcvtr.u32.f32',
+        'vcvt.f32.s32', 'vcvt.f32.u32']) {
         for (let mode = 0; mode < 4; ++mode) {
             for (let options = 0; options < 4; ++options) {
                 const fpscr = (mode << 22) | (options << 24);
-                for (const left of special)
-                    for (const right of special) vectors.push({ op, fpscr, left, right });
+                for (const [leftIndex, left] of (op.startsWith('vcvt') ? conversionSpecial : special).entries())
+                    for (const [rightIndex, right] of (op.startsWith('vcvt') ? [0] : special).entries())
+                        vectors.push({ op, fpscr, left, right, accumulator: special[(leftIndex * 3 + rightIndex) % special.length] });
                 for (let index = 0; index < 32; ++index)
-                    vectors.push({ op, fpscr, left: next(), right: next() });
+                    vectors.push({ op, fpscr, left: next(), right: next(), accumulator: next() });
+                if (op.startsWith('vf') && fpscr === 0) {
+                    const exceptional = [0, 0x7f800000, 0xff800000, 0x7fc00001, 0xffc00012, 0x7f800001, 0xff800012];
+                    for (const left of exceptional)
+                        for (const right of exceptional)
+                            for (const accumulator of exceptional)
+                                vectors.push({ op, fpscr, left, right, accumulator });
+                }
             }
         }
     }
-    const instructions = vectors.map(({ op }) => `ldmia r4!, {r0, r1, r2}
+    const instructions = vectors.map(({ op }) => `ldmia r4!, {r0, r1, r2, r3}
 vmsr fpscr, r2
 vmov s0, r0
 vmov s1, r1
-${op}.f32 s2, s0, s1
-vmov r0, s2
+vmov s2, r3
+${op.startsWith('vcvt') ? `${op} s2, s0` : op === 'vsqrt' ? 'vsqrt.f32 s2, s0' : op.startsWith('vcmp') ?
+        `${op.replace('-zero', '')}.f32 s0, ${op.endsWith('-zero') ? '#0' : 's1'}` : `${op}.f32 s2, s0, s1`}
+vmov r0, ${op.startsWith('vcmp') ? 's0' : 's2'}
 vmrs r1, fpscr
 stmia r5!, {r0, r1}`).join('\n');
-    const inputs = vectors.map(({ left, right, fpscr }) => `.word ${left}, ${right}, ${fpscr}`).join('\n');
+    const inputs = vectors.map(({ left, right, fpscr, accumulator }) => `.word ${left}, ${right}, ${fpscr}, ${accumulator}`).join('\n');
     const source = `.syntax unified
 .thumb
 .fpu fpv4-sp-d16
 .section .vectors,"a"
-.word 0x20040000, Reset_Handler
+.word 0x20100000, Reset_Handler
 .section .text,"ax"
 .global Reset_Handler
 .thumb_func
@@ -174,13 +188,13 @@ b start
 .ltorg
 start:
 ${instructions}
-ldr r1, =0x20030000
+ldr r1, =0x200c0000
 movs r0, #1
 str r0, [r1]
 ldr r1, =open_args
 movs r0, #1
 bkpt 0xab
-ldr r1, =0x20030004
+ldr r1, =0x200c0004
 str r0, [r1]
 ldr r2, =0x20000000
 str r2, [r1, #4]
@@ -217,19 +231,19 @@ ${inputs}
         for (const core of [3, 4, 5]) {
             emu.initialize();
             const handle = emu.cortex_emu_create();
-            assert.equal(emu.cortex_emu_configure_memory(handle, core, 0, 1048576, 0x20000000, 262144, 0), 0);
+            assert.equal(emu.cortex_emu_configure_memory(handle, core, 0, 4194304, 0x20000000, 1048576, 0), 0);
             assert.equal(emu.cortex_emu_configure_fpu(handle, 1), 0);
             const image = fs.readFileSync(path.join(directory, 'test.elf'));
             const address = emu.cortex_emu_image_scratch(image.length);
             new Uint8Array(emu.memory.buffer, address, image.length).set(image);
             assert.equal(emu.cortex_emu_load_elf_flash(handle, address, image.length), 0);
             emu.cortex_emu_reset(handle);
-            for (let step = 0; step < vectors.length * 9 + 20 && emu.cortex_emu_read32(handle, 0x20030000) !== 1; ++step) {
+            for (let step = 0; step < vectors.length * 10 + 20 && emu.cortex_emu_read32(handle, 0x200c0000) !== 1; ++step) {
                 const pc = emu.cortex_emu_get_reg(handle, 15) >>> 0;
                 emu.cortex_emu_step(handle);
                 assert.equal(emu.cortex_emu_get_fault_count(handle), 0, `core ${core}, PC ${pc.toString(16)}`);
             }
-            assert.equal(emu.cortex_emu_read32(handle, 0x20030000), 1, `core ${core} did not complete`);
+            assert.equal(emu.cortex_emu_read32(handle, 0x200c0000), 1, `core ${core} did not complete`);
             vectors.forEach((vector, index) => {
                 for (let word = 0; word < 2; ++word)
                     assert.equal(emu.cortex_emu_read32(handle, 0x20000000 + index * 8 + word * 4) >>> 0,

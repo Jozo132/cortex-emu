@@ -4,7 +4,37 @@
 
 #include <stdint.h>
 
-static uint32_t fpu_binary32(cortex_emu_t *emu, uint32_t operation, uint32_t left_bits, uint32_t right_bits) {
+static uint32_t fpu_flush32(cortex_emu_t *emu, uint32_t bits) {
+    if ((emu->fpu_fpscr & (1u << 24)) && !(bits & 0x7f800000u) && (bits & 0x007fffffu)) {
+        emu->fpu_fpscr |= 1u << 7;
+        return bits & 0x80000000u;
+    }
+    return bits;
+}
+
+static void fpu_compare32(cortex_emu_t *emu, uint32_t left, uint32_t right, int signaling) {
+    left = fpu_flush32(emu, left);
+    right = fpu_flush32(emu, right);
+    uint32_t left_magnitude = left & 0x7fffffffu, right_magnitude = right & 0x7fffffffu;
+    uint32_t flags;
+    if (left_magnitude > 0x7f800000u || right_magnitude > 0x7f800000u) {
+        if (signaling || (left_magnitude > 0x7f800000u && !(left & 0x00400000u)) ||
+            (right_magnitude > 0x7f800000u && !(right & 0x00400000u)))
+            emu->fpu_fpscr |= 1u;
+        flags = 0x30000000u;
+    } else if (left == right || !(left_magnitude | right_magnitude)) {
+        flags = 0x60000000u;
+    } else {
+        int less = (left ^ right) & 0x80000000u ? (left >> 31) != 0
+                   : (left & 0x80000000u)       ? left_magnitude > right_magnitude
+                                                : left_magnitude < right_magnitude;
+        flags = less ? 0x80000000u : 0x20000000u;
+    }
+    emu->fpu_fpscr = (emu->fpu_fpscr & 0x0fffffffu) | flags;
+}
+
+static uint32_t fpu_arithmetic32(cortex_emu_t *emu, uint32_t operation, uint32_t left_bits, uint32_t right_bits,
+                                 uint32_t accumulator_bits) {
     uint_fast8_t saved_rounding = softfloat_roundingMode;
     uint_fast8_t saved_tininess = softfloat_detectTininess;
     uint_fast8_t saved_flags = softfloat_exceptionFlags;
@@ -12,27 +42,41 @@ static uint32_t fpu_binary32(cortex_emu_t *emu, uint32_t operation, uint32_t lef
     softfloat_roundingMode = rounding[(emu->fpu_fpscr >> 22) & 3u];
     softfloat_detectTininess = softfloat_tininess_beforeRounding;
     softfloat_exceptionFlags = 0;
-    if (emu->fpu_fpscr & (1u << 24)) {
-        if (!(left_bits & 0x7f800000u) && (left_bits & 0x007fffffu)) {
-            left_bits &= 0x80000000u;
-            emu->fpu_fpscr |= 1u << 7;
-        }
-        if (!(right_bits & 0x7f800000u) && (right_bits & 0x007fffffu)) {
-            right_bits &= 0x80000000u;
-            emu->fpu_fpscr |= 1u << 7;
-        }
-    }
-    float32_t left = {left_bits}, right = {right_bits}, result;
+    left_bits = fpu_flush32(emu, left_bits);
+    right_bits = fpu_flush32(emu, right_bits);
+    accumulator_bits = fpu_flush32(emu, accumulator_bits);
+    float32_t left = {left_bits}, right = {right_bits}, accumulator = {accumulator_bits}, result;
     if (operation == 0u)
         result = f32_add(left, right);
     else if (operation == 1u)
         result = f32_sub(left, right);
     else if (operation == 2u)
         result = f32_mul(left, right);
-    else
+    else if (operation == 3u)
         result = f32_div(left, right);
+    else if (operation == 4u)
+        result = f32_sqrt(left);
+    else
+        result = f32_mulAdd(left, right, accumulator);
     uint_fast8_t flags = softfloat_exceptionFlags;
     uint32_t bits = result.v;
+    if (operation == 5u &&
+        !((flags & softfloat_flag_invalid) && (((left_bits & 0x7fffffffu) == 0u && (right_bits & 0x7fffffffu) == 0x7f800000u) ||
+                                               ((right_bits & 0x7fffffffu) == 0u && (left_bits & 0x7fffffffu) == 0x7f800000u)))) {
+        uint32_t operands[] = {accumulator_bits, left_bits, right_bits};
+        for (uint32_t signaling = 1u; signaling <= 2u; ++signaling) {
+            int found = 0;
+            for (uint32_t index = 0; index < 3u; ++index) {
+                uint32_t value = operands[index];
+                if ((value & 0x7fffffffu) > 0x7f800000u && ((value & 0x00400000u) != 0) == (signaling == 2u)) {
+                    bits = value | 0x00400000u;
+                    found = 1;
+                    break;
+                }
+            }
+            if (found) break;
+        }
+    }
     if ((emu->fpu_fpscr & (1u << 25)) && (bits & 0x7fffffffu) > 0x7f800000u) bits = 0x7fc00000u;
     if ((emu->fpu_fpscr & (1u << 24)) && ((flags & softfloat_flag_underflow) || (!(bits & 0x7f800000u) && (bits & 0x007fffffu)))) {
         bits &= 0x80000000u;
@@ -47,6 +91,29 @@ static uint32_t fpu_binary32(cortex_emu_t *emu, uint32_t operation, uint32_t lef
     softfloat_detectTininess = saved_tininess;
     softfloat_exceptionFlags = saved_flags;
     return bits;
+}
+
+static uint32_t fpu_convert32(cortex_emu_t *emu, uint32_t bits, int to_float, int is_signed, int round_zero) {
+    uint_fast8_t saved_rounding = softfloat_roundingMode;
+    uint_fast8_t saved_flags = softfloat_exceptionFlags;
+    static const uint_fast8_t rounding[] = {softfloat_round_near_even, softfloat_round_max, softfloat_round_min, softfloat_round_minMag};
+    softfloat_roundingMode = rounding[(emu->fpu_fpscr >> 22) & 3u];
+    softfloat_exceptionFlags = 0;
+    uint32_t result;
+    if (to_float) {
+        int64_t signed_value = bits <= INT32_MAX ? (int64_t)bits : (int64_t)bits - INT64_C(0x100000000);
+        float32_t converted = is_signed ? i32_to_f32((int32_t)signed_value) : ui32_to_f32(bits);
+        result = converted.v;
+    } else {
+        float32_t value = {fpu_flush32(emu, bits)};
+        uint_fast8_t mode = round_zero ? softfloat_round_minMag : softfloat_roundingMode;
+        result = is_signed ? (uint32_t)f32_to_i32(value, mode, true) : (uint32_t)f32_to_ui32(value, mode, true);
+    }
+    if (softfloat_exceptionFlags & softfloat_flag_invalid) emu->fpu_fpscr |= 1u;
+    if (softfloat_exceptionFlags & softfloat_flag_inexact) emu->fpu_fpscr |= 1u << 4;
+    softfloat_roundingMode = saved_rounding;
+    softfloat_exceptionFlags = saved_flags;
+    return result;
 }
 
 static int u32_clz(uint32_t val) {
@@ -1389,15 +1456,48 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
     }
 
     int fp_status = (hw1 == 0xeee1u || hw1 == 0xeef1u) && (hw2 & 0x0fffu) == 0x0a10u;
+    int fp_sqrt = (hw1 & 0xffbfu) == 0xeeb1u && (hw2 & 0x0fd0u) == 0x0ac0u;
+    int fp_compare = (hw1 & 0xffbeu) == 0xeeb4u && (hw2 & 0x0f50u) == 0x0a40u;
+    int fp_fused = ((hw1 & 0xffb0u) == 0xee90u || (hw1 & 0xffb0u) == 0xeea0u) && (hw2 & 0x0f10u) == 0x0a00u;
+    int fp_convert = ((hw1 & 0xffbfu) == 0xeeb8u || (hw1 & 0xffbeu) == 0xeebcu) && (hw2 & 0x0f50u) == 0x0a40u;
     int fp_unary = (hw1 & 0xffbeu) == 0xeeb0u && (hw2 & 0x0f50u) == 0x0a40u && !((hw1 & 1u) && (hw2 & 0x80u));
-    if (fp_status || fp_unary || ((hw1 & 0xffb0u) == 0xeeb0u && (hw2 & 0x0ff0u) == 0x0a00u) ||
-        ((hw1 & 0xffe0u) == 0xee00u && (hw2 & 0x0f7fu) == 0x0a10u) ||
+    if (fp_status || fp_sqrt || fp_compare || fp_fused || fp_convert || fp_unary ||
+        ((hw1 & 0xffb0u) == 0xeeb0u && (hw2 & 0x0ff0u) == 0x0a00u) || ((hw1 & 0xffe0u) == 0xee00u && (hw2 & 0x0f7fu) == 0x0a10u) ||
         (((hw1 & 0xffb0u) == 0xee30u || (hw1 & 0xffb0u) == 0xee20u || (hw1 & 0xffb0u) == 0xee80u) && (hw2 & 0x0f10u) == 0x0a00u)) {
         if (!(emu->cpu_features & EMU_FEATURE_FPU)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_NO_COPROCESSOR);
         uint32_t access = (emu->fpu_cpacr >> 20) & 15u;
         if (access != 15u && !(access == 5u && (emu->active_exception || !(emu->control & 1u))))
             return emu_hard_fault(emu, CORTEX_EMU_FAULT_NO_COPROCESSOR);
         if (emu->fpu_fpccr & 0x80000000u) emu->control |= 4u;
+        if (fp_convert) {
+            uint32_t destination = (((hw2 >> 12) & 15u) << 1) | ((hw1 >> 6) & 1u);
+            uint32_t source = ((hw2 & 15u) << 1) | ((hw2 >> 5) & 1u);
+            int to_float = (hw1 & 0xffbfu) == 0xeeb8u;
+            emu->fpu_registers[destination] = fpu_convert32(emu, emu->fpu_registers[source], to_float,
+                                                            to_float ? (hw2 & 0x80u) != 0 : (hw1 & 1u) != 0, (hw2 & 0x80u) != 0);
+            return 1;
+        }
+        if (fp_sqrt || fp_compare) {
+            uint32_t destination = (((hw2 >> 12) & 15u) << 1) | ((hw1 >> 6) & 1u);
+            uint32_t source = ((hw2 & 15u) << 1) | ((hw2 >> 5) & 1u);
+            if (fp_sqrt)
+                emu->fpu_registers[destination] = fpu_arithmetic32(emu, 4u, emu->fpu_registers[source], 0u, 0u);
+            else {
+                if ((hw1 & 1u) && (hw2 & 0x2fu)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNDEFINED_INSN);
+                fpu_compare32(emu, emu->fpu_registers[destination], hw1 & 1u ? 0u : emu->fpu_registers[source], (hw2 & 0x80u) != 0);
+            }
+            return 1;
+        }
+        if (fp_fused) {
+            uint32_t destination = (((hw2 >> 12) & 15u) << 1) | ((hw1 >> 6) & 1u);
+            uint32_t left = ((hw1 & 15u) << 1) | ((hw2 >> 7) & 1u);
+            uint32_t right = ((hw2 & 15u) << 1) | ((hw2 >> 5) & 1u);
+            uint32_t left_bits = emu->fpu_registers[left], accumulator = emu->fpu_registers[destination];
+            if (hw2 & 0x40u) left_bits ^= 0x80000000u;
+            if ((hw1 & 0xffb0u) == 0xee90u) accumulator ^= 0x80000000u;
+            emu->fpu_registers[destination] = fpu_arithmetic32(emu, 5u, left_bits, emu->fpu_registers[right], accumulator);
+            return 1;
+        }
         if (fp_status) {
             uint32_t core_register = hw2 >> 12;
             if (hw1 == 0xeee1u) {
@@ -1442,7 +1542,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         uint32_t operation = hw1 & 0xffb0u;
         if (operation != 0xee30u && (hw2 & 0x40u)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
         uint32_t binary_op = operation == 0xee30u ? ((hw2 & 0x40u) ? 1u : 0u) : operation == 0xee20u ? 2u : 3u;
-        emu->fpu_registers[destination] = fpu_binary32(emu, binary_op, emu->fpu_registers[left], emu->fpu_registers[right]);
+        emu->fpu_registers[destination] = fpu_arithmetic32(emu, binary_op, emu->fpu_registers[left], emu->fpu_registers[right], 0u);
         return 1;
     }
 

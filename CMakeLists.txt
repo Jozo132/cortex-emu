@@ -27,20 +27,32 @@ set(SOFTFLOAT_SOURCES
     third_party/softfloat/source/f32_add.c
     third_party/softfloat/source/f32_div.c
     third_party/softfloat/source/f32_mul.c
+    third_party/softfloat/source/f32_mulAdd.c
+    third_party/softfloat/source/f32_sqrt.c
     third_party/softfloat/source/f32_sub.c
+    third_party/softfloat/source/f32_to_i32.c
+    third_party/softfloat/source/f32_to_ui32.c
+    third_party/softfloat/source/i32_to_f32.c
     third_party/softfloat/source/s_addMagsF32.c
+    third_party/softfloat/source/s_approxRecipSqrt32_1.c
+    third_party/softfloat/source/s_approxRecipSqrt_1Ks.c
     third_party/softfloat/source/s_countLeadingZeros8.c
     third_party/softfloat/source/s_countLeadingZeros32.c
+    third_party/softfloat/source/s_countLeadingZeros64.c
     third_party/softfloat/source/s_normRoundPackToF32.c
+    third_party/softfloat/source/s_mulAddF32.c
     third_party/softfloat/source/s_normSubnormalF32Sig.c
     third_party/softfloat/source/s_propagateNaNF32UI.c
     third_party/softfloat/source/s_roundPackToF32.c
+    third_party/softfloat/source/s_roundToI32.c
+    third_party/softfloat/source/s_roundToUI32.c
     third_party/softfloat/source/s_shiftRightJam32.c
     third_party/softfloat/source/s_shiftRightJam64.c
     third_party/softfloat/source/s_shortShiftRightJam64.c
     third_party/softfloat/source/s_subMagsF32.c
     third_party/softfloat/source/softfloat_raiseFlags.c
     third_party/softfloat/source/softfloat_state.c
+    third_party/softfloat/source/ui32_to_f32.c
 )
 add_library(cortex_emu STATIC ${SOURCES} ${SOFTFLOAT_SOURCES})
 target_include_directories(cortex_emu PUBLIC include PRIVATE src third_party/softfloat/include)
