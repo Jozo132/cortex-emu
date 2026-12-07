@@ -56,6 +56,7 @@ SOURCES=(
     "$REPO_DIR/src/periph_uart.c"
     "$REPO_DIR/src/periph_spi_i2c.c"
     "$REPO_DIR/src/periph_misc.c"
+    "$REPO_DIR"/third_party/softfloat/source/*.c
     "$SCRIPT_DIR/wasm_glue.c"
 )
 
@@ -72,6 +73,7 @@ for src in "${SOURCES[@]}"; do
         -I"$SCRIPT_DIR/include" \
         -I"$REPO_DIR/include" \
         -I"$REPO_DIR/src" \
+        -I"$REPO_DIR/third_party/softfloat/include" \
         -c "$src" -o "$obj"
     OBJECTS+=("$obj")
 done
@@ -81,7 +83,6 @@ echo "Linking with $WASM_LD ..."
 "$WASM_LD" \
     --no-entry \
     --export-dynamic \
-    --allow-undefined \
     --lto-O3 \
     "${OBJECTS[@]}" \
     -o "$OUT_DIR/cortex_emu.wasm"

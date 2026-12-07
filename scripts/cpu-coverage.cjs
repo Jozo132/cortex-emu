@@ -32,7 +32,8 @@ function validate(data) {
         assert(entry.conformance !== 'untested', `Lost tracked conformance ${mnemonic}`);
         if (tracked.indexOf(mnemonic) >= 10) assert(entry.differential !== 'untested', `Lost tracked differential ${mnemonic}`);
     }
-    for (const id of ['VLDR-single-imm', 'VSTR-single-imm', 'VMOV-single-register', 'VABS-single-register', 'VNEG-single-register']) {
+    for (const id of ['VLDR-single-imm', 'VSTR-single-imm', 'VMOV-single-register', 'VABS-single-register', 'VNEG-single-register',
+        'VADD-single-register', 'VSUB-single-register', 'VMUL-single-register', 'VDIV-single-register']) {
         const entry = data.entries.find(item => item.id === id);
         assert(entry && ['partial', 'complete'].includes(entry.implementation) && entry.conformance !== 'untested' &&
             entry.differential !== 'untested', `Lost tracked floating-point coverage ${id}`);

@@ -13,7 +13,8 @@ function analyzeSource(source, filename = path.join(root, 'register-check.c')) {
     filename = path.resolve(filename);
     const ast = JSON.parse(execFileSync(process.env.CLANG || 'clang',
         ['-x', 'c', '-std=c99', '-fsyntax-only', '-I' + path.join(root, 'include'),
-            '-I' + path.join(root, 'src'), '-iquote', path.dirname(filename), '-Xclang', '-ast-dump=json', '-'],
+            '-I' + path.join(root, 'src'), '-I' + path.join(root, 'third_party/softfloat/include'),
+            '-iquote', path.dirname(filename), '-Xclang', '-ast-dump=json', '-'],
         { input: source, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 128 * 1024 * 1024 }));
     const declarations = new Map();
     const diagnostics = new Map();

@@ -188,6 +188,17 @@ static void test_generic_fpu(void) {
             if (machine->fpu_fpscr != 0xa000009fu || machine->xpsr != xpsr || cortex_emu_get_fault_count(machine) != previous_faults + 1u)
                 die("FPU unary instruction preserves status");
         }
+        cortex_emu_load_flash(machine, 8, 0x0a20ee30u);
+        cortex_emu_load_flash(machine, 12, 0xfa10eef1u);
+        cortex_emu_reset(machine);
+        cortex_emu_write32(machine, 0xe000ed88u, 0x00f00000u);
+        machine->fpu_registers[0] = 0x3f800000u;
+        machine->fpu_registers[1] = 0x33800000u;
+        machine->fpu_fpscr = 0xa0400000u;
+        cortex_emu_step(machine);
+        if (machine->fpu_registers[0] != 0x3f800001u || machine->fpu_fpscr != 0xa0400010u) die("FPU rounding and inexact status");
+        cortex_emu_step(machine);
+        if ((machine->xpsr & 0xf0000000u) != 0xa0000000u) die("VMRS copies FPSCR condition flags");
         cortex_emu_destroy(machine);
     }
 }

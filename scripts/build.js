@@ -68,7 +68,10 @@ if (process.argv.includes('--clean')) {
 fs.mkdirSync(DIST, { recursive: true })
 
 /* ── Compile ──────────────────────────────────────────────────────────── */
-const SOURCES = [...LIB_SOURCES, GLUE_SOURCE]
+const SOFTFLOAT_DIR = path.join(ROOT, 'third_party/softfloat')
+const SOFTFLOAT_SOURCES = fs.readdirSync(path.join(SOFTFLOAT_DIR, 'source'))
+    .filter(name => name.endsWith('.c')).map(name => path.join(SOFTFLOAT_DIR, 'source', name))
+const SOURCES = [...LIB_SOURCES, ...SOFTFLOAT_SOURCES, GLUE_SOURCE]
 const OBJECTS = []
 
 const CFLAGS = [
@@ -83,6 +86,7 @@ const CFLAGS = [
     '-I' + path.join(WASM_DIR, 'include'),
     '-I' + path.join(ROOT, 'include'),
     '-I' + path.join(ROOT, 'src'),
+    '-I' + path.join(SOFTFLOAT_DIR, 'include'),
 ]
 
 console.log(`Compiling with ${clang} --target=wasm32-undefined-undefined-wasm ...`)
@@ -97,7 +101,6 @@ const WASM_OUT = path.join(DIST, 'cortex_emu.wasm')
 const LDFLAGS = [
     '--no-entry',
     '--export-dynamic',
-    '--allow-undefined',
     '--lto-O3',
 ]
 

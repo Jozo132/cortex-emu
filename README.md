@@ -78,7 +78,7 @@ Cortex-emu has Cortex-M0, M0+, M3, M4, M7 and M33 core selectors, plus an experi
 
 CPU instruction and architecture coverage is incomplete. The [machine-readable inventory](coverage/instructions.json) records the first audited encoding variants and separates implementation, conformance, differential and silicon evidence. Run `node scripts/cpu-coverage.cjs` to generate its tables. No architecture-wide percentage is available until the specification inventory is complete. The current M33 selector retains a legacy DSP-enabled default; optional feature configuration and discovery are not complete.
 
-Generic M4, M7 and M33 instances can opt into the experimental single-precision FPU with `cortex_emu_configure_fpu` or the JavaScript wrapper's `configureFpu`, after configuration and before reset. STM32F401 M4 retains its enabled capability by default. Firmware must still grant access through CPACR. Only a subset of instructions and exact arithmetic is modeled; rounding, exceptional values, FPSCR behavior and complete exception stacking are not implemented.
+Generic M4, M7 and M33 instances can opt into the experimental single-precision FPU with `cortex_emu_configure_fpu` or the JavaScript wrapper's `configureFpu`, after configuration and before reset. STM32F401 M4 retains its enabled capability by default. Firmware must still grant access through CPACR. Single-precision add, subtract, multiply and divide use deterministic software arithmetic with FPSCR rounding, cumulative exception flags, default NaN and flush-to-zero. This remains partial FPU support: many operations, exception handling and complete context stacking are not implemented. Native compilers and runtimes must support thread-local storage.
 
 Hosts can enable `cortex_emu_configure_unimplemented_stop` (JavaScript: `configureUnimplementedStop`) after selecting a core and device. Unclassified Thumb-32 execution then halts outside the guest, with `getExecutionStop` and `getExecutionStopAddress` identifying the stop. This category includes both unimplemented and undecoded instructions; it does not assert that every encoding is architecturally valid. Reset after a stop, since instruction state may have changed before the fallback. The RP2350 multicore profile does not support this option. Without it, the legacy HardFault fallback remains. Recognized FPU operations with disabled or denied coprocessor access report `CORTEX_EMU_FAULT_NO_COPROCESSOR` as a guest fault.
 
@@ -136,4 +136,4 @@ protected branches: local hooks are not a server-side enforcement mechanism.
 
 ## License
 
-MIT.
+MIT. The included Berkeley SoftFloat sources have a separate [license](third_party/softfloat/COPYING.txt), which also applies to binary distributions.

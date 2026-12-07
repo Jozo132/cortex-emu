@@ -1,6 +1,53 @@
 #include "cortex_emu_internal.h"
+#include "../third_party/softfloat/include/platform.h"
+#include "../third_party/softfloat/include/softfloat.h"
 
 #include <stdint.h>
+
+static uint32_t fpu_binary32(cortex_emu_t *emu, uint32_t operation, uint32_t left_bits, uint32_t right_bits) {
+    uint_fast8_t saved_rounding = softfloat_roundingMode;
+    uint_fast8_t saved_tininess = softfloat_detectTininess;
+    uint_fast8_t saved_flags = softfloat_exceptionFlags;
+    static const uint_fast8_t rounding[] = {softfloat_round_near_even, softfloat_round_max, softfloat_round_min, softfloat_round_minMag};
+    softfloat_roundingMode = rounding[(emu->fpu_fpscr >> 22) & 3u];
+    softfloat_detectTininess = softfloat_tininess_beforeRounding;
+    softfloat_exceptionFlags = 0;
+    if (emu->fpu_fpscr & (1u << 24)) {
+        if (!(left_bits & 0x7f800000u) && (left_bits & 0x007fffffu)) {
+            left_bits &= 0x80000000u;
+            emu->fpu_fpscr |= 1u << 7;
+        }
+        if (!(right_bits & 0x7f800000u) && (right_bits & 0x007fffffu)) {
+            right_bits &= 0x80000000u;
+            emu->fpu_fpscr |= 1u << 7;
+        }
+    }
+    float32_t left = {left_bits}, right = {right_bits}, result;
+    if (operation == 0u)
+        result = f32_add(left, right);
+    else if (operation == 1u)
+        result = f32_sub(left, right);
+    else if (operation == 2u)
+        result = f32_mul(left, right);
+    else
+        result = f32_div(left, right);
+    uint_fast8_t flags = softfloat_exceptionFlags;
+    uint32_t bits = result.v;
+    if ((emu->fpu_fpscr & (1u << 25)) && (bits & 0x7fffffffu) > 0x7f800000u) bits = 0x7fc00000u;
+    if ((emu->fpu_fpscr & (1u << 24)) && ((flags & softfloat_flag_underflow) || (!(bits & 0x7f800000u) && (bits & 0x007fffffu)))) {
+        bits &= 0x80000000u;
+        flags = (flags & ~softfloat_flag_inexact) | softfloat_flag_underflow;
+    }
+    if (flags & softfloat_flag_invalid) emu->fpu_fpscr |= 1u;
+    if (flags & softfloat_flag_infinite) emu->fpu_fpscr |= 1u << 1;
+    if (flags & softfloat_flag_overflow) emu->fpu_fpscr |= 1u << 2;
+    if (flags & softfloat_flag_underflow) emu->fpu_fpscr |= 1u << 3;
+    if (flags & softfloat_flag_inexact) emu->fpu_fpscr |= 1u << 4;
+    softfloat_roundingMode = saved_rounding;
+    softfloat_detectTininess = saved_tininess;
+    softfloat_exceptionFlags = saved_flags;
+    return bits;
+}
 
 static int u32_clz(uint32_t val) {
     if (val == 0) return 32;
@@ -1341,8 +1388,9 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         return 2;
     }
 
+    int fp_status = (hw1 == 0xeee1u || hw1 == 0xeef1u) && (hw2 & 0x0fffu) == 0x0a10u;
     int fp_unary = (hw1 & 0xffbeu) == 0xeeb0u && (hw2 & 0x0f50u) == 0x0a40u && !((hw1 & 1u) && (hw2 & 0x80u));
-    if (fp_unary || ((hw1 & 0xffb0u) == 0xeeb0u && (hw2 & 0x0ff0u) == 0x0a00u) ||
+    if (fp_status || fp_unary || ((hw1 & 0xffb0u) == 0xeeb0u && (hw2 & 0x0ff0u) == 0x0a00u) ||
         ((hw1 & 0xffe0u) == 0xee00u && (hw2 & 0x0f7fu) == 0x0a10u) ||
         (((hw1 & 0xffb0u) == 0xee30u || (hw1 & 0xffb0u) == 0xee20u || (hw1 & 0xffb0u) == 0xee80u) && (hw2 & 0x0f10u) == 0x0a00u)) {
         if (!(emu->cpu_features & EMU_FEATURE_FPU)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_NO_COPROCESSOR);
@@ -1350,6 +1398,18 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         if (access != 15u && !(access == 5u && (emu->active_exception || !(emu->control & 1u))))
             return emu_hard_fault(emu, CORTEX_EMU_FAULT_NO_COPROCESSOR);
         if (emu->fpu_fpccr & 0x80000000u) emu->control |= 4u;
+        if (fp_status) {
+            uint32_t core_register = hw2 >> 12;
+            if (hw1 == 0xeee1u) {
+                if (core_register == 15u) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNDEFINED_INSN);
+                emu->fpu_fpscr = emu->regs[core_register] & 0xf7c0009fu;
+            } else if (core_register == 15u) {
+                emu->xpsr = (emu->xpsr & 0x0fffffffu) | (emu->fpu_fpscr & 0xf0000000u);
+            } else {
+                emu->regs[core_register] = emu->fpu_fpscr;
+            }
+            return 1;
+        }
         if (fp_unary) {
             uint32_t destination = (((hw2 >> 12) & 15u) << 1) | ((hw1 >> 6) & 1u);
             uint32_t source = ((hw2 & 15u) << 1) | ((hw2 >> 5) & 1u);
@@ -1379,38 +1439,10 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         uint32_t destination = (((hw2 >> 12) & 15u) << 1) | ((hw1 >> 6) & 1u);
         uint32_t left = ((hw1 & 15u) << 1) | ((hw2 >> 7) & 1u);
         uint32_t right = ((hw2 & 15u) << 1) | ((hw2 >> 5) & 1u);
-        uint32_t left_bits = emu->fpu_registers[left], right_bits = emu->fpu_registers[right];
-        uint32_t left_exp = (left_bits >> 23) & 0xffu, right_exp = (right_bits >> 23) & 0xffu;
         uint32_t operation = hw1 & 0xffb0u;
-        if (!left_exp || !right_exp || left_exp == 255u || right_exp == 255u ||
-            (operation == 0xee30u && (left_exp > right_exp + 20u || right_exp > left_exp + 20u)))
-            return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
-        float left_value, right_value, result;
-        memcpy(&left_value, &left_bits, sizeof(left_value));
-        memcpy(&right_value, &right_bits, sizeof(right_value));
-        double exact;
-        if (operation == 0xee30u && (hw2 & 0x40u)) {
-            result = left_value - right_value;
-            exact = (double)left_value - (double)right_value;
-        } else if (operation == 0xee30u) {
-            result = left_value + right_value;
-            exact = (double)left_value + (double)right_value;
-        } else if (operation == 0xee20u) {
-            if (hw2 & 0x40u) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
-            result = left_value * right_value;
-            exact = (double)left_value * (double)right_value;
-        } else {
-            if (hw2 & 0x40u) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
-            result = left_value / right_value;
-            exact = (double)left_value;
-        }
-        uint32_t result_bits;
-        memcpy(&result_bits, &result, sizeof(result_bits));
-        uint32_t result_exp = (result_bits >> 23) & 0xffu;
-        if (result_exp == 255u || (!result_exp && (result_bits & 0x7fffffu)) ||
-            (operation == 0xee80u ? (double)result * (double)right_value != exact : (double)result != exact))
-            return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
-        emu->fpu_registers[destination] = result_bits;
+        if (operation != 0xee30u && (hw2 & 0x40u)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
+        uint32_t binary_op = operation == 0xee30u ? ((hw2 & 0x40u) ? 1u : 0u) : operation == 0xee20u ? 2u : 3u;
+        emu->fpu_registers[destination] = fpu_binary32(emu, binary_op, emu->fpu_registers[left], emu->fpu_registers[right]);
         return 1;
     }
 

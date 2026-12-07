@@ -127,3 +127,117 @@ tty: .asciz ":tt"
         fs.rmSync(directory, { recursive: true, force: true });
     }
 });
+
+test('single-precision arithmetic and FPSCR agree with QEMU M4 and M7', async () => {
+    let seed = 0x510e527f;
+    const next = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return seed >>> 0; };
+    const special = [0, 0x80000000, 1, 0x807fffff, 0x00800000, 0x3f000000, 0x3f7fffff, 0x3f800000, 0xbf800000,
+        0x7f7fffff, 0xff7fffff, 0x7f800000, 0xff800000, 0x7fc00001, 0x7f800001];
+    const vectors = [];
+    for (const op of ['vadd', 'vsub', 'vmul', 'vdiv']) {
+        for (let mode = 0; mode < 4; ++mode) {
+            for (let options = 0; options < 4; ++options) {
+                const fpscr = (mode << 22) | (options << 24);
+                for (const left of special)
+                    for (const right of special) vectors.push({ op, fpscr, left, right });
+                for (let index = 0; index < 32; ++index)
+                    vectors.push({ op, fpscr, left: next(), right: next() });
+            }
+        }
+    }
+    const instructions = vectors.map(({ op }) => `ldmia r4!, {r0, r1, r2}
+vmsr fpscr, r2
+vmov s0, r0
+vmov s1, r1
+${op}.f32 s2, s0, s1
+vmov r0, s2
+vmrs r1, fpscr
+stmia r5!, {r0, r1}`).join('\n');
+    const inputs = vectors.map(({ left, right, fpscr }) => `.word ${left}, ${right}, ${fpscr}`).join('\n');
+    const source = `.syntax unified
+.thumb
+.fpu fpv4-sp-d16
+.section .vectors,"a"
+.word 0x20040000, Reset_Handler
+.section .text,"ax"
+.global Reset_Handler
+.thumb_func
+Reset_Handler:
+ldr r0, =0xe000ed88
+ldr r1, =0x00f00000
+str r1, [r0]
+dsb
+isb
+ldr r4, =inputs
+ldr r5, =0x20000000
+b start
+.ltorg
+start:
+${instructions}
+ldr r1, =0x20030000
+movs r0, #1
+str r0, [r1]
+ldr r1, =open_args
+movs r0, #1
+bkpt 0xab
+ldr r1, =0x20030004
+str r0, [r1]
+ldr r2, =0x20000000
+str r2, [r1, #4]
+ldr r2, =${vectors.length * 8}
+str r2, [r1, #8]
+movs r0, #5
+bkpt 0xab
+movs r0, #0x18
+ldr r1, =0x20026
+bkpt 0xab
+.ltorg
+.section .rodata,"a"
+.align 2
+open_args: .word tty, 4, 3
+tty: .asciz ":tt"
+.align 2
+inputs:
+${inputs}
+`;
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-emu-fpu-arithmetic-'));
+    try {
+        fs.writeFileSync(path.join(directory, 'test.s'), source);
+        fs.writeFileSync(path.join(directory, 'test.ld'), 'ENTRY(Reset_Handler)\nSECTIONS { . = 0; .vectors : { KEEP(*(.vectors)) } .text : { *(.text*) *(.rodata*) } }\n');
+        command('arm-none-eabi-as', ['-mcpu=cortex-m4', '-o', 'test.o', 'test.s'], { cwd: directory });
+        command('arm-none-eabi-ld', ['-T', 'test.ld', '-o', 'test.elf', 'test.o'], { cwd: directory });
+        const runQemu = machine => command('qemu-system-arm', ['-M', machine, '-nographic', '-monitor', 'none', '-serial', 'none',
+            '-semihosting-config', 'enable=on,target=native', '-kernel', 'test.elf'], { cwd: directory });
+        const qemu = runQemu('mps2-an386');
+        assert.equal(qemu.length, vectors.length * 8);
+        assert.deepEqual(runQemu('mps2-an500'), qemu);
+        const binary = fs.readFileSync(path.join(__dirname, '../wasm/dist/cortex_emu.wasm'));
+        const { instance } = await WebAssembly.instantiate(binary, { env: { cortex_emu_custom_v1: () => 0 } });
+        const emu = instance.exports;
+        for (const core of [3, 4, 5]) {
+            emu.initialize();
+            const handle = emu.cortex_emu_create();
+            assert.equal(emu.cortex_emu_configure_memory(handle, core, 0, 1048576, 0x20000000, 262144, 0), 0);
+            assert.equal(emu.cortex_emu_configure_fpu(handle, 1), 0);
+            const image = fs.readFileSync(path.join(directory, 'test.elf'));
+            const address = emu.cortex_emu_image_scratch(image.length);
+            new Uint8Array(emu.memory.buffer, address, image.length).set(image);
+            assert.equal(emu.cortex_emu_load_elf_flash(handle, address, image.length), 0);
+            emu.cortex_emu_reset(handle);
+            for (let step = 0; step < vectors.length * 9 + 20 && emu.cortex_emu_read32(handle, 0x20030000) !== 1; ++step) {
+                const pc = emu.cortex_emu_get_reg(handle, 15) >>> 0;
+                emu.cortex_emu_step(handle);
+                assert.equal(emu.cortex_emu_get_fault_count(handle), 0, `core ${core}, PC ${pc.toString(16)}`);
+            }
+            assert.equal(emu.cortex_emu_read32(handle, 0x20030000), 1, `core ${core} did not complete`);
+            vectors.forEach((vector, index) => {
+                for (let word = 0; word < 2; ++word)
+                    assert.equal(emu.cortex_emu_read32(handle, 0x20000000 + index * 8 + word * 4) >>> 0,
+                        qemu.readUInt32LE(index * 8 + word * 4), `core ${core}, ${JSON.stringify(vector)}, word ${word}`);
+            });
+            emu.cortex_emu_destroy(handle);
+        }
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
+});

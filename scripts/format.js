@@ -28,7 +28,7 @@ if (actual.status !== 0 || actual.stdout.match(/\bversion (\d+\.\d+\.\d+)\b/)?.[
 }
 const files = [...new Set(execFileSync('git',
     ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.c', '*.h'],
-    { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean))].sort();
+    { cwd: root, encoding: 'utf8' }).split('\0').filter(file => file && !file.startsWith('third_party/softfloat/')))].sort();
 if (files.length === 0) throw new Error('No C/header files found.');
 const check = args.includes('--check');
 const result = run([...(check ? ['--dry-run', '--Werror'] : ['-i']), '--style=file', ...files]);

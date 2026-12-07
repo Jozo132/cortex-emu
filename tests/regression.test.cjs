@@ -794,28 +794,31 @@ describe('behavior: target isolation and peripheral contracts', () => {
         assert.equal(emu.cortex_emu_get_reg(handle, 0), 0)
     })
 
-    test('F401 FPU rejects arithmetic without modeled floating-point status', async context => {
-        for (const [instruction, left, right] of [
-            [0xdaa5ee72, 0x3f800000, 0x33800000],
-            [0xdaa5ee72, 0x3f800000, 1],
-            [0xdaa5ee72, 0x7f800000, 0x3f800000],
-            [0xdaa5ee72, 0x7fc00000, 0x3f800000],
-            [0xdaa5ee72, 0x7f7fffff, 0x7f7fffff],
-            [0xdae5ee72, 0x3f800000, 0x33000000],
-            [0xdaa5ee62, 0x3f8ccccd, 0x3f8ccccd],
-            [0xdaa5eec2, 0x3f800000, 0x40400000],
-            [0xdaa5eec2, 0x3f800000, 0]
+    test('F401 FPU executes rounded and exceptional arithmetic with status', async context => {
+        for (const [instruction, left, right, expected, status] of [
+            [0xdaa5ee72, 0x3f800000, 0x33800000, 0x3f800000, 0x10],
+            [0xdaa5ee72, 0x3f800000, 1, 0x3f800000, 0x10],
+            [0xdaa5ee72, 0x7f800000, 0x3f800000, 0x7f800000, 0],
+            [0xdaa5ee72, 0x7fc00000, 0x3f800000, 0x7fc00000, 0],
+            [0xdaa5ee72, 0x7f7fffff, 0x7f7fffff, 0x7f800000, 0x14],
+            [0xdae5ee72, 0x3f800000, 0x33000000, 0x3f800000, 0x10],
+            [0xdaa5ee62, 0x3f8ccccd, 0x3f8ccccd, 0x3f9ae148, 0x10],
+            [0xdaa5eec2, 0x3f800000, 0x40400000, 0x3eaaaaab, 0x10],
+            [0xdaa5eec2, 0x3f800000, 0, 0x7f800000, 2]
         ]) {
-            const { emu, handle, load, write, step, active } = await create(context, 3, 1)
-            load(3 * 4, 0x08000209)
+            const { emu, handle, load, write, step } = await create(context, 3, 1)
             load(0x200, 0x0a90ee02)
             load(0x204, 0x1a90ee05)
             load(0x208, instruction)
+            load(0x20c, 0x2a90ee1d)
+            load(0x210, 0x3a10eef1)
             write(0xe000ed88, 0x00f00000)
             emu.cortex_emu_set_reg(handle, 0, left)
             emu.cortex_emu_set_reg(handle, 1, right)
-            for (let index = 0; index < 3; index++) step()
-            assert.equal(active(), 3)
+            for (let index = 0; index < 5; index++) step()
+            assert.equal(emu.cortex_emu_get_reg(handle, 2) >>> 0, expected)
+            assert.equal(emu.cortex_emu_get_reg(handle, 3) >>> 0, status)
+            assert.equal(emu.cortex_emu_get_fault_count(handle), 0)
         }
     })
 
