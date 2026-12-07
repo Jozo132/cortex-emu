@@ -116,6 +116,48 @@ static uint32_t fpu_convert32(cortex_emu_t *emu, uint32_t bits, int to_float, in
     return result;
 }
 
+static uint32_t fpu_fixed32(cortex_emu_t *emu, uint32_t bits, uint32_t width, uint32_t fraction, int to_float, int is_signed) {
+    uint_fast8_t saved_rounding = softfloat_roundingMode;
+    uint_fast8_t saved_flags = softfloat_exceptionFlags;
+    softfloat_roundingMode = softfloat_round_near_even;
+    softfloat_exceptionFlags = 0;
+    uint32_t result;
+    if (to_float) {
+        if (width == 16u) {
+            bits &= 0xffffu;
+            if (is_signed && (bits & 0x8000u)) bits |= 0xffff0000u;
+        }
+        int64_t signed_value = bits <= INT32_MAX ? (int64_t)bits : (int64_t)bits - INT64_C(0x100000000);
+        float32_t converted = is_signed ? i32_to_f32((int32_t)signed_value) : ui32_to_f32(bits);
+        float32_t scale = {(127u - fraction) << 23};
+        result = f32_mul(converted, scale).v;
+    } else {
+        float32_t value = {fpu_flush32(emu, bits)}, scale = {(127u + fraction) << 23};
+        float32_t scaled = f32_mul(value, scale);
+        softfloat_exceptionFlags = 0;
+        if (is_signed) {
+            int_fast32_t converted = f32_to_i32(scaled, softfloat_round_minMag, true);
+            if (width == 16u && (converted > INT16_MAX || converted < INT16_MIN)) {
+                converted = converted < 0 ? INT16_MIN : INT16_MAX;
+                softfloat_exceptionFlags = (softfloat_exceptionFlags & ~softfloat_flag_inexact) | softfloat_flag_invalid;
+            }
+            result = (uint32_t)converted;
+        } else {
+            uint_fast32_t converted = f32_to_ui32(scaled, softfloat_round_minMag, true);
+            if (width == 16u && converted > UINT16_MAX) {
+                converted = UINT16_MAX;
+                softfloat_exceptionFlags = (softfloat_exceptionFlags & ~softfloat_flag_inexact) | softfloat_flag_invalid;
+            }
+            result = (uint32_t)converted;
+        }
+    }
+    if (softfloat_exceptionFlags & softfloat_flag_invalid) emu->fpu_fpscr |= 1u;
+    if (softfloat_exceptionFlags & softfloat_flag_inexact) emu->fpu_fpscr |= 1u << 4;
+    softfloat_roundingMode = saved_rounding;
+    softfloat_exceptionFlags = saved_flags;
+    return result;
+}
+
 static int u32_clz(uint32_t val) {
     if (val == 0) return 32;
     int n = 0;
@@ -1461,8 +1503,9 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
     int fp_fused = ((hw1 & 0xffb0u) == 0xee90u || (hw1 & 0xffb0u) == 0xeea0u) && (hw2 & 0x0f10u) == 0x0a00u;
     int fp_accumulate = ((hw1 & 0xffb0u) == 0xee00u || (hw1 & 0xffb0u) == 0xee10u) && (hw2 & 0x0f10u) == 0x0a00u;
     int fp_convert = ((hw1 & 0xffbfu) == 0xeeb8u || (hw1 & 0xffbeu) == 0xeebcu) && (hw2 & 0x0f50u) == 0x0a40u;
+    int fp_fixed = (hw1 & 0xffbau) == 0xeebau && (hw2 & 0x0f50u) == 0x0a40u;
     int fp_unary = (hw1 & 0xffbeu) == 0xeeb0u && (hw2 & 0x0f50u) == 0x0a40u && !((hw1 & 1u) && (hw2 & 0x80u));
-    if (fp_status || fp_sqrt || fp_compare || fp_fused || fp_accumulate || fp_convert || fp_unary ||
+    if (fp_status || fp_sqrt || fp_compare || fp_fused || fp_accumulate || fp_convert || fp_fixed || fp_unary ||
         ((hw1 & 0xffb0u) == 0xeeb0u && (hw2 & 0x0ff0u) == 0x0a00u) || ((hw1 & 0xffe0u) == 0xee00u && (hw2 & 0x0f7fu) == 0x0a10u) ||
         (((hw1 & 0xffb0u) == 0xee30u || (hw1 & 0xffb0u) == 0xee20u || (hw1 & 0xffb0u) == 0xee80u) && (hw2 & 0x0f10u) == 0x0a00u)) {
         if (!(emu->cpu_features & EMU_FEATURE_FPU)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_NO_COPROCESSOR);
@@ -1470,6 +1513,15 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         if (access != 15u && !(access == 5u && (emu->active_exception || !(emu->control & 1u))))
             return emu_hard_fault(emu, CORTEX_EMU_FAULT_NO_COPROCESSOR);
         if (emu->fpu_fpccr & 0x80000000u) emu->control |= 4u;
+        if (fp_fixed) {
+            uint32_t destination = (((hw2 >> 12) & 15u) << 1) | ((hw1 >> 6) & 1u);
+            uint32_t width = hw2 & 0x80u ? 32u : 16u;
+            uint32_t immediate = ((hw2 & 15u) << 1) | ((hw2 >> 5) & 1u);
+            if (immediate >= width) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNDEFINED_INSN);
+            emu->fpu_registers[destination] =
+                fpu_fixed32(emu, emu->fpu_registers[destination], width, width - immediate, (hw1 & 4u) == 0, (hw1 & 1u) == 0);
+            return 1;
+        }
         if (fp_convert) {
             uint32_t destination = (((hw2 >> 12) & 15u) << 1) | ((hw1 >> 6) & 1u);
             uint32_t source = ((hw2 & 15u) << 1) | ((hw2 >> 5) & 1u);

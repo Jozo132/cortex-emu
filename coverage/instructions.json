@@ -82,6 +82,7 @@
     {"id":"VNMLS-single-register","mnemonic":"VNMLS","encoding":"single-register","requires":"FPU single-precision","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
     {"id":"VNMUL-single-register","mnemonic":"VNMUL","encoding":"single-register","requires":"FPU single-precision","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
     {"id":"VCVT-single-integer","mnemonic":"VCVT","encoding":"single-integer","requires":"FPU single-precision","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
+    {"id":"VCVT-single-fixed","mnemonic":"VCVT","encoding":"single-fixed","requires":"FPU single-precision","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
     {"id":"VCVTR-single-integer","mnemonic":"VCVTR","encoding":"single-integer","requires":"FPU single-precision","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
     {"id":"SMLAD-T1","mnemonic":"SMLAD","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
     {"id":"SMLADX-T1","mnemonic":"SMLADX","encoding":"T1","requires":"DSP","implementation":"partial","conformance":"partial","differential":"partial","silicon":"untested"},
