@@ -15,13 +15,14 @@ function command(program, args, options) {
     return result.stdout;
 }
 
-test('double-register VLDR and VSTR agree with QEMU M4 and M7', async () => {
-    const vectors = Array.from({ length: 64 }, (_, index) => ({
-        reg: index % 16, offset: (Math.floor(index / 16) % 2 ? -1 : 1) * ((index * 12) % 512),
-        low: (0x12345678 ^ Math.imul(index, 0x45d9f3b)) >>> 0,
-        high: (0x89abcdef ^ Math.imul(index, 0x119de1f3)) >>> 0,
-    }));
-    const instructions = vectors.map(({ reg, offset, low, high }) => `
+test('double-register transfers agree with QEMU M4 and M7', async () => {
+    const vectors = Array.from({ length: 64 }, (_, index) => {
+        const low = (0x12345678 ^ Math.imul(index, 0x45d9f3b)) >>> 0;
+        const alias = index >= 32;
+        return { reg: index % 16, offset: (Math.floor(index / 16) % 2 ? -1 : 1) * ((index * 12) % 512),
+            low, high: alias ? low : (0x89abcdef ^ Math.imul(index, 0x119de1f3)) >>> 0, alias };
+    });
+    const instructions = vectors.map(({ reg, offset, low, high, alias }) => `
 movw r0, #${low & 65535}
 movt r0, #${low >>> 16}
 movw r1, #${high & 65535}
@@ -30,7 +31,11 @@ ${offset < 0 ? 'sub' : 'add'}.w r2, r6, #${Math.abs(offset)}
 str r0, [r2]
 str r1, [r2, #4]
 vldr d${reg}, [r6, #${offset}]
-vstr d${reg}, [r5]
+vmov r7, r8, d${reg}
+vmov d${reg}, r7, ${alias ? 'r7' : 'r8'}
+vpush {d${reg}}
+vpop {d${(reg + 1) % 16}}
+vstr d${(reg + 1) % 16}, [r5]
 adds r5, #8`).join('\n');
     const source = `.syntax unified
 .thumb
@@ -52,6 +57,9 @@ b start
 .ltorg
 start:
 ${instructions}
+vpush {d8-d15}
+vpop {d0-d7}
+${Array.from({ length: 8 }, (_, index) => `vstr d${index}, [r5, #${index * 8}]`).join('\n')}
 ldr r1, =0x20000000
 movs r0, #1
 str r0, [r1]
@@ -62,7 +70,7 @@ ldr r1, =0x20000004
 str r0, [r1]
 ldr r2, =0x20003000
 str r2, [r1, #4]
-ldr r2, =${vectors.length * 8}
+ldr r2, =${(vectors.length + 8) * 8}
 str r2, [r1, #8]
 movs r0, #5
 bkpt 0xab
@@ -82,7 +90,7 @@ tty: .asciz ":tt"
         const args = ['-nographic', '-monitor', 'none', '-serial', 'none', '-semihosting-config', 'enable=on,target=native', '-kernel', 'test.elf'];
         const qemu = command('qemu-system-arm', ['-M', 'mps2-an386', ...args], { cwd: directory });
         assert.deepEqual(command('qemu-system-arm', ['-M', 'mps2-an500', ...args], { cwd: directory }), qemu);
-        assert.equal(qemu.length, vectors.length * 8);
+        assert.equal(qemu.length, (vectors.length + 8) * 8);
         const binary = fs.readFileSync(path.join(__dirname, '../wasm/dist/cortex_emu.wasm'));
         const { instance } = await WebAssembly.instantiate(binary, { env: { cortex_emu_custom_v1: () => 0 } });
         const emu = instance.exports;
@@ -108,6 +116,9 @@ tty: .asciz ":tt"
                     assert.equal(emu.cortex_emu_read32(handle, 0x20003000 + index * 8 + word * 4) >>> 0,
                         qemu.readUInt32LE(index * 8 + word * 4), `core ${core}, D${vector.reg}, offset ${vector.offset}`);
             });
+            for (let word = vectors.length * 2; word < (vectors.length + 8) * 2; ++word)
+                assert.equal(emu.cortex_emu_read32(handle, 0x20003000 + word * 4) >>> 0, qemu.readUInt32LE(word * 4),
+                    `core ${core}, multiple-register stack transfer word ${word}`);
             emu.cortex_emu_destroy(handle);
         }
     } finally {

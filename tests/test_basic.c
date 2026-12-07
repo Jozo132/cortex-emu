@@ -192,6 +192,19 @@ static void test_generic_fpu(void) {
         machine->fpu_registers[0] = 0;
         emu_exit_exception(machine, cortex_emu_get_reg(machine, 14));
         if (machine->fpu_registers[0] != 0x12345678u || cortex_emu_get_reg(machine, 13) != 0x20000800u) die("generic FPU exception return");
+        cortex_emu_load_flash(machine, 8, 0x0a04ed6du);
+        cortex_emu_load_flash(machine, 12, 0x0a04ecfdu);
+        cortex_emu_reset(machine);
+        cortex_emu_write32(machine, 0xe000ed88u, 0x00f00000u);
+        for (uint32_t index = 0; index < 6u; ++index) machine->fpu_registers[index] = 0x12340000u + index;
+        if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 13) != 0x200007f0u ||
+            cortex_emu_read32(machine, 0x200007f0u) != 0x12340001u || cortex_emu_read32(machine, 0x200007fcu) != 0x12340004u)
+            die("VPUSH odd S-register list");
+        for (uint32_t index = 1; index < 5u; ++index) machine->fpu_registers[index] = 0;
+        if (!cortex_emu_step(machine) || cortex_emu_get_reg(machine, 13) != 0x20000800u || machine->fpu_registers[0] != 0x12340000u ||
+            machine->fpu_registers[1] != 0x12340001u || machine->fpu_registers[4] != 0x12340004u ||
+            machine->fpu_registers[5] != 0x12340005u)
+            die("VPOP odd S-register list");
         cortex_emu_load_flash(machine, 8, 0x0affed53u);
         cortex_emu_reset(machine);
         uint32_t previous_faults = cortex_emu_get_fault_count(machine);
@@ -225,8 +238,8 @@ static void test_generic_fpu(void) {
         if (machine->fpu_registers[0] != 0x3f800001u || machine->fpu_fpscr != 0xa0400010u) die("FPU rounding and inexact status");
         cortex_emu_step(machine);
         if ((machine->xpsr & 0xf0000000u) != 0xa0000000u) die("VMRS copies FPSCR condition flags");
-        const uint32_t additional_fpu[] = {0x1ae1eeb1u, 0x1a61eeb4u, 0x1a03eea2u, 0x1ae1eebdu, 0x1a03ee02u,
-                                           0x1a43ee22u, 0x1aefeebeu, 0xfb01ed93u, 0xfb01ed8cu};
+        const uint32_t additional_fpu[] = {0x1ae1eeb1u, 0x1a61eeb4u, 0x1a03eea2u, 0x1ae1eebdu, 0x1a03ee02u, 0x1a43ee22u, 0x1aefeebeu,
+                                           0xfb01ed93u, 0xfb01ed8cu, 0x0b1fec41u, 0x2b1fec53u, 0x8b10ed2du, 0x8b10ecbdu};
         for (size_t instruction = 0; instruction < sizeof additional_fpu / sizeof additional_fpu[0]; ++instruction) {
             cortex_emu_load_flash(machine, 8, additional_fpu[instruction]);
             cortex_emu_reset(machine);

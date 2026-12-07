@@ -1482,12 +1482,14 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         return 2;
     }
 
-    if (((hw1 & 0xfff0u) == 0xed20u || (hw1 & 0xfff0u) == 0xecb0u) && (hw2 & 0x0f00u) == 0x0a00u) {
+    if (((hw1 & 0xffb0u) == 0xed20u || (hw1 & 0xffb0u) == 0xecb0u) && (hw2 & 0x0e00u) == 0x0a00u) {
         if (!(emu->cpu_features & EMU_FEATURE_FPU)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_NO_COPROCESSOR);
         uint32_t access = (emu->fpu_cpacr >> 20) & 15u;
-        uint32_t base = hw1 & 15u, first = (hw2 >> 12) * 2u, count = hw2 & 0xffu;
+        uint32_t is_double = hw2 & 0x0100u;
+        uint32_t base = hw1 & 15u, first = (hw2 >> 12) * 2u + (is_double ? 0u : ((hw1 >> 6) & 1u)), count = hw2 & 0xffu;
         if (access != 15u && !(access == 5u && (emu->active_exception || !(emu->control & 1u))))
             return emu_hard_fault(emu, CORTEX_EMU_FAULT_NO_COPROCESSOR);
+        if (is_double && ((hw1 & 0x40u) || (count & 1u))) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNDEFINED_INSN);
         if (base == 15u || !count || first + count > 32u) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
         int load = (hw1 & 0x0090u) == 0x0090u;
         uint32_t address = load ? emu->regs[base] : emu->regs[base] - count * 4u;
@@ -1500,6 +1502,25 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         emu->regs[base] = load ? address + count * 4u : address;
         if (emu->fpu_fpccr & 0x80000000u) emu->control |= 4u;
         return 2;
+    }
+
+    if ((hw1 & 0xffe0u) == 0xec40u && (hw2 & 0x0fd0u) == 0x0b10u) {
+        if (!(emu->cpu_features & EMU_FEATURE_FPU)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_NO_COPROCESSOR);
+        uint32_t access = (emu->fpu_cpacr >> 20) & 15u;
+        if (access != 15u && !(access == 5u && (emu->active_exception || !(emu->control & 1u))))
+            return emu_hard_fault(emu, CORTEX_EMU_FAULT_NO_COPROCESSOR);
+        uint32_t first = (hw2 & 15u) * 2u, low = hw2 >> 12, high = hw1 & 15u;
+        if ((hw2 & 0x20u) || low == 15u || high == 15u || ((hw1 & 0x10u) && low == high))
+            return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNDEFINED_INSN);
+        if (hw1 & 0x10u) {
+            emu->regs[low] = emu->fpu_registers[first];
+            emu->regs[high] = emu->fpu_registers[first + 1u];
+        } else {
+            emu->fpu_registers[first] = emu->regs[low];
+            emu->fpu_registers[first + 1u] = emu->regs[high];
+        }
+        if (emu->fpu_fpccr & 0x80000000u) emu->control |= 4u;
+        return 1;
     }
 
     int fp_status = (hw1 == 0xeee1u || hw1 == 0xeef1u) && (hw2 & 0x0fffu) == 0x0a10u;
