@@ -1458,7 +1458,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
 
     if (hw1 == 0xFFFF && hw2 == 0xFFFF) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
 
-    if ((hw1 & 0xff20u) == 0xed00u && (hw2 & 0x0f00u) == 0x0a00u) {
+    if ((hw1 & 0xff20u) == 0xed00u && (hw2 & 0x0e00u) == 0x0a00u) {
         if (!(emu->cpu_features & EMU_FEATURE_FPU)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_NO_COPROCESSOR);
         uint32_t access = (emu->fpu_cpacr >> 20) & 15u;
         uint32_t base = hw1 & 15u, load = hw1 & 0x10u;
@@ -1468,11 +1468,16 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         uint32_t address = base == 15u ? emu->regs[15] & ~3u : emu->regs[base];
         uint32_t offset = (hw2 & 0xffu) * 4u;
         address = hw1 & 0x80u ? address + offset : address - offset;
-        uint32_t fp_register = (((hw2 >> 12) & 15u) << 1) | ((hw1 >> 6) & 1u);
-        if (load)
+        uint32_t is_double = hw2 & 0x0100u;
+        if (is_double && (hw1 & 0x40u)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNDEFINED_INSN);
+        uint32_t fp_register = (((hw2 >> 12) & 15u) << 1) | (is_double ? 0u : ((hw1 >> 6) & 1u));
+        if (load) {
             emu->fpu_registers[fp_register] = cortex_emu_read32(emu, address);
-        else
+            if (is_double) emu->fpu_registers[fp_register + 1u] = cortex_emu_read32(emu, address + 4u);
+        } else {
             cortex_emu_write32(emu, address, emu->fpu_registers[fp_register]);
+            if (is_double) cortex_emu_write32(emu, address + 4u, emu->fpu_registers[fp_register + 1u]);
+        }
         if (emu->fpu_fpccr & 0x80000000u) emu->control |= 4u;
         return 2;
     }

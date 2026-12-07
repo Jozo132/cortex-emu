@@ -159,6 +159,31 @@ static void test_generic_fpu(void) {
         if (!cortex_emu_step(machine) || machine->fpu_registers[1] != 0xdeadbeefu) die("VLDR negative offset and odd register");
         if (!cortex_emu_step(machine) || cortex_emu_read32(machine, 0x200003fcu) != 0xabcdef01u) die("VSTR positive offset and S31");
         if (!cortex_emu_step(machine) || machine->fpu_registers[4] != 0x13579bdfu) die("VLDR aligned PC-relative literal");
+        cortex_emu_load_flash(machine, 8, 0xfb01ed93u);
+        cortex_emu_load_flash(machine, 12, 0xfb01ed8cu);
+        cortex_emu_reset(machine);
+        cortex_emu_write32(machine, 0xe000ed88u, 0x00f00000u);
+        cortex_emu_set_reg(machine, 3, 0x20000000u);
+        cortex_emu_set_reg(machine, 12, 0x20000100u);
+        cortex_emu_write32(machine, 0x20000004u, 0x12345678u);
+        cortex_emu_write32(machine, 0x20000008u, 0x9abcdef0u);
+        if (!cortex_emu_step(machine) || machine->fpu_registers[30] != 0x12345678u || machine->fpu_registers[31] != 0x9abcdef0u)
+            die("VLDR D15 aliases S30 and S31");
+        if (!cortex_emu_step(machine) || cortex_emu_read32(machine, 0x20000104u) != 0x12345678u ||
+            cortex_emu_read32(machine, 0x20000108u) != 0x9abcdef0u)
+            die("VSTR D15 preserves word order");
+        cortex_emu_load_flash(machine, 8, 0x0b00edd3u);
+        cortex_emu_reset(machine);
+        cortex_emu_write32(machine, 0xe000ed88u, 0x00f00000u);
+        uint32_t invalid_faults = cortex_emu_get_fault_count(machine);
+        cortex_emu_step(machine);
+        if (cortex_emu_get_fault_count(machine) != invalid_faults + 1u ||
+            cortex_emu_get_fault_code(machine) != CORTEX_EMU_FAULT_UNDEFINED_INSN)
+            die("VLDR rejects D16");
+        cortex_emu_load_flash(machine, 8, 0x0a00eeb7u);
+        cortex_emu_reset(machine);
+        cortex_emu_write32(machine, 0xe000ed88u, 0x00f00000u);
+        cortex_emu_step(machine);
         machine->fpu_registers[0] = 0x12345678u;
         emu_enter_exception(machine, 3);
         if (cortex_emu_get_reg(machine, 13) != 0x20000800u - 104u || cortex_emu_read32(machine, 0x20000800u - 72u) != 0x12345678u ||
@@ -167,6 +192,7 @@ static void test_generic_fpu(void) {
         machine->fpu_registers[0] = 0;
         emu_exit_exception(machine, cortex_emu_get_reg(machine, 14));
         if (machine->fpu_registers[0] != 0x12345678u || cortex_emu_get_reg(machine, 13) != 0x20000800u) die("generic FPU exception return");
+        cortex_emu_load_flash(machine, 8, 0x0affed53u);
         cortex_emu_reset(machine);
         uint32_t previous_faults = cortex_emu_get_fault_count(machine);
         cortex_emu_step(machine);
@@ -199,7 +225,8 @@ static void test_generic_fpu(void) {
         if (machine->fpu_registers[0] != 0x3f800001u || machine->fpu_fpscr != 0xa0400010u) die("FPU rounding and inexact status");
         cortex_emu_step(machine);
         if ((machine->xpsr & 0xf0000000u) != 0xa0000000u) die("VMRS copies FPSCR condition flags");
-        const uint32_t additional_fpu[] = {0x1ae1eeb1u, 0x1a61eeb4u, 0x1a03eea2u, 0x1ae1eebdu, 0x1a03ee02u, 0x1a43ee22u, 0x1aefeebeu};
+        const uint32_t additional_fpu[] = {0x1ae1eeb1u, 0x1a61eeb4u, 0x1a03eea2u, 0x1ae1eebdu, 0x1a03ee02u,
+                                           0x1a43ee22u, 0x1aefeebeu, 0xfb01ed93u, 0xfb01ed8cu};
         for (size_t instruction = 0; instruction < sizeof additional_fpu / sizeof additional_fpu[0]; ++instruction) {
             cortex_emu_load_flash(machine, 8, additional_fpu[instruction]);
             cortex_emu_reset(machine);
