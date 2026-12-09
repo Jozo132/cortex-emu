@@ -7,6 +7,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const test = require('node:test');
+const { buildWorkloads } = require('../scripts/wicro-targets.cjs');
 
 const source = `
 typedef unsigned int word;
@@ -63,6 +64,76 @@ __attribute__((section(".vectors"), used)) const word vectors[] = { 0x20004000u,
 const linker = `ENTRY(Reset_Handler)
 SECTIONS { .vectors 0x08000000 : { KEEP(*(.vectors)) } .text : { *(.text*) *(.rodata*) } .ARM.exidx : { *(.ARM.exidx*) } }
 `;
+
+test('Wicro compiles and links Armv8.1-M Helium instructions', async () => {
+    const wicro = process.env.WICRO_DIR || path.resolve(__dirname, '../../../../wicro');
+    const llvmPath = process.env.WICRO_LLVM || path.join(wicro, 'toolchain/llvm-wasm/cache/llvm.wasm');
+    const { LlvmWasmToolchain } = await import(pathToFileURL(path.join(wicro, 'packages/runtime/src/index.js')).href);
+    const toolchain = new LlvmWasmToolchain({ llvmPath });
+    const heliumSource = `
+void Reset_Handler(void) {
+    __asm__ volatile("vadd.i32 q0, q1, q2\\nvadd.f32 q0, q1, q2" ::: "q0");
+    for (;;) {}
+}
+`;
+    for (const cpu of ['cortex-m55', 'cortex-m85']) {
+        const target = 'armv8m-mainline';
+        const compiled = await toolchain.compileSource(heliumSource, target, { mcpu: cpu },
+            { compilerFlags: ['-ffreestanding', '-march=armv8.1-m.main+mve.fp', '-mfloat-abi=hard'] });
+        const linked = await toolchain.linkElf({ objects: [compiled.object], target, targetOptions: { mcpu: cpu },
+            linkerScripts: { 'generic.ld': linker }, entry: 'Reset_Handler', emitBinary: false });
+        assert.ok(linked.elf.length > 0, `${cpu} did not produce an ELF`);
+    }
+});
+
+test('Wicro target report separates Armv8.1-M compilation from emulation', async () => {
+    const wicro = process.env.WICRO_DIR || path.resolve(__dirname, '../../../../wicro');
+    const records = ['cortex-m55', 'cortex-m85'].map(cpu => ({ cpu }));
+    const results = await buildWorkloads(wicro, records);
+    for (const record of records) {
+        assert.equal(results[record.cpu].build, 'passed', results[record.cpu].error);
+        assert.equal(results[record.cpu].execution, 'unsupported-core');
+        assert.equal(record.build, 'generic-core-passed');
+        assert.equal(record.execution, 'generic-core-unsupported-core');
+    }
+});
+
+test('Wicro compiles CMSIS Core access for Armv8.1-M', { skip: (!process.env.CMSIS_CORE_DIR || !process.env.LLVM_RESOURCE_INCLUDE) && 'Set CMSIS_CORE_DIR and LLVM_RESOURCE_INCLUDE' }, async () => {
+    const wicro = process.env.WICRO_DIR || path.resolve(__dirname, '../../../../wicro');
+    const llvmPath = process.env.WICRO_LLVM || path.join(wicro, 'toolchain/llvm-wasm/cache/llvm.wasm');
+    const { LlvmWasmToolchain } = await import(pathToFileURL(path.join(wicro, 'packages/runtime/src/index.js')).href);
+    const toolchain = new LlvmWasmToolchain({ llvmPath });
+    for (const [cpu, header] of [['cortex-m55', 'core_cm55.h'], ['cortex-m85', 'core_cm85.h']]) {
+        const cmsisSource = `
+#define __FPU_PRESENT 1U
+#define __DSP_PRESENT 1U
+#define __NVIC_PRIO_BITS 4U
+typedef enum { SysTick_IRQn = -1, Test_IRQn = 0 } IRQn_Type;
+#include "${header}"
+#include <arm_mve.h>
+void Reset_Handler(void) {
+    volatile unsigned int *mailbox = (volatile unsigned int *)0x20000000;
+    mailbox[0] = SCB_GetFPUType();
+    mailbox[1] = SCB_GetMVEType();
+    NVIC_EnableIRQ(Test_IRQn);
+    uint32x4_t vector = vld1q_u32((const uint32_t *)0x20000020);
+    vst1q_u32((uint32_t *)0x20000030, vaddq_u32(vector, vector));
+    for (;;) {}
+}
+`;
+        const target = 'armv8m-mainline';
+        const compiled = await toolchain.compileSource(cmsisSource, target, { mcpu: cpu }, {
+            compilerFlags: ['-ffreestanding', '-march=armv8.1-m.main+mve.fp', '-mfloat-abi=hard'],
+            includeDirs: ['/sdk', '/compiler'], preopens: {
+                '/sdk': path.resolve(process.env.CMSIS_CORE_DIR),
+                '/compiler': path.resolve(process.env.LLVM_RESOURCE_INCLUDE)
+            }
+        });
+        const linked = await toolchain.linkElf({ objects: [compiled.object], target, targetOptions: { mcpu: cpu },
+            linkerScripts: { 'generic.ld': linker }, entry: 'Reset_Handler', emitBinary: false });
+        assert.ok(linked.elf.length > 0, `${cpu} did not produce an ELF`);
+    }
+});
 
 test('Wicro hard-float DSP and FPU workloads execute on generic cores', async () => {
     const wicro = process.env.WICRO_DIR || path.resolve(__dirname, '../../../../wicro');
