@@ -2,6 +2,7 @@
 build/
 wasm/dist/
 node_modules/
+.benchmark-baseline.json
 
 # Local MCU datasheets and reference manuals (kept out of Git)
 datasheets/*.pdf
