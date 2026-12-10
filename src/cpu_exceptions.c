@@ -103,8 +103,7 @@ uint32_t emu_hard_fault(cortex_emu_t *emu, uint32_t code) {
             if (!(emu->xpsr & 0x01000000u)) return emu_raise_configurable_fault(emu, 6, 1u << 17, 0, 0, code);
             return emu_raise_configurable_fault(emu, 5, 1u << 8, 0, 0, code);
         }
-        if (code == CORTEX_EMU_FAULT_STACK_OVERFLOW && emu->core_type == CORTEX_EMU_CORE_M33)
-            return emu_raise_configurable_fault(emu, 6, 1u << 20, 0, 0, code);
+        if (code == CORTEX_EMU_FAULT_STACK_OVERFLOW && emu_is_v8m(emu)) return emu_raise_configurable_fault(emu, 6, 1u << 20, 0, 0, code);
     }
     return emu_enter_hard_fault(emu, code);
 }

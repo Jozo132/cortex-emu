@@ -24,6 +24,8 @@ typedef uint32_t emu_reg_offset_t;
 #define G431_IRQ_COUNT 0x66
 #define WB55_IRQ_COUNT 0x3f
 #define AIR105_IRQ_COUNT 0x34
+#define N657_IRQ_COUNT 0xc2
+#define RA8M1_IRQ_COUNT 0x60
 #define NVIC_IRQ_CAPACITY 256
 #define PC_TRACE_SIZE 16
 #define TRACE_REGS 18 /* R0-R15 + xPSR + PRIMASK */
@@ -37,6 +39,7 @@ typedef uint32_t emu_reg_offset_t;
 #define EMU_ARCH_V7M 2u
 #define EMU_ARCH_V7EM 3u
 #define EMU_ARCH_V8M_MAIN 4u
+#define EMU_ARCH_V81M_MAIN 5u
 #define EMU_FEATURE_DSP (1u << 0)
 #define EMU_FEATURE_FPU (1u << 1)
 
@@ -609,6 +612,13 @@ struct cortex_emu {
     uint32_t air105_gpio_alt[6];
     uint32_t air105_gpio_pue[6];
     uint32_t air105_trng_state;
+    uint32_t ra8m1_prcr;
+    uint32_t ra8m1_sckscr;
+    uint32_t ra8m1_sckdivcr;
+    uint32_t ra8m1_oscsf;
+    uint32_t ra8m1_port_pdr[12];
+    uint32_t ra8m1_port_podr[12];
+    uint32_t ra8m1_ielsr[96];
 
     /* ── Debugger State ─────────────────────────────────────────────── */
     uint32_t breakpoints[MAX_BREAKPOINTS];
@@ -803,6 +813,10 @@ void emu_bkp_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_bkp_reset(cortex_emu_t *emu);
 
 /* Exception handling */
+static inline int emu_is_v8m(const cortex_emu_t *emu) {
+    return emu->core_type == CORTEX_EMU_CORE_M33 || emu->core_type == CORTEX_EMU_CORE_M55 || emu->core_type == CORTEX_EMU_CORE_M85;
+}
+
 static inline int32_t emu_irq_count(const cortex_emu_t *emu) {
     if (emu->external_irq_count) return (int32_t)emu->external_irq_count;
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401) return F401_IRQ_COUNT;
@@ -811,6 +825,8 @@ static inline int32_t emu_irq_count(const cortex_emu_t *emu) {
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32G431) return G431_IRQ_COUNT;
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32WB55) return WB55_IRQ_COUNT;
     if (emu->device_type == CORTEX_EMU_DEVICE_AIR105) return AIR105_IRQ_COUNT;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32N657) return N657_IRQ_COUNT;
+    if (emu->device_type == CORTEX_EMU_DEVICE_RA8M1) return RA8M1_IRQ_COUNT;
     return emu->device_type == CORTEX_EMU_DEVICE_STM32F103 ? F103_IRQ_COUNT : MAX_IRQ;
 }
 
@@ -835,7 +851,7 @@ static inline void emu_record_shadow_stack(cortex_emu_t *e, uint32_t pc, uint32_
 }
 
 static inline int emu_check_stack_overflow(const cortex_emu_t *e, uint32_t sp) {
-    if (e->core_type == CORTEX_EMU_CORE_M33) {
+    if (emu_is_v8m(e)) {
         uint32_t limit = (!e->active_exception && (e->control & 2u)) ? e->psplim : e->msplim;
         if (limit && sp < limit) return 1;
     }

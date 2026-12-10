@@ -233,6 +233,8 @@ uint32_t emu_scb_read(cortex_emu_t *emu, uint32_t addr) {
         if (emu->core_type == CORTEX_EMU_CORE_M4) return 0x410FC241u;
         if (emu->core_type == CORTEX_EMU_CORE_M33) return 0x410FD214u;
         if (emu->core_type == CORTEX_EMU_CORE_M7) return 0x410FC270u;
+        if (emu->core_type == CORTEX_EMU_CORE_M55) return 0x410FD221u;
+        if (emu->core_type == CORTEX_EMU_CORE_M85) return 0x410FD231u;
     }
     if (reg == 0x04) return (uint32_t)emu->active_exception | (emu->pendsv_pending << 28) | (emu->systick_pending << 26);
     if (reg == 0x14) return emu->scb_ccr;
@@ -352,8 +354,8 @@ void emu_scb_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             return;
         }
         if (reg == 0x9C) {
-            if (emu->core_type != CORTEX_EMU_CORE_M33 && (val & 0x10u)) emu->mpu_rnr = val & 7u;
-            emu->mpu_rbar[emu->mpu_rnr & 7u] = emu->core_type == CORTEX_EMU_CORE_M33 ? val : (val & ~0x1Fu);
+            if (!emu_is_v8m(emu) && (val & 0x10u)) emu->mpu_rnr = val & 7u;
+            emu->mpu_rbar[emu->mpu_rnr & 7u] = emu_is_v8m(emu) ? val : (val & ~0x1Fu);
             return;
         }
         if (reg == 0xA0) {

@@ -11,11 +11,12 @@ static int32_t debug_scope_value(const cortex_emu_t *e, uint32_t type, uint32_t 
 #include <stdlib.h>
 #include <string.h>
 
-typedef char cortex_emu_matrix_count_check[(CORTEX_EMU_MCU_MATRIX_COUNT == 10u) ? 1 : -1];
+typedef char cortex_emu_matrix_count_check[(CORTEX_EMU_MCU_MATRIX_COUNT == 12u) ? 1 : -1];
 typedef char cortex_emu_mm32_flash_check[(CORTEX_EMU_MCU_MM32F0010_FLASH_SIZE == 16384u) ? 1 : -1];
 typedef char cortex_emu_mm32_sram_check[(CORTEX_EMU_MCU_MM32F0010_SRAM_SIZE == 2048u) ? 1 : -1];
 typedef char cortex_emu_air105_flash_check[(CORTEX_EMU_MCU_AIR105_FLASH_SIZE == 4194304u) ? 1 : -1];
 typedef char cortex_emu_air105_sram_check[(CORTEX_EMU_MCU_AIR105_SRAM_SIZE == 655360u) ? 1 : -1];
+typedef char cortex_emu_ra8m1_flash_check[(CORTEX_EMU_MCU_RA8M1_FLASH_SIZE == 2097152u) ? 1 : -1];
 
 #if defined(__wasm__)
 _Static_assert(sizeof(cortex_emu_profile_t) == 12 && sizeof(cortex_emu_profile_instance_t) == 16,
@@ -271,8 +272,12 @@ void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base,
                             : core == CORTEX_EMU_CORE_M3                                 ? EMU_ARCH_V7M
                             : core == CORTEX_EMU_CORE_M4 || core == CORTEX_EMU_CORE_M7   ? EMU_ARCH_V7EM
                             : core == CORTEX_EMU_CORE_M33                                ? EMU_ARCH_V8M_MAIN
+                            : core == CORTEX_EMU_CORE_M55 || core == CORTEX_EMU_CORE_M85 ? EMU_ARCH_V81M_MAIN
                                                                                          : EMU_ARCH_UNKNOWN;
-    emu->cpu_features = core == CORTEX_EMU_CORE_M4 || core == CORTEX_EMU_CORE_M7 || core == CORTEX_EMU_CORE_M33 ? EMU_FEATURE_DSP : 0;
+    emu->cpu_features = core == CORTEX_EMU_CORE_M4 || core == CORTEX_EMU_CORE_M7 || core == CORTEX_EMU_CORE_M33 ||
+                                core == CORTEX_EMU_CORE_M55 || core == CORTEX_EMU_CORE_M85
+                            ? EMU_FEATURE_DSP
+                            : 0;
     if (core == CORTEX_EMU_CORE_M4 && emu->device_type == CORTEX_EMU_DEVICE_STM32F401) emu->cpu_features |= EMU_FEATURE_FPU;
     emu->external_irq_count = 0;
     emu->flash_base = flash_base;
@@ -301,7 +306,7 @@ void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base,
 
 int cortex_emu_configure_memory(cortex_emu_t *emu, uint32_t core, uint32_t flash_base, uint32_t flash_size, uint32_t sram_base,
                                 uint32_t sram_size, uint32_t clock_hz) {
-    if (!emu || core > CORTEX_EMU_CORE_M7 || !flash_size || !sram_size || flash_base >= 0x40000000u ||
+    if (!emu || core > CORTEX_EMU_CORE_M85 || !flash_size || !sram_size || flash_base >= 0x40000000u ||
         flash_size > 0x40000000u - flash_base || sram_base >= 0x40000000u || sram_size > 0x40000000u - sram_base ||
         (flash_base < sram_base + sram_size && sram_base < flash_base + flash_size))
         return -1;
@@ -326,7 +331,8 @@ uint32_t cortex_emu_get_execution_stop_address(const cortex_emu_t *emu) { return
 
 int cortex_emu_configure_fpu(cortex_emu_t *emu, uint32_t enabled) {
     if (!emu || enabled > 1u ||
-        (emu->core_type != CORTEX_EMU_CORE_M4 && emu->core_type != CORTEX_EMU_CORE_M7 && emu->core_type != CORTEX_EMU_CORE_M33) ||
+        (emu->core_type != CORTEX_EMU_CORE_M4 && emu->core_type != CORTEX_EMU_CORE_M7 && emu->core_type != CORTEX_EMU_CORE_M33 &&
+         emu->core_type != CORTEX_EMU_CORE_M55 && emu->core_type != CORTEX_EMU_CORE_M85) ||
         emu->device_type == CORTEX_EMU_DEVICE_RP2350)
         return -1;
     if (enabled)
@@ -634,11 +640,11 @@ int cortex_emu_load_uf2_flash(cortex_emu_t *emu, const uint8_t *image, uint32_t 
 }
 
 int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device) {
-    if (!emu || device > CORTEX_EMU_DEVICE_AIR105 || device == CORTEX_EMU_DEVICE_RP2350) return -1;
+    if (!emu || device > CORTEX_EMU_DEVICE_RA8M1 || device == CORTEX_EMU_DEVICE_RP2350) return -1;
     int extended_allowed =
-        device == CORTEX_EMU_DEVICE_GENERIC || (device >= CORTEX_EMU_DEVICE_STM32H743 && device <= CORTEX_EMU_DEVICE_AIR105);
+        device == CORTEX_EMU_DEVICE_GENERIC || (device >= CORTEX_EMU_DEVICE_STM32H743 && device <= CORTEX_EMU_DEVICE_RA8M1);
     if (emu->extended_memory && !extended_allowed) return -1;
-    if (device == CORTEX_EMU_DEVICE_CUSTOM && emu->core_type > CORTEX_EMU_CORE_M7) return -1;
+    if (device == CORTEX_EMU_DEVICE_CUSTOM && emu->core_type > CORTEX_EMU_CORE_M85) return -1;
 #if !defined(__wasm__)
     if (device == CORTEX_EMU_DEVICE_CUSTOM && !emu->custom_callback) return -1;
 #endif
@@ -647,6 +653,8 @@ int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device) {
     if ((device == CORTEX_EMU_DEVICE_STM32G431 || device == CORTEX_EMU_DEVICE_STM32WB55 || device == CORTEX_EMU_DEVICE_AIR105) &&
         emu->core_type != CORTEX_EMU_CORE_M4)
         return -1;
+    if (device == CORTEX_EMU_DEVICE_STM32N657 && emu->core_type != CORTEX_EMU_CORE_M55) return -1;
+    if (device == CORTEX_EMU_DEVICE_RA8M1 && emu->core_type != CORTEX_EMU_CORE_M85) return -1;
     if (device == CORTEX_EMU_DEVICE_MM32F0010 && (emu->core_type != CORTEX_EMU_CORE_M0 || emu->flash_size != 16384 ||
                                                   emu->sram_size != 2048 || emu->flash_base != 0x08000000 || emu->sram_base != 0x20000000))
         return -1;
@@ -659,6 +667,9 @@ int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device) {
         emu->core_type == CORTEX_EMU_CORE_M4)
         emu->cpu_features |= EMU_FEATURE_FPU;
     if ((device == CORTEX_EMU_DEVICE_STM32H743 || device == CORTEX_EMU_DEVICE_STM32H723) && emu->core_type == CORTEX_EMU_CORE_M7)
+        emu->cpu_features |= EMU_FEATURE_FPU;
+    if ((device == CORTEX_EMU_DEVICE_STM32N657 && emu->core_type == CORTEX_EMU_CORE_M55) ||
+        (device == CORTEX_EMU_DEVICE_RA8M1 && emu->core_type == CORTEX_EMU_CORE_M85))
         emu->cpu_features |= EMU_FEATURE_FPU;
     if (device != CORTEX_EMU_DEVICE_CUSTOM) {
         emu->custom_callback = NULL;
@@ -679,7 +690,7 @@ int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device) {
 }
 
 int cortex_emu_set_custom_device(cortex_emu_t *emu, uint32_t version, cortex_emu_custom_callback_t callback, void *context) {
-    if (!emu || version != CORTEX_EMU_CUSTOM_ABI_VERSION || !callback || emu->core_type > CORTEX_EMU_CORE_M7) return -1;
+    if (!emu || version != CORTEX_EMU_CUSTOM_ABI_VERSION || !callback || emu->core_type > CORTEX_EMU_CORE_M85) return -1;
     emu->custom_callback = callback;
     emu->custom_context = context;
     return cortex_emu_set_device(emu, CORTEX_EMU_DEVICE_CUSTOM);
@@ -956,7 +967,16 @@ void cortex_emu_reset(cortex_emu_t *emu) {
     memset(emu->air105_gpio_alt, 0, sizeof(emu->air105_gpio_alt));
     memset(emu->air105_gpio_pue, 0, sizeof(emu->air105_gpio_pue));
     emu->air105_trng_state = 0x5A3C96A5u;
-    if (emu->device_type == CORTEX_EMU_DEVICE_STM32H743 || emu->device_type == CORTEX_EMU_DEVICE_STM32H723) emu->rcc_cr = 0x00000005u;
+    emu->ra8m1_prcr = 0;
+    emu->ra8m1_sckscr = 0;
+    emu->ra8m1_sckdivcr = 0;
+    emu->ra8m1_oscsf = 0x01u; /* HOCOSF ready at reset */
+    memset(emu->ra8m1_port_pdr, 0, sizeof(emu->ra8m1_port_pdr));
+    memset(emu->ra8m1_port_podr, 0, sizeof(emu->ra8m1_port_podr));
+    memset(emu->ra8m1_ielsr, 0, sizeof(emu->ra8m1_ielsr));
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32H743 || emu->device_type == CORTEX_EMU_DEVICE_STM32H723 ||
+        emu->device_type == CORTEX_EMU_DEVICE_STM32N657)
+        emu->rcc_cr = 0x00000005u;
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32WB55) emu->rcc_cr = 0x00000061u;
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32G431) emu->rcc_cr = 0x00000500u;
     emu_timer_reset(emu);
@@ -1774,7 +1794,7 @@ static int emu_mpu_check(const cortex_emu_t *emu, uint32_t addr, uint32_t width,
         if (!(rasr & 1u)) continue;
         uint32_t rbar = emu->mpu_rbar[r];
         uint64_t base, limit;
-        if (emu->core_type == CORTEX_EMU_CORE_M33) {
+        if (emu_is_v8m(emu)) {
             base = rbar & ~0x1Fu;
             limit = rasr | 0x1Fu;
         } else {
@@ -1785,7 +1805,7 @@ static int emu_mpu_check(const cortex_emu_t *emu, uint32_t addr, uint32_t width,
             limit = base + region_size - 1u;
         }
         if ((uint64_t)addr < base || end > limit) continue;
-        if (emu->core_type == CORTEX_EMU_CORE_M33) {
+        if (emu_is_v8m(emu)) {
             if (exec && (rbar & 1u)) return 0;
             uint32_t ap = (rbar >> 1) & 3u;
             if (ap == 0u) return privileged;

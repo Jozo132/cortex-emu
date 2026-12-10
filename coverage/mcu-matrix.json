@@ -859,6 +859,173 @@
                 { "pin": "PB0", "af": "AF0", "peripheral": "I2C0", "signal": "SCL", "status": "unimplemented" },
                 { "pin": "PB1", "af": "AF0", "peripheral": "I2C0", "signal": "SDA", "status": "unimplemented" }
             ]
+        },
+        {
+            "id": "stm32n657x0",
+            "name": "STM32N657X0",
+            "deviceEnum": "CORTEX_EMU_DEVICE_STM32N657",
+            "coreEnum": "CORTEX_EMU_CORE_M55",
+            "architecture": "armv8.1-m-mainline",
+            "memory": {
+                "flashBase": "0x24000000",
+                "flashSize": 1048576,
+                "sramBase": "0x20000000",
+                "sramSize": 131072,
+                "resetClockHz": 64000000,
+                "maxClockHz": 800000000,
+                "irqCount": 194
+            },
+            "datasheets": [
+                {
+                    "type": "datasheet",
+                    "documentId": "DS14791",
+                    "filename": "datasheets/stm32n657x0-ds14791.pdf",
+                    "url": "https://www.st.com/resource/en/datasheet/stm32n657x0.pdf"
+                },
+                {
+                    "type": "reference_manual",
+                    "documentId": "RM0486",
+                    "filename": "datasheets/stm32n6-rm0486.pdf",
+                    "url": "https://www.st.com/resource/en/reference_manual/rm0486-stm32n647657xx-armbased-32bit-mcus-stmicroelectronics.pdf"
+                }
+            ],
+            "cpuFeatures": [
+                { "id": "thumb2_dsp_isa", "status": "partial", "notes": "Armv8.1-M Cortex-M55 scalar/DSP subset; inventory incomplete" },
+                { "id": "fpu_sp_dp", "status": "partial", "notes": "Single-precision FPU enabled by default; DP/FP16 open" },
+                { "id": "helium_mve", "status": "unimplemented", "notes": "Armv8.1-M MVE (Helium) vector instructions open" },
+                { "id": "vtor", "status": "implemented", "notes": "VTOR relocation" },
+                { "id": "nvic_194_irq", "status": "implemented", "notes": "256-IRQ multi-bank NVIC covering all 194 STM32N657 IRQs" },
+                { "id": "stack_limits", "status": "implemented", "notes": "MSPLIM/PSPLIM stack-limit checking with UFSR.STKOF" },
+                { "id": "mpu_pmsav8", "status": "implemented", "notes": "8-region PMSAv8 MPU with MemManage faults" },
+                { "id": "trustzone", "status": "unimplemented", "notes": "Armv8.1-M Security Extension transitions open" }
+            ],
+            "peripherals": [
+                { "id": "TIM2", "base": "0x40000000", "size": "0x0400", "irqs": [60], "status": "partial", "notes": "32-bit general-purpose timer" },
+                { "id": "TIM3", "base": "0x40000400", "size": "0x0400", "irqs": [61], "status": "partial", "notes": "16-bit general-purpose timer" },
+                { "id": "USART2", "base": "0x40004400", "size": "0x0400", "irqs": [117], "status": "partial", "notes": "APB1 USART2" },
+                { "id": "I2C1", "base": "0x40005400", "size": "0x0400", "irqs": [108, 109], "status": "partial", "notes": "APB1 I2C1" },
+                { "id": "FDCAN1", "base": "0x4000A000", "size": "0x0400", "irqs": [132, 133], "status": "unimplemented", "notes": "FDCAN1 controller" },
+                { "id": "TIM1", "base": "0x40010000", "size": "0x0400", "irqs": [56, 57, 58, 59], "status": "partial", "notes": "Advanced 16-bit timer" },
+                { "id": "USART1", "base": "0x40011000", "size": "0x0400", "irqs": [116], "status": "partial", "notes": "APB2 USART1" },
+                { "id": "SPI1", "base": "0x40013000", "size": "0x0400", "irqs": [110], "status": "partial", "notes": "APB2 SPI1" },
+                { "id": "HPDMA1", "base": "0x40020000", "size": "0x1000", "irqs": [24], "status": "unimplemented", "notes": "High-performance DMA1" },
+                { "id": "GPDMA1", "base": "0x40021000", "size": "0x1000", "irqs": [40], "status": "unimplemented", "notes": "General-purpose DMA1" },
+                { "id": "ADC1_2", "base": "0x42022000", "size": "0x0400", "irqs": [98], "status": "unimplemented", "notes": "12-bit dual ADC1/ADC2" },
+                { "id": "SYSCFG", "base": "0x46000000", "size": "0x0400", "irqs": [], "status": "implemented", "notes": "System configuration and EXTI mux" },
+                { "id": "GPIOA", "base": "0x46020000", "size": "0x0400", "irqs": [], "status": "implemented", "notes": "AHB4 GPIO port A" },
+                { "id": "GPIOB", "base": "0x46020400", "size": "0x0400", "irqs": [], "status": "implemented", "notes": "AHB4 GPIO port B" },
+                { "id": "GPIOC", "base": "0x46020800", "size": "0x0400", "irqs": [], "status": "implemented", "notes": "AHB4 GPIO port C" },
+                { "id": "GPIOD", "base": "0x46020C00", "size": "0x0400", "irqs": [], "status": "implemented", "notes": "AHB4 GPIO port D" },
+                { "id": "GPIOE", "base": "0x46021000", "size": "0x0400", "irqs": [], "status": "implemented", "notes": "AHB4 GPIO port E" },
+                { "id": "PWR", "base": "0x46024800", "size": "0x0400", "irqs": [1], "status": "partial", "notes": "VOSCR.ACTVOSRDY startup subset" },
+                { "id": "CRC", "base": "0x46024C00", "size": "0x0400", "irqs": [], "status": "implemented", "notes": "32-bit CRC engine" },
+                { "id": "EXTI", "base": "0x46025000", "size": "0x0400", "irqs": [6, 7, 8, 9, 10], "status": "implemented", "notes": "External interrupt controller" },
+                { "id": "RCC", "base": "0x46028000", "size": "0x0400", "irqs": [5], "status": "partial", "notes": "CR/CFGR/clock-enable bring-up subset" },
+                { "id": "XSPI1", "base": "0x48025000", "size": "0x1000", "irqs": [146], "status": "unimplemented", "notes": "Octo/Hexadeca XSPI1" },
+                { "id": "XSPI2", "base": "0x4802A000", "size": "0x1000", "irqs": [147], "status": "unimplemented", "notes": "Octo/Hexadeca XSPI2" },
+                { "id": "SDMMC1", "base": "0x48022000", "size": "0x1000", "irqs": [144], "status": "unimplemented", "notes": "SDMMC1 host" },
+                { "id": "ETH1", "base": "0x48036000", "size": "0x2000", "irqs": [162], "status": "unimplemented", "notes": "1 Gbps Ethernet MAC" },
+                { "id": "USB1_OTG_HS", "base": "0x48039000", "size": "0x4000", "irqs": [156], "status": "unimplemented", "notes": "USB OTG HS1" },
+                { "id": "NPU", "base": "0x48090000", "size": "0x4000", "irqs": [180], "status": "unimplemented", "notes": "ST Neural-ART NPU accelerator" },
+                { "id": "LTDC", "base": "0x48001000", "size": "0x1000", "irqs": [150], "status": "unimplemented", "notes": "LCD-TFT display controller" }
+            ],
+            "alternateFunctions": [
+                { "pin": "PE5", "af": "AF7", "peripheral": "USART1", "signal": "TX", "status": "partial" },
+                { "pin": "PE6", "af": "AF7", "peripheral": "USART1", "signal": "RX", "status": "partial" },
+                { "pin": "PA5", "af": "AF5", "peripheral": "SPI1", "signal": "SCK", "status": "partial" },
+                { "pin": "PA6", "af": "AF5", "peripheral": "SPI1", "signal": "MISO", "status": "partial" },
+                { "pin": "PA7", "af": "AF5", "peripheral": "SPI1", "signal": "MOSI", "status": "partial" },
+                { "pin": "PB6", "af": "AF4", "peripheral": "I2C1", "signal": "SCL", "status": "partial" },
+                { "pin": "PB7", "af": "AF4", "peripheral": "I2C1", "signal": "SDA", "status": "partial" },
+                { "pin": "PD0", "af": "AF9", "peripheral": "FDCAN1", "signal": "RX", "status": "unimplemented" },
+                { "pin": "PD1", "af": "AF9", "peripheral": "FDCAN1", "signal": "TX", "status": "unimplemented" },
+                { "pin": "PN6", "af": "AF9", "peripheral": "XSPI2", "signal": "CLK", "status": "unimplemented" }
+            ]
+        },
+        {
+            "id": "ra8m1",
+            "name": "Renesas RA8M1 (R7FA8M1AF)",
+            "deviceEnum": "CORTEX_EMU_DEVICE_RA8M1",
+            "coreEnum": "CORTEX_EMU_CORE_M85",
+            "architecture": "armv8.1-m-mainline",
+            "memory": {
+                "flashBase": "0x02000000",
+                "flashSize": 2097152,
+                "sramBase": "0x22000000",
+                "sramSize": 1048576,
+                "resetClockHz": 20000000,
+                "maxClockHz": 480000000,
+                "irqCount": 96
+            },
+            "datasheets": [
+                {
+                    "type": "datasheet",
+                    "documentId": "R01DS0423EJ",
+                    "filename": "datasheets/ra8m1-datasheet.pdf",
+                    "url": "https://www.renesas.com/en/document/dst/ra8m1-group-datasheet"
+                },
+                {
+                    "type": "reference_manual",
+                    "documentId": "R01UH0994EJ",
+                    "filename": "datasheets/ra8m1-hardware-um.pdf",
+                    "url": "https://www.renesas.com/en/document/mah/ra8m1-group-users-manual-hardware"
+                }
+            ],
+            "cpuFeatures": [
+                { "id": "thumb2_dsp_isa", "status": "partial", "notes": "Armv8.1-M Cortex-M85 scalar/DSP subset; inventory incomplete" },
+                { "id": "fpu_sp_dp", "status": "partial", "notes": "Single-precision FPU enabled by default; DP/FP16 open" },
+                { "id": "helium_mve", "status": "unimplemented", "notes": "Armv8.1-M MVE (Helium) vector instructions open" },
+                { "id": "pacbti", "status": "unimplemented", "notes": "Pointer Authentication and Branch Target Identification open" },
+                { "id": "vtor", "status": "implemented", "notes": "VTOR relocation" },
+                { "id": "nvic_96_irq", "status": "implemented", "notes": "Multi-bank NVIC covering all 96 RA8M1 ICU IELSR interrupts" },
+                { "id": "stack_limits", "status": "implemented", "notes": "MSPLIM/PSPLIM stack-limit checking with UFSR.STKOF" },
+                { "id": "mpu_pmsav8", "status": "implemented", "notes": "8-region PMSAv8 MPU with MemManage faults" },
+                { "id": "trustzone", "status": "unimplemented", "notes": "Armv8.1-M Security Extension transitions open" }
+            ],
+            "peripherals": [
+                { "id": "ICU", "base": "0x40006000", "size": "0x0500", "irqs": [0, 1, 2, 3], "status": "implemented", "notes": "IELSR0-IELSR95 event-link interrupt selection" },
+                { "id": "SYSTEM", "base": "0x4001E000", "size": "0x0500", "irqs": [], "status": "implemented", "notes": "PRCR key protection, SCKSCR, SCKDIVCR, MOSC/HOCO/PLL OSCSF" },
+                { "id": "DMAC", "base": "0x40005000", "size": "0x0400", "irqs": [10, 11], "status": "unimplemented", "notes": "8-channel DMA controller" },
+                { "id": "DTC", "base": "0x40005400", "size": "0x0100", "irqs": [], "status": "unimplemented", "notes": "Data transfer controller" },
+                { "id": "USBFS", "base": "0x40090000", "size": "0x0400", "irqs": [20], "status": "unimplemented", "notes": "USB Full-Speed controller" },
+                { "id": "USBHS", "base": "0x40111000", "size": "0x0400", "irqs": [21], "status": "unimplemented", "notes": "USB High-Speed controller" },
+                { "id": "RTC", "base": "0x40202000", "size": "0x0100", "irqs": [24], "status": "unimplemented", "notes": "Real-time clock" },
+                { "id": "WDT", "base": "0x40202200", "size": "0x0100", "irqs": [25], "status": "unimplemented", "notes": "Watchdog timer" },
+                { "id": "IWDT", "base": "0x40202400", "size": "0x0100", "irqs": [26], "status": "unimplemented", "notes": "Independent watchdog timer" },
+                { "id": "AGT0", "base": "0x4021E000", "size": "0x0100", "irqs": [28], "status": "unimplemented", "notes": "16-bit asynchronous general timer 0" },
+                { "id": "AGT1", "base": "0x4021E100", "size": "0x0100", "irqs": [29], "status": "unimplemented", "notes": "16-bit asynchronous general timer 1" },
+                { "id": "CRC", "base": "0x40310000", "size": "0x0400", "irqs": [], "status": "implemented", "notes": "32-bit CRC calculator" },
+                { "id": "GPT0", "base": "0x40322000", "size": "0x0100", "irqs": [30], "status": "unimplemented", "notes": "32-bit general PWM timer 0" },
+                { "id": "GPT1", "base": "0x40322100", "size": "0x0100", "irqs": [31], "status": "unimplemented", "notes": "32-bit general PWM timer 1" },
+                { "id": "ADC0", "base": "0x40332000", "size": "0x0200", "irqs": [40], "status": "unimplemented", "notes": "12-bit SAR ADC0" },
+                { "id": "ADC1", "base": "0x40332200", "size": "0x0200", "irqs": [41], "status": "unimplemented", "notes": "12-bit SAR ADC1" },
+                { "id": "DAC12", "base": "0x40333000", "size": "0x0100", "irqs": [], "status": "unimplemented", "notes": "12-bit D/A converter" },
+                { "id": "SDHI0", "base": "0x40334000", "size": "0x0400", "irqs": [44], "status": "unimplemented", "notes": "SD/MMC host interface 0" },
+                { "id": "SCI0", "base": "0x40358000", "size": "0x0100", "irqs": [50], "status": "partial", "notes": "SCI0 UART CSR TDRE/TEND bring-up" },
+                { "id": "SCI1", "base": "0x40358100", "size": "0x0100", "irqs": [51], "status": "partial", "notes": "SCI1 UART CSR TDRE/TEND bring-up" },
+                { "id": "SPI0", "base": "0x4035C000", "size": "0x0100", "irqs": [56], "status": "unimplemented", "notes": "SPI0 controller" },
+                { "id": "SPI1", "base": "0x4035C100", "size": "0x0100", "irqs": [57], "status": "unimplemented", "notes": "SPI1 controller" },
+                { "id": "IIC0", "base": "0x4035E000", "size": "0x0100", "irqs": [60], "status": "unimplemented", "notes": "I2C bus interface 0" },
+                { "id": "IIC1", "base": "0x4035E100", "size": "0x0100", "irqs": [61], "status": "unimplemented", "notes": "I2C bus interface 1" },
+                { "id": "CANFD0", "base": "0x40380000", "size": "0x1000", "irqs": [64], "status": "unimplemented", "notes": "CAN-FD controller 0" },
+                { "id": "ETHERC0", "base": "0x40364000", "size": "0x1000", "irqs": [70], "status": "unimplemented", "notes": "10/100 Ethernet MAC" },
+                { "id": "OSPI0", "base": "0x40268000", "size": "0x0400", "irqs": [72], "status": "unimplemented", "notes": "OctaSPI interface 0" },
+                { "id": "PORT0_B", "base": "0x40400000", "size": "0x0180", "irqs": [], "status": "implemented", "notes": "GPIO Ports 0-B PCNTR1-PCNTR3 PDR/PODR/POSR/PORR" },
+                { "id": "FACI", "base": "0x4011E000", "size": "0x0400", "irqs": [80], "status": "unimplemented", "notes": "Flash application command interface" }
+            ],
+            "alternateFunctions": [
+                { "pin": "P602", "af": "PSEL04", "peripheral": "SCI0", "signal": "TXD0", "status": "partial" },
+                { "pin": "P603", "af": "PSEL04", "peripheral": "SCI0", "signal": "RXD0", "status": "partial" },
+                { "pin": "P400", "af": "PSEL04", "peripheral": "SCI1", "signal": "TXD1", "status": "partial" },
+                { "pin": "P401", "af": "PSEL04", "peripheral": "SCI1", "signal": "RXD1", "status": "partial" },
+                { "pin": "P204", "af": "PSEL06", "peripheral": "SPI0", "signal": "RSPCKA", "status": "unimplemented" },
+                { "pin": "P202", "af": "PSEL06", "peripheral": "SPI0", "signal": "MISOA", "status": "unimplemented" },
+                { "pin": "P203", "af": "PSEL06", "peripheral": "SPI0", "signal": "MOSIA", "status": "unimplemented" },
+                { "pin": "P408", "af": "PSEL07", "peripheral": "IIC0", "signal": "SCL0", "status": "unimplemented" },
+                { "pin": "P407", "af": "PSEL07", "peripheral": "IIC0", "signal": "SDA0", "status": "unimplemented" },
+                { "pin": "P103", "af": "PSEL16", "peripheral": "CANFD0", "signal": "CTX0", "status": "unimplemented" },
+                { "pin": "P102", "af": "PSEL16", "peripheral": "CANFD0", "signal": "CRX0", "status": "unimplemented" }
+            ]
         }
     ]
 }

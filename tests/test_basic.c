@@ -1169,6 +1169,60 @@ static void test_mcu_support_matrix(void) {
     cortex_emu_step(air);
     if (cortex_emu_get_active_exception(air) != 67) die("Air105 IRQ 51 dispatch");
     cortex_emu_destroy(air);
+
+    /* Cortex-M55 STM32N657X0: CPUID, 194-IRQ NVIC, RCC/PWR/GPIO bring-up */
+    cortex_emu_t *n6 = cortex_emu_create();
+    if (cortex_emu_configure_memory(n6, CORTEX_EMU_CORE_M55, 0x24000000u, 1048576u, 0x20000000u, 131072u, 64000000u) ||
+        cortex_emu_set_device(n6, CORTEX_EMU_DEVICE_STM32N657))
+        die("STM32N657 configure/select");
+    cortex_emu_load_flash(n6, 0u, 0x20020000u);
+    cortex_emu_load_flash(n6, 4u, 0x24000401u);
+    cortex_emu_load_flash(n6, (16u + 193u) * 4u, 0x24000405u);
+    cortex_emu_load_flash(n6, 0x400u, 0xe7fee7feu);
+    cortex_emu_load_flash(n6, 0x404u, 0xe7fe202au);
+    cortex_emu_reset(n6);
+    if (cortex_emu_read32(n6, 0xe000ed00u) != 0x410FD221u) die("M55 CPUID");
+    cortex_emu_write32(n6, 0x46028000u, (1u << 24) | (1u << 16) | 1u);
+    if ((cortex_emu_read32(n6, 0x46028000u) & ((1u << 25) | (1u << 17) | (1u << 2))) != ((1u << 25) | (1u << 17) | (1u << 2)))
+        die("STM32N657 RCC CR ready mirrors");
+    if ((cortex_emu_read32(n6, 0x46024820u) & (1u << 16)) == 0u) die("STM32N657 PWR VOSCR.ACTVOSRDY");
+    cortex_emu_write32(n6, 0x46020014u, 0x4321u);
+    if (cortex_emu_read32(n6, 0x46020014u) != 0x4321u) die("STM32N657 GPIOA ODR");
+    cortex_emu_write32(n6, 0xe000e118u, 1u << 1); /* IRQ 193 */
+    cortex_emu_trigger_irq(n6, 193u);
+    cortex_emu_step(n6);
+    if (cortex_emu_get_active_exception(n6) != 209) die("STM32N657 IRQ 193 dispatch");
+    cortex_emu_destroy(n6);
+
+    /* Cortex-M85 Renesas RA8M1: CPUID, PRCR-protected SYSTEM clocks, ICU IELSR, PORT, SCI, 96-IRQ NVIC */
+    cortex_emu_t *ra8 = cortex_emu_create();
+    if (cortex_emu_configure_memory(ra8, CORTEX_EMU_CORE_M85, 0x02000000u, 2097152u, 0x22000000u, 1048576u, 20000000u) ||
+        cortex_emu_set_device(ra8, CORTEX_EMU_DEVICE_RA8M1))
+        die("RA8M1 configure/select");
+    cortex_emu_load_flash(ra8, 0u, 0x22100000u);
+    cortex_emu_load_flash(ra8, 4u, 0x02000401u);
+    cortex_emu_load_flash(ra8, (16u + 95u) * 4u, 0x02000405u);
+    cortex_emu_load_flash(ra8, 0x400u, 0xe7fee7feu);
+    cortex_emu_load_flash(ra8, 0x404u, 0xe7fe202au);
+    cortex_emu_reset(ra8);
+    if (cortex_emu_read32(ra8, 0xe000ed00u) != 0x410FD231u) die("M85 CPUID");
+    cortex_emu_write32(ra8, 0x4001E026u, 5u); /* locked while PRCR.PRC0=0 */
+    if (cortex_emu_read32(ra8, 0x4001E026u) != 0u) die("RA8M1 PRCR clock lock");
+    cortex_emu_write32(ra8, 0x4001E3FEu, 0xA501u); /* unlock PRC0 */
+    cortex_emu_write32(ra8, 0x4001E026u, 5u);      /* select PLL */
+    cortex_emu_write32(ra8, 0x4001E02Au, 0u);      /* PLLCR.PLLSTP=0 -> PLLSF=1 */
+    if (cortex_emu_read32(ra8, 0x4001E026u) != 5u || (cortex_emu_read32(ra8, 0x4001E03Cu) & 0x20u) == 0u)
+        die("RA8M1 SYSTEM clock unlock and PLL ready");
+    cortex_emu_write32(ra8, 0x40006300u, 0x00000123u); /* IELSR0 */
+    if (cortex_emu_read32(ra8, 0x40006300u) != 0x00000123u) die("RA8M1 ICU IELSR0");
+    cortex_emu_write32(ra8, 0x40400008u, 1u << 6); /* PORT0 POSR set pin 6 */
+    if ((cortex_emu_read32(ra8, 0x40400004u) & (1u << 6)) == 0u) die("RA8M1 PORT0 POSR");
+    if (cortex_emu_read32(ra8, 0x40358048u) != 0x60000000u) die("RA8M1 SCI0 CSR ready");
+    cortex_emu_write32(ra8, 0xe000e108u, 1u << 31); /* IRQ 95 */
+    cortex_emu_trigger_irq(ra8, 95u);
+    cortex_emu_step(ra8);
+    if (cortex_emu_get_active_exception(ra8) != 111) die("RA8M1 IRQ 95 dispatch");
+    cortex_emu_destroy(ra8);
 }
 
 static uint32_t dummy_custom_cb(cortex_emu_t *emu, void *ctx, uint32_t op, uint32_t addr, uint32_t width, uint32_t val) {

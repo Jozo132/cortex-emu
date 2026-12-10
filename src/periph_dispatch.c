@@ -169,6 +169,49 @@ uint32_t emu_periph_read(cortex_emu_t *emu, uint32_t addr) {
         if (addr >= 0x58000800u && addr < 0x58000C00u) return emu_exti_read(emu, addr);
         if (addr >= 0x58004000u && addr < 0x58004400u) return (addr == 0x58004000u) ? emu->flash_acr : 0;
     }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32N657) {
+        if (addr >= 0x46028000u && addr < 0x46028400u) {
+            emu_reg_offset_t reg = addr - 0x46028000u;
+            if (reg == 0x00) return emu->rcc_cr;
+            if (reg == 0x10) return emu->rcc_cfgr;
+            if (reg >= 0x200 && reg < 0x240) return emu->ext_rcc_regs[(reg - 0x200) >> 2];
+            return 0;
+        }
+        if (addr >= 0x46024800u && addr < 0x46024C00u) {
+            emu_reg_offset_t reg = addr - 0x46024800u;
+            if (reg == 0x20) return 1u << 16; /* VOSCR.ACTVOSRDY */
+            return emu->pwr_cr;
+        }
+        if (addr >= 0x46020000u && addr < 0x46021800u) return emu_gpio_read(emu, 0x48000000u + (addr - 0x46020000u));
+        if (addr >= 0x46024C00u && addr < 0x46025000u) return emu_crc_read(emu, 0x40023000u + (addr & 0x3FFu));
+        if (addr >= 0x46025000u && addr < 0x46025400u) return emu_exti_read(emu, addr);
+        if (addr >= 0x46000000u && addr < 0x46000400u) return emu_syscfg_read(emu, addr);
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_RA8M1) {
+        if (addr >= 0x4001E000u && addr < 0x4001E500u) {
+            emu_reg_offset_t reg = addr - 0x4001E000u;
+            if (reg == 0x20) return emu->ra8m1_sckdivcr;
+            if (reg == 0x26) return emu->ra8m1_sckscr;
+            if (reg == 0x3C) return emu->ra8m1_oscsf;
+            if (reg == 0x3FE) return emu->ra8m1_prcr;
+            return 0;
+        }
+        if (addr >= 0x40006300u && addr < 0x40006480u) return emu->ra8m1_ielsr[(addr - 0x40006300u) >> 2];
+        if (addr >= 0x40400000u && addr < 0x40400180u) {
+            emu_reg_offset_t reg = addr - 0x40400000u;
+            uint32_t port = reg / 0x20u;
+            emu_reg_offset_t sub = reg % 0x20u;
+            if (sub == 0x00) return (emu->ra8m1_port_podr[port] << 16) | (emu->ra8m1_port_pdr[port] & 0xFFFFu);
+            if (sub == 0x04) return emu->ra8m1_port_podr[port] & 0xFFFFu;
+            return 0;
+        }
+        if (addr >= 0x40358000u && addr < 0x40359000u) {
+            emu_reg_offset_t reg = addr & 0xFFu;
+            if (reg == 0x48) return 0x60000000u; /* CSR: TDRE | TEND */
+            return 0;
+        }
+        if (addr >= 0x40310000u && addr < 0x40310400u) return emu_crc_read(emu, 0x40023000u + (addr & 0x3FFu));
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401) {
         if (addr == 0x40023800u) return emu->rcc_cr;
         if (addr == 0x40023804u) return emu->rcc_pllcfgr;
@@ -478,6 +521,80 @@ int emu_periph_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         }
         if (addr >= 0x58004000u && addr < 0x58004400u) {
             if (addr == 0x58004000u) emu->flash_acr = val;
+            return 1;
+        }
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32N657) {
+        if (addr >= 0x46028000u && addr < 0x46028400u) {
+            emu_reg_offset_t reg = addr - 0x46028000u;
+            if (reg == 0x00) {
+                uint32_t ready = 0;
+                if (val & 1u) ready |= 1u << 2;
+                if (val & (1u << 16)) ready |= 1u << 17;
+                if (val & (1u << 24)) ready |= 1u << 25;
+                emu->rcc_cr = (val & ~0x02020004u) | ready;
+            } else if (reg == 0x10) {
+                emu->rcc_cfgr = (val & ~0x38u) | ((val & 7u) << 3);
+            } else if (reg >= 0x200 && reg < 0x240) {
+                emu->ext_rcc_regs[(reg - 0x200) >> 2] = val;
+            }
+            return 1;
+        }
+        if (addr >= 0x46024800u && addr < 0x46024C00u) {
+            emu->pwr_cr = val;
+            return 1;
+        }
+        if (addr >= 0x46020000u && addr < 0x46021800u) {
+            emu_gpio_write(emu, 0x48000000u + (addr - 0x46020000u), val);
+            return 1;
+        }
+        if (addr >= 0x46024C00u && addr < 0x46025000u) {
+            emu_crc_write(emu, 0x40023000u + (addr & 0x3FFu), val);
+            return 1;
+        }
+        if (addr >= 0x46025000u && addr < 0x46025400u) {
+            emu_exti_write(emu, addr, val);
+            return 1;
+        }
+        if (addr >= 0x46000000u && addr < 0x46000400u) {
+            emu_syscfg_write(emu, addr, val);
+            return 1;
+        }
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_RA8M1) {
+        if (addr >= 0x4001E000u && addr < 0x4001E500u) {
+            emu_reg_offset_t reg = addr - 0x4001E000u;
+            if (reg == 0x3FE) {
+                if ((val & 0xFF00u) == 0xA500u) emu->ra8m1_prcr = val & 0x0Bu;
+                return 1;
+            }
+            if (!(emu->ra8m1_prcr & 1u)) return 1; /* PRCR.PRC0 required for clock registers */
+            if (reg == 0x20) emu->ra8m1_sckdivcr = val;
+            if (reg == 0x26) emu->ra8m1_sckscr = val & 7u;
+            if (reg == 0x32) emu->ra8m1_oscsf = (val & 1u) ? (emu->ra8m1_oscsf & ~0x08u) : (emu->ra8m1_oscsf | 0x08u); /* MOSCCR */
+            if (reg == 0x36) emu->ra8m1_oscsf = (val & 1u) ? (emu->ra8m1_oscsf & ~0x01u) : (emu->ra8m1_oscsf | 0x01u); /* HOCOCR */
+            if (reg == 0x2A) emu->ra8m1_oscsf = (val & 1u) ? (emu->ra8m1_oscsf & ~0x20u) : (emu->ra8m1_oscsf | 0x20u); /* PLLCR */
+            return 1;
+        }
+        if (addr >= 0x40006300u && addr < 0x40006480u) {
+            emu->ra8m1_ielsr[(addr - 0x40006300u) >> 2] = val;
+            return 1;
+        }
+        if (addr >= 0x40400000u && addr < 0x40400180u) {
+            emu_reg_offset_t reg = addr - 0x40400000u;
+            uint32_t port = reg / 0x20u;
+            emu_reg_offset_t sub = reg % 0x20u;
+            if (sub == 0x00) {
+                emu->ra8m1_port_pdr[port] = val & 0xFFFFu;
+                emu->ra8m1_port_podr[port] = (val >> 16) & 0xFFFFu;
+            } else if (sub == 0x08) {
+                emu->ra8m1_port_podr[port] = (emu->ra8m1_port_podr[port] & ~((val >> 16) & 0xFFFFu)) | (val & 0xFFFFu);
+            }
+            return 1;
+        }
+        if (addr >= 0x40358000u && addr < 0x40359000u) return 1;
+        if (addr >= 0x40310000u && addr < 0x40310400u) {
+            emu_crc_write(emu, 0x40023000u + (addr & 0x3FFu), val);
             return 1;
         }
     }

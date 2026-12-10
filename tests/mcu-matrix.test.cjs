@@ -7,7 +7,7 @@ const { validate, generateHeader } = require('../scripts/mcu-matrix.cjs');
 
 test('MCU support matrix validates and rejects invalid coverage entries', () => {
     assert.doesNotThrow(() => validate(matrix));
-    assert.match(generateHeader(matrix), /CORTEX_EMU_MCU_MATRIX_COUNT 10u/);
+    assert.match(generateHeader(matrix), /CORTEX_EMU_MCU_MATRIX_COUNT 12u/);
 
     const mutations = [
         (data) => { data.schemaVersion = 2; },

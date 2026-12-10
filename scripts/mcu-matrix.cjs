@@ -26,6 +26,8 @@ const VALID_DEVICES = new Set([
     'CORTEX_EMU_DEVICE_STM32G431',
     'CORTEX_EMU_DEVICE_STM32WB55',
     'CORTEX_EMU_DEVICE_AIR105',
+    'CORTEX_EMU_DEVICE_STM32N657',
+    'CORTEX_EMU_DEVICE_RA8M1',
 ]);
 
 const VALID_CORES = new Set([
@@ -35,6 +37,8 @@ const VALID_CORES = new Set([
     'CORTEX_EMU_CORE_M4',
     'CORTEX_EMU_CORE_M33',
     'CORTEX_EMU_CORE_M7',
+    'CORTEX_EMU_CORE_M55',
+    'CORTEX_EMU_CORE_M85',
 ]);
 
 const assert = (cond, msg) => {

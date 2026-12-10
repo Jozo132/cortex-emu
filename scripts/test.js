@@ -130,7 +130,13 @@ async function main() {
     assert(imageEmu.configureMemory(imageHandle, CortexEmu.CORE_M7, imageFlash, 4096, 0x20000000, 4096, 0) === 0 &&
         imageEmu.read32(imageHandle, 0xe000ed00) === 0x410fc270,
         'WASM checked Generic memory supports Cortex-M7 with its own CPUID')
-    assert(imageEmu.configureMemory(imageHandle, CortexEmu.CORE_M7 + 1, imageFlash, 4096, 0x20000000, 4096, 0) === -1,
+    assert(imageEmu.configureMemory(imageHandle, CortexEmu.CORE_M55, imageFlash, 4096, 0x20000000, 4096, 0) === 0 &&
+        imageEmu.read32(imageHandle, 0xe000ed00) === 0x410fd221,
+        'WASM checked Generic memory supports Cortex-M55 with its own CPUID')
+    assert(imageEmu.configureMemory(imageHandle, CortexEmu.CORE_M85, imageFlash, 4096, 0x20000000, 4096, 0) === 0 &&
+        imageEmu.read32(imageHandle, 0xe000ed00) === 0x410fd231,
+        'WASM checked Generic memory supports Cortex-M85 with its own CPUID')
+    assert(imageEmu.configureMemory(imageHandle, CortexEmu.CORE_M85 + 1, imageFlash, 4096, 0x20000000, 4096, 0) === -1,
         'WASM checked Generic memory rejects an unknown core')
     assert(imageEmu.configureMemory(imageHandle, CortexEmu.CORE_M3, imageFlash, 4 << 20, 0x20000000, 520 << 10, 0) === 0,
         'WASM image backing configured')

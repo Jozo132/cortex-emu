@@ -24,3 +24,5 @@ Or place vendor PDFs manually using the filenames listed in [coverage/mcu-matrix
 - `stm32g431cb-ds12589.pdf`, `stm32g4-rm0440.pdf`
 - `stm32wb55cg-ds11929.pdf`, `stm32wb55-rm0434.pdf`
 - `air105-rm.pdf` (reference: `https://github.com/Jozo132/PIO-Air105`)
+- `stm32n657x0-ds14791.pdf`, `stm32n6-rm0486.pdf`
+- `ra8m1-datasheet.pdf`, `ra8m1-hardware-um.pdf`

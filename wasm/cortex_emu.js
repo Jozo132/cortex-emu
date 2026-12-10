@@ -39,6 +39,8 @@ class CortexEmu {
     static CORE_M4     = 3
     static CORE_M33    = 4
     static CORE_M7     = 5
+    static CORE_M55    = 6
+    static CORE_M85    = 7
     static STOP_NONE = 0
     static STOP_UNCLASSIFIED_INSN = 1
     static DEVICE_GENERIC = 0
@@ -54,6 +56,8 @@ class CortexEmu {
     static DEVICE_STM32G431 = 9
     static DEVICE_STM32WB55 = 10
     static DEVICE_AIR105 = 11
+    static DEVICE_STM32N657 = 12
+    static DEVICE_RA8M1 = 13
     static CUSTOM_ABI_VERSION = 1
     static PROFILE_VERSION = 1
 
