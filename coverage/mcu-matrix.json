@@ -322,7 +322,7 @@
                 { "id": "PWR", "base": "0x40007000", "size": "0x0400", "irqs": [1], "status": "partial", "notes": "Power control subset" },
                 { "id": "SYSCFG", "base": "0x40010000", "size": "0x0400", "irqs": [], "status": "implemented", "notes": "MEM_MODE=3 SRAM alias/vector remap + EXTICR" },
                 { "id": "EXTI", "base": "0x40010400", "size": "0x0400", "irqs": [5, 6, 7], "status": "implemented", "notes": "External interrupt controller" },
-                { "id": "ADC1", "base": "0x40012400", "size": "0x0400", "irqs": [12], "status": "partial", "notes": "12-bit ADC channel/trigger subset" },
+                { "id": "ADC1", "base": "0x40012400", "size": "0x0400", "irqs": [12], "status": "implemented", "notes": "12-bit ADC with CHANY0/CHANY1/ANYCFG/ANY_CR multi-slot scan, ADCHS, and CH0-8DR" },
                 { "id": "TIM1", "base": "0x40012C00", "size": "0x0400", "irqs": [13, 14], "status": "implemented", "notes": "Advanced 16-bit timer with BDTR/complementary outputs" },
                 { "id": "SPI1", "base": "0x40013000", "size": "0x0400", "irqs": [25], "status": "partial", "notes": "SPI register subset" },
                 { "id": "UART1", "base": "0x40013800", "size": "0x0400", "irqs": [27], "status": "implemented", "notes": "Buffered UART1" },

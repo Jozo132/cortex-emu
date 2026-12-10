@@ -751,6 +751,7 @@ void cortex_emu_reset(cortex_emu_t *emu) {
         emu->adc_dr = 512;
         emu->adc_sqr1 = 0;
         emu->adc_sqr3 = 0;
+        emu->adc_sequence_index = 0;
         emu->adc_conversion_cycles = 0;
         emu->adc_sample_value = 0;
         emu->adc_sample_channel = 0;

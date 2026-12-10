@@ -82,6 +82,7 @@ uint32_t emu_adc_read(cortex_emu_t *emu, uint32_t addr) {
         }
         if (reg == 0x04) return emu->adc_cfgr1;
         if (reg == 0x08) return emu->adc_cr;
+        if (reg == 0x0C) return emu->adc_ier;
         if (reg == 0x14) return emu->adc_isr;
         if (reg >= 0x18 && reg <= 0x38 && (reg & 0x03u) == 0x00) {
             return emu_adc_read_result(emu, (reg - 0x18) >> 2, 0);
@@ -178,10 +179,13 @@ void emu_adc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         }
         if (reg == 0x08) {
             emu->adc_cr = val;
-            if (emu->adc_cr & 1u) emu->adc_isr |= ADC_ADSTA_ADIF;
             if (emu->adc_cr & ((1u << 8) | (1u << 2))) {
                 emu_adc_trigger(emu);
             }
+            return;
+        }
+        if (reg == 0x0C) {
+            emu->adc_ier = val;
             return;
         }
         if (reg == 0x14) {
@@ -320,9 +324,50 @@ static uint32_t emu_adc_read_result(cortex_emu_t *emu, uint32_t channel, int inc
     return value;
 }
 
+static uint32_t mm32_adc_slot_channel(const cortex_emu_t *emu, uint32_t idx) {
+    if (emu->adc_smpr & 1u) {
+        if (idx < 8u) return (emu->adc_chselr >> (idx * 4u)) & 0x0Fu;
+        if (idx < 16u) return (emu->adc_sqr3 >> ((idx - 8u) * 4u)) & 0x0Fu;
+        return 0u;
+    }
+    uint32_t mask = emu->adc_ier & 0xFFFFu;
+    if (mask != 0u) {
+        for (uint32_t ch = 0u; ch < ADC_CHANNELS; ch++) {
+            if ((mask & (1u << ch)) && idx-- == 0u) return ch;
+        }
+    }
+    return emu->adc_chselr & 0x0Fu;
+}
+
+static uint32_t mm32_adc_seq_len(const cortex_emu_t *emu) {
+    if (emu->adc_smpr & 1u) return (emu->adc_sqr1 & 0x0Fu) + 1u;
+    uint32_t mask = emu->adc_ier & 0xFFFFu;
+    if (mask != 0u) {
+        uint32_t count = 0u;
+        for (uint32_t ch = 0u; ch < ADC_CHANNELS; ch++) {
+            if (mask & (1u << ch)) count++;
+        }
+        return count;
+    }
+    return 1u;
+}
+
+static void mm32_adc_schedule_slot(cortex_emu_t *emu, uint32_t slot) {
+    uint32_t channel = mm32_adc_slot_channel(emu, slot);
+    emu->adc_sample_value = channel < ADC_CHANNELS ? emu->adc_channel_values[channel] : 0u;
+    emu->adc_sample_channel = channel;
+    emu->adc_conversion_cycles = 30u; /* 14.5 sample + 12.5 conversion clocks at ADCCLK=PCLK/2. */
+    emu->adc_isr = (emu->adc_isr & ~ADC_ADSTA_CHANNEL_MASK) | ((channel & 0x0Fu) << 4) | ADC_ADSTA_BUSY;
+}
+
 void emu_adc_trigger(cortex_emu_t *emu) {
     int enabled = emu->adc_legacy_layout ? (emu->adc_cr & 1u) != 0 : (emu->rcc_apb1enr & (1u << 9)) != 0 && (emu->adc_cfgr1 & 1u) != 0;
     if (!enabled || emu->adc_conversion_cycles != 0) return;
+    emu->adc_sequence_index = 0u;
+    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010 && !emu->adc_legacy_layout) {
+        mm32_adc_schedule_slot(emu, 0u);
+        return;
+    }
     uint32_t channel = emu->adc_chselr & 0x0fu;
     emu->adc_sample_value = channel < ADC_CHANNELS ? emu->adc_channel_values[channel] : 0;
     emu->adc_sample_channel = channel;
@@ -426,6 +471,21 @@ void emu_adc_tick(cortex_emu_t *emu, uint32_t cycles) {
         }
         emu->adc_channel_results[channel] = emu->adc_dr;
         emu->adc_isr |= ADC_ADSTA_VALID(channel);
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010 && !emu->adc_legacy_layout) {
+        uint32_t seq_len = mm32_adc_seq_len(emu);
+        if (emu->adc_sequence_index + 1u < seq_len) {
+            emu->adc_sequence_index++;
+            mm32_adc_schedule_slot(emu, emu->adc_sequence_index);
+            return;
+        }
+        emu->adc_sequence_index = 0u;
+        emu->adc_isr = (emu->adc_isr & ~ADC_ADSTA_BUSY) | ADC_ADSTA_ADIF;
+        uint32_t admd = (emu->adc_cr >> 9) & 3u;
+        if (admd != 2u) emu->adc_cr &= ~(1u << 8);
+        if (emu->adc_cr & 1u) emu_set_pending_exception(emu, 16 + 12);
+        if (admd == 2u && (emu->adc_cr & (1u << 8))) mm32_adc_schedule_slot(emu, 0u);
+        return;
     }
     emu->adc_isr = (emu->adc_isr & ~ADC_ADSTA_BUSY) | ADC_ADSTA_ADIF;
     emu->adc_cr &= ~(1u << 8);
