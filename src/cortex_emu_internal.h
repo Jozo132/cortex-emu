@@ -262,6 +262,9 @@ struct cortex_emu {
     int halted;
     int sleeping;
     int lockup;
+    uint8_t in_cpu_exec;
+    uint8_t pending_bus_fault;
+    uint32_t pending_bus_fault_addr;
     int32_t active_exception;
     uint64_t total_cycles;
     uint32_t last_pc;

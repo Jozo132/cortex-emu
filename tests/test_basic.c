@@ -768,6 +768,32 @@ static void test_v7m_configurable_faults(void) {
         cortex_emu_step(machine);
         if (!cortex_emu_is_lockup(machine) || cortex_emu_step(machine)) die("v7m invalid HardFault vector must lock up");
 
+        /* 5. Out-of-range guest SRAM read raises precise BusFault with BFAR and faulting stacked PC */
+        cortex_emu_load_flash(machine, 0x0cu, 0x080000d1u); /* HardFault */
+        cortex_emu_load_flash(machine, 0x14u, 0x080000d5u); /* BusFault */
+        cortex_emu_load_flash(machine, 0xc0u, 0xe7fe6800u); /* LDR R0, [R0, #0]; B . */
+        cortex_emu_reset(machine);
+        faults_before = cortex_emu_get_fault_count(machine);
+        cortex_emu_set_reg(machine, 0, 0x20001000u); /* just past 4 KiB SRAM */
+        cortex_emu_step(machine);
+        if (cortex_emu_get_active_exception(machine) != 3 || cortex_emu_get_fault_count(machine) != faults_before + 1u ||
+            (cortex_emu_read32(machine, 0xe000ed28u) & ((1u << 9) | (1u << 15))) != ((1u << 9) | (1u << 15)) ||
+            cortex_emu_read32(machine, 0xe000ed38u) != 0x20001000u || (cortex_emu_read32(machine, 0xe000ed2cu) & (1u << 30)) == 0 ||
+            cortex_emu_read32(machine, cortex_emu_get_reg(machine, 13) + 24u) != 0x080000c0u)
+            die("v7m out-of-range SRAM read must escalate to HardFault with PRECISERR/BFAR");
+
+        cortex_emu_reset(machine);
+        faults_before = cortex_emu_get_fault_count(machine);
+        cortex_emu_write32(machine, 0xe000ed24u, 1u << 17); /* SHCSR.BUSFAULTENA */
+        cortex_emu_set_reg(machine, 0, 0x20001004u);
+        cortex_emu_step(machine);
+        if (cortex_emu_get_active_exception(machine) != 5 || cortex_emu_get_fault_count(machine) != faults_before ||
+            (cortex_emu_read32(machine, 0xe000ed24u) & (1u << 1)) == 0 ||
+            (cortex_emu_read32(machine, 0xe000ed28u) & ((1u << 9) | (1u << 15))) != ((1u << 9) | (1u << 15)) ||
+            cortex_emu_read32(machine, 0xe000ed38u) != 0x20001004u ||
+            cortex_emu_read32(machine, cortex_emu_get_reg(machine, 13) + 24u) != 0x080000c0u)
+            die("v7m out-of-range SRAM read must enter BusFault when enabled");
+
         cortex_emu_destroy(machine);
     }
 }

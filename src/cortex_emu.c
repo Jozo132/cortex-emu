@@ -808,6 +808,9 @@ void cortex_emu_reset(cortex_emu_t *emu) {
     emu->execution_stop_address = 0;
     emu->sleeping = 0;
     emu->lockup = 0;
+    emu->in_cpu_exec = 0;
+    emu->pending_bus_fault = 0;
+    emu->pending_bus_fault_addr = 0;
     emu->unhandled_peripheral = 0;
     emu->active_exception = 0;
     emu->total_cycles = 0;
@@ -1718,9 +1721,17 @@ static int rp2350_nvic_word(uint32_t addr) {
 }
 
 static int emu_reject_sram_access(cortex_emu_t *emu, uint32_t addr, uint32_t width) {
-    if (emu->device_type != CORTEX_EMU_DEVICE_STM32F401 || addr < emu->sram_base || addr >= 0x22000000u) return 0;
+    if (addr < emu->sram_base || addr >= 0x22000000u) return 0;
     uint32_t offset = addr - emu->sram_base;
     if (offset < emu->sram_size && width <= emu->sram_size - offset) return 0;
+    if (emu->in_cpu_exec && emu->core_type >= CORTEX_EMU_CORE_M3 && emu->device_type != CORTEX_EMU_DEVICE_RP2350) {
+        if (!emu->pending_bus_fault) {
+            emu->pending_bus_fault = 1;
+            emu->pending_bus_fault_addr = addr;
+        }
+        return 1;
+    }
+    if (emu->device_type != CORTEX_EMU_DEVICE_STM32F401) return 0;
     emu->unhandled_peripheral = addr;
     emu->halted = 1;
     return 1;
@@ -2735,14 +2746,26 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
 
     uint32_t cycles;
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && emu->halted) return 0;
+    emu->pending_bus_fault = 0;
+    emu->in_cpu_exec = 1;
     if ((hw >> 11) >= 0x1D) {
         uint32_t hw2 = cortex_emu_read16(emu, pc + 2);
-        if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && emu->halted) return 0;
+        if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && emu->halted) {
+            emu->in_cpu_exec = 0;
+            return 0;
+        }
         emu->regs[15] = pc + 4;
         cycles = emu_exec_thumb32(emu, hw, hw2);
     } else {
         emu->regs[15] = pc + 2;
         cycles = emu_exec_thumb16(emu, hw, in_it_block);
+    }
+    emu->in_cpu_exec = 0;
+    if (emu->pending_bus_fault) {
+        uint32_t fault_addr = emu->pending_bus_fault_addr;
+        emu->pending_bus_fault = 0;
+        emu->regs[15] = pc;
+        return emu_raise_configurable_fault(emu, 5, 1u << 9, fault_addr, 1, CORTEX_EMU_FAULT_INVALID_PC);
     }
 
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
