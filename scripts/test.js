@@ -746,6 +746,23 @@ async function main() {
     assert(ex.cortex_emu_set_mm32f0010(chip, 1) === 1, 'MM32F0010: device can be reselected')
     ex.cortex_emu_reset(chip)
     assert(ex.cortex_emu_get_hclk_hz(chip) === 8000000, 'MM32F0010: reselected device resets to 8 MHz')
+    ex.cortex_emu_load_flash(chip, 0x8c, 0)
+    for (const hardFaultVector of [0x08000101, 0]) {
+        ex.cortex_emu_load_flash(chip, 0x0c, hardFaultVector)
+        ex.cortex_emu_reset(chip)
+        const faultsBefore = ex.cortex_emu_get_fault_count(chip)
+        ex.cortex_emu_write32(chip, 0xe000e100, 1 << 19)
+        ex.cortex_emu_trigger_irq(chip, 19)
+        ex.cortex_emu_step(chip)
+        assert(ex.cortex_emu_get_active_exception(chip) === 35 && ex.cortex_emu_get_reg(chip, 15) === 0 &&
+            (ex.cortex_emu_get_reg(chip, 16) & 0x01000000) === 0, 'MM32F0010: even IRQ vector clears Thumb state')
+        ex.cortex_emu_step(chip)
+        assert(ex.cortex_emu_get_active_exception(chip) === 3 && ex.cortex_emu_get_reg(chip, 15) === (hardFaultVector & ~1) &&
+            ex.cortex_emu_get_fault_count(chip) === faultsBefore + 1, 'MM32F0010: invalid IRQ vector escalates before fetch')
+        ex.cortex_emu_step(chip)
+        assert(Boolean(ex.cortex_emu_is_lockup(chip)) === (hardFaultVector === 0) &&
+            ex.cortex_emu_get_fault_count(chip) === faultsBefore + (hardFaultVector ? 1 : 2), 'MM32F0010: invalid HardFault vector locks up')
+    }
     ex.cortex_emu_destroy(chip)
 
     if (process.argv.includes('--native')) {

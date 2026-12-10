@@ -2536,6 +2536,8 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
             }
         }
 
+        if (emu->core_type <= CORTEX_EMU_CORE_M0PLUS && !(emu->xpsr & 0x01000000u)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_INVALID_PC);
+
         int32_t exception_before = emu->active_exception;
         emu_check_pending_interrupts(emu);
         if (emu->core_type <= CORTEX_EMU_CORE_M0PLUS && emu->active_exception != exception_before) {
@@ -2653,6 +2655,8 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         }
     }
 
+    int thumb_required = emu->core_type <= CORTEX_EMU_CORE_M0PLUS;
+    if (thumb_required && !(emu->xpsr & 0x01000000u)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_INVALID_PC);
     int32_t exception_before = emu->active_exception;
     emu_check_pending_interrupts(emu);
     if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0 || emu->device_type == CORTEX_EMU_DEVICE_RP2350) &&
@@ -2668,6 +2672,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         if (emu->profile_active) profile_lifecycle(emu, CORTEX_EMU_CUSTOM_TICK, entry_cycles);
         return entry_cycles;
     }
+    if (thumb_required && !(emu->xpsr & 0x01000000u)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_INVALID_PC);
     uint32_t pc = emu->regs[15];
     emu->last_pc = pc;
 

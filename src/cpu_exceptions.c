@@ -46,17 +46,6 @@ uint32_t emu_hard_fault(cortex_emu_t *emu, uint32_t code) {
         emu->halted = 1;
         return 0;
     }
-    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        emu->hard_fault_count++;
-        emu->hard_fault_code = code;
-        if (emu->active_exception == 3) {
-            emu->lockup = 1;
-            emu->halted = 1;
-            return 0;
-        }
-        emu_enter_exception(emu, 3);
-        return 3;
-    }
     emu->hard_fault_count++;
     emu->hard_fault_code = code;
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
@@ -66,7 +55,7 @@ uint32_t emu_hard_fault(cortex_emu_t *emu, uint32_t code) {
         emu->halted = 1;
         return 0;
     }
-    if (emu->active_exception == 3) {
+    if (emu->active_exception == 3 || (emu->core_type <= CORTEX_EMU_CORE_M0PLUS && emu->active_exception == 2)) {
         emu->lockup = 1;
         emu->halted = 1;
         return 0;
@@ -219,6 +208,14 @@ void emu_check_pending_interrupts(cortex_emu_t *emu) {
     }
 }
 
+static void emu_set_exception_target(cortex_emu_t *emu, int32_t exc_num, uint32_t vector_addr) {
+    emu->regs[15] = vector_addr & ~1u;
+    emu->active_exception = exc_num;
+    emu->xpsr = (emu->xpsr & 0xFFFFFE00u) | (uint32_t)(exc_num & 0x1FF);
+    if (emu->core_type <= CORTEX_EMU_CORE_M0PLUS) emu->xpsr = (emu->xpsr & ~0x01000000u) | ((vector_addr & 1u) << 24);
+    emu->it_state = 0;
+}
+
 void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num) {
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && exc_num != 15 && (exc_num < 16 || exc_num >= 16 + emu_irq_count(emu))) {
         emu->exception_entry_count++;
@@ -252,10 +249,7 @@ void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num) {
         emu->regs[13] = sp;
         emu->regs[14] = (emu->active_exception != 0) ? 0xFFFFFFF1u : 0xFFFFFFF9u;
         uint32_t vector_addr = cortex_emu_read32(emu, emu->flash_base + (uint32_t)(exc_num * 4));
-        emu->regs[15] = vector_addr & ~1u;
-        emu->active_exception = exc_num;
-        emu->xpsr = (emu->xpsr & 0xFFFFFE00u) | (uint32_t)(exc_num & 0x1FF);
-        emu->it_state = 0;
+        emu_set_exception_target(emu, exc_num, vector_addr);
         return;
     }
     emu->exception_entry_count++;
@@ -298,10 +292,7 @@ void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num) {
     if (extended) emu->regs[14] &= ~0x10u;
     if (emu->cpu_features & EMU_FEATURE_FPU) emu->control &= ~4u;
     uint32_t vector_addr = cortex_emu_read32(emu, emu->scb_vtor + (uint32_t)(exc_num * 4));
-    emu->regs[15] = vector_addr & ~1u;
-    emu->active_exception = exc_num;
-    emu->xpsr = (emu->xpsr & 0xFFFFFE00u) | (uint32_t)(exc_num & 0x1FF);
-    emu->it_state = 0;
+    emu_set_exception_target(emu, exc_num, vector_addr);
 }
 
 void emu_exit_exception(cortex_emu_t *emu, uint32_t exc_return) {

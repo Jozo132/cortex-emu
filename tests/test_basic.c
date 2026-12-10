@@ -655,6 +655,44 @@ static void test_mm32f0010(void) {
         printf(":%u:%u\n", cortex_emu_get_fault_count(machine), cortex_emu_get_active_exception(machine));
     }
     if (cortex_emu_get_reg(machine, 0) != 2 || cortex_emu_get_fault_count(machine)) die("MM32F0010 instruction trace");
+
+    const uint32_t irq_vectors[] = {0x080000d1u, 0x080000d0u, 0u, 0u};
+    for (unsigned index = 0; index < sizeof(irq_vectors) / sizeof(irq_vectors[0]); index++) {
+        uint32_t irq_vector = irq_vectors[index];
+        uint32_t hardfault_vector = index == 3 ? 0u : 0x080000d5u;
+        cortex_emu_load_flash(machine, 0x0c, hardfault_vector);
+        cortex_emu_load_flash(machine, 0x8c, irq_vector);
+        cortex_emu_load_flash(machine, 0xd0, 0xe7fe202au);
+        cortex_emu_load_flash(machine, 0xd4, 0xe7fe2013u);
+        cortex_emu_reset(machine);
+        uint32_t faults_before = cortex_emu_get_fault_count(machine);
+        cortex_emu_write32(machine, 0xe000e100u, 1u << 19);
+        cortex_emu_write32(machine, 0xe000e200u, 1u << 19);
+        if (cortex_emu_step(machine) != 16 || cortex_emu_get_active_exception(machine) != 35 ||
+            cortex_emu_get_reg(machine, 15) != (irq_vector & ~1u) || cortex_emu_get_fault_count(machine) != faults_before)
+            die("MM32F0010 IRQ entry");
+        cortex_emu_step(machine);
+        if (irq_vector & 1u) {
+            if (cortex_emu_get_reg(machine, 0) != 42 || cortex_emu_get_active_exception(machine) != 35 ||
+                cortex_emu_get_fault_count(machine) != faults_before)
+                die("MM32F0010 valid IRQ vector");
+            continue;
+        }
+        if (cortex_emu_get_reg(machine, 0) || cortex_emu_get_active_exception(machine) != 3 ||
+            cortex_emu_get_fault_count(machine) != faults_before + 1 || cortex_emu_get_fault_code(machine) != CORTEX_EMU_FAULT_INVALID_PC ||
+            cortex_emu_get_reg(machine, 14) != 0xfffffff1u || cortex_emu_read32(machine, 0x200007f8u) != 0x080000c0u ||
+            cortex_emu_read32(machine, 0x200007d8u) != irq_vector || (cortex_emu_read32(machine, 0x200007dcu) & 0x010001ffu) != 35u)
+            die("MM32F0010 invalid IRQ vector must fault before executing");
+        cortex_emu_step(machine);
+        if (hardfault_vector) {
+            if (cortex_emu_get_reg(machine, 0) != 19 || cortex_emu_get_fault_count(machine) != faults_before + 1 ||
+                cortex_emu_is_lockup(machine))
+                die("MM32F0010 valid HardFault vector");
+        } else if (cortex_emu_get_reg(machine, 0) || cortex_emu_get_fault_count(machine) != faults_before + 2 ||
+                   !cortex_emu_is_lockup(machine) || cortex_emu_step(machine)) {
+            die("MM32F0010 invalid HardFault vector must lock up");
+        }
+    }
     cortex_emu_destroy(machine);
 }
 
