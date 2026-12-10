@@ -769,10 +769,11 @@ async function main() {
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-emu-native-'))
         try {
             const executable = path.join(directory, 'compatibility' + (process.platform === 'win32' ? '.exe' : ''))
-            const sources = ['src'].flatMap(relative => fs.readdirSync(path.join(ROOT, relative))
+            const sources = ['src', path.join('third_party', 'softfloat', 'source')].flatMap(relative => fs.readdirSync(path.join(ROOT, relative))
                 .filter(name => name.endsWith('.c')).sort().map(name => path.join(ROOT, relative, name)))
             const compiler = process.env.CC || process.env.CLANG || 'clang'
-            execFileSync(compiler, ['-std=c99', '-O2', '-I' + path.join(ROOT, 'include'),
+            execFileSync(compiler, ['-std=c99', '-O2', '-I' + path.join(ROOT, 'include'), '-I' + path.join(ROOT, 'src'),
+                '-I' + path.join(ROOT, 'third_party', 'softfloat', 'include'),
                 ...sources, path.join(ROOT, 'tests', 'test_basic.c'), '-o', executable], { stdio: 'pipe' })
             const output = execFileSync(executable, [], { encoding: 'utf8' })
             const actual = output.split(/\r?\n/).filter(line => line.startsWith('TRACE:'))
