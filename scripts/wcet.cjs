@@ -35,6 +35,494 @@ const DEVICE_ENUM = {
     CORTEX_EMU_DEVICE_RA8M1: 13,
 };
 
+const MCU_TIMING_MODELS = {
+    stm32c011: {
+        calibration: 'silicon-calibrated',
+        flashWaitStates: 1,
+        takenBranchPenalty: 1,
+        callPenalty: 2,
+        irqEntryCycles: 16,
+        irqExitCycles: 15,
+        busContentionPerMemAccess: 0,
+        cacheMissPenalty: 0,
+        cacheMissProbability: 0,
+    },
+    stm32f103c8: {
+        calibration: 'silicon-calibrated',
+        flashWaitStates: 2,
+        takenBranchPenalty: 2,
+        callPenalty: 2,
+        irqEntryCycles: 12,
+        irqExitCycles: 12,
+        busContentionPerMemAccess: 0,
+        cacheMissPenalty: 0,
+        cacheMissProbability: 0,
+    },
+    stm32f401rc: {
+        calibration: 'datasheet-estimated',
+        flashWaitStates: 2,
+        takenBranchPenalty: 1,
+        callPenalty: 1,
+        irqEntryCycles: 12,
+        irqExitCycles: 12,
+        busContentionPerMemAccess: 0,
+        cacheMissPenalty: 2,
+        cacheMissProbability: 0.05,
+    },
+    mm32f0010: {
+        calibration: 'datasheet-estimated',
+        flashWaitStates: 1,
+        takenBranchPenalty: 1,
+        callPenalty: 2,
+        irqEntryCycles: 16,
+        irqExitCycles: 15,
+        busContentionPerMemAccess: 0,
+        cacheMissPenalty: 0,
+        cacheMissProbability: 0,
+    },
+    rp2350a: {
+        calibration: 'datasheet-estimated',
+        flashWaitStates: 0,
+        takenBranchPenalty: 1,
+        callPenalty: 1,
+        irqEntryCycles: 12,
+        irqExitCycles: 12,
+        busContentionPerMemAccess: 0,
+        cacheMissPenalty: 8,
+        cacheMissProbability: 0.05,
+    },
+    stm32h743vit6: {
+        calibration: 'datasheet-estimated',
+        flashWaitStates: 4,
+        takenBranchPenalty: 1,
+        callPenalty: 1,
+        irqEntryCycles: 12,
+        irqExitCycles: 12,
+        busContentionPerMemAccess: 0,
+        cacheMissPenalty: 6,
+        cacheMissProbability: 0.05,
+    },
+    stm32h723vgt6: {
+        calibration: 'datasheet-estimated',
+        flashWaitStates: 3,
+        takenBranchPenalty: 1,
+        callPenalty: 1,
+        irqEntryCycles: 12,
+        irqExitCycles: 12,
+        busContentionPerMemAccess: 0,
+        cacheMissPenalty: 6,
+        cacheMissProbability: 0.05,
+    },
+    stm32g431cb: {
+        calibration: 'datasheet-estimated',
+        flashWaitStates: 4,
+        takenBranchPenalty: 1,
+        callPenalty: 1,
+        irqEntryCycles: 12,
+        irqExitCycles: 12,
+        busContentionPerMemAccess: 0,
+        cacheMissPenalty: 2,
+        cacheMissProbability: 0.05,
+    },
+    stm32wb55cg: {
+        calibration: 'datasheet-estimated',
+        flashWaitStates: 3,
+        takenBranchPenalty: 1,
+        callPenalty: 1,
+        irqEntryCycles: 12,
+        irqExitCycles: 12,
+        busContentionPerMemAccess: 0,
+        cacheMissPenalty: 2,
+        cacheMissProbability: 0.05,
+    },
+    air105: {
+        calibration: 'datasheet-estimated',
+        flashWaitStates: 2,
+        takenBranchPenalty: 1,
+        callPenalty: 1,
+        irqEntryCycles: 12,
+        irqExitCycles: 12,
+        busContentionPerMemAccess: 0,
+        cacheMissPenalty: 6,
+        cacheMissProbability: 0.05,
+    },
+    stm32n657x0: {
+        calibration: 'datasheet-estimated',
+        flashWaitStates: 0,
+        takenBranchPenalty: 1,
+        callPenalty: 1,
+        irqEntryCycles: 12,
+        irqExitCycles: 12,
+        busContentionPerMemAccess: 0,
+        cacheMissPenalty: 6,
+        cacheMissProbability: 0.05,
+    },
+    ra8m1: {
+        calibration: 'datasheet-estimated',
+        flashWaitStates: 3,
+        takenBranchPenalty: 1,
+        callPenalty: 1,
+        irqEntryCycles: 12,
+        irqExitCycles: 12,
+        busContentionPerMemAccess: 0,
+        cacheMissPenalty: 6,
+        cacheMissProbability: 0.05,
+    },
+};
+
+function getTimingModel(mcuId, overrides = null) {
+    const base = MCU_TIMING_MODELS[mcuId] || {
+        calibration: 'datasheet-estimated',
+        flashWaitStates: 1,
+        takenBranchPenalty: 1,
+        callPenalty: 2,
+        irqEntryCycles: 16,
+        irqExitCycles: 15,
+        busContentionPerMemAccess: 0,
+        cacheMissPenalty: 0,
+        cacheMissProbability: 0,
+    };
+    if (!overrides) return { ...base };
+    return { ...base, ...overrides, calibration: overrides.calibration || 'user-model' };
+}
+
+function popcount16(v) {
+    let c = 0;
+    let x = v & 0xffff;
+    while (x) {
+        c += x & 1;
+        x >>>= 1;
+    }
+    return c;
+}
+
+function signExtend(val, bits) {
+    const shift = 32 - bits;
+    return (val << shift) >> shift;
+}
+
+function decodeThumbInstruction(read16, pc, timing) {
+    const hw = read16(pc) & 0xffff;
+    const is32 = (hw >> 11) >= 0x1d;
+    const size = is32 ? 4 : 2;
+    const nextPc = (pc + size) >>> 0;
+    const cachePenalty = timing.cacheMissPenalty * timing.cacheMissProbability;
+    const baseMem = 2 + timing.busContentionPerMemAccess;
+
+    if (!is32) {
+        // B <imm11> (unconditional)
+        if ((hw & 0xf800) === 0xe000) {
+            const target = (pc + 4 + (signExtend(hw & 0x7ff, 11) << 1)) >>> 0;
+            return { pc, size, kind: 'branch', target, cycles: 3 + timing.takenBranchPenalty + cachePenalty, fallsThrough: false };
+        }
+        // B<cond> <imm8>
+        if ((hw & 0xf000) === 0xd000 && ((hw >> 8) & 0xf) < 14) {
+            const target = (pc + 4 + (signExtend(hw & 0xff, 8) << 1)) >>> 0;
+            return {
+                pc, size, kind: 'cond_branch', target, nextPc,
+                cycles: 1 + cachePenalty,
+                takenExtra: 2 + timing.takenBranchPenalty,
+                fallsThrough: true,
+            };
+        }
+        // CBZ / CBNZ
+        if ((hw & 0xf500) === 0xb100) {
+            const imm = (((hw >> 9) & 1) << 6) | (((hw >> 3) & 0x1f) << 1);
+            const target = (pc + 4 + imm) >>> 0;
+            return {
+                pc, size, kind: 'cond_branch', target, nextPc,
+                cycles: 1 + cachePenalty,
+                takenExtra: 2 + timing.takenBranchPenalty,
+                fallsThrough: true,
+            };
+        }
+        // BX Rm
+        if ((hw & 0xff87) === 0x4700) {
+            const rm = (hw >> 3) & 0xf;
+            if (rm === 14) {
+                return { pc, size, kind: 'return', cycles: 3 + timing.takenBranchPenalty + cachePenalty, fallsThrough: false };
+            }
+            return { pc, size, kind: 'indirect_branch', cycles: 3 + timing.takenBranchPenalty + cachePenalty, fallsThrough: false };
+        }
+        // BLX Rm
+        if ((hw & 0xff87) === 0x4780) {
+            return { pc, size, kind: 'indirect_call', nextPc, cycles: 3 + timing.callPenalty + cachePenalty, fallsThrough: true };
+        }
+        // POP {reglist, PC}
+        if ((hw & 0xfe00) === 0xbc00) {
+            const n = popcount16(hw & 0x1ff);
+            const isRet = (hw & 0x0100) !== 0;
+            return {
+                pc, size, kind: isRet ? 'return' : 'mem',
+                cycles: 1 + n * (1 + timing.busContentionPerMemAccess) + (isRet ? 2 + timing.takenBranchPenalty : 0) + cachePenalty,
+                fallsThrough: !isRet,
+            };
+        }
+        // PUSH {reglist, LR}
+        if ((hw & 0xfe00) === 0xb400) {
+            const n = popcount16(hw & 0x1ff);
+            return { pc, size, kind: 'mem', nextPc, cycles: 1 + n * (1 + timing.busContentionPerMemAccess) + cachePenalty, fallsThrough: true };
+        }
+        // LDMIA / STMIA
+        if ((hw & 0xf000) === 0xc000) {
+            const n = Math.max(1, popcount16(hw & 0xff));
+            return { pc, size, kind: 'mem', nextPc, cycles: 1 + n * (1 + timing.busContentionPerMemAccess) + cachePenalty, fallsThrough: true };
+        }
+        // Load / Store single (LDR/STR immediate, register, literal, SP-relative)
+        const top4 = hw >> 12;
+        if (top4 === 5 || top4 === 6 || top4 === 7 || top4 === 8 || top4 === 9 || (hw & 0xf800) === 0x4800) {
+            return { pc, size, kind: 'mem', nextPc, cycles: baseMem + cachePenalty, fallsThrough: true };
+        }
+        return { pc, size, kind: 'alu', nextPc, cycles: 1 + cachePenalty, fallsThrough: true };
+    }
+
+    // 32-bit Thumb-2 instruction
+    const hw2 = read16((pc + 2) >>> 0) & 0xffff;
+    // BL <imm24>
+    if ((hw & 0xf800) === 0xf000 && (hw2 & 0xd000) === 0xd000) {
+        const s = (hw >> 10) & 1;
+        const j1 = (hw2 >> 13) & 1;
+        const j2 = (hw2 >> 11) & 1;
+        const i1 = ~(j1 ^ s) & 1;
+        const i2 = ~(j2 ^ s) & 1;
+        const imm = (s << 24) | (i1 << 23) | (i2 << 22) | ((hw & 0x3ff) << 12) | ((hw2 & 0x7ff) << 1);
+        const target = (pc + 4 + signExtend(imm, 25)) >>> 0;
+        return { pc, size, kind: 'call', target, nextPc, cycles: 4 + timing.callPenalty + cachePenalty, fallsThrough: true };
+    }
+    // B.W <imm24>
+    if ((hw & 0xf800) === 0xf000 && (hw2 & 0xd000) === 0x9000) {
+        const s = (hw >> 10) & 1;
+        const j1 = (hw2 >> 13) & 1;
+        const j2 = (hw2 >> 11) & 1;
+        const i1 = ~(j1 ^ s) & 1;
+        const i2 = ~(j2 ^ s) & 1;
+        const imm = (s << 24) | (i1 << 23) | (i2 << 22) | ((hw & 0x3ff) << 12) | ((hw2 & 0x7ff) << 1);
+        const target = (pc + 4 + signExtend(imm, 25)) >>> 0;
+        return { pc, size, kind: 'branch', target, cycles: 3 + timing.takenBranchPenalty + cachePenalty, fallsThrough: false };
+    }
+    // B<cond>.W <imm20>
+    if ((hw & 0xf800) === 0xf000 && (hw2 & 0xd000) === 0x8000 && ((hw >> 6) & 0xf) < 14) {
+        const s = (hw >> 10) & 1;
+        const j1 = (hw2 >> 13) & 1;
+        const j2 = (hw2 >> 11) & 1;
+        const imm = (s << 20) | (j2 << 19) | (j1 << 18) | ((hw & 0x3f) << 12) | ((hw2 & 0x7ff) << 1);
+        const target = (pc + 4 + signExtend(imm, 21)) >>> 0;
+        return {
+            pc, size, kind: 'cond_branch', target, nextPc,
+            cycles: 1 + cachePenalty,
+            takenExtra: 2 + timing.takenBranchPenalty,
+            fallsThrough: true,
+        };
+    }
+    // LDMIA.W / POP.W with PC
+    if ((hw & 0xffd0) === 0xe890) {
+        const n = Math.max(1, popcount16(hw2));
+        const isRet = (hw2 & 0x8000) !== 0;
+        return {
+            pc, size, kind: isRet ? 'return' : 'mem', nextPc,
+            cycles: 1 + n * (1 + timing.busContentionPerMemAccess) + (isRet ? 2 + timing.takenBranchPenalty : 0) + cachePenalty,
+            fallsThrough: !isRet,
+        };
+    }
+    // SDIV / UDIV
+    if (((hw & 0xfff0) === 0xfb90 || (hw & 0xfff0) === 0xfbb0) && (hw2 & 0xf0f0) === 0xf0f0) {
+        return { pc, size, kind: 'alu', nextPc, cycles: 12 + cachePenalty, fallsThrough: true };
+    }
+    // Load / Store 32-bit
+    if ((hw & 0xfe00) === 0xf800 || (hw & 0xfe00) === 0xe800 || (hw & 0xff00) === 0xed00) {
+        return { pc, size, kind: 'mem', nextPc, cycles: baseMem + cachePenalty, fallsThrough: true };
+    }
+    return { pc, size, kind: 'alu', nextPc, cycles: 1 + cachePenalty, fallsThrough: true };
+}
+
+function buildStaticCfg(read16, entryPc, range, dynamicEdges, timing, maxInsns = 2048) {
+    const insns = new Map();
+    const leaders = new Set([entryPc]);
+    const worklist = [entryPc];
+    const inRange = (addr) => addr >= range.start && addr + 2 <= range.end;
+
+    while (worklist.length > 0 && insns.size < maxInsns) {
+        let pc = worklist.pop();
+        while (inRange(pc) && !insns.has(pc) && insns.size < maxInsns) {
+            const inst = decodeThumbInstruction(read16, pc, timing);
+            insns.set(pc, inst);
+            if (inst.kind === 'branch') {
+                if (inRange(inst.target)) {
+                    leaders.add(inst.target);
+                    worklist.push(inst.target);
+                }
+                break;
+            }
+            if (inst.kind === 'cond_branch') {
+                if (inRange(inst.target)) {
+                    leaders.add(inst.target);
+                    worklist.push(inst.target);
+                }
+                if (inRange(inst.nextPc)) {
+                    leaders.add(inst.nextPc);
+                    worklist.push(inst.nextPc);
+                }
+                break;
+            }
+            if (inst.kind === 'return') break;
+            if (inst.kind === 'indirect_branch') {
+                for (const edge of dynamicEdges) {
+                    if (edge.srcPcNum === pc && inRange(edge.dstPcNum)) {
+                        leaders.add(edge.dstPcNum);
+                        worklist.push(edge.dstPcNum);
+                    }
+                }
+                break;
+            }
+            pc = inst.nextPc;
+        }
+    }
+
+    const sortedLeaders = [...leaders].filter(addr => insns.has(addr)).sort((a, b) => a - b);
+    const blocks = new Map();
+    for (const start of sortedLeaders) {
+        let pc = start;
+        let cycles = 0;
+        const calls = [];
+        const indirectCalls = [];
+        let lastInst = null;
+        while (insns.has(pc)) {
+            if (pc !== start && leaders.has(pc)) break;
+            const inst = insns.get(pc);
+            cycles += inst.cycles;
+            if (inst.kind === 'call') calls.push(inst.target);
+            if (inst.kind === 'indirect_call') indirectCalls.push(pc);
+            lastInst = inst;
+            if (inst.kind === 'branch' || inst.kind === 'cond_branch' || inst.kind === 'return' || inst.kind === 'indirect_branch') break;
+            pc = inst.nextPc;
+        }
+        const succs = [];
+        const backEdges = [];
+        if (lastInst) {
+            if (lastInst.kind === 'branch') {
+                if (lastInst.target <= start) backEdges.push({ branchPc: lastInst.pc, targetPc: lastInst.target, extra: 0 });
+                else if (insns.has(lastInst.target)) succs.push({ target: lastInst.target, extra: 0 });
+            } else if (lastInst.kind === 'cond_branch') {
+                if (lastInst.target <= start) backEdges.push({ branchPc: lastInst.pc, targetPc: lastInst.target, extra: lastInst.takenExtra });
+                else if (insns.has(lastInst.target)) succs.push({ target: lastInst.target, extra: lastInst.takenExtra });
+                if (insns.has(lastInst.nextPc)) succs.push({ target: lastInst.nextPc, extra: 0 });
+            } else if (lastInst.kind === 'indirect_branch') {
+                for (const edge of dynamicEdges) {
+                    if (edge.srcPcNum === lastInst.pc && insns.has(edge.dstPcNum)) {
+                        if (edge.dstPcNum <= start) backEdges.push({ branchPc: lastInst.pc, targetPc: edge.dstPcNum, extra: 0 });
+                        else succs.push({ target: edge.dstPcNum, extra: 0 });
+                    }
+                }
+            } else if (lastInst.fallsThrough && insns.has(lastInst.nextPc)) {
+                succs.push({ target: lastInst.nextPc, extra: 0 });
+            }
+        }
+        blocks.set(start, { start, cycles, calls, indirectCalls, succs, backEdges });
+    }
+    return { entryPc, blocks, insnCount: insns.size };
+}
+
+function solveHybridFunctionWcet(read16, entryPc, ctx, callStack = new Set()) {
+    if (ctx.cache.has(entryPc)) return ctx.cache.get(entryPc);
+    if (callStack.has(entryPc)) return { wcetCycles: 0, unboundedLoops: [], blocksAnalyzed: 0 };
+
+    callStack.add(entryPc);
+    const cfg = buildStaticCfg(read16, entryPc, ctx.range, ctx.dynamicEdges, ctx.timing);
+    const memo = new Map();
+    const visiting = new Set();
+    const unboundedLoops = [];
+
+    function blockLongest(blockAddr) {
+        if (memo.has(blockAddr)) return memo.get(blockAddr);
+        if (visiting.has(blockAddr)) return 0;
+        const blk = cfg.blocks.get(blockAddr);
+        if (!blk) return 0;
+        visiting.add(blockAddr);
+
+        let cost = blk.cycles;
+        for (const callee of blk.calls) {
+            if (callee >= ctx.range.start && callee < ctx.range.end) {
+                const sub = solveHybridFunctionWcet(read16, callee, ctx, callStack);
+                cost += sub.wcetCycles;
+                for (const u of sub.unboundedLoops) unboundedLoops.push(u);
+            }
+        }
+        for (const srcPc of blk.indirectCalls) {
+            let maxIndirect = 0;
+            for (const edge of ctx.dynamicEdges) {
+                if (edge.srcPcNum === srcPc && edge.dstPcNum >= ctx.range.start && edge.dstPcNum < ctx.range.end) {
+                    const sub = solveHybridFunctionWcet(read16, edge.dstPcNum, ctx, callStack);
+                    if (sub.wcetCycles > maxIndirect) maxIndirect = sub.wcetCycles;
+                    for (const u of sub.unboundedLoops) unboundedLoops.push(u);
+                }
+            }
+            cost += maxIndirect;
+        }
+
+        // Apply loop bounds for back-edges terminating in this block
+        for (const be of blk.backEdges) {
+            const key = `${be.branchPc}:${be.targetPc}`;
+            const hexBranch = '0x' + be.branchPc.toString(16);
+            const hexTarget = '0x' + be.targetPc.toString(16);
+            let iters = null;
+            if (ctx.loopBounds[hexTarget] != null) iters = ctx.loopBounds[hexTarget];
+            else if (ctx.loopBounds[hexBranch] != null) iters = ctx.loopBounds[hexBranch];
+            else if (ctx.measuredLoops.has(key)) iters = Math.ceil(ctx.measuredLoops.get(key) * ctx.loopSafetyFactor);
+            else {
+                unboundedLoops.push({
+                    enclosing: resolveSymbol(ctx.symbols, be.targetPc),
+                    headerPc: hexTarget,
+                    branchPc: hexBranch,
+                    boundSource: 'UNBOUNDED',
+                });
+                iters = 1;
+            }
+            if (iters > 1) {
+                // Estimate single loop body cost as sum of blocks from targetPc..blockAddr
+                let bodyCost = be.extra;
+                for (const [addr, b] of cfg.blocks.entries()) {
+                    if (addr >= be.targetPc && addr <= blockAddr) bodyCost += b.cycles;
+                }
+                cost += bodyCost * (iters - 1);
+            }
+        }
+
+        let bestSucc = 0;
+        for (const s of blk.succs) {
+            const val = s.extra + blockLongest(s.target);
+            if (val > bestSucc) bestSucc = val;
+        }
+
+        visiting.delete(blockAddr);
+        const total = Math.ceil(cost + bestSucc);
+        memo.set(blockAddr, total);
+        return total;
+    }
+
+    const wcetCycles = blockLongest(entryPc);
+    callStack.delete(entryPc);
+    const result = { wcetCycles, unboundedLoops, blocksAnalyzed: cfg.blocks.size };
+    ctx.cache.set(entryPc, result);
+    return result;
+}
+
+const DEFAULT_STIMULUS_PROFILES = [
+    { name: 'nominal', adc: () => 2048, gpio: 0x0000 },
+    { name: 'min-low', adc: () => 0, gpio: 0x0000 },
+    { name: 'max-high', adc: () => 4095, gpio: 0xffff },
+    { name: 'alternating', adc: (ch) => (ch & 1 ? 4095 : 0), gpio: 0x5555 },
+];
+
+const DEFAULT_STRESS_ARGS = [
+    [0, 0, 0, 0],
+    [1, 1, 0, 0],
+    [16, 1, 0, 0],
+    [64, 3, 0, 0],
+    [0x7fffffff, 1, 0, 0],
+    [0x80000000, 0xffffffff, 0, 0],
+    [0xffffffff, 3, 0, 0],
+];
+
 function parseElf32(buffer) {
     if (buffer.length < 52 || buffer.readUInt32LE(0) !== 0x464c457f || buffer[4] !== 1 || buffer[5] !== 1) {
         return null;
@@ -224,108 +712,269 @@ async function analyzeFirmware(options) {
         }
     }
 
+    const timing = getTimingModel(mcu.id, options.timingModel || null);
+    const loopBounds = options.loopBounds || {};
+    const loopSafetyFactor = options.loopSafetyFactor ?? 1.0;
+
     const vectors = discoverVectors(ex, handle, flashBase, mcu.memory.flashSize, sramBase, mcu.memory.sramSize, mcu.memory.irqCount);
-    ex.cortex_emu_reset(handle);
-    ex.cortex_emu_set_wcet_enabled(handle, 1);
 
-    if (typeof options.beforeRun === 'function') options.beforeRun(ex, handle);
-    const cyclesExecuted = ex.cortex_emu_run(handle, maxCycles) >>> 0;
+    const routineMap = new Map();
+    const loopMap = new Map();
+    const edgeMap = new Map();
+    let totalCyclesExecuted = 0;
+    let totalFaults = 0;
+    let passesRun = 0;
 
+    function mergeProfilerState() {
+        const rCount = ex.cortex_emu_wcet_routine_count(handle) >>> 0;
+        for (let i = 0; i < rCount; i++) {
+            const entryPc = ex.cortex_emu_wcet_routine_get(handle, i, 0) >>> 0;
+            const callCount = ex.cortex_emu_wcet_routine_get(handle, i, 1) >>> 0;
+            const minCycles = ex.cortex_emu_wcet_routine_get(handle, i, 2) >>> 0;
+            const maxCyclesR = ex.cortex_emu_wcet_routine_get(handle, i, 3) >>> 0;
+            const maxSelfCycles = ex.cortex_emu_wcet_routine_get(handle, i, 4) >>> 0;
+            const totalLo = ex.cortex_emu_wcet_routine_get(handle, i, 5) >>> 0;
+            const totalHi = ex.cortex_emu_wcet_routine_get(handle, i, 6) >>> 0;
+            const excNum = ex.cortex_emu_wcet_routine_get(handle, i, 7) >>> 0;
+            const totalCycles = totalHi * 0x100000000 + totalLo;
+            const key = `${entryPc}:${excNum}`;
+            const existing = routineMap.get(key);
+            if (!existing) {
+                routineMap.set(key, {
+                    entryPcNum: entryPc,
+                    excNum,
+                    calls: callCount,
+                    bcetCycles: minCycles,
+                    wcetCycles: maxCyclesR,
+                    maxSelfCycles,
+                    totalCycles,
+                });
+            } else {
+                existing.calls += callCount;
+                if (minCycles < existing.bcetCycles) existing.bcetCycles = minCycles;
+                if (maxCyclesR > existing.wcetCycles) existing.wcetCycles = maxCyclesR;
+                if (maxSelfCycles > existing.maxSelfCycles) existing.maxSelfCycles = maxSelfCycles;
+                existing.totalCycles += totalCycles;
+            }
+        }
+
+        const lCount = ex.cortex_emu_wcet_loop_count(handle) >>> 0;
+        for (let i = 0; i < lCount; i++) {
+            const branchPc = ex.cortex_emu_wcet_loop_get(handle, i, 0) >>> 0;
+            const targetPc = ex.cortex_emu_wcet_loop_get(handle, i, 1) >>> 0;
+            const execs = ex.cortex_emu_wcet_loop_get(handle, i, 2) >>> 0;
+            const minIters = ex.cortex_emu_wcet_loop_get(handle, i, 3) >>> 0;
+            const maxIters = ex.cortex_emu_wcet_loop_get(handle, i, 4) >>> 0;
+            const totalIters = ex.cortex_emu_wcet_loop_get(handle, i, 5) >>> 0;
+            const key = `${branchPc}:${targetPc}`;
+            const existing = loopMap.get(key);
+            if (!existing) {
+                loopMap.set(key, { branchPc, targetPc, executions: execs, minIters, maxIters, totalIters });
+            } else {
+                existing.executions += execs;
+                if (minIters > 0 && (existing.minIters === 0 || minIters < existing.minIters)) existing.minIters = minIters;
+                if (maxIters > existing.maxIters) existing.maxIters = maxIters;
+                existing.totalIters += totalIters;
+            }
+        }
+
+        const eCount = ex.cortex_emu_wcet_edge_count(handle) >>> 0;
+        for (let i = 0; i < eCount; i++) {
+            const srcPc = ex.cortex_emu_wcet_edge_get(handle, i, 0) >>> 0;
+            const dstPc = ex.cortex_emu_wcet_edge_get(handle, i, 1) >>> 0;
+            const count = ex.cortex_emu_wcet_edge_get(handle, i, 2) >>> 0;
+            const key = `${srcPc}:${dstPc}`;
+            const existing = edgeMap.get(key);
+            if (!existing) edgeMap.set(key, { srcPcNum: srcPc, dstPcNum: dstPc, count });
+            else existing.count += count;
+        }
+    }
+
+    const profiles = options.sweep
+        ? (Array.isArray(options.stimulusProfiles) && options.stimulusProfiles.length ? options.stimulusProfiles : DEFAULT_STIMULUS_PROFILES)
+        : [null];
+
+    for (const profile of profiles) {
+        ex.cortex_emu_reset(handle);
+        const faultsBefore = ex.cortex_emu_get_fault_count(handle) >>> 0;
+        ex.cortex_emu_set_wcet_enabled(handle, 1);
+        if (profile) {
+            if (typeof ex.cortex_emu_set_adc_channel_value === 'function') {
+                for (let ch = 0; ch < 16; ch++) ex.cortex_emu_set_adc_channel_value(handle, ch, profile.adc(ch));
+            }
+            if (typeof ex.cortex_emu_set_gpio_input === 'function') {
+                for (let port = 0; port < 3; port++) ex.cortex_emu_set_gpio_input(handle, port, profile.gpio);
+            }
+        }
+        if (typeof options.beforeRun === 'function') options.beforeRun(ex, handle, profile);
+        totalCyclesExecuted += ex.cortex_emu_run(handle, maxCycles) >>> 0;
+        totalFaults += (ex.cortex_emu_get_fault_count(handle) >>> 0) - faultsBefore;
+        mergeProfilerState();
+        passesRun++;
+    }
+
+    // Optional targeted function stress harness across corner-case argument tuples
+    if (options.stressFunc != null) {
+        let targetPc = null;
+        if (typeof options.stressFunc === 'number') {
+            targetPc = (options.stressFunc & ~1) >>> 0;
+        } else if (/^0x[0-9a-f]+$/i.test(options.stressFunc)) {
+            targetPc = (Number.parseInt(options.stressFunc, 16) & ~1) >>> 0;
+        } else {
+            const sym = symbols.find(s => s.name === options.stressFunc);
+            if (!sym) throw new Error(`stressFunc symbol not found: ${options.stressFunc}`);
+            targetPc = sym.addr;
+        }
+        const stressArgs = options.stressArgs || DEFAULT_STRESS_ARGS;
+        const stressBudget = options.stressBudget || Math.min(maxCycles, 50000);
+        const sentinelPc = (flashBase + 4) >>> 0; // Reset vector slot (never executed as code)
+        for (const tuple of stressArgs) {
+            ex.cortex_emu_reset(handle);
+            const faultsBefore = ex.cortex_emu_get_fault_count(handle) >>> 0;
+            ex.cortex_emu_set_wcet_enabled(handle, 1);
+            if (typeof options.beforeRun === 'function') options.beforeRun(ex, handle, { name: 'stress', tuple });
+            ex.cortex_emu_clear_breakpoints(handle);
+            ex.cortex_emu_add_breakpoint(handle, sentinelPc);
+            ex.cortex_emu_set_reg(handle, 15, targetPc);
+            ex.cortex_emu_set_reg(handle, 14, (sentinelPc | 1) >>> 0);
+            for (let r = 0; r < 4; r++) ex.cortex_emu_set_reg(handle, r, (tuple[r] ?? 0) >>> 0);
+            const startCyc = Number(ex.cortex_emu_get_total_cycles(handle));
+            const ran = ex.cortex_emu_run(handle, stressBudget) >>> 0;
+            const elapsed = Number(ex.cortex_emu_get_total_cycles(handle)) - startCyc;
+            totalCyclesExecuted += ran;
+            totalFaults += (ex.cortex_emu_get_fault_count(handle) >>> 0) - faultsBefore;
+            mergeProfilerState();
+            // Record the top-level stressed function's own inclusive timing directly
+            const key = `${targetPc}:0`;
+            const existing = routineMap.get(key);
+            if (!existing) {
+                routineMap.set(key, {
+                    entryPcNum: targetPc, excNum: 0, calls: 1,
+                    bcetCycles: elapsed, wcetCycles: elapsed, maxSelfCycles: elapsed, totalCycles: elapsed,
+                });
+            } else {
+                existing.calls++;
+                if (elapsed < existing.bcetCycles) existing.bcetCycles = elapsed;
+                if (elapsed > existing.wcetCycles) existing.wcetCycles = elapsed;
+                existing.totalCycles += elapsed;
+            }
+            passesRun++;
+        }
+    }
+
+    const dynamicEdges = [...edgeMap.values()];
+    const measuredLoops = new Map();
+    for (const [k, l] of loopMap.entries()) {
+        if (l.maxIters > 0) measuredLoops.set(k, l.maxIters);
+    }
+
+    // Hybrid Static CFG + Dynamic Loop/Edge Merger
+    const read16 = (addr) => ex.cortex_emu_read16(handle, addr >>> 0) & 0xffff;
+    const hybridCtx = {
+        range: { start: flashBase, end: (flashBase + mcu.memory.flashSize) >>> 0 },
+        dynamicEdges,
+        measuredLoops,
+        loopBounds,
+        loopSafetyFactor,
+        timing,
+        symbols,
+        cache: new Map(),
+    };
+
+    const unboundedMap = new Map();
     const routines = [];
-    const rCount = ex.cortex_emu_wcet_routine_count(handle) >>> 0;
-    for (let i = 0; i < rCount; i++) {
-        const entryPc = ex.cortex_emu_wcet_routine_get(handle, i, 0) >>> 0;
-        const callCount = ex.cortex_emu_wcet_routine_get(handle, i, 1) >>> 0;
-        const minCycles = ex.cortex_emu_wcet_routine_get(handle, i, 2) >>> 0;
-        const maxCyclesR = ex.cortex_emu_wcet_routine_get(handle, i, 3) >>> 0;
-        const maxSelfCycles = ex.cortex_emu_wcet_routine_get(handle, i, 4) >>> 0;
-        const totalLo = ex.cortex_emu_wcet_routine_get(handle, i, 5) >>> 0;
-        const totalHi = ex.cortex_emu_wcet_routine_get(handle, i, 6) >>> 0;
-        const excNum = ex.cortex_emu_wcet_routine_get(handle, i, 7) >>> 0;
-        const totalCycles = totalHi * 0x100000000 + totalLo;
-        const maxUs = Number(((maxCyclesR / clockHz) * 1e6).toFixed(3));
+    for (const r of routineMap.values()) {
+        const hybrid = solveHybridFunctionWcet(read16, r.entryPcNum, hybridCtx);
+        const isrOverhead = r.excNum > 0 ? (timing.irqEntryCycles + timing.irqExitCycles) : 0;
+        const hybridCycles = Math.max(r.wcetCycles, hybrid.wcetCycles + isrOverhead);
+        for (const u of hybrid.unboundedLoops) unboundedMap.set(`${u.branchPc}:${u.headerPc}`, u);
+        const maxUs = Number(((r.wcetCycles / clockHz) * 1e6).toFixed(3));
+        const hybridUs = Number(((hybridCycles / clockHz) * 1e6).toFixed(3));
         routines.push({
-            name: resolveSymbol(symbols, entryPc),
-            entryPc: '0x' + entryPc.toString(16),
-            exception: excNum,
-            isIsr: excNum > 0,
-            calls: callCount,
-            bcetCycles: minCycles,
-            wcetCycles: maxCyclesR,
-            maxSelfCycles,
-            avgCycles: callCount > 0 ? Number((totalCycles / callCount).toFixed(1)) : 0,
+            name: resolveSymbol(symbols, r.entryPcNum),
+            entryPc: '0x' + r.entryPcNum.toString(16),
+            exception: r.excNum,
+            isIsr: r.excNum > 0,
+            calls: r.calls,
+            bcetCycles: r.bcetCycles,
+            wcetCycles: r.wcetCycles,
+            hybridWcetCycles: hybridCycles,
+            maxSelfCycles: r.maxSelfCycles,
+            avgCycles: r.calls > 0 ? Number((r.totalCycles / r.calls).toFixed(1)) : 0,
             wcetUs: maxUs,
-            deadlinePct: deadlineUs > 0 ? Number(((maxUs / deadlineUs) * 100).toFixed(2)) : null,
+            hybridWcetUs: hybridUs,
+            deadlinePct: deadlineUs > 0 ? Number(((hybridUs / deadlineUs) * 100).toFixed(2)) : null,
         });
     }
-    routines.sort((a, b) => b.wcetCycles - a.wcetCycles);
+    routines.sort((a, b) => b.hybridWcetCycles - a.hybridWcetCycles);
 
-    const loops = [];
-    const lCount = ex.cortex_emu_wcet_loop_count(handle) >>> 0;
-    for (let i = 0; i < lCount; i++) {
-        const branchPc = ex.cortex_emu_wcet_loop_get(handle, i, 0) >>> 0;
-        const targetPc = ex.cortex_emu_wcet_loop_get(handle, i, 1) >>> 0;
-        loops.push({
-            enclosing: resolveSymbol(symbols, targetPc),
-            headerPc: '0x' + targetPc.toString(16),
-            branchPc: '0x' + branchPc.toString(16),
-            executions: ex.cortex_emu_wcet_loop_get(handle, i, 2) >>> 0,
-            minIters: ex.cortex_emu_wcet_loop_get(handle, i, 3) >>> 0,
-            maxIters: ex.cortex_emu_wcet_loop_get(handle, i, 4) >>> 0,
-            totalIters: ex.cortex_emu_wcet_loop_get(handle, i, 5) >>> 0,
-        });
-    }
-    loops.sort((a, b) => b.maxIters - a.maxIters);
+    const loops = [...loopMap.values()].map(l => ({
+        enclosing: resolveSymbol(symbols, l.targetPc),
+        headerPc: '0x' + l.targetPc.toString(16),
+        branchPc: '0x' + l.branchPc.toString(16),
+        executions: l.executions,
+        minIters: l.minIters,
+        maxIters: l.maxIters,
+        totalIters: l.totalIters,
+        boundSource: (loopBounds['0x' + l.targetPc.toString(16)] != null || loopBounds['0x' + l.branchPc.toString(16)] != null)
+            ? 'annotated'
+            : 'measured',
+    })).sort((a, b) => b.maxIters - a.maxIters);
 
-    const indirectEdges = [];
-    const eCount = ex.cortex_emu_wcet_edge_count(handle) >>> 0;
-    for (let i = 0; i < eCount; i++) {
-        const srcPc = ex.cortex_emu_wcet_edge_get(handle, i, 0) >>> 0;
-        const dstPc = ex.cortex_emu_wcet_edge_get(handle, i, 1) >>> 0;
-        indirectEdges.push({
-            from: resolveSymbol(symbols, srcPc),
-            srcPc: '0x' + srcPc.toString(16),
-            to: resolveSymbol(symbols, dstPc),
-            dstPc: '0x' + dstPc.toString(16),
-            count: ex.cortex_emu_wcet_edge_get(handle, i, 2) >>> 0,
-        });
-    }
+    const unboundedLoops = [...unboundedMap.values()];
 
-    const faults = ex.cortex_emu_get_fault_count(handle) >>> 0;
+    const indirectEdges = dynamicEdges.map(e => ({
+        from: resolveSymbol(symbols, e.srcPcNum),
+        srcPc: '0x' + e.srcPcNum.toString(16),
+        to: resolveSymbol(symbols, e.dstPcNum),
+        dstPc: '0x' + e.dstPcNum.toString(16),
+        count: e.count,
+    }));
+
     ex.cortex_emu_destroy(handle);
 
     return {
         mcu: mcu.id,
         mcuName: mcu.name,
         clockHz,
-        cyclesExecuted,
+        timingModel: timing,
+        passesRun,
+        cyclesExecuted: totalCyclesExecuted,
         deadlineUs,
-        faults,
+        faults: totalFaults,
         vectorsDetected: vectors.length,
         routines,
         loops,
+        unboundedLoops,
         indirectEdges,
     };
 }
 
 function formatWcetReport(report) {
     const lines = [
-        `# cortex-emu WCET Analysis (${report.mcuName}, ${(report.clockHz / 1e6).toFixed(1)} MHz, ${report.cyclesExecuted.toLocaleString('en-US')} cycles)`,
+        `# cortex-emu Hybrid WCET Analysis (${report.mcuName}, ${(report.clockHz / 1e6).toFixed(1)} MHz, ${report.cyclesExecuted.toLocaleString('en-US')} cycles, ${report.passesRun} pass${report.passesRun === 1 ? '' : 'es'})`,
         '',
-        `- Vectors detected: ${report.vectorsDetected}, Routines profiled: ${report.routines.length}, Loops detected: ${report.loops.length}, Indirect edges: ${report.indirectEdges.length}, Faults: ${report.faults}`,
+        `- Timing model: \`${report.timingModel.calibration}\` (WS=${report.timingModel.flashWaitStates}, branch=+${report.timingModel.takenBranchPenalty}, call=+${report.timingModel.callPenalty}, IRQ=${report.timingModel.irqEntryCycles}+${report.timingModel.irqExitCycles})`,
+        `- Vectors: ${report.vectorsDetected}, Routines: ${report.routines.length}, Loops: ${report.loops.length}, Unbounded loops: ${report.unboundedLoops.length}, Indirect edges: ${report.indirectEdges.length}, Faults: ${report.faults}`,
         '',
         '## Auto-Detected Routines & ISRs',
         '',
-        '| Routine | Entry | Kind | Calls | BCET (cyc) | WCET (cyc) | Max Self (cyc) | WCET (us) |',
+        '| Routine | Entry | Kind | Calls | BCET (cyc) | Measured WCET (cyc) | Hybrid WCET (cyc) | Hybrid WCET (us) |',
         '| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |',
     ];
     for (const r of report.routines) {
-        lines.push(`| ${r.name} | \`${r.entryPc}\` | ${r.isIsr ? `EXC ${r.exception}` : 'func'} | ${r.calls} | ${r.bcetCycles} | ${r.wcetCycles} | ${r.maxSelfCycles} | ${r.wcetUs.toFixed(2)} |`);
+        lines.push(`| ${r.name} | \`${r.entryPc}\` | ${r.isIsr ? `EXC ${r.exception}` : 'func'} | ${r.calls} | ${r.bcetCycles} | ${r.wcetCycles} | ${r.hybridWcetCycles} | ${r.hybridWcetUs.toFixed(2)} |`);
     }
     if (report.loops.length > 0) {
-        lines.push('', '## Auto-Detected Loops', '', '| Enclosing | Header | Back-Edge | Execs | Min Iters | Max Iters | Total Iters |', '| --- | --- | --- | ---: | ---: | ---: | ---: |');
+        lines.push('', '## Auto-Detected Loops', '', '| Enclosing | Header | Back-Edge | Execs | Min Iters | Max Iters | Bound Source |', '| --- | --- | --- | ---: | ---: | ---: | --- |');
         for (const l of report.loops) {
-            lines.push(`| ${l.enclosing} | \`${l.headerPc}\` | \`${l.branchPc}\` | ${l.executions} | ${l.minIters} | ${l.maxIters} | ${l.totalIters} |`);
+            lines.push(`| ${l.enclosing} | \`${l.headerPc}\` | \`${l.branchPc}\` | ${l.executions} | ${l.minIters} | ${l.maxIters} | ${l.boundSource} |`);
+        }
+    }
+    if (report.unboundedLoops.length > 0) {
+        lines.push('', '## Unbounded Static Loops (Needs Stimulus or Annotation)', '', '| Enclosing | Header | Back-Edge | Status |', '| --- | --- | --- | --- |');
+        for (const u of report.unboundedLoops) {
+            lines.push(`| ${u.enclosing} | \`${u.headerPc}\` | \`${u.branchPc}\` | ${u.boundSource} |`);
         }
     }
     if (report.indirectEdges.length > 0) {
@@ -347,26 +996,40 @@ if (require.main === module) {
         const args = process.argv.slice(2);
         const firmwarePath = args.find(a => !a.startsWith('-'));
         if (!firmwarePath) {
-            console.error('Usage: node scripts/wcet.cjs <firmware.elf|firmware.bin> [--mcu stm32c011] [--cycles 200000] [--clock 48000000] [--deadline-us 500] [--json] [--check]');
+            console.error('Usage: node scripts/wcet.cjs <firmware.elf|firmware.bin> [--mcu stm32c011] [--cycles 200000] [--clock 48000000] [--deadline-us 500] [--sweep] [--stress-func <name|0xaddr>] [--model <file.json>] [--loop-safety 1.0] [--strict] [--json] [--check]');
             process.exit(1);
         }
+        let model = {};
+        const modelPath = parseArg(args, '--model', null);
+        if (modelPath) model = JSON.parse(fs.readFileSync(path.resolve(modelPath), 'utf8'));
         const report = await analyzeFirmware({
             firmwarePath: path.resolve(firmwarePath),
-            mcu: parseArg(args, '--mcu', 'stm32c011'),
-            cycles: Number(parseArg(args, '--cycles', '200000')),
-            clockHz: Number(parseArg(args, '--clock', '0')) || undefined,
-            deadlineUs: Number(parseArg(args, '--deadline-us', '0')),
+            mcu: parseArg(args, '--mcu', model.mcu || 'stm32c011'),
+            cycles: Number(parseArg(args, '--cycles', String(model.cycles || 200000))),
+            clockHz: Number(parseArg(args, '--clock', String(model.clockHz || 0))) || undefined,
+            deadlineUs: Number(parseArg(args, '--deadline-us', String(model.deadlineUs || 0))),
+            sweep: args.includes('--sweep') || Boolean(model.sweep),
+            stressFunc: parseArg(args, '--stress-func', model.stressFunc || null),
+            loopBounds: model.loopBounds || {},
+            loopSafetyFactor: Number(parseArg(args, '--loop-safety', String(model.loopSafetyFactor || 1.0))),
+            timingModel: model.timingModel || null,
         });
         if (args.includes('--json')) {
             process.stdout.write(JSON.stringify(report, null, 2) + '\n');
         } else {
             process.stdout.write(formatWcetReport(report));
         }
+        if (args.includes('--strict') && report.unboundedLoops.length > 0) {
+            for (const u of report.unboundedLoops) {
+                console.error(`UNBOUNDED LOOP: ${u.enclosing} (${u.headerPc} <- ${u.branchPc})`);
+            }
+            process.exit(1);
+        }
         if (args.includes('--check') && report.deadlineUs > 0) {
-            const violations = report.routines.filter(r => r.wcetUs > report.deadlineUs);
+            const violations = report.routines.filter(r => r.hybridWcetUs > report.deadlineUs);
             if (violations.length > 0) {
                 for (const v of violations) {
-                    console.error(`WCET DEADLINE EXCEEDED: ${v.name} (${v.wcetUs} us > ${report.deadlineUs} us)`);
+                    console.error(`WCET DEADLINE EXCEEDED: ${v.name} (${v.hybridWcetUs} us > ${report.deadlineUs} us)`);
                 }
                 process.exit(1);
             }
@@ -377,4 +1040,13 @@ if (require.main === module) {
     });
 }
 
-module.exports = { analyzeFirmware, parseElf32, computeResponseTimeAnalysis, formatWcetReport };
+module.exports = {
+    analyzeFirmware,
+    parseElf32,
+    decodeThumbInstruction,
+    buildStaticCfg,
+    solveHybridFunctionWcet,
+    getTimingModel,
+    computeResponseTimeAnalysis,
+    formatWcetReport,
+};

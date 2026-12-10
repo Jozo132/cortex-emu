@@ -2,7 +2,12 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { analyzeFirmware, computeResponseTimeAnalysis, formatWcetReport } = require('../scripts/wcet.cjs');
+const {
+    analyzeFirmware,
+    computeResponseTimeAnalysis,
+    formatWcetReport,
+    getTimingModel,
+} = require('../scripts/wcet.cjs');
 
 test('WCET analyzer auto-detects routines, ISRs, loop bounds, and indirect BLX edges', async () => {
     // Minimal Cortex-M0+ firmware image (STM32C011):
@@ -107,4 +112,79 @@ test('Response-Time Analysis computes exact fixed-priority preemption bounds', (
     // 600 + ceil(1100/1000)*200 + ceil(1100/2000)*300 = 600 + 400 + 300 = 1300
     assert.equal(rta[2].responseCycles, 1300);
     assert.ok(rta.every(t => t.schedulable));
+});
+
+test('Hybrid CFG detects unexercised static loops, applies timing calibration, and supports stress sweeps', async () => {
+    // Function at 0x80:
+    //   CMP R0, #0 (2800); BEQ 0x90 (D006)
+    //   SUBS R0, #1 (3801); BNE 0x84 (D1FD); BX LR (4770)
+    //   0x90 (unexercised branch with its own loop):
+    //   MOVS R1, #3 (2103); SUBS R1, #1 (3901); BNE 0x92 (D1FD); BX LR (4770)
+    const image = Buffer.alloc(256, 0);
+    image.writeUInt32LE(0x20001800, 0x00);
+    image.writeUInt32LE(0x08000041, 0x04);
+    // 0x40: MOVS R0, #4 (2004); BL 0x80 (F000 F81D); B . (E7FE)
+    // BL offset: 0x42 + 4 + 0x3A = 0x80 -> 0x3A >> 1 = 0x1D
+    image.writeUInt16LE(0x2004, 0x40);
+    image.writeUInt16LE(0xf000, 0x42);
+    image.writeUInt16LE(0xf81d, 0x44);
+    image.writeUInt16LE(0xe7fe, 0x46);
+
+    // 0x80: CMP R0, #0 (2800); BEQ +0x0A -> 0x82 + 4 + 0x0A = 0x90 (D005)
+    image.writeUInt16LE(0x2800, 0x80);
+    image.writeUInt16LE(0xd005, 0x82);
+    // 0x84: SUBS R0, #1 (3801); BNE 0x84 (D1FD); BX LR (4770)
+    image.writeUInt16LE(0x3801, 0x84);
+    image.writeUInt16LE(0xd1fd, 0x86);
+    image.writeUInt16LE(0x4770, 0x88);
+
+    // 0x90: MOVS R1, #3 (2103); SUBS R1, #1 (3901); BNE 0x92 (D1FD); BX LR (4770)
+    image.writeUInt16LE(0x2103, 0x90);
+    image.writeUInt16LE(0x3901, 0x92);
+    image.writeUInt16LE(0xd1fd, 0x94);
+    image.writeUInt16LE(0x4770, 0x96);
+
+    // 1. Nominal run exercises R0=4 only -> 0x92 loop is detected as UNBOUNDED in static CFG
+    const nominal = await analyzeFirmware({
+        firmware: image,
+        mcu: 'stm32c011',
+        clockHz: 48000000,
+        cycles: 200,
+    });
+    assert.equal(nominal.timingModel.calibration, 'silicon-calibrated');
+    assert.ok(nominal.unboundedLoops.some(u => u.headerPc === '0x8000092'), 'unexercised static loop flagged as UNBOUNDED');
+
+    // 2. Explicit loopBounds annotation resolves the unbounded loop and increases hybrid WCET
+    const annotated = await analyzeFirmware({
+        firmware: image,
+        mcu: 'stm32c011',
+        clockHz: 48000000,
+        cycles: 200,
+        loopBounds: { '0x8000092': 100 },
+    });
+    assert.equal(annotated.unboundedLoops.length, 0);
+    const fnNom = nominal.routines.find(r => r.entryPc === '0x8000080');
+    const fnAnn = annotated.routines.find(r => r.entryPc === '0x8000080');
+    assert.ok(fnAnn.hybridWcetCycles > fnNom.hybridWcetCycles, 'annotated 100-iter branch dominates hybrid WCET');
+
+    // 3. Automated stimulus sweep + function stress harness exercises both R0=0 (0x92 loop) and R0=64 (0x84 loop)
+    const stressed = await analyzeFirmware({
+        firmware: image,
+        mcu: 'stm32c011',
+        clockHz: 48000000,
+        cycles: 1000,
+        sweep: true,
+        stressFunc: '0x08000080',
+        stressArgs: [[0], [64]],
+    });
+    assert.equal(stressed.passesRun, 6); // 4 stimulus profiles + 2 stress tuples
+    assert.equal(stressed.unboundedLoops.length, 0, 'stress harness discovered the R0=0 loop automatically');
+    const loop84 = stressed.loops.find(l => l.headerPc === '0x8000084');
+    assert.equal(loop84.maxIters, 64, 'stress harness drove maxIters=64');
+
+    // 4. Per-MCU timing model calibration & user override
+    assert.equal(getTimingModel('stm32h743vit6').calibration, 'datasheet-estimated');
+    const contended = getTimingModel('stm32c011', { busContentionPerMemAccess: 3 });
+    assert.equal(contended.calibration, 'user-model');
+    assert.equal(contended.busContentionPerMemAccess, 3);
 });
