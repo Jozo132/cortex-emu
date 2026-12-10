@@ -822,14 +822,20 @@ void cortex_emu_reset(cortex_emu_t *emu) {
     emu->systick_pending = 0;
     emu->pendsv_pending = 0;
     for (int i = 0; i < NVIC_IRQ_CAPACITY / 4; i++) emu->nvic_ipr[i] = 0;
+    emu->scb_shpr1 = 0;
     emu->scb_shpr2 = 0;
     emu->scb_shpr3 = 0;
+    emu->scb_shcsr = 0;
+    emu->scb_cfsr = 0;
+    emu->scb_hfsr = 0;
+    emu->scb_mmfar = 0;
+    emu->scb_bfar = 0;
     emu->scb_ccr = 0x200u;
     emu->fpu_cpacr = 0;
     emu->fpu_fpccr = 0xc0000000u;
     emu->fpu_fpscr = 0;
     memset(emu->fpu_registers, 0, sizeof(emu->fpu_registers));
-    emu->scb_vtor = 0;
+    emu->scb_vtor = emu->extended_memory ? emu->flash_base : 0;
 
     emu->systick_ctrl = 0;
     emu->systick_load = 0;
@@ -2655,8 +2661,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         }
     }
 
-    int thumb_required = emu->core_type <= CORTEX_EMU_CORE_M0PLUS;
-    if (thumb_required && !(emu->xpsr & 0x01000000u)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_INVALID_PC);
+    if (!(emu->xpsr & 0x01000000u)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_INVALID_PC);
     int32_t exception_before = emu->active_exception;
     emu_check_pending_interrupts(emu);
     if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0 || emu->device_type == CORTEX_EMU_DEVICE_RP2350) &&
@@ -2672,7 +2677,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         if (emu->profile_active) profile_lifecycle(emu, CORTEX_EMU_CUSTOM_TICK, entry_cycles);
         return entry_cycles;
     }
-    if (thumb_required && !(emu->xpsr & 0x01000000u)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_INVALID_PC);
+    if (!(emu->xpsr & 0x01000000u)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_INVALID_PC);
     uint32_t pc = emu->regs[15];
     emu->last_pc = pc;
 

@@ -341,9 +341,15 @@ struct cortex_emu {
     uint32_t rp2350_timer_inte[2];
     uint64_t rp2350_timer_count[2];
     uint64_t rp2350_timer_phase[2];
+    uint32_t scb_shpr1;
     uint32_t scb_shpr2;
     uint32_t scb_vtor;
     uint32_t scb_shpr3;
+    uint32_t scb_shcsr;
+    uint32_t scb_cfsr;
+    uint32_t scb_hfsr;
+    uint32_t scb_mmfar;
+    uint32_t scb_bfar;
     uint32_t scb_ccr;
     uint32_t fpu_cpacr;
     uint32_t fpu_fpccr;
@@ -758,6 +764,8 @@ void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num);
 void emu_exit_exception(cortex_emu_t *emu, uint32_t exc_return);
 void emu_check_pending_interrupts(cortex_emu_t *emu);
 uint32_t emu_hard_fault(cortex_emu_t *emu, uint32_t code);
+uint32_t emu_raise_configurable_fault(cortex_emu_t *emu, int32_t fault_exc, uint32_t cfsr_bit, uint32_t fault_addr, int addr_valid,
+                                      uint32_t legacy_code);
 void emu_set_pending_exception(cortex_emu_t *emu, int32_t exc_num);
 uint32_t emu_get_irq_priority(const cortex_emu_t *emu, int32_t irqn);
 uint32_t emu_get_sys_exception_priority(const cortex_emu_t *emu, int32_t exc_num);

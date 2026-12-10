@@ -39,13 +39,7 @@ int emu_evaluate_condition(const cortex_emu_t *emu, uint32_t cond) {
     }
 }
 
-uint32_t emu_hard_fault(cortex_emu_t *emu, uint32_t code) {
-    if (code == CORTEX_EMU_FAULT_UNIMPL_32 && emu->stop_on_unimplemented) {
-        emu->execution_stop = CORTEX_EMU_STOP_UNCLASSIFIED_INSN;
-        emu->execution_stop_address = emu->last_pc;
-        emu->halted = 1;
-        return 0;
-    }
+static uint32_t emu_enter_hard_fault(cortex_emu_t *emu, uint32_t code) {
     emu->hard_fault_count++;
     emu->hard_fault_code = code;
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
@@ -55,13 +49,62 @@ uint32_t emu_hard_fault(cortex_emu_t *emu, uint32_t code) {
         emu->halted = 1;
         return 0;
     }
-    if (emu->active_exception == 3 || (emu->core_type <= CORTEX_EMU_CORE_M0PLUS && emu->active_exception == 2)) {
+    if (emu->active_exception == 3 || emu->active_exception == 2) {
         emu->lockup = 1;
         emu->halted = 1;
         return 0;
     }
     emu_enter_exception(emu, 3);
     return 3;
+}
+
+uint32_t emu_raise_configurable_fault(cortex_emu_t *emu, int32_t fault_exc, uint32_t cfsr_bit, uint32_t fault_addr, int addr_valid,
+                                      uint32_t legacy_code) {
+    if (emu->core_type <= CORTEX_EMU_CORE_M0PLUS || emu->device_type == CORTEX_EMU_DEVICE_RP2350)
+        return emu_enter_hard_fault(emu, legacy_code);
+    emu->scb_cfsr |= cfsr_bit;
+    if (addr_valid) {
+        if (fault_exc == 4) {
+            emu->scb_mmfar = fault_addr;
+            emu->scb_cfsr |= 1u << 7;
+        } else if (fault_exc == 5) {
+            emu->scb_bfar = fault_addr;
+            emu->scb_cfsr |= 1u << 15;
+        }
+    }
+    uint32_t enable_mask = fault_exc == 4 ? (1u << 16) : fault_exc == 5 ? (1u << 17) : fault_exc == 6 ? (1u << 18) : 0u;
+    int can_take = (emu->scb_shcsr & enable_mask) != 0 && emu->active_exception != 2 && emu->active_exception != 3 &&
+                   !(emu->primask & 1u) && !(emu->faultmask & 1u);
+    if (can_take) {
+        uint32_t fault_prio = emu_get_sys_exception_priority(emu, fault_exc);
+        if ((!emu->basepri || fault_prio < emu->basepri) &&
+            (emu->active_exception == 0 || fault_prio < emu_get_active_exception_priority(emu))) {
+            emu_enter_exception(emu, fault_exc);
+            return (uint32_t)fault_exc;
+        }
+    }
+    emu->scb_hfsr |= 1u << 30;
+    return emu_enter_hard_fault(emu, legacy_code);
+}
+
+uint32_t emu_hard_fault(cortex_emu_t *emu, uint32_t code) {
+    if (code == CORTEX_EMU_FAULT_UNIMPL_32 && emu->stop_on_unimplemented) {
+        emu->execution_stop = CORTEX_EMU_STOP_UNCLASSIFIED_INSN;
+        emu->execution_stop_address = emu->last_pc;
+        emu->halted = 1;
+        return 0;
+    }
+    if (emu->core_type >= CORTEX_EMU_CORE_M3 && emu->device_type != CORTEX_EMU_DEVICE_RP2350) {
+        if (code == CORTEX_EMU_FAULT_NO_COPROCESSOR) return emu_raise_configurable_fault(emu, 6, 1u << 19, 0, 0, code);
+        if (code == CORTEX_EMU_FAULT_UNDEFINED_INSN || code == CORTEX_EMU_FAULT_BAD_COND || code == CORTEX_EMU_FAULT_BAD_MISC ||
+            code == CORTEX_EMU_FAULT_UNIMPL_32)
+            return emu_raise_configurable_fault(emu, 6, 1u << 16, 0, 0, code);
+        if (code == CORTEX_EMU_FAULT_INVALID_PC) {
+            if (!(emu->xpsr & 0x01000000u)) return emu_raise_configurable_fault(emu, 6, 1u << 17, 0, 0, code);
+            return emu_raise_configurable_fault(emu, 5, 1u << 8, 0, 0, code);
+        }
+    }
+    return emu_enter_hard_fault(emu, code);
 }
 
 void emu_set_pending_exception(cortex_emu_t *emu, int32_t exc_num) {
@@ -112,7 +155,9 @@ uint32_t emu_get_sys_exception_priority(const cortex_emu_t *emu, int32_t exc_num
     }
     if (exc_num <= 3) return 0;
     uint32_t byte_val = 0;
-    if (exc_num >= 8 && exc_num <= 11)
+    if (exc_num >= 4 && exc_num <= 7 && emu->core_type >= CORTEX_EMU_CORE_M3)
+        byte_val = (emu->scb_shpr1 >> (((uint32_t)(exc_num - 4)) << 3)) & 0xFF;
+    else if (exc_num >= 8 && exc_num <= 11)
         byte_val = (emu->scb_shpr2 >> (((uint32_t)(exc_num - 8)) << 3)) & 0xFF;
     else if (exc_num >= 12 && exc_num <= 15)
         byte_val = (emu->scb_shpr3 >> (((uint32_t)(exc_num - 12)) << 3)) & 0xFF;
@@ -212,7 +257,7 @@ static void emu_set_exception_target(cortex_emu_t *emu, int32_t exc_num, uint32_
     emu->regs[15] = vector_addr & ~1u;
     emu->active_exception = exc_num;
     emu->xpsr = (emu->xpsr & 0xFFFFFE00u) | (uint32_t)(exc_num & 0x1FF);
-    if (emu->core_type <= CORTEX_EMU_CORE_M0PLUS) emu->xpsr = (emu->xpsr & ~0x01000000u) | ((vector_addr & 1u) << 24);
+    emu->xpsr = (emu->xpsr & ~0x01000000u) | ((vector_addr & 1u) << 24);
     emu->it_state = 0;
 }
 

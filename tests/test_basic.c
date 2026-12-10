@@ -696,6 +696,82 @@ static void test_mm32f0010(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_v7m_configurable_faults(void) {
+    const uint32_t cores[] = {CORTEX_EMU_CORE_M3, CORTEX_EMU_CORE_M4, CORTEX_EMU_CORE_M7, CORTEX_EMU_CORE_M33};
+    for (unsigned i = 0; i < sizeof(cores) / sizeof(cores[0]); i++) {
+        cortex_emu_t *machine = cortex_emu_create();
+        if (!machine) die("v7m fault allocation");
+        cortex_emu_configure(machine, cores[i], 0x08000000u, 32768u, 0x20000000u, 4096u, 48000000u);
+        cortex_emu_load_flash(machine, 0x00u, 0x20001000u);
+        cortex_emu_load_flash(machine, 0x04u, 0x080000c1u);
+        cortex_emu_load_flash(machine, 0x0cu, 0x080000d1u); /* HardFault */
+        cortex_emu_load_flash(machine, 0x18u, 0x080000d5u); /* UsageFault */
+        cortex_emu_load_flash(machine, 0x40u, 0x080000d8u); /* IRQ0 even vector -> INVSTATE */
+        cortex_emu_load_flash(machine, 0xc0u, 0xe7fe46c0u); /* NOP; B . */
+        cortex_emu_load_flash(machine, 0xd0u, 0xe7fe2013u); /* MOVS R0, #19; B . */
+        cortex_emu_load_flash(machine, 0xd4u, 0xe7fe202au); /* MOVS R0, #42; B . */
+        cortex_emu_load_flash(machine, 0xd8u, 0xe7fe2099u); /* MOVS R0, #0x99; B . (must not run) */
+
+        /* 1. Escalates to HardFault with UFSR.INVSTATE + HFSR.FORCED when USGFAULTENA=0 */
+        cortex_emu_reset(machine);
+        if (cores[i] == CORTEX_EMU_CORE_M33 && cortex_emu_read32(machine, 0xe000ed00u) != 0x410fd214u) die("M33 CPUID");
+        cortex_emu_write32(machine, 0xe000e100u, 1u);
+        cortex_emu_write32(machine, 0xe000e200u, 1u);
+        cortex_emu_step(machine);
+        if (cortex_emu_get_active_exception(machine) != 3 || cortex_emu_get_fault_count(machine) != 1 ||
+            (cortex_emu_read32(machine, 0xe000ed28u) & (1u << 17)) == 0 || (cortex_emu_read32(machine, 0xe000ed2cu) & (1u << 30)) == 0 ||
+            cortex_emu_get_reg(machine, 0) != 0)
+            die("v7m even IRQ vector must escalate to HardFault with INVSTATE and FORCED");
+        cortex_emu_step(machine);
+        if (cortex_emu_get_reg(machine, 0) != 19u) die("v7m HardFault handler execution");
+
+        /* W1C clears CFSR and HFSR */
+        cortex_emu_write32(machine, 0xe000ed28u, 1u << 17);
+        cortex_emu_write32(machine, 0xe000ed2cu, 1u << 30);
+        if (cortex_emu_read32(machine, 0xe000ed28u) || cortex_emu_read32(machine, 0xe000ed2cu)) die("v7m CFSR/HFSR W1C");
+
+        /* 2. Enters UsageFault directly when USGFAULTENA=1 and priority preempts IRQ0 */
+        cortex_emu_reset(machine);
+        uint32_t faults_before = cortex_emu_get_fault_count(machine);
+        cortex_emu_write32(machine, 0xe000ed24u, 1u << 18);    /* SHCSR.USGFAULTENA */
+        cortex_emu_write32(machine, 0xe000ed18u, 0x00100000u); /* UsageFault prio 0x10 */
+        cortex_emu_write32(machine, 0xe000e400u, 0x00000020u); /* IRQ0 prio 0x20 */
+        cortex_emu_write32(machine, 0xe000e100u, 1u);
+        cortex_emu_write32(machine, 0xe000e200u, 1u);
+        cortex_emu_step(machine);
+        if (cortex_emu_get_active_exception(machine) != 6 || cortex_emu_get_fault_count(machine) != faults_before ||
+            (cortex_emu_read32(machine, 0xe000ed24u) & (1u << 3)) == 0 || (cortex_emu_read32(machine, 0xe000ed28u) & (1u << 17)) == 0 ||
+            (cortex_emu_read32(machine, 0xe000ed2cu) & (1u << 30)) != 0)
+            die("v7m UsageFault must handle INVSTATE when enabled and higher priority");
+        cortex_emu_step(machine);
+        if (cortex_emu_get_reg(machine, 0) != 42u) die("v7m UsageFault handler execution");
+
+        /* 3. Escalates to HardFault when UsageFault priority cannot preempt active IRQ */
+        cortex_emu_reset(machine);
+        faults_before = cortex_emu_get_fault_count(machine);
+        cortex_emu_write32(machine, 0xe000ed24u, 1u << 18);
+        cortex_emu_write32(machine, 0xe000ed18u, 0x00200000u); /* UsageFault prio 0x20 */
+        cortex_emu_write32(machine, 0xe000e400u, 0x00000010u); /* IRQ0 prio 0x10 (higher) */
+        cortex_emu_write32(machine, 0xe000e100u, 1u);
+        cortex_emu_write32(machine, 0xe000e200u, 1u);
+        cortex_emu_step(machine);
+        if (cortex_emu_get_active_exception(machine) != 3 || cortex_emu_get_fault_count(machine) != faults_before + 1u ||
+            (cortex_emu_read32(machine, 0xe000ed2cu) & (1u << 30)) == 0)
+            die("v7m lower-priority UsageFault must escalate to HardFault");
+
+        /* 4. Invalid HardFault vector locks up */
+        cortex_emu_load_flash(machine, 0x0cu, 0u);
+        cortex_emu_reset(machine);
+        cortex_emu_write32(machine, 0xe000e100u, 1u);
+        cortex_emu_write32(machine, 0xe000e200u, 1u);
+        cortex_emu_step(machine);
+        cortex_emu_step(machine);
+        if (!cortex_emu_is_lockup(machine) || cortex_emu_step(machine)) die("v7m invalid HardFault vector must lock up");
+
+        cortex_emu_destroy(machine);
+    }
+}
+
 static void test_f103_gpio_lock(void) {
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine) die("F103 GPIO allocation");
@@ -1353,6 +1429,7 @@ int main(int argc, char **argv) {
     test_f103_adc_profile();
     test_f103_gpio_lock();
     test_mm32f0010();
+    test_v7m_configurable_faults();
     cortex_emu_t *emu = cortex_emu_create();
     if (!emu) die("cortex_emu_create returned NULL");
 

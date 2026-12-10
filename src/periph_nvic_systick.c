@@ -248,13 +248,29 @@ uint32_t emu_scb_read(cortex_emu_t *emu, uint32_t addr) {
         if (emu->core_type == CORTEX_EMU_CORE_M0PLUS) return 0x410CC601u;
         if (emu->core_type == CORTEX_EMU_CORE_M3) return 0x412FC230u;
         if (emu->core_type == CORTEX_EMU_CORE_M4) return 0x410FC241u;
+        if (emu->core_type == CORTEX_EMU_CORE_M33) return 0x410FD214u;
         if (emu->core_type == CORTEX_EMU_CORE_M7) return 0x410FC270u;
     }
     if (reg == 0x04) return (uint32_t)emu->active_exception | (emu->pendsv_pending << 28) | (emu->systick_pending << 26);
     if (reg == 0x14) return emu->scb_ccr;
+    if (reg == 0x18 && emu->core_type >= CORTEX_EMU_CORE_M3) return emu->scb_shpr1;
     if (reg == 0x1C) return emu->scb_shpr2;
     if (reg == 0x08 && emu->core_type != CORTEX_EMU_CORE_M0) return emu->scb_vtor;
     if (reg == 0x20) return emu->scb_shpr3;
+    if (reg == 0x24 && emu->core_type >= CORTEX_EMU_CORE_M3) {
+        uint32_t active = 0;
+        if (emu->active_exception == 4) active |= 1u << 0;
+        if (emu->active_exception == 5) active |= 1u << 1;
+        if (emu->active_exception == 6) active |= 1u << 3;
+        if (emu->active_exception == 11) active |= 1u << 7;
+        if (emu->active_exception == 14) active |= 1u << 10;
+        if (emu->active_exception == 15) active |= 1u << 11;
+        return (emu->scb_shcsr & 0x00070000u) | active;
+    }
+    if (reg == 0x28 && emu->core_type >= CORTEX_EMU_CORE_M3) return emu->scb_cfsr;
+    if (reg == 0x2C && emu->core_type >= CORTEX_EMU_CORE_M3) return emu->scb_hfsr;
+    if (reg == 0x34 && emu->core_type >= CORTEX_EMU_CORE_M3) return emu->scb_mmfar;
+    if (reg == 0x38 && emu->core_type >= CORTEX_EMU_CORE_M3) return emu->scb_bfar;
     if (reg == 0x88) return emu->fpu_cpacr;
     return 0;
 }
@@ -300,12 +316,36 @@ void emu_scb_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         emu->scb_ccr = val & 0x200u;
         return;
     }
+    if (reg == 0x18 && emu->core_type >= CORTEX_EMU_CORE_M3) {
+        emu->scb_shpr1 = val;
+        return;
+    }
     if (reg == 0x1C) {
         emu->scb_shpr2 = val;
         return;
     }
     if (reg == 0x20) {
         emu->scb_shpr3 = val;
+        return;
+    }
+    if (reg == 0x24 && emu->core_type >= CORTEX_EMU_CORE_M3) {
+        emu->scb_shcsr = val & 0x00070000u;
+        return;
+    }
+    if (reg == 0x28 && emu->core_type >= CORTEX_EMU_CORE_M3) {
+        emu->scb_cfsr &= ~val;
+        return;
+    }
+    if (reg == 0x2C && emu->core_type >= CORTEX_EMU_CORE_M3) {
+        emu->scb_hfsr &= ~val;
+        return;
+    }
+    if (reg == 0x34 && emu->core_type >= CORTEX_EMU_CORE_M3) {
+        emu->scb_mmfar = val;
+        return;
+    }
+    if (reg == 0x38 && emu->core_type >= CORTEX_EMU_CORE_M3) {
+        emu->scb_bfar = val;
         return;
     }
     if (reg == 0x88) {
