@@ -639,6 +639,8 @@ class CortexEmu {
     wcetLoopGet(handle, idx, field)    { return this._ex.cortex_emu_wcet_loop_get(handle, idx, field) >>> 0 }
     wcetEdgeCount(handle)              { return this._ex.cortex_emu_wcet_edge_count(handle) >>> 0 }
     wcetEdgeGet(handle, idx, field)    { return this._ex.cortex_emu_wcet_edge_get(handle, idx, field) >>> 0 }
+    wcetIsrCalleeCount(handle)         { return this._ex.cortex_emu_wcet_isr_callee_count(handle) >>> 0 }
+    wcetIsrCalleeGet(handle, idx, f)   { return this._ex.cortex_emu_wcet_isr_callee_get(handle, idx, f) >>> 0 }
 
     // ── Shadow stack ──────────────────────────────────────────────────────
 

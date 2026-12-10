@@ -2740,6 +2740,19 @@ static void wcet_record_routine(cortex_emu_t *emu, uint32_t entry_pc, uint16_t e
     }
 }
 
+static void wcet_record_isr_callee(cortex_emu_t *emu, uint16_t exc_num, uint32_t callee_pc) {
+    if (!exc_num) return;
+    for (uint32_t i = 0; i < emu->wcet_isr_callee_count; i++) {
+        if (emu->wcet_isr_callees[i].exc_num == exc_num && emu->wcet_isr_callees[i].callee_pc == callee_pc) return;
+    }
+    if (emu->wcet_isr_callee_count < WCET_MAX_ISR_CALLEES) {
+        wcet_isr_callee_t *entry = &emu->wcet_isr_callees[emu->wcet_isr_callee_count++];
+        entry->callee_pc = callee_pc;
+        entry->exc_num = exc_num;
+        entry->reserved = 0u;
+    }
+}
+
 static void wcet_record_edge(cortex_emu_t *emu, uint32_t src_pc, uint32_t dst_pc) {
     for (uint32_t i = 0; i < emu->wcet_edge_count; i++) {
         if (emu->wcet_edges[i].src_pc == src_pc && emu->wcet_edges[i].dst_pc == dst_pc) {
@@ -2812,6 +2825,7 @@ static void emu_wcet_on_step(cortex_emu_t *emu, uint32_t pc, uint32_t hw, uint32
     }
 
     if (is_call) {
+        if (emu->active_exception > 0) wcet_record_isr_callee(emu, (uint16_t)(emu->active_exception & 0x1FF), next_pc);
         if (emu->wcet_stack_depth < WCET_CALL_STACK_MAX) {
             wcet_frame_t *frame = &emu->wcet_stack[emu->wcet_stack_depth++];
             frame->entry_pc = next_pc;
@@ -2880,6 +2894,7 @@ void cortex_emu_wcet_reset(cortex_emu_t *emu) {
     emu->wcet_routine_count = 0u;
     emu->wcet_loop_count = 0u;
     emu->wcet_edge_count = 0u;
+    emu->wcet_isr_callee_count = 0u;
     emu->wcet_stack_depth = 0u;
 }
 
@@ -2933,6 +2948,18 @@ uint32_t cortex_emu_wcet_edge_get(const cortex_emu_t *emu, uint32_t index, uint3
         case 0u: return e->src_pc;
         case 1u: return e->dst_pc;
         case 2u: return e->count;
+        default: return 0u;
+    }
+}
+
+uint32_t cortex_emu_wcet_isr_callee_count(const cortex_emu_t *emu) { return emu ? emu->wcet_isr_callee_count : 0u; }
+
+uint32_t cortex_emu_wcet_isr_callee_get(const cortex_emu_t *emu, uint32_t index, uint32_t field) {
+    if (!emu || index >= emu->wcet_isr_callee_count) return 0u;
+    const wcet_isr_callee_t *entry = &emu->wcet_isr_callees[index];
+    switch (field) {
+        case 0u: return entry->exc_num;
+        case 1u: return entry->callee_pc;
         default: return 0u;
     }
 }

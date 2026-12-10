@@ -452,6 +452,8 @@ uint32_t cortex_emu_wcet_loop_count(const cortex_emu_t *emu);
 uint32_t cortex_emu_wcet_loop_get(const cortex_emu_t *emu, uint32_t index, uint32_t field);
 uint32_t cortex_emu_wcet_edge_count(const cortex_emu_t *emu);
 uint32_t cortex_emu_wcet_edge_get(const cortex_emu_t *emu, uint32_t index, uint32_t field);
+uint32_t cortex_emu_wcet_isr_callee_count(const cortex_emu_t *emu);
+uint32_t cortex_emu_wcet_isr_callee_get(const cortex_emu_t *emu, uint32_t index, uint32_t field);
 
 #if defined(__wasm__)
 #pragma GCC visibility pop

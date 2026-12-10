@@ -367,3 +367,117 @@ test('WCET prevents false loop inflation on shared epilogues, tail-calls, sectio
     const systickRta = report.rta.find(t => t.id.includes('SysTick_Handler'));
     assert.ok(systickRta && systickRta.priority === 1 && systickRta.schedulable, 'SysTick RTA includes NVIC priority');
 });
+
+test('Shared multi-ISR dispatcher specializes callback WCET per ISR context for accurate RTA', async () => {
+    // Two ISRs:
+    //   IRQ 16 (EXC 32, prio 1, HeavyTimer_IRQ): MOVS R0, #1; BL shared_dispatch; POP/BX
+    //   IRQ 22 (EXC 38, prio 3, LightTick_IRQ):  MOVS R0, #2; BL shared_dispatch; POP/BX
+    //   shared_dispatch (0x100): PUSH {LR}; BL shared_callback; POP {PC}
+    //   shared_callback (0x120):
+    //     PUSH {LR}; CMP R0, #1; BNE 0x12E; BL heavy_work; POP {PC};
+    //     0x12E: BL light_tick; POP {PC}
+    //   heavy_work (0x160): MOVS R1, #80; SUBS R1, #1; BNE 0x162; BX LR
+    //   light_tick (0x180): ADDS R2, #1; BX LR
+    const image = Buffer.alloc(0x200, 0);
+    image.writeUInt32LE(0x20001800, 0x00);
+    image.writeUInt32LE(0x080000c1, 0x04); // Reset at 0xC0
+    image.writeUInt32LE(0x080000d1, (16 + 16) * 4); // IRQ 16 -> 0xD0
+    image.writeUInt32LE(0x080000e1, (16 + 22) * 4); // IRQ 22 -> 0xE0
+
+    // 0xC0 (Reset): B . (E7FE)
+    image.writeUInt16LE(0xe7fe, 0xc0);
+
+    // 0xD0 (HeavyTimer_IRQ): PUSH {LR} (B500); MOVS R0, #1 (2001); BL 0x100 (0xD4+4+0x28=0x100 -> F000 F814); POP {PC} (BD00)
+    image.writeUInt16LE(0xb500, 0xd0);
+    image.writeUInt16LE(0x2001, 0xd2);
+    image.writeUInt16LE(0xf000, 0xd4);
+    image.writeUInt16LE(0xf814, 0xd6);
+    image.writeUInt16LE(0xbd00, 0xd8);
+
+    // 0xE0 (LightTick_IRQ): PUSH {LR} (B500); MOVS R0, #2 (2002); BL 0x100 (0xE4+4+0x18=0x100 -> F000 F80C); POP {PC} (BD00)
+    image.writeUInt16LE(0xb500, 0xe0);
+    image.writeUInt16LE(0x2002, 0xe2);
+    image.writeUInt16LE(0xf000, 0xe4);
+    image.writeUInt16LE(0xf80c, 0xe6);
+    image.writeUInt16LE(0xbd00, 0xe8);
+
+    // 0x100 (shared_dispatch): PUSH {LR} (B500); BL 0x120 (0x102+4+0x1A=0x120 -> F000 F80D); POP {PC} (BD00)
+    image.writeUInt16LE(0xb500, 0x100);
+    image.writeUInt16LE(0xf000, 0x102);
+    image.writeUInt16LE(0xf80d, 0x104);
+    image.writeUInt16LE(0xbd00, 0x106);
+
+    // 0x120 (shared_callback):
+    //   0x120: PUSH {LR} (B500)
+    //   0x122: CMP R0, #1 (2801)
+    //   0x124: BNE 0x12E (0x124+4+6=0x12E -> D103)
+    //   0x126: BL 0x160 (0x126+4+0x36=0x160 -> F000 F81B)
+    //   0x12A: POP {PC} (BD00)
+    //   0x12C: NOP (46C0)
+    //   0x12E: BL 0x180 (0x12E+4+0x4E=0x180 -> F000 F827)
+    //   0x132: POP {PC} (BD00)
+    image.writeUInt16LE(0xb500, 0x120);
+    image.writeUInt16LE(0x2801, 0x122);
+    image.writeUInt16LE(0xd103, 0x124);
+    image.writeUInt16LE(0xf000, 0x126);
+    image.writeUInt16LE(0xf81b, 0x128);
+    image.writeUInt16LE(0xbd00, 0x12a);
+    image.writeUInt16LE(0x46c0, 0x12c);
+    image.writeUInt16LE(0xf000, 0x12e);
+    image.writeUInt16LE(0xf827, 0x130);
+    image.writeUInt16LE(0xbd00, 0x132);
+
+    // 0x160 (heavy_work): MOVS R1, #80 (2150); SUBS R1, #1 (3901); BNE 0x162 (D1FD); BX LR (4770)
+    image.writeUInt16LE(0x2150, 0x160);
+    image.writeUInt16LE(0x3901, 0x162);
+    image.writeUInt16LE(0xd1fd, 0x164);
+    image.writeUInt16LE(0x4770, 0x166);
+
+    // 0x180 (light_tick): ADDS R2, #1 (3201); BX LR (4770)
+    image.writeUInt16LE(0x3201, 0x180);
+    image.writeUInt16LE(0x4770, 0x182);
+
+    const symElf = buildMinimalSectionOnlyElf({
+        progbitsAddr: 0x08000000,
+        progbitsData: image,
+        symbols: [
+            { name: 'HeavyTimer_IRQ', addr: 0x080000d0, size: 16 },
+            { name: 'LightTick_IRQ', addr: 0x080000e0, size: 16 },
+            { name: 'shared_dispatch', addr: 0x08000100, size: 16 },
+            { name: 'shared_callback', addr: 0x08000120, size: 32 },
+            { name: 'heavy_work', addr: 0x08000160, size: 16 },
+            { name: 'light_tick', addr: 0x08000180, size: 8 },
+        ],
+    });
+
+    let tickIdx = 0;
+    const report = await analyzeFirmware({
+        firmware: image,
+        symbolsElf: symElf,
+        mcu: 'stm32c011',
+        clockHz: 48000000,
+        cycles: 4000,
+        tickIntervalCycles: 500,
+        isrPeriods: { HeavyTimer_IRQ: 1000, LightTick_IRQ: 1000 },
+        beforeRun(ex, handle) {
+            ex.cortex_emu_write32(handle, 0xe000e100, (1 << 16) | (1 << 22));
+            ex.cortex_emu_write32(handle, 0xe000e410, 0x00000040); // IRQ 16 prio 1
+            ex.cortex_emu_write32(handle, 0xe000e414, 0x00c00000); // IRQ 22 prio 3
+        },
+        onTick(ex, handle) {
+            tickIdx++;
+            if (tickIdx === 1 || tickIdx === 4) ex.cortex_emu_trigger_irq(handle, 16);
+            if (tickIdx === 2 || tickIdx === 5) ex.cortex_emu_trigger_irq(handle, 22);
+        },
+    });
+
+    assert.equal(report.faults, 0);
+    const heavy = report.routines.find(r => r.name === 'HeavyTimer_IRQ');
+    const light = report.routines.find(r => r.name === 'LightTick_IRQ');
+    assert.ok(heavy && light, 'both ISRs profiled');
+    assert.ok(heavy.hybridWcetCycles > 300, `HeavyTimer_IRQ includes heavy_work (${heavy.hybridWcetCycles})`);
+    assert.ok(light.hybridWcetCycles < 120, `LightTick_IRQ must not inherit heavy_work (${light.hybridWcetCycles})`);
+
+    const lightRta = report.rta.find(t => t.id.includes('LightTick_IRQ'));
+    assert.ok(lightRta && lightRta.schedulable, 'LightTick_IRQ is schedulable after context-sensitive callback specialization');
+});

@@ -517,14 +517,23 @@ function buildStaticCfg(read16, entryPc, range, dynamicEdges, timing, symbols = 
 }
 
 function solveHybridFunctionWcet(read16, entryPc, ctx, callStack = new Set()) {
-    if (ctx.cache.has(entryPc)) return ctx.cache.get(entryPc);
+    const activeExc = ctx.activeExc || 0;
+    const cacheKey = `${entryPc}:${activeExc}`;
+    if (ctx.cache.has(cacheKey)) return ctx.cache.get(cacheKey);
     if (callStack.has(entryPc)) return { wcetCycles: 0, unboundedLoops: [], blocksAnalyzed: 0 };
 
     callStack.add(entryPc);
     const cfg = buildStaticCfg(read16, entryPc, ctx.range, ctx.dynamicEdges, ctx.timing, ctx.symbols);
+    const isSharedDispatcher = activeExc > 0 && ctx.calleeIsrs && (ctx.calleeIsrs.get(entryPc)?.size || 0) >= 2;
     const memo = new Map();
     const visiting = new Set();
     const unboundedLoops = [];
+
+    function calleeBelongsToOtherIsr(callee) {
+        if (!isSharedDispatcher) return false;
+        const seenIn = ctx.calleeIsrs.get(callee);
+        return Boolean(seenIn && seenIn.size > 0 && !seenIn.has(activeExc));
+    }
 
     function blockLongest(blockAddr) {
         if (memo.has(blockAddr)) return memo.get(blockAddr);
@@ -536,6 +545,7 @@ function solveHybridFunctionWcet(read16, entryPc, ctx, callStack = new Set()) {
         let cost = blk.cycles;
         for (const callee of blk.calls) {
             if (callee >= ctx.range.start && callee < ctx.range.end) {
+                if (calleeBelongsToOtherIsr(callee)) continue;
                 const sub = solveHybridFunctionWcet(read16, callee, ctx, callStack);
                 cost += sub.wcetCycles;
                 for (const u of sub.unboundedLoops) unboundedLoops.push(u);
@@ -545,6 +555,7 @@ function solveHybridFunctionWcet(read16, entryPc, ctx, callStack = new Set()) {
             let maxIndirect = 0;
             for (const edge of ctx.dynamicEdges) {
                 if (edge.srcPcNum === srcPc && edge.dstPcNum >= ctx.range.start && edge.dstPcNum < ctx.range.end) {
+                    if (calleeBelongsToOtherIsr(edge.dstPcNum)) continue;
                     const sub = solveHybridFunctionWcet(read16, edge.dstPcNum, ctx, callStack);
                     if (sub.wcetCycles > maxIndirect) maxIndirect = sub.wcetCycles;
                     for (const u of sub.unboundedLoops) unboundedLoops.push(u);
@@ -596,7 +607,7 @@ function solveHybridFunctionWcet(read16, entryPc, ctx, callStack = new Set()) {
     const wcetCycles = blockLongest(entryPc);
     callStack.delete(entryPc);
     const result = { wcetCycles, unboundedLoops, blocksAnalyzed: cfg.blocks.size };
-    ctx.cache.set(entryPc, result);
+    ctx.cache.set(cacheKey, result);
     return result;
 }
 
@@ -831,6 +842,7 @@ async function analyzeFirmware(options) {
     const routineMap = new Map();
     const loopMap = new Map();
     const edgeMap = new Map();
+    const calleeIsrs = new Map();
     let totalCyclesExecuted = 0;
     let totalFaults = 0;
     let passesRun = 0;
@@ -897,6 +909,16 @@ async function analyzeFirmware(options) {
             const existing = edgeMap.get(key);
             if (!existing) edgeMap.set(key, { srcPcNum: srcPc, dstPcNum: dstPc, count });
             else existing.count += count;
+        }
+
+        if (typeof ex.cortex_emu_wcet_isr_callee_count === 'function') {
+            const icCount = ex.cortex_emu_wcet_isr_callee_count(handle) >>> 0;
+            for (let i = 0; i < icCount; i++) {
+                const exc = ex.cortex_emu_wcet_isr_callee_get(handle, i, 0) >>> 0;
+                const calleePc = ex.cortex_emu_wcet_isr_callee_get(handle, i, 1) >>> 0;
+                if (!calleeIsrs.has(calleePc)) calleeIsrs.set(calleePc, new Set());
+                calleeIsrs.get(calleePc).add(exc);
+            }
         }
     }
 
@@ -1021,6 +1043,8 @@ async function analyzeFirmware(options) {
         range: { start: flashBase, end: (flashBase + mcu.memory.flashSize) >>> 0 },
         dynamicEdges,
         measuredLoops,
+        calleeIsrs,
+        activeExc: 0,
         loopBounds,
         loopSafetyFactor,
         timing,
@@ -1031,6 +1055,7 @@ async function analyzeFirmware(options) {
     const unboundedMap = new Map();
     const routines = [];
     for (const r of routineMap.values()) {
+        hybridCtx.activeExc = r.excNum;
         const hybrid = solveHybridFunctionWcet(read16, r.entryPcNum, hybridCtx);
         const isrOverhead = r.excNum > 0 ? (timing.irqEntryCycles + timing.irqExitCycles) : 0;
         const hybridCycles = Math.max(r.wcetCycles, hybrid.wcetCycles + isrOverhead);

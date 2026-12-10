@@ -60,6 +60,7 @@ typedef struct {
 #define WCET_MAX_ROUTINES 128
 #define WCET_MAX_LOOPS 128
 #define WCET_MAX_EDGES 128
+#define WCET_MAX_ISR_CALLEES 256
 #define WCET_CALL_STACK_MAX 32
 
 typedef struct {
@@ -89,6 +90,12 @@ typedef struct {
     uint32_t dst_pc;
     uint32_t count;
 } wcet_edge_t;
+
+typedef struct {
+    uint32_t callee_pc;
+    uint16_t exc_num;
+    uint16_t reserved;
+} wcet_isr_callee_t;
 
 typedef struct {
     uint32_t entry_pc;
@@ -696,15 +703,19 @@ struct cortex_emu {
     int32_t gpio_trace_idx;
     int gpio_trace_enabled;
 
-    /* ── Opt-in WCET Profiler ───────────────────────────────────────── */
+    /* ── WCET Profiler State (opt-in, zero-cost when disabled) ──────── */
     uint8_t wcet_enabled;
+    uint8_t wcet_in_handler;
+    uint16_t wcet_cur_exc;
     uint32_t wcet_routine_count;
     uint32_t wcet_loop_count;
     uint32_t wcet_edge_count;
+    uint32_t wcet_isr_callee_count;
     uint32_t wcet_stack_depth;
     wcet_routine_t wcet_routines[WCET_MAX_ROUTINES];
     wcet_loop_t wcet_loops[WCET_MAX_LOOPS];
     wcet_edge_t wcet_edges[WCET_MAX_EDGES];
+    wcet_isr_callee_t wcet_isr_callees[WCET_MAX_ISR_CALLEES];
     wcet_frame_t wcet_stack[WCET_CALL_STACK_MAX];
 
     /* ── Flat Memory Buffer (MUST be last — ~768 KB) ────────────────── */
