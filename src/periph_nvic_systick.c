@@ -23,18 +23,18 @@ uint32_t emu_nvic_read(cortex_emu_t *emu, uint32_t addr) {
     }
     emu_reg_offset_t reg = addr & 0xFFF;
     uint32_t count = (uint32_t)emu_irq_count(emu);
-    if ((reg >= 0x100 && reg < 0x110) || (reg >= 0x180 && reg < 0x190)) {
-        uint32_t bank = (reg & 0x0Fu) >> 2;
+    if ((reg >= 0x100 && reg < 0x120) || (reg >= 0x180 && reg < 0x1A0)) {
+        uint32_t bank = (reg & 0x1Fu) >> 2;
         if (bank * 32u >= count) return 0;
         uint32_t mask = nvic_low_bits(count - bank * 32u);
-        uint64_t word = bank < 2u ? emu->nvic_enabled : emu->nvic_enabled_hi;
+        uint64_t word = bank < 2u ? emu->nvic_enabled : emu->nvic_enabled_ext[(bank - 2u) >> 1];
         return (uint32_t)(word >> ((bank & 1u) * 32u)) & mask;
     }
-    if ((reg >= 0x200 && reg < 0x210) || (reg >= 0x280 && reg < 0x290)) {
-        uint32_t bank = (reg & 0x0Fu) >> 2;
+    if ((reg >= 0x200 && reg < 0x220) || (reg >= 0x280 && reg < 0x2A0)) {
+        uint32_t bank = (reg & 0x1Fu) >> 2;
         if (bank * 32u >= count) return 0;
         uint32_t mask = nvic_low_bits(count - bank * 32u);
-        uint64_t word = bank < 2u ? emu->nvic_pending : emu->nvic_pending_hi;
+        uint64_t word = bank < 2u ? emu->nvic_pending : emu->nvic_pending_ext[(bank - 2u) >> 1];
         return (uint32_t)(word >> ((bank & 1u) * 32u)) & mask;
     }
     if (reg >= 0x300 && reg < 0x320) return emu->nvic_iabr;
@@ -78,12 +78,12 @@ void emu_nvic_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     }
     emu_reg_offset_t reg = addr & 0xFFF;
     uint32_t count = (uint32_t)emu_irq_count(emu);
-    if ((reg >= 0x100 && reg < 0x110) || (reg >= 0x180 && reg < 0x190) || (reg >= 0x200 && reg < 0x210) || (reg >= 0x280 && reg < 0x290)) {
-        uint32_t bank = (reg & 0x0Fu) >> 2;
+    if ((reg >= 0x100 && reg < 0x120) || (reg >= 0x180 && reg < 0x1A0) || (reg >= 0x200 && reg < 0x220) || (reg >= 0x280 && reg < 0x2A0)) {
+        uint32_t bank = (reg & 0x1Fu) >> 2;
         if (bank * 32u >= count) return;
         uint64_t mask = (uint64_t)(val & nvic_low_bits(count - bank * 32u)) << ((bank & 1u) * 32u);
-        uint64_t *target = (reg < 0x200) ? (bank < 2u ? &emu->nvic_enabled : &emu->nvic_enabled_hi)
-                                         : (bank < 2u ? &emu->nvic_pending : &emu->nvic_pending_hi);
+        uint64_t *target = (reg < 0x200) ? (bank < 2u ? &emu->nvic_enabled : &emu->nvic_enabled_ext[(bank - 2u) >> 1])
+                                         : (bank < 2u ? &emu->nvic_pending : &emu->nvic_pending_ext[(bank - 2u) >> 1]);
         if ((reg & 0x80u) == 0x00u)
             *target |= mask;
         else

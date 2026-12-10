@@ -19,7 +19,12 @@ typedef uint32_t emu_reg_offset_t;
 #define MAX_IRQ 32
 #define F103_IRQ_COUNT 0x3c
 #define F401_IRQ_COUNT 0x55
-#define NVIC_IRQ_CAPACITY 128
+#define H743_IRQ_COUNT 0x96
+#define H723_IRQ_COUNT 0xa4
+#define G431_IRQ_COUNT 0x66
+#define WB55_IRQ_COUNT 0x3f
+#define AIR105_IRQ_COUNT 0x34
+#define NVIC_IRQ_CAPACITY 256
 #define PC_TRACE_SIZE 16
 #define TRACE_REGS 18 /* R0-R15 + xPSR + PRIMASK */
 #define SHADOW_STACK_SIZE 64
@@ -286,9 +291,9 @@ struct cortex_emu {
 
     /* ── NVIC ───────────────────────────────────────────────────────── */
     uint64_t nvic_enabled;
-    uint64_t nvic_enabled_hi;
+    uint64_t nvic_enabled_ext[3];
     uint64_t nvic_pending;
-    uint64_t nvic_pending_hi;
+    uint64_t nvic_pending_ext[3];
     uint32_t nvic_iabr;
     uint32_t nvic_ipr[NVIC_IRQ_CAPACITY / 4];
     uint32_t external_irq_count;
@@ -597,6 +602,13 @@ struct cortex_emu {
     uint32_t bkp_rtccr;
     uint32_t bkp_cr;
     uint32_t bkp_csr;
+    uint32_t ext_rcc_regs[16];
+    uint32_t air105_sysctrl[20];
+    uint32_t air105_gpio_iodr[6];
+    uint32_t air105_gpio_oen[6];
+    uint32_t air105_gpio_alt[6];
+    uint32_t air105_gpio_pue[6];
+    uint32_t air105_trng_state;
 
     /* ── Debugger State ─────────────────────────────────────────────── */
     uint32_t breakpoints[MAX_BREAKPOINTS];
@@ -794,6 +806,11 @@ void emu_bkp_reset(cortex_emu_t *emu);
 static inline int32_t emu_irq_count(const cortex_emu_t *emu) {
     if (emu->external_irq_count) return (int32_t)emu->external_irq_count;
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401) return F401_IRQ_COUNT;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32H743) return H743_IRQ_COUNT;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32H723) return H723_IRQ_COUNT;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32G431) return G431_IRQ_COUNT;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32WB55) return WB55_IRQ_COUNT;
+    if (emu->device_type == CORTEX_EMU_DEVICE_AIR105) return AIR105_IRQ_COUNT;
     return emu->device_type == CORTEX_EMU_DEVICE_STM32F103 ? F103_IRQ_COUNT : MAX_IRQ;
 }
 

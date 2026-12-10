@@ -48,6 +48,12 @@ class CortexEmu {
     static DEVICE_MM32F0010 = 3
     static DEVICE_STM32F103 = 4
     static DEVICE_CUSTOM = 5
+    static DEVICE_RP2350 = 6
+    static DEVICE_STM32H743 = 7
+    static DEVICE_STM32H723 = 8
+    static DEVICE_STM32G431 = 9
+    static DEVICE_STM32WB55 = 10
+    static DEVICE_AIR105 = 11
     static CUSTOM_ABI_VERSION = 1
     static PROFILE_VERSION = 1
 

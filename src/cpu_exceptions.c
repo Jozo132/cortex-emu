@@ -123,7 +123,7 @@ void emu_set_pending_exception(cortex_emu_t *emu, int32_t exc_num) {
         if (irq < 64)
             emu->nvic_pending |= UINT64_C(1) << irq;
         else
-            emu->nvic_pending_hi |= UINT64_C(1) << (irq - 64);
+            emu->nvic_pending_ext[(irq - 64) >> 6] |= UINT64_C(1) << (irq & 63);
     } else if (exc_num == 15)
         emu->systick_pending = 1;
     else if (exc_num == 14)
@@ -236,10 +236,12 @@ void emu_check_pending_interrupts(cortex_emu_t *emu) {
         best_exception = 15;
     }
     uint64_t pending_lo = emu->nvic_pending & emu->nvic_enabled;
-    uint64_t pending_hi = emu->nvic_pending_hi & emu->nvic_enabled_hi;
+    uint64_t pending_ext[3] = {emu->nvic_pending_ext[0] & emu->nvic_enabled_ext[0], emu->nvic_pending_ext[1] & emu->nvic_enabled_ext[1],
+                               emu->nvic_pending_ext[2] & emu->nvic_enabled_ext[2]};
+    int has_pending = pending_lo != 0 || pending_ext[0] != 0 || pending_ext[1] != 0 || pending_ext[2] != 0;
     int irq_count = emu_irq_count(emu);
-    for (int i = 0; (pending_lo || pending_hi) && i < irq_count; i++) {
-        uint64_t mask = i < 64 ? (pending_lo & (UINT64_C(1) << i)) : (pending_hi & (UINT64_C(1) << (i - 64)));
+    for (int i = 0; has_pending && i < irq_count; i++) {
+        uint64_t mask = i < 64 ? (pending_lo & (UINT64_C(1) << i)) : (pending_ext[(i - 64) >> 6] & (UINT64_C(1) << (i & 63)));
         if (mask) {
             uint32_t prio = emu_get_irq_priority(emu, i);
             if (prio < best_prio) {
@@ -255,7 +257,7 @@ void emu_check_pending_interrupts(cortex_emu_t *emu) {
             if (best_irq < 64)
                 emu->nvic_pending &= ~(UINT64_C(1) << best_irq);
             else
-                emu->nvic_pending_hi &= ~(UINT64_C(1) << (best_irq - 64));
+                emu->nvic_pending_ext[(best_irq - 64) >> 6] &= ~(UINT64_C(1) << (best_irq & 63));
         } else if (best_exception == 14)
             emu->pendsv_pending = 0;
         else

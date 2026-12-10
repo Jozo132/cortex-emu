@@ -97,6 +97,78 @@ uint32_t emu_periph_read(cortex_emu_t *emu, uint32_t addr) {
     if ((emu->cpu_features & EMU_FEATURE_FPU) && addr == 0xe000ed88u) return emu_scb_read(emu, addr);
     if (addr >= 0x40013000u && addr < 0x40013400u) return emu_spi_read(emu, addr);
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && addr >= 0x40026400u && addr < 0x40026800u) return emu_dma_read(emu, addr);
+    if (emu->device_type == CORTEX_EMU_DEVICE_AIR105) {
+        if (addr >= 0x4001F000u && addr < 0x4001F050u) {
+            emu_reg_offset_t reg = addr - 0x4001F000u;
+            if (reg == 0x2C) return 102000u; /* HCLK_1MS_VAL */
+            if (reg == 0x30) return 51000u;  /* PCLK_1MS_VAL */
+            return emu->air105_sysctrl[reg >> 2];
+        }
+        if (addr >= 0x4001D000u && addr < 0x4001D400u) {
+            emu_reg_offset_t reg = addr - 0x4001D000u;
+            if (reg < 0x60) {
+                uint32_t port = reg >> 4;
+                emu_reg_offset_t sub = reg & 0x0Fu;
+                if (sub == 0x00 || sub == 0x0C) return emu->air105_gpio_iodr[port] & 0xFFFFu;
+                if (sub == 0x08) return emu->air105_gpio_oen[port] & 0xFFFFu;
+                return 0;
+            }
+            if (reg >= 0x180 && reg < 0x198) return emu->air105_gpio_alt[(reg - 0x180) >> 2];
+            if (reg >= 0x200 && reg < 0x218) return emu->air105_gpio_pue[(reg - 0x200) >> 2];
+            return 0;
+        }
+        if ((addr >= 0x40016000u && addr < 0x40018000u) || (addr >= 0x40044000u && addr < 0x40046000u)) {
+            emu_reg_offset_t reg = addr & 0xFFFu;
+            if (reg == 0x14) return 0x60u; /* LSR: THRE | TEMT */
+            if (reg == 0x7C) return 0x06u; /* USR: TFE | TFNF */
+            return 0;
+        }
+        if (addr >= 0x40012000u && addr < 0x40012400u) return emu_crc_read(emu, 0x40023000u + (addr & 0x3FFu));
+        if (addr >= 0x4001E000u && addr < 0x4001E400u) {
+            emu_reg_offset_t reg = addr & 0x3FFu;
+            if (reg == 0x00) return 0x01u;
+            if (reg == 0x04) {
+                emu->air105_trng_state = emu->air105_trng_state * 1664525u + 1013904223u;
+                return emu->air105_trng_state;
+            }
+            return 0;
+        }
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32H743 || emu->device_type == CORTEX_EMU_DEVICE_STM32H723) {
+        if (addr >= 0x58024400u && addr < 0x58024800u) {
+            emu_reg_offset_t reg = addr - 0x58024400u;
+            if (reg == 0x00) return emu->rcc_cr;
+            if (reg == 0x10) return emu->rcc_cfgr;
+            if (reg >= 0xD0 && reg < 0x110) return emu->ext_rcc_regs[(reg - 0xD0) >> 2];
+            return 0;
+        }
+        if (addr >= 0x58024800u && addr < 0x58024C00u) {
+            emu_reg_offset_t reg = addr - 0x58024800u;
+            if (reg == 0x04 || reg == 0x18) return 1u << 13; /* ACTVOSRDY / VOSRDY */
+            return emu->pwr_cr;
+        }
+        if (addr >= 0x52002000u && addr < 0x52002400u) return (addr == 0x52002000u) ? emu->flash_acr : 0;
+        if (addr >= 0x58020000u && addr < 0x58021800u) return emu_gpio_read(emu, 0x48000000u + (addr - 0x58020000u));
+        if (addr >= 0x58024C00u && addr < 0x58025000u) return emu_crc_read(emu, 0x40023000u + (addr & 0x3FFu));
+        if (addr >= 0x58000000u && addr < 0x58000400u) return emu_exti_read(emu, addr);
+        if (addr >= 0x58000400u && addr < 0x58000800u) return emu_syscfg_read(emu, addr);
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32WB55) {
+        if (addr >= 0x58000000u && addr < 0x58000400u) {
+            emu_reg_offset_t reg = addr - 0x58000000u;
+            if (reg == 0x00) return emu->rcc_cr;
+            if (reg == 0x08) return emu->rcc_cfgr;
+            if (reg >= 0x48 && reg < 0x88) return emu->ext_rcc_regs[(reg - 0x48) >> 2];
+            return 0;
+        }
+        if (addr >= 0x58000400u && addr < 0x58000800u) {
+            emu_reg_offset_t reg = addr - 0x58000400u;
+            if (reg == 0x14) return 0; /* SR2: VOSF=0 (ready) */
+            return emu->pwr_cr;
+        }
+        if (addr >= 0x58000800u && addr < 0x58000C00u) return emu_exti_read(emu, addr);
+        if (addr >= 0x58004000u && addr < 0x58004400u) return (addr == 0x58004000u) ? emu->flash_acr : 0;
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401) {
         if (addr == 0x40023800u) return emu->rcc_cr;
         if (addr == 0x40023804u) return emu->rcc_pllcfgr;
@@ -306,6 +378,108 @@ int emu_periph_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && addr >= 0x40026400u && addr < 0x40026800u) {
         emu_dma_write(emu, addr, val);
         return 1;
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_AIR105) {
+        if (addr >= 0x4001F000u && addr < 0x4001F050u) {
+            emu_reg_offset_t reg = addr - 0x4001F000u;
+            emu->air105_sysctrl[reg >> 2] = val;
+            return 1;
+        }
+        if (addr >= 0x4001D000u && addr < 0x4001D400u) {
+            emu_reg_offset_t reg = addr - 0x4001D000u;
+            if (reg < 0x60) {
+                uint32_t port = reg >> 4;
+                emu_reg_offset_t sub = reg & 0x0Fu;
+                if (sub == 0x00) emu->air105_gpio_iodr[port] = val & 0xFFFFu;
+                if (sub == 0x04) emu->air105_gpio_iodr[port] = (emu->air105_gpio_iodr[port] & ~((val >> 16) & 0xFFFFu)) | (val & 0xFFFFu);
+                if (sub == 0x08) emu->air105_gpio_oen[port] = val & 0xFFFFu;
+                return 1;
+            }
+            if (reg >= 0x180 && reg < 0x198) emu->air105_gpio_alt[(reg - 0x180) >> 2] = val;
+            if (reg >= 0x200 && reg < 0x218) emu->air105_gpio_pue[(reg - 0x200) >> 2] = val;
+            return 1;
+        }
+        if ((addr >= 0x40016000u && addr < 0x40018000u) || (addr >= 0x40044000u && addr < 0x40046000u)) {
+            return 1;
+        }
+        if (addr >= 0x40012000u && addr < 0x40012400u) {
+            emu_crc_write(emu, 0x40023000u + (addr & 0x3FFu), val);
+            return 1;
+        }
+        if (addr >= 0x4001E000u && addr < 0x4001E400u) return 1;
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32H743 || emu->device_type == CORTEX_EMU_DEVICE_STM32H723) {
+        if (addr >= 0x58024400u && addr < 0x58024800u) {
+            emu_reg_offset_t reg = addr - 0x58024400u;
+            if (reg == 0x00) {
+                uint32_t ready = 0;
+                if (val & 1u) ready |= 1u << 2;          /* HSION -> HSIRDY */
+                if (val & (1u << 16)) ready |= 1u << 17; /* HSEON -> HSERDY */
+                if (val & (1u << 24)) ready |= 1u << 25; /* PLL1ON -> PLL1RDY */
+                if (val & (1u << 26)) ready |= 1u << 27; /* PLL2ON -> PLL2RDY */
+                if (val & (1u << 28)) ready |= 1u << 29; /* PLL3ON -> PLL3RDY */
+                emu->rcc_cr = (val & ~0x2A020004u) | ready;
+            } else if (reg == 0x10) {
+                emu->rcc_cfgr = (val & ~0x38u) | ((val & 7u) << 3);
+            } else if (reg >= 0xD0 && reg < 0x110) {
+                emu->ext_rcc_regs[(reg - 0xD0) >> 2] = val;
+            }
+            return 1;
+        }
+        if (addr >= 0x58024800u && addr < 0x58024C00u) {
+            emu->pwr_cr = val;
+            return 1;
+        }
+        if (addr >= 0x52002000u && addr < 0x52002400u) {
+            if (addr == 0x52002000u) emu->flash_acr = val;
+            return 1;
+        }
+        if (addr >= 0x58020000u && addr < 0x58021800u) {
+            emu_gpio_write(emu, 0x48000000u + (addr - 0x58020000u), val);
+            return 1;
+        }
+        if (addr >= 0x58024C00u && addr < 0x58025000u) {
+            emu_crc_write(emu, 0x40023000u + (addr & 0x3FFu), val);
+            return 1;
+        }
+        if (addr >= 0x58000000u && addr < 0x58000400u) {
+            emu_exti_write(emu, addr, val);
+            return 1;
+        }
+        if (addr >= 0x58000400u && addr < 0x58000800u) {
+            emu_syscfg_write(emu, addr, val);
+            return 1;
+        }
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32WB55) {
+        if (addr >= 0x58000000u && addr < 0x58000400u) {
+            emu_reg_offset_t reg = addr - 0x58000000u;
+            if (reg == 0x00) {
+                uint32_t ready = 0;
+                if (val & 1u) ready |= 1u << 1;          /* MSION -> MSIRDY */
+                if (val & (1u << 8)) ready |= 1u << 10;  /* HSION -> HSIRDY */
+                if (val & (1u << 16)) ready |= 1u << 17; /* HSEON -> HSERDY */
+                if (val & (1u << 24)) ready |= 1u << 25; /* PLLON -> PLLRDY */
+                emu->rcc_cr = (val & ~0x02020402u) | ready;
+            } else if (reg == 0x08) {
+                emu->rcc_cfgr = (val & ~0x0Cu) | ((val & 3u) << 2);
+            } else if (reg >= 0x48 && reg < 0x88) {
+                emu->ext_rcc_regs[(reg - 0x48) >> 2] = val;
+            }
+            return 1;
+        }
+        if (addr >= 0x58000400u && addr < 0x58000800u) {
+            emu->pwr_cr = val;
+            return 1;
+        }
+        if (addr >= 0x58000800u && addr < 0x58000C00u) {
+            emu_exti_write(emu, addr, val);
+            return 1;
+        }
+        if (addr >= 0x58004000u && addr < 0x58004400u) {
+            if (addr == 0x58004000u) emu->flash_acr = val;
+            return 1;
+        }
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401) {
         if (addr == 0x40023800u) {

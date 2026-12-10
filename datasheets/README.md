@@ -19,3 +19,8 @@ Or place vendor PDFs manually using the filenames listed in [coverage/mcu-matrix
 - `stm32f401rc-ds9716.pdf`, `stm32f401-rm0368.pdf`
 - `mm32f0010-ds.pdf`, `mm32f0010-um.pdf`
 - `rp2350-datasheet.pdf`
+- `stm32h743vi-ds12110.pdf`, `stm32h743-rm0433.pdf`
+- `stm32h723vg-ds13313.pdf`, `stm32h723-rm0468.pdf`
+- `stm32g431cb-ds12589.pdf`, `stm32g4-rm0440.pdf`
+- `stm32wb55cg-ds11929.pdf`, `stm32wb55-rm0434.pdf`
+- `air105-rm.pdf` (reference: `https://github.com/Jozo132/PIO-Air105`)

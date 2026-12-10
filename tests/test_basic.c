@@ -1079,6 +1079,11 @@ static void test_mcu_support_matrix(void) {
         if (!machine) die("MCU matrix emulator allocation");
         if (mcu->device_type == CORTEX_EMU_DEVICE_RP2350) {
             if (cortex_emu_configure_rp2350(machine, mcu->flash_size)) die("MCU matrix RP2350 configure");
+        } else if (mcu->flash_size > 524288u || mcu->sram_size > 131072u) {
+            if (cortex_emu_configure_memory(machine, mcu->core_type, mcu->flash_base, mcu->flash_size, mcu->sram_base, mcu->sram_size,
+                                            mcu->reset_clock_hz))
+                die("MCU matrix extended memory configure");
+            if (cortex_emu_set_device(machine, mcu->device_type)) die("MCU matrix extended device select");
         } else {
             cortex_emu_configure(machine, mcu->core_type, mcu->flash_base, mcu->flash_size, mcu->sram_base, mcu->sram_size,
                                  mcu->reset_clock_hz);
@@ -1091,6 +1096,79 @@ static void test_mcu_support_matrix(void) {
         if (cortex_emu_get_device(machine) != mcu->device_type) die("MCU matrix active device mismatch");
         cortex_emu_destroy(machine);
     }
+
+    /* Exercise new target bring-up peripherals: STM32H743, STM32H723, STM32G431, STM32WB55, Air105 */
+    cortex_emu_t *h7 = cortex_emu_create();
+    if (cortex_emu_configure_memory(h7, CORTEX_EMU_CORE_M7, 0x08000000u, 2097152u, 0x20000000u, 131072u, 64000000u) ||
+        cortex_emu_set_device(h7, CORTEX_EMU_DEVICE_STM32H743))
+        die("H743 configure/select");
+    cortex_emu_load_flash(h7, 0u, 0x20020000u);
+    cortex_emu_load_flash(h7, 4u, 0x08000401u);
+    cortex_emu_load_flash(h7, (16u + 149u) * 4u, 0x08000405u);
+    cortex_emu_load_flash(h7, 0x400u, 0xe7fee7feu);
+    cortex_emu_load_flash(h7, 0x404u, 0xe7fe202au);
+    cortex_emu_reset(h7);
+    cortex_emu_write32(h7, 0x58024400u, (1u << 24) | (1u << 16) | 1u);
+    if ((cortex_emu_read32(h7, 0x58024400u) & ((1u << 25) | (1u << 17) | (1u << 2))) != ((1u << 25) | (1u << 17) | (1u << 2)))
+        die("H743 RCC CR ready mirrors");
+    if ((cortex_emu_read32(h7, 0x58024818u) & (1u << 13)) == 0u) die("H743 PWR D3CR VOSRDY");
+    cortex_emu_write32(h7, 0x58020014u, 0x1234u);
+    if (cortex_emu_read32(h7, 0x58020014u) != 0x1234u) die("H743 GPIOA ODR");
+    cortex_emu_write32(h7, 0xe000e110u, 1u << 21); /* IRQ 149 */
+    cortex_emu_trigger_irq(h7, 149u);
+    cortex_emu_step(h7);
+    if (cortex_emu_get_active_exception(h7) != 165) die("H743 IRQ 149 dispatch");
+    cortex_emu_destroy(h7);
+
+    cortex_emu_t *h723 = cortex_emu_create();
+    if (cortex_emu_configure_memory(h723, CORTEX_EMU_CORE_M7, 0x08000000u, 1048576u, 0x20000000u, 131072u, 64000000u) ||
+        cortex_emu_set_device(h723, CORTEX_EMU_DEVICE_STM32H723))
+        die("H723 configure/select");
+    cortex_emu_load_flash(h723, 0u, 0x20020000u);
+    cortex_emu_load_flash(h723, 4u, 0x08000401u);
+    cortex_emu_load_flash(h723, (16u + 163u) * 4u, 0x08000405u);
+    cortex_emu_load_flash(h723, 0x400u, 0xe7fee7feu);
+    cortex_emu_load_flash(h723, 0x404u, 0xe7fe202au);
+    cortex_emu_reset(h723);
+    cortex_emu_write32(h723, 0xe000e114u, 1u << 3); /* IRQ 163 */
+    cortex_emu_trigger_irq(h723, 163u);
+    cortex_emu_step(h723);
+    if (cortex_emu_get_active_exception(h723) != 179) die("H723 IRQ 163 dispatch");
+    cortex_emu_destroy(h723);
+
+    cortex_emu_t *wb = cortex_emu_create();
+    if (cortex_emu_configure_memory(wb, CORTEX_EMU_CORE_M4, 0x08000000u, 1048576u, 0x20000000u, 262144u, 4000000u) ||
+        cortex_emu_set_device(wb, CORTEX_EMU_DEVICE_STM32WB55))
+        die("WB55 configure/select");
+    cortex_emu_reset(wb);
+    cortex_emu_write32(wb, 0x58000000u, (1u << 24) | (1u << 16) | 1u);
+    if ((cortex_emu_read32(wb, 0x58000000u) & ((1u << 25) | (1u << 17) | 2u)) != ((1u << 25) | (1u << 17) | 2u))
+        die("WB55 RCC CR ready mirrors");
+    cortex_emu_destroy(wb);
+
+    cortex_emu_t *air = cortex_emu_create();
+    if (cortex_emu_configure_memory(air, CORTEX_EMU_CORE_M4, 0x01000000u, 4194304u, 0x20000000u, 655360u, 12000000u) ||
+        cortex_emu_set_device(air, CORTEX_EMU_DEVICE_AIR105))
+        die("Air105 configure/select");
+    cortex_emu_load_flash(air, 0u, 0x200a0000u);
+    cortex_emu_load_flash(air, 4u, 0x01000201u);
+    cortex_emu_load_flash(air, (16u + 51u) * 4u, 0x01000205u);
+    cortex_emu_load_flash(air, 0x200u, 0xe7fee7feu);
+    cortex_emu_load_flash(air, 0x204u, 0xe7fe202au);
+    cortex_emu_reset(air);
+    if (cortex_emu_read32(air, 0x4001F02Cu) != 102000u || cortex_emu_read32(air, 0x4001F030u) != 51000u)
+        die("Air105 SYSCTRL HCLK/PCLK 1ms values");
+    cortex_emu_write32(air, 0x4001D024u, 1u << 3); /* GPIOC BSRR set PC3 */
+    if ((cortex_emu_read32(air, 0x4001D020u) & (1u << 3)) == 0u) die("Air105 GPIOC BSRR set");
+    cortex_emu_write32(air, 0x4001D024u, 1u << 19); /* GPIOC BSRR reset PC3 */
+    if ((cortex_emu_read32(air, 0x4001D020u) & (1u << 3)) != 0u) die("Air105 GPIOC BSRR reset");
+    if (cortex_emu_read32(air, 0x40016014u) != 0x60u) die("Air105 UART0 LSR ready");
+    if (cortex_emu_read32(air, 0x4001E004u) == cortex_emu_read32(air, 0x4001E004u)) die("Air105 TRNG advances");
+    cortex_emu_write32(air, 0xe000e104u, 1u << 19); /* IRQ 51 (SPI5) */
+    cortex_emu_trigger_irq(air, 51u);
+    cortex_emu_step(air);
+    if (cortex_emu_get_active_exception(air) != 67) die("Air105 IRQ 51 dispatch");
+    cortex_emu_destroy(air);
 }
 
 static uint32_t dummy_custom_cb(cortex_emu_t *emu, void *ctx, uint32_t op, uint32_t addr, uint32_t width, uint32_t val) {
@@ -1215,7 +1293,7 @@ static void test_extended_irq_count(void) {
     const uint32_t flash = 0x10000000u, sram = 0x20000000u;
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine || cortex_emu_configure_memory(machine, CORTEX_EMU_CORE_M3, flash, 4096, sram, 4096, 0) ||
-        cortex_emu_configure_irq_count(machine, 52) || !cortex_emu_configure_irq_count(machine, 129))
+        cortex_emu_configure_irq_count(machine, 52) || !cortex_emu_configure_irq_count(machine, 257))
         die("extended IRQ configuration");
     cortex_emu_load_flash(machine, 0, sram + 4096);
     cortex_emu_load_flash(machine, 4, flash + 0x201);
