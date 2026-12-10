@@ -630,6 +630,7 @@ class CortexEmu {
      */
     getPcTrace(handle, index)          { return this._ex.cortex_emu_get_pc_trace  (handle, index) >>> 0 }
     getRegTrace(handle, entry, regIdx) { return this._ex.cortex_emu_get_reg_trace (handle, entry, regIdx) >>> 0 }
+    setRegTraceEnabled(handle, enabled) { this._ex.cortex_emu_set_reg_trace_enabled(handle, enabled ? 1 : 0) }
 
     // ── Shadow stack ──────────────────────────────────────────────────────
 

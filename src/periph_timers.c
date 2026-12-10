@@ -231,6 +231,10 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         if (t == 1 && (r == 0x0C || r == 0x10)) tim3_trace_access(emu, 1, r, val);
         if (r == 0x00) {
             emu->tim_cr1[t] = val;
+            if (val & 1u)
+                emu->tim_active_mask |= (uint8_t)(1u << t);
+            else
+                emu->tim_active_mask &= (uint8_t)~(1u << t);
             if (t == 0) timer_update_outputs(emu, 0);
             return;
         }
@@ -357,6 +361,10 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         if (!(val & 1u)) emu->tim_encoder[t].valid = 0;
         if (f103_encoder_mode(emu, (unsigned)t)) val = (val & ~0x10u) | (emu->tim_cr1[t] & 0x10u);
         emu->tim_cr1[t] = val;
+        if (val & 1u)
+            emu->tim_active_mask |= (uint8_t)(1u << t);
+        else
+            emu->tim_active_mask &= (uint8_t)~(1u << t);
         return;
     }
     if (r == 0x04) {
@@ -766,7 +774,10 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                 if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
                     timer_update_transfer(emu, t);
                     psc = emu->tim_psc_eff[t];
-                    if (cr1 & 8u) emu->tim_cr1[t] &= ~1u;
+                    if (cr1 & 8u) {
+                        emu->tim_cr1[t] &= ~1u;
+                        emu->tim_active_mask &= (uint8_t)~(1u << t);
+                    }
                 }
                 if (f103_advanced && !(cr1 & 2u)) timer_update_transfer(emu, t);
                 if (is_ccpc(emu, t) && (emu->tim_cr2[t] & (1u << 2))) timer_com_event(emu, t);
@@ -816,6 +827,7 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
 }
 
 void emu_timer_reset(cortex_emu_t *emu) {
+    emu->tim_active_mask = 0;
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         for (int32_t t = 0; t < TIM_N; t++) emu_timer_reset_one(emu, t);
         return;
@@ -1090,6 +1102,7 @@ void emu_timer_reset_one(cortex_emu_t *emu, int32_t t) {
     if (t < 0 || t >= TIM_N) return;
     emu->tim_oc_ref_latch[t] = 0;
     emu->tim_cr1[t] = 0;
+    emu->tim_active_mask &= (uint8_t)~(1u << t);
     emu->tim_cr2[t] = 0;
     emu->tim_smcr[t] = 0;
     emu->tim_dier[t] = 0;

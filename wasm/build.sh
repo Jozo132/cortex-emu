@@ -69,7 +69,7 @@ for src in "${SOURCES[@]}"; do
     "$CLANG" \
         --target=wasm32-undefined-undefined-wasm \
         -x c -Wall -std=c11 -nostdlib -O3 -flto \
-        -fvisibility=default \
+        -mbulk-memory -fvisibility=hidden \
         -I"$SCRIPT_DIR/include" \
         -I"$REPO_DIR/include" \
         -I"$REPO_DIR/src" \

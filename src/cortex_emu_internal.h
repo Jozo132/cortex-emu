@@ -291,6 +291,10 @@ struct cortex_emu {
     uint32_t flash_size;
     uint32_t sram_base;
     uint32_t sram_size;
+    uint8_t *flash_ptr;
+    uint8_t *sram_ptr;
+    uint8_t tim_active_mask;
+    uint8_t reg_trace_enabled;
 
     /* ── NVIC ───────────────────────────────────────────────────────── */
     uint64_t nvic_enabled;

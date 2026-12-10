@@ -31,6 +31,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+#if defined(__wasm__)
+#pragma GCC visibility push(default)
+#endif
 
 /* ── Core type constants ─────────────────────────────────────────────── */
 #define CORTEX_EMU_CORE_M0 0
@@ -438,7 +441,11 @@ uint32_t cortex_emu_get_sram_offset(void);
 const uint8_t *cortex_emu_get_mem_ptr(const cortex_emu_t *emu);
 uint32_t cortex_emu_get_it_state(const cortex_emu_t *emu);
 uint32_t cortex_emu_get_xpsr(const cortex_emu_t *emu);
+void cortex_emu_set_reg_trace_enabled(cortex_emu_t *emu, uint32_t enabled);
 
+#if defined(__wasm__)
+#pragma GCC visibility pop
+#endif
 #ifdef __cplusplus
 }
 #endif
