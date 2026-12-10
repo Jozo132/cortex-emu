@@ -866,6 +866,39 @@ static void test_m33_stack_limit_and_basepri_max(void) {
     if (cortex_emu_get_active_exception(machine) != 3 || (cortex_emu_read32(machine, 0xe000ed28u) & (1u << 20)) == 0 ||
         (cortex_emu_read32(machine, 0xe000ed2cu) & (1u << 30)) == 0)
         die("M33 MSPLIM stacking overflow must escalate to HardFault");
+
+    /* Thumb-32 PUSH.W {R0-R8, LR} (40B) violates MSPLIM before mutating SP -> UsageFault UFSR.STKOF */
+    cortex_emu_load_flash(machine, 0xd4u, 0x41ffe92du); /* STMDB SP!, {R0-R8, LR} */
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0xe000ed24u, 1u << 18);
+    cortex_emu_set_reg(machine, 0, 0x20000ee0u); /* 32B below SP */
+    cortex_emu_step(machine);
+    cortex_emu_step(machine);
+    cortex_emu_step(machine);
+    cortex_emu_step(machine);
+    cortex_emu_step(machine);
+    cortex_emu_step(machine);
+    if (cortex_emu_get_active_exception(machine) != 6 || (cortex_emu_read32(machine, 0xe000ed28u) & (1u << 20)) == 0)
+        die("M33 PUSH.W MSPLIM violation must raise UsageFault UFSR.STKOF");
+
+    /* CCR.DIV_0_TRP raises UsageFault UFSR.DIVBYZERO, and SDIV(INT32_MIN, -1) returns INT32_MIN */
+    cortex_emu_load_flash(machine, 0xc0u, 0xf2f1fb90u); /* SDIV R2, R0, R1 */
+    cortex_emu_load_flash(machine, 0xc4u, 0xf3f1fbb0u); /* UDIV R3, R0, R1 */
+    cortex_emu_reset(machine);
+    cortex_emu_set_reg(machine, 0, 0x80000000u);
+    cortex_emu_set_reg(machine, 1, 0xffffffffu);
+    cortex_emu_step(machine);
+    if (cortex_emu_get_reg(machine, 2) != 0x80000000u) die("SDIV INT32_MIN / -1 overflow handling");
+
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0xe000ed24u, 1u << 18); /* SHCSR.USGFAULTENA */
+    cortex_emu_write32(machine, 0xe000ed14u, 0x210u);   /* CCR.STKALIGN | CCR.DIV_0_TRP */
+    cortex_emu_set_reg(machine, 0, 10u);
+    cortex_emu_set_reg(machine, 1, 0u);
+    cortex_emu_step(machine);
+    if (cortex_emu_get_active_exception(machine) != 6 || (cortex_emu_read32(machine, 0xe000ed28u) & (1u << 25)) == 0)
+        die("SDIV by zero with CCR.DIV_0_TRP must raise UsageFault DIVBYZERO");
+
     cortex_emu_destroy(machine);
 }
 
@@ -955,7 +988,7 @@ static void test_extended_irq_count(void) {
     const uint32_t flash = 0x10000000u, sram = 0x20000000u;
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine || cortex_emu_configure_memory(machine, CORTEX_EMU_CORE_M3, flash, 4096, sram, 4096, 0) ||
-        cortex_emu_configure_irq_count(machine, 52) || !cortex_emu_configure_irq_count(machine, 65))
+        cortex_emu_configure_irq_count(machine, 52) || !cortex_emu_configure_irq_count(machine, 129))
         die("extended IRQ configuration");
     cortex_emu_load_flash(machine, 0, sram + 4096);
     cortex_emu_load_flash(machine, 4, flash + 0x201);
@@ -988,6 +1021,20 @@ static void test_extended_irq_count(void) {
     cortex_emu_trigger_irq(machine, 63);
     if (cortex_emu_read32(machine, 0xe000e104) != UINT32_MAX || cortex_emu_read32(machine, 0xe000e204) != 0x80000000u)
         die("full second IRQ bank");
+    if (cortex_emu_configure_irq_count(machine, 128)) die("128-IRQ configuration");
+    cortex_emu_load_flash(machine, (16 + 84) * 4, flash + 0x205);
+    cortex_emu_load_flash(machine, (16 + 127) * 4, flash + 0x205);
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0xe000e108, 1u << 20); /* IRQ 84 */
+    cortex_emu_trigger_irq(machine, 84);
+    if (cortex_emu_read32(machine, 0xe000e208) != (1u << 20)) die("bank 2 IRQ 84 pending");
+    cortex_emu_step(machine);
+    if ((cortex_emu_get_reg(machine, 16) & 0x1ffu) != 100u || cortex_emu_read32(machine, 0xe000e208)) die("bank 2 IRQ 84 dispatch");
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0xe000e10c, 0x80000000u); /* IRQ 127 */
+    cortex_emu_trigger_irq(machine, 127);
+    cortex_emu_step(machine);
+    if ((cortex_emu_get_reg(machine, 16) & 0x1ffu) != 143u || cortex_emu_read32(machine, 0xe000e20c)) die("bank 3 IRQ 127 dispatch");
     cortex_emu_destroy(machine);
 }
 

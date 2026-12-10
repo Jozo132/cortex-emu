@@ -218,8 +218,8 @@
                 { "id": "thumb2_dsp_isa", "status": "partial", "notes": "DSP SIMD/multiply differential tested; inventory incomplete" },
                 { "id": "fpu_sp", "status": "partial", "notes": "Single-precision SoftFloat subset; full status/lazy stacking open" },
                 { "id": "vtor", "status": "implemented", "notes": "VTOR relocation" },
-                { "id": "configurable_faults", "status": "implemented", "notes": "SHPR1/SHCSR/CFSR/HFSR/MMFAR/BFAR + precise SRAM BusFault" },
-                { "id": "nvic_85_irq", "status": "partial", "notes": "Current NVIC capacity is 64 IRQs" },
+                { "id": "configurable_faults", "status": "implemented", "notes": "SHPR1/SHCSR/CFSR/HFSR/MMFAR/BFAR + precise SRAM BusFault + DIV_0_TRP" },
+                { "id": "nvic_85_irq", "status": "implemented", "notes": "Multi-bank NVIC up to 128 IRQs (85 IRQs for STM32F401)" },
                 { "id": "mpu", "status": "unimplemented", "notes": "8-region MPU open" },
                 { "id": "art_accelerator", "status": "unimplemented", "notes": "Flash prefetch/I-cache/D-cache timing open" }
             ],

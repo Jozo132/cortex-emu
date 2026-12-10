@@ -1368,13 +1368,32 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         if ((hw1 & 0xFFF0u) == 0xFBB0u && (hw2 & 0xF0F0u) == 0xF0F0u) {
             uint32_t rn = hw1 & 0xF, rd = (hw2 >> 8) & 0xF, rm = hw2 & 0xF;
             uint32_t div = emu->regs[rm];
-            emu->regs[rd] = (div == 0) ? 0 : emu->regs[rn] / div;
+            if (div == 0) {
+                if (emu->scb_ccr & (1u << 4)) {
+                    emu->regs[15] = emu->last_pc;
+                    return emu_raise_configurable_fault(emu, 6, 1u << 25, 0, 0, CORTEX_EMU_FAULT_UNDEFINED_INSN);
+                }
+                emu->regs[rd] = 0;
+            } else {
+                emu->regs[rd] = emu->regs[rn] / div;
+            }
             return 2;
         }
         if ((hw1 & 0xFFF0u) == 0xFB90u && (hw2 & 0xF0F0u) == 0xF0F0u) {
             uint32_t rn = hw1 & 0xF, rd = (hw2 >> 8) & 0xF, rm = hw2 & 0xF;
+            int32_t num = (int32_t)emu->regs[rn];
             int32_t div = (int32_t)emu->regs[rm];
-            emu->regs[rd] = (div == 0) ? 0 : (uint32_t)((int32_t)emu->regs[rn] / div);
+            if (div == 0) {
+                if (emu->scb_ccr & (1u << 4)) {
+                    emu->regs[15] = emu->last_pc;
+                    return emu_raise_configurable_fault(emu, 6, 1u << 25, 0, 0, CORTEX_EMU_FAULT_UNDEFINED_INSN);
+                }
+                emu->regs[rd] = 0;
+            } else if (num == INT32_MIN && div == -1) {
+                emu->regs[rd] = 0x80000000u;
+            } else {
+                emu->regs[rd] = (uint32_t)(num / div);
+            }
             return 2;
         }
         if ((hw1 & 0xFFF0u) == 0xFAB0u && (hw2 & 0xF0F0u) == 0xF080u) {
@@ -2016,6 +2035,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
                 for (uint32_t i = 0; i < 16; i++)
                     if (hw2 & (1u << i)) count++;
                 uint32_t addr = emu->regs[rn] - count * 4;
+                if (rn == 13u && W && emu_check_stack_overflow(emu, addr)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_STACK_OVERFLOW);
                 if (W) emu->regs[rn] = addr;
                 for (uint32_t i = 0; i < 16; i++) {
                     if (hw2 & (1u << i)) {
@@ -2542,13 +2562,32 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
     if ((hw1 & 0xFFF0u) == 0xFBB0u && (hw2 & 0xF0F0u) == 0xF0F0u) {
         uint32_t rn = hw1 & 0xF, rd = (hw2 >> 8) & 0xF, rm = hw2 & 0xF;
         uint32_t div = emu->regs[rm];
-        emu->regs[rd] = (div == 0) ? 0 : emu->regs[rn] / div;
+        if (div == 0) {
+            if (emu->scb_ccr & (1u << 4)) {
+                emu->regs[15] = emu->last_pc;
+                return emu_raise_configurable_fault(emu, 6, 1u << 25, 0, 0, CORTEX_EMU_FAULT_UNDEFINED_INSN);
+            }
+            emu->regs[rd] = 0;
+        } else {
+            emu->regs[rd] = emu->regs[rn] / div;
+        }
         return 2;
     }
     if ((hw1 & 0xFFF0u) == 0xFB90u && (hw2 & 0xF0F0u) == 0xF0F0u) {
         uint32_t rn = hw1 & 0xF, rd = (hw2 >> 8) & 0xF, rm = hw2 & 0xF;
+        int32_t num = (int32_t)emu->regs[rn];
         int32_t div = (int32_t)emu->regs[rm];
-        emu->regs[rd] = (div == 0) ? 0 : (uint32_t)((int32_t)emu->regs[rn] / div);
+        if (div == 0) {
+            if (emu->scb_ccr & (1u << 4)) {
+                emu->regs[15] = emu->last_pc;
+                return emu_raise_configurable_fault(emu, 6, 1u << 25, 0, 0, CORTEX_EMU_FAULT_UNDEFINED_INSN);
+            }
+            emu->regs[rd] = 0;
+        } else if (num == INT32_MIN && div == -1) {
+            emu->regs[rd] = 0x80000000u;
+        } else {
+            emu->regs[rd] = (uint32_t)(num / div);
+        }
         return 2;
     }
     if ((hw1 & 0xFFF0u) == 0xFAB0u && (hw2 & 0xF0F0u) == 0xF080u) {

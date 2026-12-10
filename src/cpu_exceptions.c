@@ -118,9 +118,13 @@ void emu_set_pending_exception(cortex_emu_t *emu, int32_t exc_num) {
         return;
     }
     int irq_count = emu_irq_count(emu);
-    if (exc_num >= 16 && exc_num < 16 + irq_count)
-        emu->nvic_pending |= UINT64_C(1) << (exc_num - 16);
-    else if (exc_num == 15)
+    if (exc_num >= 16 && exc_num < 16 + irq_count) {
+        int irq = exc_num - 16;
+        if (irq < 64)
+            emu->nvic_pending |= UINT64_C(1) << irq;
+        else
+            emu->nvic_pending_hi |= UINT64_C(1) << (irq - 64);
+    } else if (exc_num == 15)
         emu->systick_pending = 1;
     else if (exc_num == 14)
         emu->pendsv_pending = 1;
@@ -231,10 +235,12 @@ void emu_check_pending_interrupts(cortex_emu_t *emu) {
         best_prio = emu_get_sys_exception_priority(emu, 15);
         best_exception = 15;
     }
-    uint64_t pending = emu->nvic_pending & emu->nvic_enabled;
+    uint64_t pending_lo = emu->nvic_pending & emu->nvic_enabled;
+    uint64_t pending_hi = emu->nvic_pending_hi & emu->nvic_enabled_hi;
     int irq_count = emu_irq_count(emu);
-    for (int i = 0; pending && i < irq_count; i++) {
-        if (pending & (UINT64_C(1) << i)) {
+    for (int i = 0; (pending_lo || pending_hi) && i < irq_count; i++) {
+        uint64_t mask = i < 64 ? (pending_lo & (UINT64_C(1) << i)) : (pending_hi & (UINT64_C(1) << (i - 64)));
+        if (mask) {
             uint32_t prio = emu_get_irq_priority(emu, i);
             if (prio < best_prio) {
                 best_prio = prio;
@@ -245,9 +251,12 @@ void emu_check_pending_interrupts(cortex_emu_t *emu) {
     }
     if (best_exception && (!emu->basepri || emu->core_type <= CORTEX_EMU_CORE_M0PLUS || best_prio < emu->basepri) &&
         (emu->active_exception == 0 || best_prio < active_prio)) {
-        if (best_irq >= 0)
-            emu->nvic_pending &= ~(UINT64_C(1) << best_irq);
-        else if (best_exception == 14)
+        if (best_irq >= 0) {
+            if (best_irq < 64)
+                emu->nvic_pending &= ~(UINT64_C(1) << best_irq);
+            else
+                emu->nvic_pending_hi &= ~(UINT64_C(1) << (best_irq - 64));
+        } else if (best_exception == 14)
             emu->pendsv_pending = 0;
         else
             emu->systick_pending = 0;

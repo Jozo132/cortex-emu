@@ -372,7 +372,7 @@ static const cortex_emu_mcu_support_t cortex_emu_mcu_matrix[] = {
         84000000u,
         85u,
         7u,
-        2u,
+        3u,
         cortex_emu_stm32f401rc_peripherals,
         37u,
         3u,

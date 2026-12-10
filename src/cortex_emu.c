@@ -827,7 +827,9 @@ void cortex_emu_reset(cortex_emu_t *emu) {
     emu->dwt_anchor = 0;
 
     emu->nvic_enabled = 0;
+    emu->nvic_enabled_hi = 0;
     emu->nvic_pending = 0;
+    emu->nvic_pending_hi = 0;
     emu->nvic_iabr = 0;
     emu->systick_pending = 0;
     emu->pendsv_pending = 0;
@@ -2657,7 +2659,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
 
     if (emu->halted || emu->lockup) return 0;
     if (emu->sleeping) {
-        if (emu->nvic_pending & emu->nvic_enabled)
+        if ((emu->nvic_pending & emu->nvic_enabled) || (emu->nvic_pending_hi & emu->nvic_enabled_hi))
             emu->sleeping = 0;
         else if (emu->systick_pending || emu->pendsv_pending)
             emu->sleeping = 0;
