@@ -902,6 +902,66 @@ static void test_m33_stack_limit_and_basepri_max(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_mpu_enforcement(void) {
+    const uint32_t cores[] = {CORTEX_EMU_CORE_M3, CORTEX_EMU_CORE_M4, CORTEX_EMU_CORE_M7, CORTEX_EMU_CORE_M33};
+    for (unsigned i = 0; i < sizeof(cores) / sizeof(cores[0]); i++) {
+        cortex_emu_t *machine = cortex_emu_create();
+        if (!machine) die("MPU test allocation");
+        cortex_emu_configure(machine, cores[i], 0x08000000u, 32768u, 0x20000000u, 4096u, 48000000u);
+        cortex_emu_load_flash(machine, 0x00u, 0x20001000u);
+        cortex_emu_load_flash(machine, 0x04u, 0x080000c1u);
+        cortex_emu_load_flash(machine, 0x0cu, 0x080000f1u); /* HardFault */
+        cortex_emu_load_flash(machine, 0x10u, 0x080000f5u); /* MemManage */
+        cortex_emu_load_flash(machine, 0xc0u, 0xe7fe6001u); /* STR R1, [R0, #0]; B . */
+        cortex_emu_load_flash(machine, 0xf0u, 0xe7fe2013u);
+        cortex_emu_load_flash(machine, 0xf4u, 0xe7fe202au);
+
+        cortex_emu_reset(machine);
+        if (cortex_emu_read32(machine, 0xe000ed90u) != (8u << 8)) die("MPU_TYPE DREGION");
+        cortex_emu_write32(machine, 0xe000ed24u, 1u << 16); /* SHCSR.MEMFAULTENA */
+        cortex_emu_write32(machine, 0x20000100u, 0x11223344u);
+
+        /* Region 0: 0x20000100..0x200001FF read-only + XN */
+        cortex_emu_write32(machine, 0xe000ed98u, 0u);
+        if (cores[i] == CORTEX_EMU_CORE_M33) {
+            cortex_emu_write32(machine, 0xe000ed9cu, 0x20000100u | (2u << 1) | 1u); /* AP=RO priv, XN=1 */
+            cortex_emu_write32(machine, 0xe000eda0u, 0x200001e0u | 1u);             /* RLAR EN=1 */
+        } else {
+            cortex_emu_write32(machine, 0xe000ed9cu, 0x20000100u);
+            cortex_emu_write32(machine, 0xe000eda0u, (1u << 28) | (5u << 24) | (7u << 1) | 1u); /* XN, AP=priv RO, 256B, EN */
+        }
+        cortex_emu_write32(machine, 0xe000ed94u, 5u); /* MPU_CTRL: ENABLE | PRIVDEFENA */
+
+        /* 1. Write to RO region raises MemManage DACCVIOL + MMFAR without modifying SRAM */
+        cortex_emu_set_reg(machine, 0, 0x20000100u);
+        cortex_emu_set_reg(machine, 1, 0xdeadbeefu);
+        cortex_emu_step(machine);
+        if (cortex_emu_get_active_exception(machine) != 4 ||
+            (cortex_emu_read32(machine, 0xe000ed28u) & ((1u << 1) | (1u << 7))) != ((1u << 1) | (1u << 7)) ||
+            cortex_emu_read32(machine, 0xe000ed34u) != 0x20000100u || cortex_emu_read32(machine, 0x20000100u) != 0x11223344u)
+            die("MPU RO write must raise MemManage DACCVIOL with MMFAR");
+
+        /* 2. Fetch from XN region raises MemManage IACCVIOL */
+        cortex_emu_reset(machine);
+        cortex_emu_write32(machine, 0xe000ed24u, 1u << 16);
+        cortex_emu_write32(machine, 0xe000ed98u, 0u);
+        if (cores[i] == CORTEX_EMU_CORE_M33) {
+            cortex_emu_write32(machine, 0xe000ed9cu, 0x20000100u | (1u << 1) | 1u); /* RW, XN=1 */
+            cortex_emu_write32(machine, 0xe000eda0u, 0x200001e0u | 1u);
+        } else {
+            cortex_emu_write32(machine, 0xe000ed9cu, 0x20000100u);
+            cortex_emu_write32(machine, 0xe000eda0u, (1u << 28) | (3u << 24) | (7u << 1) | 1u);
+        }
+        cortex_emu_write32(machine, 0xe000ed94u, 5u);
+        cortex_emu_set_reg(machine, 15, 0x20000100u);
+        cortex_emu_step(machine);
+        if (cortex_emu_get_active_exception(machine) != 4 || (cortex_emu_read32(machine, 0xe000ed28u) & 1u) == 0)
+            die("MPU XN fetch must raise MemManage IACCVIOL");
+
+        cortex_emu_destroy(machine);
+    }
+}
+
 static void test_mcu_support_matrix(void) {
     if (CORTEX_EMU_MCU_MATRIX_COUNT != sizeof(cortex_emu_mcu_matrix) / sizeof(cortex_emu_mcu_matrix[0])) die("MCU matrix count mismatch");
     for (uint32_t i = 0; i < CORTEX_EMU_MCU_MATRIX_COUNT; i++) {
@@ -1573,6 +1633,7 @@ static void test_rp2350_timer_alarm(void) {
 
 int main(int argc, char **argv) {
     test_mcu_support_matrix();
+    test_mpu_enforcement();
     if (argc == 3) {
         test_archived_probe_images(argv[1], argv[2]);
         return 0;

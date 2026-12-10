@@ -255,6 +255,13 @@ uint32_t emu_scb_read(cortex_emu_t *emu, uint32_t addr) {
     if (reg == 0x34 && emu->core_type >= CORTEX_EMU_CORE_M3) return emu->scb_mmfar;
     if (reg == 0x38 && emu->core_type >= CORTEX_EMU_CORE_M3) return emu->scb_bfar;
     if (reg == 0x88) return emu->fpu_cpacr;
+    if (emu->core_type >= CORTEX_EMU_CORE_M3) {
+        if (reg == 0x90) return 8u << 8;
+        if (reg == 0x94) return emu->mpu_ctrl;
+        if (reg == 0x98) return emu->mpu_rnr;
+        if (reg == 0x9C) return emu->mpu_rbar[emu->mpu_rnr & 7u];
+        if (reg == 0xA0) return emu->mpu_rasr[emu->mpu_rnr & 7u];
+    }
     return 0;
 }
 
@@ -334,5 +341,24 @@ void emu_scb_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (reg == 0x88) {
         emu->fpu_cpacr = val & 0x00f00000u;
         return;
+    }
+    if (emu->core_type >= CORTEX_EMU_CORE_M3) {
+        if (reg == 0x94) {
+            emu->mpu_ctrl = val & 7u;
+            return;
+        }
+        if (reg == 0x98) {
+            emu->mpu_rnr = val & 7u;
+            return;
+        }
+        if (reg == 0x9C) {
+            if (emu->core_type != CORTEX_EMU_CORE_M33 && (val & 0x10u)) emu->mpu_rnr = val & 7u;
+            emu->mpu_rbar[emu->mpu_rnr & 7u] = emu->core_type == CORTEX_EMU_CORE_M33 ? val : (val & ~0x1Fu);
+            return;
+        }
+        if (reg == 0xA0) {
+            emu->mpu_rasr[emu->mpu_rnr & 7u] = val;
+            return;
+        }
     }
 }

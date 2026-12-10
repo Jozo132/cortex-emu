@@ -90,6 +90,7 @@ uint32_t emu_periph_read(cortex_emu_t *emu, uint32_t addr) {
     if (emu->core_type >= CORTEX_EMU_CORE_M3 && addr == 0xe0001000u) return emu->dwt_control;
     if (emu->core_type >= CORTEX_EMU_CORE_M3 && addr == 0xe0001004u) return dwt_cycles(emu);
     if (emu->core_type >= CORTEX_EMU_CORE_M3 && addr == 0xe000edfcu) return emu->debug_control;
+    if (emu->core_type >= CORTEX_EMU_CORE_M3 && addr >= 0xe000ed90u && addr <= 0xe000eda0u) return emu_scb_read(emu, addr);
     if ((emu->core_type == CORTEX_EMU_CORE_M4 || (emu->cpu_features & EMU_FEATURE_FPU)) && addr == 0xe000ef34u) return emu->fpu_fpccr;
     if (emu_timer_index(emu, addr) >= 0) return emu_timer_read(emu, addr);
     if (emu_uart_index(emu, addr) >= 0) return emu_uart_read(emu, addr);
@@ -287,6 +288,10 @@ int emu_periph_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         return 1;
     }
     if ((emu->cpu_features & EMU_FEATURE_FPU) && addr == 0xe000ed88u) {
+        emu_scb_write(emu, addr, val);
+        return 1;
+    }
+    if (emu->core_type >= CORTEX_EMU_CORE_M3 && addr >= 0xe000ed90u && addr <= 0xe000eda0u) {
         emu_scb_write(emu, addr, val);
         return 1;
     }

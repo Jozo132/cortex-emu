@@ -268,6 +268,8 @@ struct cortex_emu {
     uint8_t in_cpu_exec;
     uint8_t pending_bus_fault;
     uint32_t pending_bus_fault_addr;
+    uint8_t pending_mem_fault;
+    uint32_t pending_mem_fault_addr;
     int32_t active_exception;
     uint64_t total_cycles;
     uint32_t last_pc;
@@ -359,6 +361,10 @@ struct cortex_emu {
     uint32_t scb_mmfar;
     uint32_t scb_bfar;
     uint32_t scb_ccr;
+    uint32_t mpu_ctrl;
+    uint32_t mpu_rnr;
+    uint32_t mpu_rbar[8];
+    uint32_t mpu_rasr[8];
     uint32_t fpu_cpacr;
     uint32_t fpu_fpccr;
     uint32_t fpu_fpscr;
