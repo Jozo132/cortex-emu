@@ -335,30 +335,102 @@ function decodeThumbInstruction(read16, pc, timing) {
     return { pc, size, kind: 'alu', nextPc, cycles: 1 + cachePenalty, fallsThrough: true };
 }
 
-function buildStaticCfg(read16, entryPc, range, dynamicEdges, timing, maxInsns = 2048) {
+function resolveFunctionBounds(symbols, entryPc, range) {
+    if (!Array.isArray(symbols) || symbols.length === 0) return range;
+    for (let i = 0; i < symbols.length; i++) {
+        const sym = symbols[i];
+        if (sym.addr <= entryPc && sym.size > 0 && entryPc < sym.addr + sym.size) {
+            return { start: Math.max(range.start, sym.addr), end: Math.min(range.end, sym.addr + sym.size) };
+        }
+        if (sym.addr === entryPc && sym.size === 0) {
+            const next = symbols[i + 1];
+            const end = next && next.addr > entryPc ? Math.min(range.end, next.addr) : range.end;
+            return { start: entryPc, end };
+        }
+    }
+    return range;
+}
+
+function computeDominators(entryPc, blocks) {
+    const nodes = [...blocks.keys()];
+    const preds = new Map(nodes.map(n => [n, []]));
+    for (const [u, blk] of blocks.entries()) {
+        for (const edge of blk.rawEdges) {
+            if (preds.has(edge.target)) preds.get(edge.target).push(u);
+        }
+    }
+    const all = new Set(nodes);
+    const dom = new Map();
+    for (const n of nodes) dom.set(n, n === entryPc ? new Set([entryPc]) : new Set(all));
+
+    let changed = true;
+    while (changed) {
+        changed = false;
+        for (const n of nodes) {
+            if (n === entryPc) continue;
+            const ps = preds.get(n);
+            if (ps.length === 0) continue;
+            let inter = new Set(dom.get(ps[0]));
+            for (let i = 1; i < ps.length; i++) {
+                const d = dom.get(ps[i]);
+                for (const x of [...inter]) {
+                    if (!d.has(x)) inter.delete(x);
+                }
+            }
+            inter.add(n);
+            const cur = dom.get(n);
+            if (inter.size !== cur.size) {
+                dom.set(n, inter);
+                changed = true;
+            }
+        }
+    }
+    return { dom, preds };
+}
+
+function collectNaturalLoopBody(header, backNode, preds) {
+    const body = new Set([header]);
+    if (backNode === header) return body;
+    const stack = [backNode];
+    body.add(backNode);
+    while (stack.length > 0) {
+        const cur = stack.pop();
+        for (const p of preds.get(cur) || []) {
+            if (!body.has(p)) {
+                body.add(p);
+                stack.push(p);
+            }
+        }
+    }
+    return body;
+}
+
+function buildStaticCfg(read16, entryPc, range, dynamicEdges, timing, symbols = [], maxInsns = 2048) {
+    const funcRange = resolveFunctionBounds(symbols, entryPc, range);
     const insns = new Map();
     const leaders = new Set([entryPc]);
     const worklist = [entryPc];
-    const inRange = (addr) => addr >= range.start && addr + 2 <= range.end;
+    const inFunc = (addr) => addr >= funcRange.start && addr + 2 <= funcRange.end;
+    const inFlash = (addr) => addr >= range.start && addr + 2 <= range.end;
 
     while (worklist.length > 0 && insns.size < maxInsns) {
         let pc = worklist.pop();
-        while (inRange(pc) && !insns.has(pc) && insns.size < maxInsns) {
+        while (inFunc(pc) && !insns.has(pc) && insns.size < maxInsns) {
             const inst = decodeThumbInstruction(read16, pc, timing);
             insns.set(pc, inst);
             if (inst.kind === 'branch') {
-                if (inRange(inst.target)) {
+                if (inFunc(inst.target)) {
                     leaders.add(inst.target);
                     worklist.push(inst.target);
                 }
                 break;
             }
             if (inst.kind === 'cond_branch') {
-                if (inRange(inst.target)) {
+                if (inFunc(inst.target)) {
                     leaders.add(inst.target);
                     worklist.push(inst.target);
                 }
-                if (inRange(inst.nextPc)) {
+                if (inFunc(inst.nextPc)) {
                     leaders.add(inst.nextPc);
                     worklist.push(inst.nextPc);
                 }
@@ -367,7 +439,7 @@ function buildStaticCfg(read16, entryPc, range, dynamicEdges, timing, maxInsns =
             if (inst.kind === 'return') break;
             if (inst.kind === 'indirect_branch') {
                 for (const edge of dynamicEdges) {
-                    if (edge.srcPcNum === pc && inRange(edge.dstPcNum)) {
+                    if (edge.srcPcNum === pc && inFunc(edge.dstPcNum)) {
                         leaders.add(edge.dstPcNum);
                         worklist.push(edge.dstPcNum);
                     }
@@ -396,30 +468,52 @@ function buildStaticCfg(read16, entryPc, range, dynamicEdges, timing, maxInsns =
             if (inst.kind === 'branch' || inst.kind === 'cond_branch' || inst.kind === 'return' || inst.kind === 'indirect_branch') break;
             pc = inst.nextPc;
         }
-        const succs = [];
-        const backEdges = [];
+        const rawEdges = [];
         if (lastInst) {
             if (lastInst.kind === 'branch') {
-                if (lastInst.target <= start) backEdges.push({ branchPc: lastInst.pc, targetPc: lastInst.target, extra: 0 });
-                else if (insns.has(lastInst.target)) succs.push({ target: lastInst.target, extra: 0 });
+                if (insns.has(lastInst.target)) {
+                    rawEdges.push({ branchPc: lastInst.pc, target: lastInst.target, extra: 0 });
+                } else if (!inFunc(lastInst.target) && inFlash(lastInst.target)) {
+                    calls.push(lastInst.target); // Out-of-function tail-call
+                }
             } else if (lastInst.kind === 'cond_branch') {
-                if (lastInst.target <= start) backEdges.push({ branchPc: lastInst.pc, targetPc: lastInst.target, extra: lastInst.takenExtra });
-                else if (insns.has(lastInst.target)) succs.push({ target: lastInst.target, extra: lastInst.takenExtra });
-                if (insns.has(lastInst.nextPc)) succs.push({ target: lastInst.nextPc, extra: 0 });
+                if (insns.has(lastInst.target)) {
+                    rawEdges.push({ branchPc: lastInst.pc, target: lastInst.target, extra: lastInst.takenExtra });
+                } else if (!inFunc(lastInst.target) && inFlash(lastInst.target)) {
+                    calls.push(lastInst.target);
+                }
+                if (insns.has(lastInst.nextPc)) rawEdges.push({ branchPc: lastInst.pc, target: lastInst.nextPc, extra: 0 });
             } else if (lastInst.kind === 'indirect_branch') {
                 for (const edge of dynamicEdges) {
-                    if (edge.srcPcNum === lastInst.pc && insns.has(edge.dstPcNum)) {
-                        if (edge.dstPcNum <= start) backEdges.push({ branchPc: lastInst.pc, targetPc: edge.dstPcNum, extra: 0 });
-                        else succs.push({ target: edge.dstPcNum, extra: 0 });
+                    if (edge.srcPcNum === lastInst.pc) {
+                        if (insns.has(edge.dstPcNum)) rawEdges.push({ branchPc: lastInst.pc, target: edge.dstPcNum, extra: 0 });
+                        else if (!inFunc(edge.dstPcNum) && inFlash(edge.dstPcNum)) calls.push(edge.dstPcNum);
                     }
                 }
             } else if (lastInst.fallsThrough && insns.has(lastInst.nextPc)) {
-                succs.push({ target: lastInst.nextPc, extra: 0 });
+                rawEdges.push({ branchPc: lastInst.pc, target: lastInst.nextPc, extra: 0 });
             }
         }
-        blocks.set(start, { start, cycles, calls, indirectCalls, succs, backEdges });
+        blocks.set(start, { start, cycles, calls, indirectCalls, rawEdges, succs: [], backEdges: [] });
     }
-    return { entryPc, blocks, insnCount: insns.size };
+
+    const { dom, preds } = computeDominators(entryPc, blocks);
+    for (const [start, blk] of blocks.entries()) {
+        const domSet = dom.get(start) || new Set();
+        for (const edge of blk.rawEdges) {
+            if (domSet.has(edge.target)) {
+                blk.backEdges.push({
+                    branchPc: edge.branchPc,
+                    targetPc: edge.target,
+                    extra: edge.extra,
+                    body: collectNaturalLoopBody(edge.target, start, preds),
+                });
+            } else {
+                blk.succs.push({ target: edge.target, extra: edge.extra });
+            }
+        }
+    }
+    return { entryPc, blocks, insnCount: insns.size, funcRange };
 }
 
 function solveHybridFunctionWcet(read16, entryPc, ctx, callStack = new Set()) {
@@ -427,7 +521,7 @@ function solveHybridFunctionWcet(read16, entryPc, ctx, callStack = new Set()) {
     if (callStack.has(entryPc)) return { wcetCycles: 0, unboundedLoops: [], blocksAnalyzed: 0 };
 
     callStack.add(entryPc);
-    const cfg = buildStaticCfg(read16, entryPc, ctx.range, ctx.dynamicEdges, ctx.timing);
+    const cfg = buildStaticCfg(read16, entryPc, ctx.range, ctx.dynamicEdges, ctx.timing, ctx.symbols);
     const memo = new Map();
     const visiting = new Set();
     const unboundedLoops = [];
@@ -459,7 +553,7 @@ function solveHybridFunctionWcet(read16, entryPc, ctx, callStack = new Set()) {
             cost += maxIndirect;
         }
 
-        // Apply loop bounds for back-edges terminating in this block
+        // Apply loop bounds only for verified natural loops (targetPc dominates blockAddr)
         for (const be of blk.backEdges) {
             const key = `${be.branchPc}:${be.targetPc}`;
             const hexBranch = '0x' + be.branchPc.toString(16);
@@ -478,10 +572,10 @@ function solveHybridFunctionWcet(read16, entryPc, ctx, callStack = new Set()) {
                 iters = 1;
             }
             if (iters > 1) {
-                // Estimate single loop body cost as sum of blocks from targetPc..blockAddr
                 let bodyCost = be.extra;
-                for (const [addr, b] of cfg.blocks.entries()) {
-                    if (addr >= be.targetPc && addr <= blockAddr) bodyCost += b.cycles;
+                for (const addr of be.body) {
+                    const b = cfg.blocks.get(addr);
+                    if (b) bodyCost += b.cycles;
                 }
                 cost += bodyCost * (iters - 1);
             }
@@ -554,11 +648,20 @@ function parseElf32(buffer) {
         if (off + 40 > buffer.length) break;
         sections.push({
             type: buffer.readUInt32LE(off + 4),
+            flags: buffer.readUInt32LE(off + 8),
+            addr: buffer.readUInt32LE(off + 12),
             offset: buffer.readUInt32LE(off + 16),
             size: buffer.readUInt32LE(off + 20),
             link: buffer.readUInt32LE(off + 24),
             entsize: buffer.readUInt32LE(off + 36),
         });
+    }
+
+    if (segments.length === 0) {
+        for (const sec of sections) {
+            if (sec.type !== 1 || (sec.flags & 2) === 0 || sec.size === 0 || sec.offset + sec.size > buffer.length) continue;
+            segments.push({ addr: sec.addr, data: buffer.subarray(sec.offset, sec.offset + sec.size) });
+        }
     }
 
     const symbols = [];
@@ -593,11 +696,11 @@ function resolveSymbol(symbols, addr) {
     return `sub_0x${addr.toString(16)}`;
 }
 
-function discoverVectors(ex, handle, flashBase, flashSize, sramBase, sramSize, irqCount) {
+function discoverVectors(ex, handle, tableBase, flashBase, flashSize, sramBase, sramSize, irqCount) {
     const vectors = [];
     const total = 16 + irqCount;
     for (let exc = 1; exc < total; exc++) {
-        const raw = ex.cortex_emu_read32(handle, (flashBase + exc * 4) >>> 0) >>> 0;
+        const raw = ex.cortex_emu_read32(handle, (tableBase + exc * 4) >>> 0) >>> 0;
         if (raw === 0 || raw === 0xffffffff || (raw & 1) === 0) continue;
         const addr = (raw & ~1) >>> 0;
         const inFlash = addr >= flashBase && addr < flashBase + flashSize;
@@ -693,7 +796,12 @@ async function analyzeFirmware(options) {
     }
 
     const elf = parseElf32(firmwareBytes);
-    const symbols = elf ? elf.symbols : [];
+    let symbols = elf ? elf.symbols : [];
+    if (options.symbolsElf || options.symbolsElfPath) {
+        const symBytes = Buffer.isBuffer(options.symbolsElf) ? options.symbolsElf : fs.readFileSync(options.symbolsElfPath);
+        const symElf = parseElf32(symBytes);
+        if (symElf && symElf.symbols.length > 0) symbols = symElf.symbols;
+    }
     if (elf) {
         for (const seg of elf.segments) {
             if (seg.addr < flashBase || seg.addr + seg.data.length > flashBase + mcu.memory.flashSize) continue;
@@ -716,7 +824,9 @@ async function analyzeFirmware(options) {
     const loopBounds = options.loopBounds || {};
     const loopSafetyFactor = options.loopSafetyFactor ?? 1.0;
 
-    const vectors = discoverVectors(ex, handle, flashBase, mcu.memory.flashSize, sramBase, mcu.memory.sramSize, mcu.memory.irqCount);
+    const bootVectors = discoverVectors(ex, handle, flashBase, flashBase, mcu.memory.flashSize, sramBase, mcu.memory.sramSize, mcu.memory.irqCount);
+    const vectorTables = new Map([[flashBase, bootVectors]]);
+    let activeVtor = flashBase;
 
     const routineMap = new Map();
     const loopMap = new Map();
@@ -794,6 +904,9 @@ async function analyzeFirmware(options) {
         ? (Array.isArray(options.stimulusProfiles) && options.stimulusProfiles.length ? options.stimulusProfiles : DEFAULT_STIMULUS_PROFILES)
         : [null];
 
+    const isrPriorities = new Map();
+    const tickInterval = Math.max(1, options.tickIntervalCycles ?? 1000);
+
     for (const profile of profiles) {
         ex.cortex_emu_reset(handle);
         const faultsBefore = ex.cortex_emu_get_fault_count(handle) >>> 0;
@@ -807,7 +920,41 @@ async function analyzeFirmware(options) {
             }
         }
         if (typeof options.beforeRun === 'function') options.beforeRun(ex, handle, profile);
-        totalCyclesExecuted += ex.cortex_emu_run(handle, maxCycles) >>> 0;
+
+        if (typeof options.onTick === 'function') {
+            let elapsed = 0;
+            while (elapsed < maxCycles) {
+                const chunk = Math.min(tickInterval, maxCycles - elapsed);
+                const ran = ex.cortex_emu_run(handle, chunk) >>> 0;
+                elapsed += ran;
+                totalCyclesExecuted += ran;
+                options.onTick(ex, handle, elapsed, profile);
+                if (ran === 0) break;
+            }
+        } else {
+            totalCyclesExecuted += ex.cortex_emu_run(handle, maxCycles) >>> 0;
+        }
+
+        // Discover relocated VTOR vector table after boot
+        const vtor = ex.cortex_emu_read32(handle, 0xe000ed08) >>> 0;
+        if (vtor !== 0 && vtor !== flashBase &&
+            ((vtor >= flashBase && vtor < flashBase + mcu.memory.flashSize) ||
+             (vtor >= sramBase && vtor < sramBase + mcu.memory.sramSize))) {
+            activeVtor = vtor;
+            if (!vectorTables.has(vtor)) {
+                vectorTables.set(vtor, discoverVectors(ex, handle, vtor, flashBase, mcu.memory.flashSize, sramBase, mcu.memory.sramSize, mcu.memory.irqCount));
+            }
+        }
+
+        // Sample programmed NVIC / SCB priorities for detected ISRs
+        const shpr3 = ex.cortex_emu_read32(handle, 0xe000ed20) >>> 0;
+        isrPriorities.set(15, (shpr3 >>> 24) & 0xff);
+        isrPriorities.set(14, (shpr3 >>> 16) & 0xff);
+        for (let irq = 0; irq < mcu.memory.irqCount; irq++) {
+            const ipr = ex.cortex_emu_read32(handle, (0xe000e400 + (irq & ~3)) >>> 0) >>> 0;
+            isrPriorities.set(16 + irq, (ipr >>> ((irq & 3) * 8)) & 0xff);
+        }
+
         totalFaults += (ex.cortex_emu_get_fault_count(handle) >>> 0) - faultsBefore;
         mergeProfilerState();
         passesRun++;
@@ -931,6 +1078,35 @@ async function analyzeFirmware(options) {
         count: e.count,
     }));
 
+    const activeVectors = vectorTables.get(activeVtor) || bootVectors;
+    const mergedVectorMap = new Map();
+    for (const v of bootVectors) mergedVectorMap.set(v.exception, v);
+    for (const v of activeVectors) mergedVectorMap.set(v.exception, v);
+    const vectors = [...mergedVectorMap.values()];
+
+    // Automatic fixed-priority Response-Time Analysis (RTA) from detected ISRs + NVIC priorities
+    const isrPeriods = options.isrPeriods || {};
+    const rtaTasks = routines
+        .filter(r => r.isIsr && r.exception >= 14 && r.calls > 0)
+        .map(r => {
+            const rawPrio = isrPriorities.has(r.exception) ? isrPriorities.get(r.exception) : 0;
+            const normPrio = core <= CORE_ENUM.CORTEX_EMU_CORE_M0PLUS ? (rawPrio >>> 6) : rawPrio;
+            const overridePeriod = isrPeriods[r.name] ?? isrPeriods[String(r.exception)] ?? null;
+            const periodCycles = overridePeriod != null
+                ? overridePeriod
+                : Math.max(r.hybridWcetCycles, Math.floor(totalCyclesExecuted / Math.max(1, r.calls)));
+            const deadlineCycles = deadlineUs > 0 ? Math.round((deadlineUs / 1e6) * clockHz) : periodCycles;
+            return {
+                id: `${r.name} (EXC ${r.exception})`,
+                exception: r.exception,
+                priority: normPrio,
+                wcetCycles: r.hybridWcetCycles,
+                periodCycles,
+                deadlineCycles,
+            };
+        });
+    const rta = computeResponseTimeAnalysis(rtaTasks);
+
     ex.cortex_emu_destroy(handle);
 
     return {
@@ -942,11 +1118,13 @@ async function analyzeFirmware(options) {
         cyclesExecuted: totalCyclesExecuted,
         deadlineUs,
         faults: totalFaults,
+        activeVtor: '0x' + activeVtor.toString(16),
         vectorsDetected: vectors.length,
         routines,
         loops,
         unboundedLoops,
         indirectEdges,
+        rta,
     };
 }
 
@@ -955,7 +1133,7 @@ function formatWcetReport(report) {
         `# cortex-emu Hybrid WCET Analysis (${report.mcuName}, ${(report.clockHz / 1e6).toFixed(1)} MHz, ${report.cyclesExecuted.toLocaleString('en-US')} cycles, ${report.passesRun} pass${report.passesRun === 1 ? '' : 'es'})`,
         '',
         `- Timing model: \`${report.timingModel.calibration}\` (WS=${report.timingModel.flashWaitStates}, branch=+${report.timingModel.takenBranchPenalty}, call=+${report.timingModel.callPenalty}, IRQ=${report.timingModel.irqEntryCycles}+${report.timingModel.irqExitCycles})`,
-        `- Vectors: ${report.vectorsDetected}, Routines: ${report.routines.length}, Loops: ${report.loops.length}, Unbounded loops: ${report.unboundedLoops.length}, Indirect edges: ${report.indirectEdges.length}, Faults: ${report.faults}`,
+        `- Active VTOR: \`${report.activeVtor}\`, Vectors: ${report.vectorsDetected}, Routines: ${report.routines.length}, Loops: ${report.loops.length}, Unbounded loops: ${report.unboundedLoops.length}, Indirect edges: ${report.indirectEdges.length}, Faults: ${report.faults}`,
         '',
         '## Auto-Detected Routines & ISRs',
         '',
@@ -964,6 +1142,12 @@ function formatWcetReport(report) {
     ];
     for (const r of report.routines) {
         lines.push(`| ${r.name} | \`${r.entryPc}\` | ${r.isIsr ? `EXC ${r.exception}` : 'func'} | ${r.calls} | ${r.bcetCycles} | ${r.wcetCycles} | ${r.hybridWcetCycles} | ${r.hybridWcetUs.toFixed(2)} |`);
+    }
+    if (report.rta && report.rta.length > 0) {
+        lines.push('', '## Automatic ISR Response-Time Analysis (RTA)', '', '| ISR | Priority | WCET (cyc) | Response Time (cyc) | Deadline (cyc) | Schedulable |', '| --- | ---: | ---: | ---: | ---: | --- |');
+        for (const t of report.rta) {
+            lines.push(`| ${t.id} | ${t.priority} | ${t.wcetCycles} | ${t.responseCycles} | ${t.deadlineCycles} | ${t.schedulable ? 'yes' : 'NO'} |`);
+        }
     }
     if (report.loops.length > 0) {
         lines.push('', '## Auto-Detected Loops', '', '| Enclosing | Header | Back-Edge | Execs | Min Iters | Max Iters | Bound Source |', '| --- | --- | --- | ---: | ---: | ---: | --- |');
@@ -996,14 +1180,16 @@ if (require.main === module) {
         const args = process.argv.slice(2);
         const firmwarePath = args.find(a => !a.startsWith('-'));
         if (!firmwarePath) {
-            console.error('Usage: node scripts/wcet.cjs <firmware.elf|firmware.bin> [--mcu stm32c011] [--cycles 200000] [--clock 48000000] [--deadline-us 500] [--sweep] [--stress-func <name|0xaddr>] [--model <file.json>] [--loop-safety 1.0] [--strict] [--json] [--check]');
+            console.error('Usage: node scripts/wcet.cjs <firmware.elf|firmware.bin> [--symbols <file.elf>] [--mcu stm32c011] [--cycles 200000] [--clock 48000000] [--deadline-us 500] [--sweep] [--stress-func <name|0xaddr>] [--model <file.json>] [--loop-safety 1.0] [--strict] [--json] [--check]');
             process.exit(1);
         }
         let model = {};
         const modelPath = parseArg(args, '--model', null);
         if (modelPath) model = JSON.parse(fs.readFileSync(path.resolve(modelPath), 'utf8'));
+        const symbolsPath = parseArg(args, '--symbols', model.symbolsElfPath || null);
         const report = await analyzeFirmware({
             firmwarePath: path.resolve(firmwarePath),
+            symbolsElfPath: symbolsPath ? path.resolve(symbolsPath) : undefined,
             mcu: parseArg(args, '--mcu', model.mcu || 'stm32c011'),
             cycles: Number(parseArg(args, '--cycles', String(model.cycles || 200000))),
             clockHz: Number(parseArg(args, '--clock', String(model.clockHz || 0))) || undefined,
@@ -1011,6 +1197,7 @@ if (require.main === module) {
             sweep: args.includes('--sweep') || Boolean(model.sweep),
             stressFunc: parseArg(args, '--stress-func', model.stressFunc || null),
             loopBounds: model.loopBounds || {},
+            isrPeriods: model.isrPeriods || {},
             loopSafetyFactor: Number(parseArg(args, '--loop-safety', String(model.loopSafetyFactor || 1.0))),
             timingModel: model.timingModel || null,
         });

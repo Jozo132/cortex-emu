@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
     analyzeFirmware,
+    parseElf32,
     computeResponseTimeAnalysis,
     formatWcetReport,
     getTimingModel,
@@ -187,4 +188,182 @@ test('Hybrid CFG detects unexercised static loops, applies timing calibration, a
     const contended = getTimingModel('stm32c011', { busContentionPerMemAccess: 3 });
     assert.equal(contended.calibration, 'user-model');
     assert.equal(contended.busContentionPerMemAccess, 3);
+});
+
+function buildMinimalSectionOnlyElf({ progbitsAddr, progbitsData, symbols }) {
+    // 52-byte ELF32 header, phnum=0, 4 sections: NULL, .text (SHT_PROGBITS|SHF_ALLOC), .symtab, .strtab
+    const strChunks = [Buffer.from([0])];
+    const symEntries = [Buffer.alloc(16, 0)];
+    let strOff = 1;
+    for (const s of symbols) {
+        const nameBuf = Buffer.from(s.name + '\0', 'utf8');
+        strChunks.push(nameBuf);
+        const entry = Buffer.alloc(16, 0);
+        entry.writeUInt32LE(strOff, 0);
+        entry.writeUInt32LE(s.addr | 1, 4);
+        entry.writeUInt32LE(s.size, 8);
+        entry[12] = 0x12; // STB_GLOBAL | STT_FUNC
+        entry.writeUInt16LE(1, 14);
+        symEntries.push(entry);
+        strOff += nameBuf.length;
+    }
+    const strtab = Buffer.concat(strChunks);
+    const symtab = Buffer.concat(symEntries);
+    const textOff = 64;
+    const symOff = textOff + progbitsData.length;
+    const strOffFile = symOff + symtab.length;
+    const shoff = (strOffFile + strtab.length + 3) & ~3;
+    const out = Buffer.alloc(shoff + 4 * 40, 0);
+
+    out.writeUInt32LE(0x464c457f, 0);
+    out[4] = 1; out[5] = 1; out[6] = 1;
+    out.writeUInt16LE(2, 16);
+    out.writeUInt16LE(40, 18);
+    out.writeUInt32LE(1, 20);
+    out.writeUInt32LE(0, 28); // phoff = 0 (section-only)
+    out.writeUInt32LE(shoff, 32);
+    out.writeUInt16LE(52, 40);
+    out.writeUInt16LE(0, 42);
+    out.writeUInt16LE(0, 44); // phnum = 0
+    out.writeUInt16LE(40, 46);
+    out.writeUInt16LE(4, 48);
+
+    progbitsData.copy(out, textOff);
+    symtab.copy(out, symOff);
+    strtab.copy(out, strOffFile);
+
+    // Section 1: .text (SHT_PROGBITS=1, SHF_ALLOC=2)
+    const sh1 = shoff + 40;
+    out.writeUInt32LE(1, sh1 + 4);
+    out.writeUInt32LE(6, sh1 + 8);
+    out.writeUInt32LE(progbitsAddr, sh1 + 12);
+    out.writeUInt32LE(textOff, sh1 + 16);
+    out.writeUInt32LE(progbitsData.length, sh1 + 20);
+
+    // Section 2: .symtab (SHT_SYMTAB=2, link=3, entsize=16)
+    const sh2 = shoff + 80;
+    out.writeUInt32LE(2, sh2 + 4);
+    out.writeUInt32LE(symOff, sh2 + 16);
+    out.writeUInt32LE(symtab.length, sh2 + 20);
+    out.writeUInt32LE(3, sh2 + 24);
+    out.writeUInt32LE(16, sh2 + 36);
+
+    // Section 3: .strtab (SHT_STRTAB=3)
+    const sh3 = shoff + 120;
+    out.writeUInt32LE(3, sh3 + 4);
+    out.writeUInt32LE(strOffFile, sh3 + 16);
+    out.writeUInt32LE(strtab.length, sh3 + 20);
+    return out;
+}
+
+test('WCET prevents false loop inflation on shared epilogues, tail-calls, section-only ELFs, VTOR, RTA, and onTick', async () => {
+    // Shared epilogue & tail-call test:
+    //   0x40 (main): calls 0x60 10 times in a loop, then B .
+    //   0x60 (shared_epilogue_fn, size 16):
+    //     0x60: CMP R0, #0 (2800); BNE 0x66 (D101)
+    //     0x64: BX LR (4770)  <-- shared epilogue at lower address!
+    //     0x66: ADDS R1, #1 (3101); B 0x64 (E7FD) <-- backward branch to epilogue (NOT a loop!)
+    //   0x80 (helper_tail, size 8): ADDS R2, #1 (3201); BX LR (4770)
+    //   0xA0 (tail_caller, size 8): B 0x80 (E7EE) <-- backward tail-call outside func bounds!
+    const image = Buffer.alloc(0x1200, 0);
+    image.writeUInt32LE(0x20001800, 0x00);
+    image.writeUInt32LE(0x08000041, 0x04);
+    // Relocated vector table at 0x08001000 (VTOR = 0x08001000)
+    image.writeUInt32LE(0x20001800, 0x1000);
+    image.writeUInt32LE(0x08000041, 0x1004);
+    image.writeUInt32LE(0x080000c1, 0x103c); // SysTick ISR at 0x080000C0
+
+    // 0x40: MOVS R3, #10 (230A)
+    // 0x42: MOVS R0, #1  (2001)
+    // 0x44: BL 0x60      -> 0x44 + 4 + 0x18 = 0x60 -> hw1=F000, hw2=F80C
+    // 0x48: BL 0xA0      -> 0x48 + 4 + 0x54 = 0xA0 -> hw1=F000, hw2=F82A
+    // 0x4C: SUBS R3, #1  (3B01); BNE 0x42 (D1F9 -> 0x4E + 4 - 14 = 0x44? Let's compute: 0x4E + 4 + (-16) = 0x42 -> -8 = 0xF8 -> D1F8)
+    // 0x50: B .          (E7FE)
+    image.writeUInt16LE(0x230a, 0x40);
+    image.writeUInt16LE(0x2001, 0x42);
+    image.writeUInt16LE(0xf000, 0x44);
+    image.writeUInt16LE(0xf80c, 0x46);
+    image.writeUInt16LE(0xf000, 0x48);
+    image.writeUInt16LE(0xf82a, 0x4a);
+    image.writeUInt16LE(0x3b01, 0x4c);
+    image.writeUInt16LE(0xd1f8, 0x4e);
+    image.writeUInt16LE(0xe7fe, 0x50);
+
+    // 0x60 (shared_epilogue_fn):
+    // 0x60: CMP R0, #0 (2800); BNE 0x66 (D100: 0x62 + 4 + 0 = 0x66)
+    // 0x64: BX LR (4770)
+    // 0x66: ADDS R1, #1 (3101); B 0x64 (E7FC: 0x68 + 4 - 8 = 0x64 -> -4 = 0x7FC)
+    image.writeUInt16LE(0x2800, 0x60);
+    image.writeUInt16LE(0xd100, 0x62);
+    image.writeUInt16LE(0x4770, 0x64);
+    image.writeUInt16LE(0x3101, 0x66);
+    image.writeUInt16LE(0xe7fc, 0x68);
+
+    // 0x80 (helper_tail): ADDS R2, #1 (3201); BX LR (4770)
+    image.writeUInt16LE(0x3201, 0x80);
+    image.writeUInt16LE(0x4770, 0x82);
+
+    // 0xA0 (tail_caller): B 0x80 (0xA0 + 4 - 0x24 = 0x80 -> -18 = 0x7EE -> E7EE)
+    image.writeUInt16LE(0xe7ee, 0xa0);
+
+    // 0xC0 (SysTick ISR): ADDS R5, #1 (3501); BX LR (4770)
+    image.writeUInt16LE(0x3501, 0xc0);
+    image.writeUInt16LE(0x4770, 0xc2);
+
+    const sectionElf = buildMinimalSectionOnlyElf({
+        progbitsAddr: 0x08000000,
+        progbitsData: image,
+        symbols: [
+            { name: 'shared_epilogue_fn', addr: 0x08000060, size: 16 },
+            { name: 'helper_tail', addr: 0x08000080, size: 8 },
+            { name: 'tail_caller', addr: 0x080000a0, size: 4 },
+            { name: 'SysTick_Handler', addr: 0x080000c0, size: 8 },
+        ],
+    });
+
+    // Verify section-only ELF parser extracts SHT_PROGBITS segment & symbols
+    const parsed = parseElf32(sectionElf);
+    assert.ok(parsed && parsed.segments.length === 1 && parsed.symbols.length === 4);
+
+    let tickCallbacks = 0;
+    const report = await analyzeFirmware({
+        firmware: image,
+        symbolsElf: sectionElf,
+        mcu: 'stm32c011',
+        clockHz: 48000000,
+        cycles: 600,
+        tickIntervalCycles: 150,
+        beforeRun(ex, handle) {
+            ex.cortex_emu_write32(handle, 0xe000ed08, 0x08001000); // relocate VTOR
+            ex.cortex_emu_write32(handle, 0xe000ed20, 0x40000000); // SysTick prio 1 (0x40 >> 6)
+            ex.cortex_emu_write32(handle, 0xe000e014, 149);        // SysTick reload 150 cycles
+            ex.cortex_emu_write32(handle, 0xe000e018, 0);
+            ex.cortex_emu_write32(handle, 0xe000e010, 7);
+        },
+        onTick(ex, handle, elapsed) {
+            tickCallbacks++;
+            assert.ok(elapsed > 0);
+        },
+    });
+
+    assert.equal(report.faults, 0);
+    assert.ok(tickCallbacks >= 3, 'onTick stimulus callback invoked periodically');
+    assert.equal(report.activeVtor, '0x8001000', 'relocated VTOR discovered');
+    assert.equal(report.vectorsDetected, 2, 'vectors discovered from relocated VTOR');
+
+    const epilogueFn = report.routines.find(r => r.name === 'shared_epilogue_fn');
+    assert.ok(epilogueFn && epilogueFn.calls === 10, 'shared_epilogue_fn called 10 times');
+    assert.ok(epilogueFn.hybridWcetCycles < 30, `shared epilogue must not inflate hybrid WCET (got ${epilogueFn.hybridWcetCycles})`);
+
+    const epilogueLoop = report.loops.find(l => l.branchPc === '0x8000068');
+    if (epilogueLoop) {
+        assert.equal(epilogueLoop.maxIters, 1, 'shared epilogue backward branch must reset per call (maxIters=1, not 10)');
+    }
+
+    const tailCaller = report.routines.find(r => r.name === 'tail_caller');
+    assert.ok(tailCaller && tailCaller.hybridWcetCycles < 30, `tail_caller must not inflate hybrid WCET (got ${tailCaller?.hybridWcetCycles})`);
+
+    assert.ok(Array.isArray(report.rta) && report.rta.length >= 1, 'automatic ISR RTA populated');
+    const systickRta = report.rta.find(t => t.id.includes('SysTick_Handler'));
+    assert.ok(systickRta && systickRta.priority === 1 && systickRta.schedulable, 'SysTick RTA includes NVIC priority');
 });

@@ -2761,6 +2761,16 @@ static void wcet_close_loop(wcet_loop_t *loop, uint32_t iters) {
     if (iters > loop->max_iters) loop->max_iters = iters;
     loop->total_iters += iters;
     loop->active_iters = 0u;
+    loop->active_depth = 0u;
+}
+
+static void wcet_close_loops_for_depth(cortex_emu_t *emu, uint32_t depth) {
+    for (uint32_t i = 0; i < emu->wcet_loop_count; i++) {
+        wcet_loop_t *l = &emu->wcet_loops[i];
+        if (l->active_iters > 0u && l->active_depth >= depth) {
+            wcet_close_loop(l, l->active_iters);
+        }
+    }
 }
 
 void emu_wcet_on_exception_enter(cortex_emu_t *emu, int32_t exc_num, uint32_t handler_pc) {
@@ -2776,6 +2786,7 @@ void emu_wcet_on_exception_enter(cortex_emu_t *emu, int32_t exc_num, uint32_t ha
 
 void emu_wcet_on_exception_exit(cortex_emu_t *emu) {
     while (emu->wcet_stack_depth > 0u) {
+        wcet_close_loops_for_depth(emu, emu->wcet_stack_depth);
         wcet_frame_t frame = emu->wcet_stack[--emu->wcet_stack_depth];
         uint64_t end_cycle = emu->total_cycles + emu->exception_return_penalty;
         uint64_t inclusive = end_cycle >= frame.start_cycle ? (end_cycle - frame.start_cycle) : 0u;
@@ -2816,6 +2827,7 @@ static void emu_wcet_on_step(cortex_emu_t *emu, uint32_t pc, uint32_t hw, uint32
     if (emu->wcet_stack_depth > 0u) {
         wcet_frame_t *top = &emu->wcet_stack[emu->wcet_stack_depth - 1u];
         if (!top->is_isr && next_pc == top->return_pc) {
+            wcet_close_loops_for_depth(emu, emu->wcet_stack_depth);
             wcet_frame_t frame = emu->wcet_stack[--emu->wcet_stack_depth];
             uint64_t inclusive = emu->total_cycles >= frame.start_cycle ? (emu->total_cycles - frame.start_cycle) : 0u;
             uint64_t self_cycles = inclusive >= frame.child_cycles ? (inclusive - frame.child_cycles) : 0u;
@@ -2825,10 +2837,18 @@ static void emu_wcet_on_step(cortex_emu_t *emu, uint32_t pc, uint32_t hw, uint32
         }
     }
 
+    int is_return_insn = (!is_thumb32 && ((hw & 0xFFF8u) == 0x4770u || (hw & 0xFF00u) == 0xBD00u)) ||
+                         (is_thumb32 && (hw & 0xFFD0u) == 0xE890u && (hw2 & 0x8000u) != 0u);
+    if (is_return_insn) {
+        wcet_close_loops_for_depth(emu, emu->wcet_stack_depth);
+        return;
+    }
+
     if (next_pc <= pc && next_pc != pc) {
         for (uint32_t i = 0; i < emu->wcet_loop_count; i++) {
             wcet_loop_t *l = &emu->wcet_loops[i];
             if (l->branch_pc == pc && l->target_pc == next_pc) {
+                if (l->active_iters == 0u) l->active_depth = emu->wcet_stack_depth;
                 l->active_iters++;
                 return;
             }
@@ -2842,6 +2862,7 @@ static void emu_wcet_on_step(cortex_emu_t *emu, uint32_t pc, uint32_t hw, uint32
             l->max_iters = 0u;
             l->total_iters = 0u;
             l->active_iters = 1u;
+            l->active_depth = emu->wcet_stack_depth;
         }
     } else if (next_pc > pc) {
         for (uint32_t i = 0; i < emu->wcet_loop_count; i++) {

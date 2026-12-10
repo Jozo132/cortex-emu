@@ -81,6 +81,7 @@ typedef struct {
     uint32_t max_iters;
     uint32_t total_iters;
     uint32_t active_iters;
+    uint32_t active_depth;
 } wcet_loop_t;
 
 typedef struct {
