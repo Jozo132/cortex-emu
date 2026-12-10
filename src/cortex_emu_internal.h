@@ -57,6 +57,46 @@ typedef struct {
 #define UART_TX_BUF_SIZE 16
 #define ADC_CHANNELS 16
 #define GPIO_TRACE_MAX 256
+#define WCET_MAX_ROUTINES 128
+#define WCET_MAX_LOOPS 128
+#define WCET_MAX_EDGES 128
+#define WCET_CALL_STACK_MAX 32
+
+typedef struct {
+    uint32_t entry_pc;
+    uint32_t call_count;
+    uint32_t min_cycles;
+    uint32_t max_cycles;
+    uint32_t max_self_cycles;
+    uint64_t total_cycles;
+    uint16_t exception_num;
+    uint16_t is_isr;
+} wcet_routine_t;
+
+typedef struct {
+    uint32_t branch_pc;
+    uint32_t target_pc;
+    uint32_t exec_count;
+    uint32_t min_iters;
+    uint32_t max_iters;
+    uint32_t total_iters;
+    uint32_t active_iters;
+} wcet_loop_t;
+
+typedef struct {
+    uint32_t src_pc;
+    uint32_t dst_pc;
+    uint32_t count;
+} wcet_edge_t;
+
+typedef struct {
+    uint32_t entry_pc;
+    uint32_t return_pc;
+    uint64_t start_cycle;
+    uint64_t child_cycles;
+    uint16_t exception_num;
+    uint8_t is_isr;
+} wcet_frame_t;
 
 #define PERIPH_NOT_HANDLED 0xDEAD0000u
 
@@ -655,6 +695,17 @@ struct cortex_emu {
     int32_t gpio_trace_idx;
     int gpio_trace_enabled;
 
+    /* ── Opt-in WCET Profiler ───────────────────────────────────────── */
+    uint8_t wcet_enabled;
+    uint32_t wcet_routine_count;
+    uint32_t wcet_loop_count;
+    uint32_t wcet_edge_count;
+    uint32_t wcet_stack_depth;
+    wcet_routine_t wcet_routines[WCET_MAX_ROUTINES];
+    wcet_loop_t wcet_loops[WCET_MAX_LOOPS];
+    wcet_edge_t wcet_edges[WCET_MAX_EDGES];
+    wcet_frame_t wcet_stack[WCET_CALL_STACK_MAX];
+
     /* ── Flat Memory Buffer (MUST be last — ~768 KB) ────────────────── */
     uint8_t *extended_memory;
     uint8_t mem[CORTEX_EMU_MEM_SIZE];
@@ -845,6 +896,8 @@ uint32_t emu_get_irq_priority(const cortex_emu_t *emu, int32_t irqn);
 uint32_t emu_get_sys_exception_priority(const cortex_emu_t *emu, int32_t exc_num);
 uint32_t emu_get_active_exception_priority(const cortex_emu_t *emu);
 int emu_evaluate_condition(const cortex_emu_t *emu, uint32_t cond);
+void emu_wcet_on_exception_enter(cortex_emu_t *emu, int32_t exc_num, uint32_t handler_pc);
+void emu_wcet_on_exception_exit(cortex_emu_t *emu);
 
 /* Shadow stack */
 static inline void emu_record_shadow_stack(cortex_emu_t *e, uint32_t pc, uint32_t sp) {

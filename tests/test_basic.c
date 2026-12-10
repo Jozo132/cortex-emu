@@ -1225,6 +1225,41 @@ static void test_mcu_support_matrix(void) {
     cortex_emu_destroy(ra8);
 }
 
+static void test_wcet_profiler(void) {
+    cortex_emu_t *m = cortex_emu_create();
+    if (!m) die("WCET profiler allocation");
+    cortex_emu_configure(m, CORTEX_EMU_CORE_M0PLUS, 0x08000000u, 32768u, 0x20000000u, 6144u, 48000000u);
+    if (cortex_emu_set_device(m, CORTEX_EMU_DEVICE_STM32C0)) die("WCET profiler device select");
+    cortex_emu_load_flash(m, 0x00u, 0x20001800u);
+    cortex_emu_load_flash(m, 0x04u, 0x08000041u);
+    /* 0x40: MOVS R0, #4 (2004); BL +0x1A -> 0x60 (F000 F80D); BLX R4 (47A0); B . (E7FE) */
+    cortex_emu_load_flash(m, 0x40u, 0xf0002004u);
+    cortex_emu_load_flash(m, 0x44u, 0x47a0f80du);
+    cortex_emu_load_flash(m, 0x48u, 0xe7fee7feu);
+    /* 0x60 (worker): SUBS R0, #1 (3801); BNE 0x60 (D1FD); BX LR (4770) */
+    cortex_emu_load_flash(m, 0x60u, 0xd1fd3801u);
+    cortex_emu_load_flash(m, 0x64u, 0x46c04770u);
+    /* 0x70 (indirect target): ADDS R1, #1 (3101); BX LR (4770) */
+    cortex_emu_load_flash(m, 0x70u, 0x47703101u);
+
+    cortex_emu_reset(m);
+    cortex_emu_set_reg(m, 4, 0x08000071u);
+    cortex_emu_set_wcet_enabled(m, 1u);
+    cortex_emu_run(m, 100u);
+    if (cortex_emu_wcet_routine_count(m) != 2u || cortex_emu_wcet_loop_count(m) != 1u || cortex_emu_wcet_edge_count(m) != 1u)
+        die("WCET profiler counts");
+    if (cortex_emu_wcet_routine_get(m, 0u, 0u) != 0x08000060u || cortex_emu_wcet_routine_get(m, 0u, 1u) != 1u ||
+        cortex_emu_wcet_routine_get(m, 0u, 3u) == 0u)
+        die("WCET profiler routine timing");
+    if (cortex_emu_wcet_loop_get(m, 0u, 0u) != 0x08000062u || cortex_emu_wcet_loop_get(m, 0u, 1u) != 0x08000060u ||
+        cortex_emu_wcet_loop_get(m, 0u, 4u) != 4u)
+        die("WCET profiler loop bound");
+    if (cortex_emu_wcet_edge_get(m, 0u, 0u) != 0x08000046u || cortex_emu_wcet_edge_get(m, 0u, 1u) != 0x08000070u ||
+        cortex_emu_wcet_edge_get(m, 0u, 2u) != 1u)
+        die("WCET profiler indirect edge");
+    cortex_emu_destroy(m);
+}
+
 static uint32_t dummy_custom_cb(cortex_emu_t *emu, void *ctx, uint32_t op, uint32_t addr, uint32_t width, uint32_t val) {
     (void)emu;
     (void)op;
@@ -1932,6 +1967,7 @@ static void test_rp2350_timer_alarm(void) {
 
 int main(int argc, char **argv) {
     test_mcu_support_matrix();
+    test_wcet_profiler();
     test_mpu_enforcement();
     test_rtc_bkp_syscfg_and_custom_cores();
     if (argc == 3) {

@@ -271,6 +271,7 @@ static void emu_set_exception_target(cortex_emu_t *emu, int32_t exc_num, uint32_
     emu->xpsr = (emu->xpsr & 0xFFFFFE00u) | (uint32_t)(exc_num & 0x1FF);
     emu->xpsr = (emu->xpsr & ~0x01000000u) | ((vector_addr & 1u) << 24);
     emu->it_state = 0;
+    if (emu->wcet_enabled) emu_wcet_on_exception_enter(emu, exc_num, vector_addr & ~1u);
 }
 
 void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num) {
@@ -379,6 +380,7 @@ void emu_exit_exception(cortex_emu_t *emu, uint32_t exc_return) {
         /* Cortex-M0 architectural unstack/return latency. It is charged by the
            execution loop after the EXC_RETURN instruction completes. */
         if (emu->core_type <= CORTEX_EMU_CORE_M0PLUS) emu->exception_return_penalty += 15u;
+        if (emu->wcet_enabled) emu_wcet_on_exception_exit(emu);
         return;
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) emu->exception_return_penalty += 15u;
@@ -418,4 +420,5 @@ void emu_exit_exception(cortex_emu_t *emu, uint32_t exc_return) {
     }
     emu->regs[13] = sp;
     emu->active_exception = (int32_t)(emu->xpsr & 0x1FF);
+    if (emu->wcet_enabled) emu_wcet_on_exception_exit(emu);
 }

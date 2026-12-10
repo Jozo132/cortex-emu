@@ -2709,6 +2709,214 @@ void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
+ *  Opt-in WCET Profiler (routines, ISRs, loops, indirect edges)
+ * ═══════════════════════════════════════════════════════════════════════ */
+
+static void wcet_record_routine(cortex_emu_t *emu, uint32_t entry_pc, uint16_t exception_num, uint8_t is_isr, uint64_t inclusive,
+                                uint64_t self_cycles) {
+    uint32_t inc32 = inclusive > UINT32_MAX ? UINT32_MAX : (uint32_t)inclusive;
+    uint32_t self32 = self_cycles > UINT32_MAX ? UINT32_MAX : (uint32_t)self_cycles;
+    for (uint32_t i = 0; i < emu->wcet_routine_count; i++) {
+        wcet_routine_t *r = &emu->wcet_routines[i];
+        if (r->entry_pc == entry_pc && r->exception_num == exception_num) {
+            r->call_count++;
+            if (inc32 < r->min_cycles) r->min_cycles = inc32;
+            if (inc32 > r->max_cycles) r->max_cycles = inc32;
+            if (self32 > r->max_self_cycles) r->max_self_cycles = self32;
+            r->total_cycles += inclusive;
+            return;
+        }
+    }
+    if (emu->wcet_routine_count < WCET_MAX_ROUTINES) {
+        wcet_routine_t *r = &emu->wcet_routines[emu->wcet_routine_count++];
+        r->entry_pc = entry_pc;
+        r->call_count = 1u;
+        r->min_cycles = inc32;
+        r->max_cycles = inc32;
+        r->max_self_cycles = self32;
+        r->total_cycles = inclusive;
+        r->exception_num = exception_num;
+        r->is_isr = is_isr;
+    }
+}
+
+static void wcet_record_edge(cortex_emu_t *emu, uint32_t src_pc, uint32_t dst_pc) {
+    for (uint32_t i = 0; i < emu->wcet_edge_count; i++) {
+        if (emu->wcet_edges[i].src_pc == src_pc && emu->wcet_edges[i].dst_pc == dst_pc) {
+            emu->wcet_edges[i].count++;
+            return;
+        }
+    }
+    if (emu->wcet_edge_count < WCET_MAX_EDGES) {
+        wcet_edge_t *e = &emu->wcet_edges[emu->wcet_edge_count++];
+        e->src_pc = src_pc;
+        e->dst_pc = dst_pc;
+        e->count = 1u;
+    }
+}
+
+static void wcet_close_loop(wcet_loop_t *loop, uint32_t iters) {
+    loop->exec_count++;
+    if (loop->exec_count == 1u || iters < loop->min_iters) loop->min_iters = iters;
+    if (iters > loop->max_iters) loop->max_iters = iters;
+    loop->total_iters += iters;
+    loop->active_iters = 0u;
+}
+
+void emu_wcet_on_exception_enter(cortex_emu_t *emu, int32_t exc_num, uint32_t handler_pc) {
+    if (emu->wcet_stack_depth >= WCET_CALL_STACK_MAX) return;
+    wcet_frame_t *frame = &emu->wcet_stack[emu->wcet_stack_depth++];
+    frame->entry_pc = handler_pc;
+    frame->return_pc = 0u;
+    frame->start_cycle = emu->total_cycles;
+    frame->child_cycles = 0u;
+    frame->exception_num = (uint16_t)(exc_num & 0x1FF);
+    frame->is_isr = 1u;
+}
+
+void emu_wcet_on_exception_exit(cortex_emu_t *emu) {
+    while (emu->wcet_stack_depth > 0u) {
+        wcet_frame_t frame = emu->wcet_stack[--emu->wcet_stack_depth];
+        uint64_t end_cycle = emu->total_cycles + emu->exception_return_penalty;
+        uint64_t inclusive = end_cycle >= frame.start_cycle ? (end_cycle - frame.start_cycle) : 0u;
+        uint64_t self_cycles = inclusive >= frame.child_cycles ? (inclusive - frame.child_cycles) : 0u;
+        wcet_record_routine(emu, frame.entry_pc, frame.exception_num, frame.is_isr, inclusive, self_cycles);
+        if (emu->wcet_stack_depth > 0u) emu->wcet_stack[emu->wcet_stack_depth - 1u].child_cycles += inclusive;
+        if (frame.is_isr) break;
+    }
+}
+
+static void emu_wcet_on_step(cortex_emu_t *emu, uint32_t pc, uint32_t hw, uint32_t hw2, int is_thumb32, uint32_t next_pc) {
+    int is_call = 0;
+    if (is_thumb32) {
+        if ((hw & 0xF800u) == 0xF000u && (hw2 & 0xD000u) == 0xD000u) is_call = 1; /* BL */
+    } else {
+        if ((hw & 0xFF87u) == 0x4780u) {
+            is_call = 1; /* BLX Rm */
+            wcet_record_edge(emu, pc, next_pc);
+        } else if ((hw & 0xFF87u) == 0x4700u) {
+            uint32_t rm = (hw >> 3) & 0xFu;
+            if (rm != 14u) wcet_record_edge(emu, pc, next_pc); /* Indirect BX Rm */
+        }
+    }
+
+    if (is_call) {
+        if (emu->wcet_stack_depth < WCET_CALL_STACK_MAX) {
+            wcet_frame_t *frame = &emu->wcet_stack[emu->wcet_stack_depth++];
+            frame->entry_pc = next_pc;
+            frame->return_pc = pc + (is_thumb32 ? 4u : 2u);
+            frame->start_cycle = emu->total_cycles;
+            frame->child_cycles = 0u;
+            frame->exception_num = 0u;
+            frame->is_isr = 0u;
+        }
+        return;
+    }
+
+    if (emu->wcet_stack_depth > 0u) {
+        wcet_frame_t *top = &emu->wcet_stack[emu->wcet_stack_depth - 1u];
+        if (!top->is_isr && next_pc == top->return_pc) {
+            wcet_frame_t frame = emu->wcet_stack[--emu->wcet_stack_depth];
+            uint64_t inclusive = emu->total_cycles >= frame.start_cycle ? (emu->total_cycles - frame.start_cycle) : 0u;
+            uint64_t self_cycles = inclusive >= frame.child_cycles ? (inclusive - frame.child_cycles) : 0u;
+            wcet_record_routine(emu, frame.entry_pc, 0u, 0u, inclusive, self_cycles);
+            if (emu->wcet_stack_depth > 0u) emu->wcet_stack[emu->wcet_stack_depth - 1u].child_cycles += inclusive;
+            return;
+        }
+    }
+
+    if (next_pc <= pc && next_pc != pc) {
+        for (uint32_t i = 0; i < emu->wcet_loop_count; i++) {
+            wcet_loop_t *l = &emu->wcet_loops[i];
+            if (l->branch_pc == pc && l->target_pc == next_pc) {
+                l->active_iters++;
+                return;
+            }
+        }
+        if (emu->wcet_loop_count < WCET_MAX_LOOPS) {
+            wcet_loop_t *l = &emu->wcet_loops[emu->wcet_loop_count++];
+            l->branch_pc = pc;
+            l->target_pc = next_pc;
+            l->exec_count = 0u;
+            l->min_iters = 0u;
+            l->max_iters = 0u;
+            l->total_iters = 0u;
+            l->active_iters = 1u;
+        }
+    } else if (next_pc > pc) {
+        for (uint32_t i = 0; i < emu->wcet_loop_count; i++) {
+            wcet_loop_t *l = &emu->wcet_loops[i];
+            if (l->branch_pc == pc && l->active_iters > 0u) {
+                wcet_close_loop(l, l->active_iters + 1u);
+                return;
+            }
+        }
+    }
+}
+
+void cortex_emu_wcet_reset(cortex_emu_t *emu) {
+    if (!emu) return;
+    emu->wcet_routine_count = 0u;
+    emu->wcet_loop_count = 0u;
+    emu->wcet_edge_count = 0u;
+    emu->wcet_stack_depth = 0u;
+}
+
+void cortex_emu_set_wcet_enabled(cortex_emu_t *emu, uint32_t enabled) {
+    if (!emu) return;
+    emu->wcet_enabled = enabled ? 1u : 0u;
+    if (enabled) cortex_emu_wcet_reset(emu);
+}
+
+uint32_t cortex_emu_wcet_routine_count(const cortex_emu_t *emu) { return emu ? emu->wcet_routine_count : 0u; }
+
+uint32_t cortex_emu_wcet_routine_get(const cortex_emu_t *emu, uint32_t index, uint32_t field) {
+    if (!emu || index >= emu->wcet_routine_count) return 0u;
+    const wcet_routine_t *r = &emu->wcet_routines[index];
+    switch (field) {
+        case 0u: return r->entry_pc;
+        case 1u: return r->call_count;
+        case 2u: return r->min_cycles;
+        case 3u: return r->max_cycles;
+        case 4u: return r->max_self_cycles;
+        case 5u: return (uint32_t)(r->total_cycles & 0xFFFFFFFFu);
+        case 6u: return (uint32_t)(r->total_cycles >> 32);
+        case 7u: return r->exception_num;
+        default: return 0u;
+    }
+}
+
+uint32_t cortex_emu_wcet_loop_count(const cortex_emu_t *emu) { return emu ? emu->wcet_loop_count : 0u; }
+
+uint32_t cortex_emu_wcet_loop_get(const cortex_emu_t *emu, uint32_t index, uint32_t field) {
+    if (!emu || index >= emu->wcet_loop_count) return 0u;
+    const wcet_loop_t *l = &emu->wcet_loops[index];
+    uint32_t max_it = l->active_iters > l->max_iters ? l->active_iters : l->max_iters;
+    switch (field) {
+        case 0u: return l->branch_pc;
+        case 1u: return l->target_pc;
+        case 2u: return l->exec_count;
+        case 3u: return l->min_iters;
+        case 4u: return max_it;
+        case 5u: return l->total_iters + l->active_iters;
+        default: return 0u;
+    }
+}
+
+uint32_t cortex_emu_wcet_edge_count(const cortex_emu_t *emu) { return emu ? emu->wcet_edge_count : 0u; }
+
+uint32_t cortex_emu_wcet_edge_get(const cortex_emu_t *emu, uint32_t index, uint32_t field) {
+    if (!emu || index >= emu->wcet_edge_count) return 0u;
+    const wcet_edge_t *e = &emu->wcet_edges[index];
+    switch (field) {
+        case 0u: return e->src_pc;
+        case 1u: return e->dst_pc;
+        case 2u: return e->count;
+        default: return 0u;
+    }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
  *  Execution Loop (step / run)
  * ═══════════════════════════════════════════════════════════════════════ */
 
@@ -2811,8 +3019,10 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         }
 
         uint32_t cycles;
-        if ((hw >> 11) >= 0x1D) {
-            uint32_t hw2 = cortex_emu_read16(emu, pc + 2);
+        uint32_t hw2 = 0;
+        int is_thumb32 = (hw >> 11) >= 0x1D;
+        if (is_thumb32) {
+            hw2 = cortex_emu_read16(emu, pc + 2);
             emu->regs[15] = pc + 4;
             cycles = emu_exec_thumb32(emu, hw, hw2);
         } else {
@@ -2825,7 +3035,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
            bodies materially shorter than the powered timing captures. */
         if (emu->core_type <= CORTEX_EMU_CORE_M0PLUS && pc >= emu->flash_base && pc < emu->flash_base + emu->flash_size) {
             uint32_t wait_states = emu->flash_acr & 7u;
-            uint32_t halfwords = (hw >> 11) >= 0x1Du ? 2u : 1u;
+            uint32_t halfwords = is_thumb32 ? 2u : 1u;
             cycles += wait_states * halfwords;
         }
         cycles += emu->exception_return_penalty;
@@ -2836,6 +3046,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         emu_uart_tick(emu, cycles);
         emu_iwdg_tick(emu, cycles);
         emu->total_cycles += (uint64_t)cycles;
+        if (emu->wcet_enabled) emu_wcet_on_step(emu, pc, hw, hw2, is_thumb32, emu->regs[15]);
         emu_debug_scope_sample(emu);
         return cycles;
     }
@@ -2951,12 +3162,13 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
     }
 
     uint32_t cycles;
+    uint32_t hw2 = 0;
+    int is_thumb32 = (hw >> 11) >= 0x1D;
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && emu->halted) return 0;
     emu->pending_bus_fault = 0;
     emu->pending_mem_fault = 0;
     emu->in_cpu_exec = 1;
-    if ((hw >> 11) >= 0x1D) {
-        uint32_t hw2 = 0;
+    if (is_thumb32) {
         if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
             hw2 = cortex_emu_read16(emu, pc + 2);
             if (emu->halted) {
@@ -3000,6 +3212,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && (emu->dma_stream_control & 1u)) emu_dma_tick(emu);
     emu->total_cycles += (uint64_t)cycles;
+    if (emu->wcet_enabled) emu_wcet_on_step(emu, pc, hw, hw2, is_thumb32, emu->regs[15]);
     if (emu->profile_active)
         profile_lifecycle(emu, CORTEX_EMU_CUSTOM_TICK, cycles);
     else if (emu->device_type == CORTEX_EMU_DEVICE_CUSTOM)

@@ -443,6 +443,16 @@ uint32_t cortex_emu_get_it_state(const cortex_emu_t *emu);
 uint32_t cortex_emu_get_xpsr(const cortex_emu_t *emu);
 void cortex_emu_set_reg_trace_enabled(cortex_emu_t *emu, uint32_t enabled);
 
+/* Opt-in WCET profiler (routines, ISRs, loops, indirect edges; zero overhead when off) */
+void cortex_emu_set_wcet_enabled(cortex_emu_t *emu, uint32_t enabled);
+void cortex_emu_wcet_reset(cortex_emu_t *emu);
+uint32_t cortex_emu_wcet_routine_count(const cortex_emu_t *emu);
+uint32_t cortex_emu_wcet_routine_get(const cortex_emu_t *emu, uint32_t index, uint32_t field);
+uint32_t cortex_emu_wcet_loop_count(const cortex_emu_t *emu);
+uint32_t cortex_emu_wcet_loop_get(const cortex_emu_t *emu, uint32_t index, uint32_t field);
+uint32_t cortex_emu_wcet_edge_count(const cortex_emu_t *emu);
+uint32_t cortex_emu_wcet_edge_get(const cortex_emu_t *emu, uint32_t index, uint32_t field);
+
 #if defined(__wasm__)
 #pragma GCC visibility pop
 #endif

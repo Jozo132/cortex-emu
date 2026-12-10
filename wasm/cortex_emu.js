@@ -631,6 +631,14 @@ class CortexEmu {
     getPcTrace(handle, index)          { return this._ex.cortex_emu_get_pc_trace  (handle, index) >>> 0 }
     getRegTrace(handle, entry, regIdx) { return this._ex.cortex_emu_get_reg_trace (handle, entry, regIdx) >>> 0 }
     setRegTraceEnabled(handle, enabled) { this._ex.cortex_emu_set_reg_trace_enabled(handle, enabled ? 1 : 0) }
+    setWcetEnabled(handle, enabled)    { this._ex.cortex_emu_set_wcet_enabled(handle, enabled ? 1 : 0) }
+    wcetReset(handle)                  { this._ex.cortex_emu_wcet_reset(handle) }
+    wcetRoutineCount(handle)           { return this._ex.cortex_emu_wcet_routine_count(handle) >>> 0 }
+    wcetRoutineGet(handle, idx, field) { return this._ex.cortex_emu_wcet_routine_get(handle, idx, field) >>> 0 }
+    wcetLoopCount(handle)              { return this._ex.cortex_emu_wcet_loop_count(handle) >>> 0 }
+    wcetLoopGet(handle, idx, field)    { return this._ex.cortex_emu_wcet_loop_get(handle, idx, field) >>> 0 }
+    wcetEdgeCount(handle)              { return this._ex.cortex_emu_wcet_edge_count(handle) >>> 0 }
+    wcetEdgeGet(handle, idx, field)    { return this._ex.cortex_emu_wcet_edge_get(handle, idx, field) >>> 0 }
 
     // ── Shadow stack ──────────────────────────────────────────────────────
 
