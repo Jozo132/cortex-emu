@@ -581,6 +581,22 @@ struct cortex_emu {
     uint32_t crc_idr;
     uint32_t crc_cr;
     uint32_t crc_init;
+    uint32_t rtc_tr;
+    uint32_t rtc_dr;
+    uint32_t rtc_icsr;
+    uint32_t rtc_prer;
+    uint32_t rtc_cr;
+    uint32_t rtc_alrmar;
+    uint32_t rtc_sr;
+    uint32_t rtc_cnt;
+    uint32_t rtc_alr;
+    uint32_t rtc_prl;
+    uint8_t rtc_wpr_stage;
+    uint8_t rtc_unlocked;
+    uint16_t bkp_dr[10];
+    uint32_t bkp_rtccr;
+    uint32_t bkp_cr;
+    uint32_t bkp_csr;
 
     /* ── Debugger State ─────────────────────────────────────────────── */
     uint32_t breakpoints[MAX_BREAKPOINTS];
@@ -767,6 +783,12 @@ uint32_t emu_crc_read(cortex_emu_t *emu, uint32_t addr);
 void emu_crc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_crc_write_data(cortex_emu_t *emu, uint32_t value, uint32_t bits);
 void emu_crc_reset(cortex_emu_t *emu);
+uint32_t emu_rtc_read(cortex_emu_t *emu, uint32_t addr);
+void emu_rtc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_rtc_reset(cortex_emu_t *emu);
+uint32_t emu_bkp_read(cortex_emu_t *emu, uint32_t addr);
+void emu_bkp_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_bkp_reset(cortex_emu_t *emu);
 
 /* Exception handling */
 static inline int32_t emu_irq_count(const cortex_emu_t *emu) {

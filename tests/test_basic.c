@@ -997,6 +997,77 @@ static void test_mcu_support_matrix(void) {
     }
 }
 
+static uint32_t dummy_custom_cb(cortex_emu_t *emu, void *ctx, uint32_t op, uint32_t addr, uint32_t width, uint32_t val) {
+    (void)emu;
+    (void)op;
+    (void)width;
+    (void)val;
+    uint32_t *hits = (uint32_t *)ctx;
+    (*hits)++;
+    return addr ^ 0x55AAu;
+}
+
+static void test_rtc_bkp_syscfg_and_custom_cores(void) {
+    /* 1. Custom device callbacks on M7 and M33 */
+    const uint32_t custom_cores[] = {CORTEX_EMU_CORE_M33, CORTEX_EMU_CORE_M7};
+    for (unsigned i = 0; i < 2; i++) {
+        cortex_emu_t *m = cortex_emu_create();
+        uint32_t hits = 0;
+        cortex_emu_configure(m, custom_cores[i], 0x08000000u, 32768u, 0x20000000u, 4096u, 48000000u);
+        if (cortex_emu_set_custom_device(m, CORTEX_EMU_CUSTOM_ABI_VERSION, dummy_custom_cb, &hits)) die("M7/M33 custom device select");
+        if (cortex_emu_read32(m, 0x40001234u) != (0x40001234u ^ 0x55AAu) || hits == 0) die("M7/M33 custom MMIO read");
+        cortex_emu_destroy(m);
+    }
+
+    /* 2. STM32F103 RTC + BKP */
+    cortex_emu_t *f1 = cortex_emu_create();
+    cortex_emu_configure(f1, CORTEX_EMU_CORE_M3, 0x08000000u, 65536u, 0x20000000u, 20480u, 8000000u);
+    if (cortex_emu_set_device(f1, CORTEX_EMU_DEVICE_STM32F103)) die("F103 RTC/BKP select");
+    cortex_emu_reset(f1);
+    cortex_emu_write32(f1, 0x40006C04u, 0xBEEFu);
+    if (cortex_emu_read32(f1, 0x40006C04u) != 0u) die("F103 BKP clock gate");
+    cortex_emu_write32(f1, 0x4002101Cu, 1u << 27); /* RCC_APB1ENR.BKPEN */
+    cortex_emu_write32(f1, 0x40006C04u, 0xBEEFu);
+    if (cortex_emu_read32(f1, 0x40006C04u) != 0xBEEFu) die("F103 BKP DR1 write/read");
+    cortex_emu_write32(f1, 0x40002818u, 0x1234u); /* ignored while CNF=0 */
+    if (cortex_emu_read32(f1, 0x40002818u) != 0u) die("F103 RTC requires CNF");
+    cortex_emu_write32(f1, 0x40002804u, 0x10u); /* CRL.CNF=1 */
+    cortex_emu_write32(f1, 0x40002818u, 0x1234u);
+    cortex_emu_write32(f1, 0x4000281Cu, 0x5678u);
+    if (cortex_emu_read32(f1, 0x40002818u) != 0x1234u || cortex_emu_read32(f1, 0x4000281Cu) != 0x5678u) die("F103 RTC CNT write/read");
+    cortex_emu_destroy(f1);
+
+    /* 3. STM32C011 RTC WPR unlock + INIT/INITF + TR/DR */
+    cortex_emu_t *c0 = cortex_emu_create();
+    cortex_emu_configure(c0, CORTEX_EMU_CORE_M0PLUS, 0x08000000u, 32768u, 0x20000000u, 6144u, 12000000u);
+    if (cortex_emu_set_device(c0, CORTEX_EMU_DEVICE_STM32C0)) die("C011 RTC select");
+    cortex_emu_reset(c0);
+    cortex_emu_write32(c0, 0x4000280Cu, 0x80u); /* locked */
+    if (cortex_emu_read32(c0, 0x4000280Cu) & 0x40u) die("C011 RTC WPR lock");
+    cortex_emu_write32(c0, 0x40002824u, 0xCAu);
+    cortex_emu_write32(c0, 0x40002824u, 0x53u);
+    cortex_emu_write32(c0, 0x4000280Cu, 0x80u); /* INIT=1 -> INITF=1 */
+    if ((cortex_emu_read32(c0, 0x4000280Cu) & 0x40u) == 0) die("C011 RTC INITF");
+    cortex_emu_write32(c0, 0x40002800u, 0x00123456u);
+    if (cortex_emu_read32(c0, 0x40002800u) != 0x00123456u) die("C011 RTC TR write/read");
+    cortex_emu_destroy(c0);
+
+    /* 4. STM32F401 SYSCFG + EXTI */
+    cortex_emu_t *f4 = cortex_emu_create();
+    cortex_emu_configure(f4, CORTEX_EMU_CORE_M4, 0x08000000u, 262144u, 0x20000000u, 65536u, 16000000u);
+    if (cortex_emu_set_device(f4, CORTEX_EMU_DEVICE_STM32F401)) die("F401 SYSCFG/EXTI select");
+    cortex_emu_reset(f4);
+    cortex_emu_write32(f4, 0x40023844u, 1u << 14); /* RCC_APB2ENR.SYSCFGEN */
+    cortex_emu_write32(f4, 0x40013808u, 0x0012u);  /* SYSCFG_EXTICR1 */
+    if (cortex_emu_read32(f4, 0x40013808u) != 0x0012u) die("F401 SYSCFG EXTICR1");
+    cortex_emu_write32(f4, 0x40013C00u, 1u); /* EXTI_IMR line 0 */
+    cortex_emu_write32(f4, 0x40013C10u, 1u); /* EXTI_SWIER line 0 */
+    if ((cortex_emu_read32(f4, 0x40013C14u) & 1u) == 0) die("F401 EXTI PR pending");
+    cortex_emu_write32(f4, 0x40013C14u, 1u); /* rc_w1 clear */
+    if (cortex_emu_read32(f4, 0x40013C14u) != 0u) die("F401 EXTI PR clear");
+    cortex_emu_destroy(f4);
+}
+
 static void test_f103_gpio_lock(void) {
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine) die("F103 GPIO allocation");
@@ -1634,6 +1705,7 @@ static void test_rp2350_timer_alarm(void) {
 int main(int argc, char **argv) {
     test_mcu_support_matrix();
     test_mpu_enforcement();
+    test_rtc_bkp_syscfg_and_custom_cores();
     if (argc == 3) {
         test_archived_probe_images(argv[1], argv[2]);
         return 0;

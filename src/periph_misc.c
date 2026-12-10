@@ -198,7 +198,7 @@ uint32_t emu_exti_read(cortex_emu_t *emu, uint32_t addr) {
         if (reg == 0x14) return emu->exti_pr;
         return 0;
     }
-    emu_reg_offset_t reg = addr - 0x40010400u;
+    emu_reg_offset_t reg = addr & 0x3FFu;
     if (reg == 0x00) return emu->exti_imr;
     if (reg == 0x04) return emu->exti_emr;
     if (reg == 0x08) return emu->exti_rtsr;
@@ -258,7 +258,7 @@ void emu_exti_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         } /* rc_w1 */
         return;
     }
-    emu_reg_offset_t reg = addr - 0x40010400u;
+    emu_reg_offset_t reg = addr & 0x3FFu;
     if (reg == 0x00) {
         emu->exti_imr = val;
         return;
@@ -321,7 +321,7 @@ uint32_t emu_syscfg_read(cortex_emu_t *emu, uint32_t addr) {
         if (reg == 0x18) return emu->syscfg_cfgr2;
         return 0;
     }
-    emu_reg_offset_t reg = addr - 0x40010000u;
+    emu_reg_offset_t reg = addr & 0x3FFu;
     if (reg == 0x00) return emu->syscfg_cfgr1;
     if (reg == 0x04 && emu->device_type == CORTEX_EMU_DEVICE_STM32F103) return emu->afio_mapr;
     if (reg == 0x08) return emu->syscfg_exticr[0];
@@ -361,7 +361,7 @@ void emu_syscfg_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         }
         return;
     }
-    emu_reg_offset_t reg = addr - 0x40010000u;
+    emu_reg_offset_t reg = addr & 0x3FFu;
     if (reg == 0x00) {
         emu->syscfg_cfgr1 = val;
         return;
@@ -595,6 +595,120 @@ void emu_crc_reset(cortex_emu_t *emu) {
     emu->crc_idr = 0;
     emu->crc_cr = 0;
     emu->crc_init = 0xFFFFFFFFu;
+}
+
+/* ── RTC & BKP ────────────────────────────────────────────────────────── */
+
+uint32_t emu_rtc_read(cortex_emu_t *emu, uint32_t addr) {
+    emu_reg_offset_t reg = addr & 0x3FFu;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+        if (reg == 0x00) return emu->rtc_cr & 0x07u;
+        if (reg == 0x04) return (emu->rtc_sr & 0x1Fu) | 0x28u; /* RTOFF=1, RSF=1 */
+        if (reg == 0x08) return (emu->rtc_prl >> 16) & 0x0Fu;
+        if (reg == 0x0C) return emu->rtc_prl & 0xFFFFu;
+        if (reg == 0x10) return (emu->rtc_prl >> 16) & 0x0Fu;
+        if (reg == 0x14) return emu->rtc_prl & 0xFFFFu;
+        if (reg == 0x18) return (emu->rtc_cnt >> 16) & 0xFFFFu;
+        if (reg == 0x1C) return emu->rtc_cnt & 0xFFFFu;
+        if (reg == 0x20) return (emu->rtc_alr >> 16) & 0xFFFFu;
+        if (reg == 0x24) return emu->rtc_alr & 0xFFFFu;
+        return 0;
+    }
+    if (reg == 0x00) return emu->rtc_tr;
+    if (reg == 0x04) return emu->rtc_dr;
+    if (reg == 0x08) return 0;
+    if (reg == 0x0C) return emu->rtc_icsr;
+    if (reg == 0x10) return emu->rtc_prer;
+    if (reg == 0x18) return emu->rtc_cr;
+    if (reg == 0x40) return emu->rtc_alrmar;
+    if (reg == 0x50) return emu->rtc_sr;
+    return 0;
+}
+
+void emu_rtc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    emu_reg_offset_t reg = addr & 0x3FFu;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+        if (reg == 0x00) emu->rtc_cr = val & 0x07u;
+        if (reg == 0x04) emu->rtc_sr = (emu->rtc_sr & (val & 0x0Fu)) | (val & 0x10u);
+        if (!(emu->rtc_sr & 0x10u)) return; /* CNF required for PRL/CNT/ALR writes */
+        if (reg == 0x08) emu->rtc_prl = (emu->rtc_prl & 0xFFFFu) | ((val & 0x0Fu) << 16);
+        if (reg == 0x0C) emu->rtc_prl = (emu->rtc_prl & 0xFFFF0000u) | (val & 0xFFFFu);
+        if (reg == 0x18) emu->rtc_cnt = (emu->rtc_cnt & 0xFFFFu) | ((val & 0xFFFFu) << 16);
+        if (reg == 0x1C) emu->rtc_cnt = (emu->rtc_cnt & 0xFFFF0000u) | (val & 0xFFFFu);
+        if (reg == 0x20) emu->rtc_alr = (emu->rtc_alr & 0xFFFFu) | ((val & 0xFFFFu) << 16);
+        if (reg == 0x24) emu->rtc_alr = (emu->rtc_alr & 0xFFFF0000u) | (val & 0xFFFFu);
+        return;
+    }
+    if (reg == 0x24) {
+        uint8_t key = (uint8_t)(val & 0xFFu);
+        if (key == 0xCAu) {
+            emu->rtc_wpr_stage = 1;
+        } else if (key == 0x53u && emu->rtc_wpr_stage == 1) {
+            emu->rtc_unlocked = 1;
+            emu->rtc_wpr_stage = 0;
+        } else {
+            emu->rtc_unlocked = 0;
+            emu->rtc_wpr_stage = 0;
+        }
+        return;
+    }
+    if (!emu->rtc_unlocked) return;
+    if (reg == 0x0C) {
+        emu->rtc_icsr = (val & 0x80u) ? ((val & 0x80u) | 0x60u) : 0x20u; /* INIT -> INITF|RSF */
+        return;
+    }
+    if (reg == 0x18) emu->rtc_cr = val;
+    if (reg == 0x40) emu->rtc_alrmar = val;
+    if (reg == 0x5C) emu->rtc_sr &= ~val;
+    if (emu->rtc_icsr & 0x40u) {
+        if (reg == 0x00) emu->rtc_tr = val & 0x007F7F7Fu;
+        if (reg == 0x04) emu->rtc_dr = val & 0x00FFFF3Fu;
+        if (reg == 0x10) emu->rtc_prer = val & 0x007F7FFFu;
+    }
+}
+
+void emu_rtc_reset(cortex_emu_t *emu) {
+    emu->rtc_tr = 0;
+    emu->rtc_dr = 0x00002101u;
+    emu->rtc_icsr = 0x20u;
+    emu->rtc_prer = 0x007F00FFu;
+    emu->rtc_cr = 0;
+    emu->rtc_alrmar = 0;
+    emu->rtc_sr = 0;
+    emu->rtc_cnt = 0;
+    emu->rtc_alr = 0xFFFFFFFFu;
+    emu->rtc_prl = 0x00008000u;
+    emu->rtc_wpr_stage = 0;
+    emu->rtc_unlocked = 0;
+}
+
+uint32_t emu_bkp_read(cortex_emu_t *emu, uint32_t addr) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && !(emu->rcc_apb1enr & (1u << 27))) return 0;
+    emu_reg_offset_t reg = addr & 0x3FFu;
+    if (reg >= 0x04 && reg <= 0x28 && (reg & 0x03u) == 0x00u) return emu->bkp_dr[(reg - 0x04) / 4u];
+    if (reg == 0x2C) return emu->bkp_rtccr;
+    if (reg == 0x30) return emu->bkp_cr;
+    if (reg == 0x34) return emu->bkp_csr;
+    return 0;
+}
+
+void emu_bkp_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && !(emu->rcc_apb1enr & (1u << 27))) return;
+    emu_reg_offset_t reg = addr & 0x3FFu;
+    if (reg >= 0x04 && reg <= 0x28 && (reg & 0x03u) == 0x00u) {
+        emu->bkp_dr[(reg - 0x04) / 4u] = (uint16_t)(val & 0xFFFFu);
+        return;
+    }
+    if (reg == 0x2C) emu->bkp_rtccr = val & 0x03FFu;
+    if (reg == 0x30) emu->bkp_cr = val & 0x03u;
+    if (reg == 0x34) emu->bkp_csr = val & 0x03FFu;
+}
+
+void emu_bkp_reset(cortex_emu_t *emu) {
+    memset(emu->bkp_dr, 0, sizeof(emu->bkp_dr));
+    emu->bkp_rtccr = 0;
+    emu->bkp_cr = 0;
+    emu->bkp_csr = 0;
 }
 
 void emu_iwdg_tick(cortex_emu_t *emu, uint32_t cycles) {

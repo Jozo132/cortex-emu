@@ -634,7 +634,7 @@ int cortex_emu_load_uf2_flash(cortex_emu_t *emu, const uint8_t *image, uint32_t 
 int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device) {
     if (!emu || device > CORTEX_EMU_DEVICE_CUSTOM) return -1;
     if (emu->extended_memory && device != CORTEX_EMU_DEVICE_GENERIC) return -1;
-    if (device == CORTEX_EMU_DEVICE_CUSTOM && emu->core_type > CORTEX_EMU_CORE_M4) return -1;
+    if (device == CORTEX_EMU_DEVICE_CUSTOM && emu->core_type > CORTEX_EMU_CORE_M7) return -1;
 #if !defined(__wasm__)
     if (device == CORTEX_EMU_DEVICE_CUSTOM && !emu->custom_callback) return -1;
 #endif
@@ -666,7 +666,7 @@ int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device) {
 }
 
 int cortex_emu_set_custom_device(cortex_emu_t *emu, uint32_t version, cortex_emu_custom_callback_t callback, void *context) {
-    if (!emu || version != CORTEX_EMU_CUSTOM_ABI_VERSION || !callback || emu->core_type > CORTEX_EMU_CORE_M4) return -1;
+    if (!emu || version != CORTEX_EMU_CUSTOM_ABI_VERSION || !callback || emu->core_type > CORTEX_EMU_CORE_M7) return -1;
     emu->custom_callback = callback;
     emu->custom_context = context;
     return cortex_emu_set_device(emu, CORTEX_EMU_DEVICE_CUSTOM);
@@ -933,6 +933,8 @@ void cortex_emu_reset(cortex_emu_t *emu) {
     emu->flash_locked = 1;
     emu->flash_key_stage = 0;
     emu_flash_reset(emu);
+    emu_rtc_reset(emu);
+    emu_bkp_reset(emu);
     emu_timer_reset(emu);
     emu_uart_reset(emu);
     emu_spi_reset(emu);
