@@ -8,6 +8,10 @@
         "format:check": "node scripts/format.js --check",
         "lint:registers": "node scripts/check_registers.js",
         "test:coverage": "node scripts/cpu-coverage.cjs --check && node --test tests/cpu-coverage.test.cjs",
+        "test:matrix": "node scripts/mcu-matrix.cjs --check && node --test tests/mcu-matrix.test.cjs",
+        "matrix:mcu": "node scripts/mcu-matrix.cjs",
+        "matrix:generate": "node scripts/mcu-matrix.cjs --generate",
+        "datasheets:fetch": "node scripts/fetch-datasheets.cjs",
         "test:differential": "npm run build && node --test tests/parallel-differential.test.cjs tests/dual-multiply-differential.test.cjs tests/fpu-memory-differential.test.cjs",
         "test:differential:skip-build": "node --test tests/parallel-differential.test.cjs tests/dual-multiply-differential.test.cjs tests/fpu-memory-differential.test.cjs",
         "test:wicro-extensions": "npm run build && node --test tests/wicro-extensions.test.cjs",
@@ -18,9 +22,9 @@
         "test:hardware": "node scripts/test_hardware.js --replay",
         "build": "node scripts/build.js",
         "build:clean": "node scripts/build.js --clean",
-        "test": "npm run test:coverage && npm run test:targets && npm run lint:registers && npm run test:style && node scripts/test.js && npm run test:hardware && node --test tests/regression.test.cjs",
-        "test:skip-build": "npm run test:coverage && npm run test:targets && npm run lint:registers && npm run test:style && node scripts/test.js --skip-build && npm run test:hardware && node --test tests/regression.test.cjs",
-        "test:native": "npm run test:coverage && npm run test:targets && npm run lint:registers && npm run test:style && node scripts/test.js --native && npm run test:hardware && node --test tests/regression.test.cjs"
+        "test": "npm run test:coverage && npm run test:matrix && npm run test:targets && npm run lint:registers && npm run test:style && node scripts/test.js && npm run test:hardware && node --test tests/regression.test.cjs",
+        "test:skip-build": "npm run test:coverage && npm run test:matrix && npm run test:targets && npm run lint:registers && npm run test:style && node scripts/test.js --skip-build && npm run test:hardware && node --test tests/regression.test.cjs",
+        "test:native": "npm run test:coverage && npm run test:matrix && npm run test:targets && npm run lint:registers && npm run test:style && node scripts/test.js --native && npm run test:hardware && node --test tests/regression.test.cjs"
     },
     "license": "MIT"
 }

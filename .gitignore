@@ -1,0 +1,10 @@
+# Build outputs
+build/
+wasm/dist/
+node_modules/
+
+# Local MCU datasheets and reference manuals (kept out of Git)
+datasheets/*.pdf
+datasheets/*.zip
+datasheets/*.txt
+datasheets/*.bin

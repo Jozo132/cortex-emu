@@ -6,9 +6,14 @@
  */
 
 #include "cortex_emu_internal.h"
+#include "mcu_support_matrix.h"
 static int32_t debug_scope_value(const cortex_emu_t *e, uint32_t type, uint32_t index);
 #include <stdlib.h>
 #include <string.h>
+
+typedef char cortex_emu_matrix_count_check[(CORTEX_EMU_MCU_MATRIX_COUNT == 5u) ? 1 : -1];
+typedef char cortex_emu_mm32_flash_check[(CORTEX_EMU_MCU_MM32F0010_FLASH_SIZE == 16384u) ? 1 : -1];
+typedef char cortex_emu_mm32_sram_check[(CORTEX_EMU_MCU_MM32F0010_SRAM_SIZE == 2048u) ? 1 : -1];
 
 #if defined(__wasm__)
 _Static_assert(sizeof(cortex_emu_profile_t) == 12 && sizeof(cortex_emu_profile_instance_t) == 16,

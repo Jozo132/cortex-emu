@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include "cortex_emu.h"
 #include "cortex_emu_internal.h"
+#define CORTEX_EMU_MCU_MATRIX_IMPLEMENTATION
+#include "mcu_support_matrix.h"
 
 static void die(const char *msg) {
     fprintf(stderr, "FAIL: %s\n", msg);
@@ -867,6 +869,41 @@ static void test_m33_stack_limit_and_basepri_max(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_mcu_support_matrix(void) {
+    if (CORTEX_EMU_MCU_MATRIX_COUNT != sizeof(cortex_emu_mcu_matrix) / sizeof(cortex_emu_mcu_matrix[0])) die("MCU matrix count mismatch");
+    for (uint32_t i = 0; i < CORTEX_EMU_MCU_MATRIX_COUNT; i++) {
+        const cortex_emu_mcu_support_t *mcu = &cortex_emu_mcu_matrix[i];
+        if (!mcu->id || !mcu->name || !mcu->flash_size || !mcu->sram_size || !mcu->irq_count) die("MCU matrix geometry missing");
+        if (mcu->feature_ready > mcu->feature_total || mcu->peripheral_ready > mcu->peripheral_count || mcu->af_ready > mcu->af_count)
+            die("MCU matrix coverage counts invalid");
+        for (uint32_t p = 0; p < mcu->peripheral_count; p++) {
+            if (!mcu->peripherals[p].name || !mcu->peripherals[p].base || !mcu->peripherals[p].size ||
+                mcu->peripherals[p].status > CORTEX_EMU_SUPPORT_VERIFIED)
+                die("MCU matrix peripheral descriptor invalid");
+        }
+        for (uint32_t a = 0; a < mcu->af_count; a++) {
+            if (!mcu->afs[a].pin || !mcu->afs[a].af || !mcu->afs[a].peripheral || !mcu->afs[a].signal ||
+                mcu->afs[a].status > CORTEX_EMU_SUPPORT_VERIFIED)
+                die("MCU matrix AF descriptor invalid");
+        }
+        cortex_emu_t *machine = cortex_emu_create();
+        if (!machine) die("MCU matrix emulator allocation");
+        if (mcu->device_type == CORTEX_EMU_DEVICE_RP2350) {
+            if (cortex_emu_configure_rp2350(machine, mcu->flash_size)) die("MCU matrix RP2350 configure");
+        } else {
+            cortex_emu_configure(machine, mcu->core_type, mcu->flash_base, mcu->flash_size, mcu->sram_base, mcu->sram_size,
+                                 mcu->reset_clock_hz);
+            if (mcu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+                if (!cortex_emu_set_mm32f0010(machine, 1)) die("MCU matrix MM32F0010 select");
+            } else if (cortex_emu_set_device(machine, mcu->device_type)) {
+                die("MCU matrix device select");
+            }
+        }
+        if (cortex_emu_get_device(machine) != mcu->device_type) die("MCU matrix active device mismatch");
+        cortex_emu_destroy(machine);
+    }
+}
+
 static void test_f103_gpio_lock(void) {
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine) die("F103 GPIO allocation");
@@ -1488,6 +1525,7 @@ static void test_rp2350_timer_alarm(void) {
 }
 
 int main(int argc, char **argv) {
+    test_mcu_support_matrix();
     if (argc == 3) {
         test_archived_probe_images(argv[1], argv[2]);
         return 0;
