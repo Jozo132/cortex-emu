@@ -295,7 +295,8 @@ void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num) {
         cortex_emu_write32(emu, sp + 28, saved_xpsr);
         emu->regs[13] = sp;
         emu->regs[14] = (emu->active_exception != 0) ? 0xFFFFFFF1u : 0xFFFFFFF9u;
-        uint32_t vector_addr = cortex_emu_read32(emu, emu->flash_base + (uint32_t)(exc_num * 4));
+        uint32_t vector_base = (emu->syscfg_cfgr1 & 3u) == 3u ? emu->sram_base : emu->flash_base;
+        uint32_t vector_addr = cortex_emu_read32(emu, vector_base + (uint32_t)(exc_num * 4));
         emu_set_exception_target(emu, exc_num, vector_addr);
         return;
     }

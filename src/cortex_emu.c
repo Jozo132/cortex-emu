@@ -1101,6 +1101,7 @@ static int32_t translate_system_addr(uint32_t addr) {
 
 int32_t emu_translate_addr(cortex_emu_t *emu, uint32_t addr) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        if ((emu->syscfg_cfgr1 & 3u) == 3u && addr < emu->sram_size) return (int32_t)(CORTEX_EMU_SRAM_OFFSET + addr);
         if (addr < emu->flash_size) return (int32_t)(CORTEX_EMU_FLASH_OFFSET + addr);
         if (addr >= emu->flash_base && addr < emu->flash_base + emu->flash_size)
             return (int32_t)(CORTEX_EMU_FLASH_OFFSET + (addr - emu->flash_base));

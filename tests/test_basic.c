@@ -693,6 +693,24 @@ static void test_mm32f0010(void) {
             die("MM32F0010 invalid HardFault vector must lock up");
         }
     }
+
+    /* SYSCFG_CFGR1.MEM_MODE == 3 remaps 0x00000000 and exception vectors to SRAM */
+    cortex_emu_load_flash(machine, 0x8cu, 0u);
+    cortex_emu_load_flash(machine, 0xd0u, 0xe7fe202au);
+    cortex_emu_reset(machine);
+    uint32_t remap_faults = cortex_emu_get_fault_count(machine);
+    cortex_emu_write32(machine, 0x4002101cu, 1u << 30); /* RCC_APB1ENR.SYSCFGEN */
+    cortex_emu_write32(machine, 0x2000008cu, 0x080000d1u);
+    cortex_emu_write32(machine, 0x40010000u, 3u); /* SYSCFG_CFGR1 MEM_MODE=3 (SRAM) */
+    if (cortex_emu_read32(machine, 0x8cu) != 0x080000d1u) die("MM32F0010 SYSCFG SRAM alias readback");
+    cortex_emu_write32(machine, 0xe000e100u, 1u << 19);
+    cortex_emu_write32(machine, 0xe000e200u, 1u << 19);
+    if (cortex_emu_step(machine) != 16 || cortex_emu_get_active_exception(machine) != 35 || cortex_emu_get_reg(machine, 15) != 0x080000d0u)
+        die("MM32F0010 SYSCFG SRAM vector fetch");
+    cortex_emu_step(machine);
+    if (cortex_emu_get_reg(machine, 0) != 42u || cortex_emu_get_fault_count(machine) != remap_faults)
+        die("MM32F0010 SYSCFG SRAM remapped IRQ execution");
+
     cortex_emu_destroy(machine);
 }
 
