@@ -798,6 +798,57 @@ static void test_v7m_configurable_faults(void) {
     }
 }
 
+static void test_m33_stack_limit_and_basepri_max(void) {
+    cortex_emu_t *machine = cortex_emu_create();
+    if (!machine) die("M33 stack limit allocation");
+    cortex_emu_configure(machine, CORTEX_EMU_CORE_M33, 0x08000000u, 32768u, 0x20000000u, 4096u, 48000000u);
+    cortex_emu_load_flash(machine, 0x00u, 0x20000f00u); /* initial SP */
+    cortex_emu_load_flash(machine, 0x04u, 0x080000c1u);
+    cortex_emu_load_flash(machine, 0x0cu, 0x080000f1u); /* HardFault */
+    cortex_emu_load_flash(machine, 0x18u, 0x080000f5u); /* UsageFault */
+    cortex_emu_load_flash(machine, 0xc0u, 0x880af380u); /* MSR MSPLIM, R0 */
+    cortex_emu_load_flash(machine, 0xc4u, 0x810af3efu); /* MRS R1, MSPLIM */
+    cortex_emu_load_flash(machine, 0xc8u, 0x8812f382u); /* MSR BASEPRI_MAX, R2 */
+    cortex_emu_load_flash(machine, 0xccu, 0x8812f382u); /* MSR BASEPRI_MAX, R2 */
+    cortex_emu_load_flash(machine, 0xd0u, 0x8312f3efu); /* MRS R3, BASEPRI_MAX */
+    cortex_emu_load_flash(machine, 0xd4u, 0xe7feb5ffu); /* PUSH {R0-R7, LR}; B . */
+    cortex_emu_load_flash(machine, 0xf0u, 0xe7fe2013u);
+    cortex_emu_load_flash(machine, 0xf4u, 0xe7fe202au);
+
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0xe000ed24u, 1u << 18); /* SHCSR.USGFAULTENA */
+    cortex_emu_set_reg(machine, 0, 0x20000ee5u);        /* unaligned -> rounds down to 0x20000ee0 (32B below SP) */
+    cortex_emu_step(machine);                           /* MSR MSPLIM, R0 */
+    cortex_emu_step(machine);                           /* MRS R1, MSPLIM */
+    if (cortex_emu_get_reg(machine, 1) != 0x20000ee0u) die("M33 MSPLIM 8-byte alignment and readback");
+
+    cortex_emu_set_reg(machine, 2, 0x40u);
+    cortex_emu_step(machine); /* BASEPRI_MAX <- 0x40 */
+    cortex_emu_set_reg(machine, 2, 0x80u);
+    cortex_emu_step(machine); /* BASEPRI_MAX ignores lower priority 0x80 */
+    cortex_emu_step(machine); /* MRS R3, BASEPRI_MAX */
+    if (cortex_emu_get_reg(machine, 3) != 0x40u) die("BASEPRI_MAX priority monotonicity");
+
+    cortex_emu_step(machine); /* PUSH {R0-R7, LR} (36B) < MSPLIM, 32B frame fits -> UsageFault UFSR.STKOF */
+    if (cortex_emu_get_active_exception(machine) != 6 || (cortex_emu_read32(machine, 0xe000ed28u) & (1u << 20)) == 0)
+        die("M33 MSPLIM violation must raise UsageFault with UFSR.STKOF");
+
+    /* When exception stacking itself crosses MSPLIM, escalate directly to HardFault without recursing */
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0xe000ed24u, 1u << 18);
+    cortex_emu_set_reg(machine, 0, 0x20000f00u);
+    cortex_emu_step(machine); /* MSR MSPLIM, R0 */
+    cortex_emu_step(machine); /* MRS R1, MSPLIM */
+    cortex_emu_step(machine); /* BASEPRI_MAX */
+    cortex_emu_step(machine); /* BASEPRI_MAX */
+    cortex_emu_step(machine); /* MRS */
+    cortex_emu_step(machine); /* PUSH -> stacking crosses MSPLIM -> HardFault */
+    if (cortex_emu_get_active_exception(machine) != 3 || (cortex_emu_read32(machine, 0xe000ed28u) & (1u << 20)) == 0 ||
+        (cortex_emu_read32(machine, 0xe000ed2cu) & (1u << 30)) == 0)
+        die("M33 MSPLIM stacking overflow must escalate to HardFault");
+    cortex_emu_destroy(machine);
+}
+
 static void test_f103_gpio_lock(void) {
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine) die("F103 GPIO allocation");
@@ -1456,6 +1507,7 @@ int main(int argc, char **argv) {
     test_f103_gpio_lock();
     test_mm32f0010();
     test_v7m_configurable_faults();
+    test_m33_stack_limit_and_basepri_max();
     cortex_emu_t *emu = cortex_emu_create();
     if (!emu) die("cortex_emu_create returned NULL");
 

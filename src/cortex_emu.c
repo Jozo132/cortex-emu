@@ -802,6 +802,8 @@ void cortex_emu_reset(cortex_emu_t *emu) {
     emu->basepri = 0;
     emu->faultmask = 0;
     emu->psp = 0;
+    emu->msplim = 0;
+    emu->psplim = 0;
     emu->it_state = 0;
     emu->halted = 0;
     emu->execution_stop = CORTEX_EMU_STOP_NONE;

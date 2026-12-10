@@ -907,6 +907,7 @@ static uint32_t exec_misc(cortex_emu_t *emu, uint32_t hw) {
         }
         if (pushLR) count++;
         sp -= count * 4;
+        if (emu_check_stack_overflow(emu, sp)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_STACK_OVERFLOW);
         emu->regs[13] = sp;
         uint32_t addr = sp;
         for (uint32_t i = 0; i < 8; i++) {
@@ -917,7 +918,6 @@ static uint32_t exec_misc(cortex_emu_t *emu, uint32_t hw) {
         }
         if (pushLR) cortex_emu_write32(emu, addr, emu->regs[14]);
         emu_record_shadow_stack(emu, emu->regs[15] - 2, sp);
-        if (emu_check_stack_overflow(emu, sp)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_STACK_OVERFLOW);
         return 2;
     }
 

@@ -240,6 +240,8 @@ struct cortex_emu {
     uint32_t faultmask;
     uint32_t msp;
     uint32_t psp;
+    uint32_t msplim;
+    uint32_t psplim;
     uint32_t it_state;
 
     /* ── CPU State ──────────────────────────────────────────────────── */
@@ -784,6 +786,10 @@ static inline void emu_record_shadow_stack(cortex_emu_t *e, uint32_t pc, uint32_
 }
 
 static inline int emu_check_stack_overflow(const cortex_emu_t *e, uint32_t sp) {
+    if (e->core_type == CORTEX_EMU_CORE_M33) {
+        uint32_t limit = (!e->active_exception && (e->control & 2u)) ? e->psplim : e->msplim;
+        if (limit && sp < limit) return 1;
+    }
     return sp < e->sram_base + STACK_GUARD_SIZE || sp > e->sram_base + e->sram_size;
 }
 

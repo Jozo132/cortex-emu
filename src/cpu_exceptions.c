@@ -103,6 +103,8 @@ uint32_t emu_hard_fault(cortex_emu_t *emu, uint32_t code) {
             if (!(emu->xpsr & 0x01000000u)) return emu_raise_configurable_fault(emu, 6, 1u << 17, 0, 0, code);
             return emu_raise_configurable_fault(emu, 5, 1u << 8, 0, 0, code);
         }
+        if (code == CORTEX_EMU_FAULT_STACK_OVERFLOW && emu->core_type == CORTEX_EMU_CORE_M33)
+            return emu_raise_configurable_fault(emu, 6, 1u << 20, 0, 0, code);
     }
     return emu_enter_hard_fault(emu, code);
 }
@@ -309,7 +311,8 @@ void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num) {
     sp -= (extended ? 104u : 32u) + alignment;
     emu_record_shadow_stack(emu, emu->regs[15], sp);
     if (exc_num != 3 && emu_check_stack_overflow(emu, sp)) {
-        emu_hard_fault(emu, CORTEX_EMU_FAULT_STACK_OVERFLOW);
+        if (emu->core_type >= CORTEX_EMU_CORE_M3) emu->scb_hfsr |= 1u << 30;
+        emu_enter_hard_fault(emu, CORTEX_EMU_FAULT_STACK_OVERFLOW);
         return;
     }
     cortex_emu_write32(emu, sp + 0, emu->regs[0]);

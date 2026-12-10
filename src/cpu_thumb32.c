@@ -1898,9 +1898,13 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
             val = emu->active_exception || !(emu->control & 2u) ? emu->regs[13] : emu->msp;
         else if (sysreg == 9)
             val = !emu->active_exception && (emu->control & 2u) ? emu->regs[13] : emu->psp;
+        else if (sysreg == 10 && emu->core_type == CORTEX_EMU_CORE_M33 && (emu->active_exception || !(emu->control & 1u)))
+            val = emu->msplim;
+        else if (sysreg == 11 && emu->core_type == CORTEX_EMU_CORE_M33 && (emu->active_exception || !(emu->control & 1u)))
+            val = emu->psplim;
         else if (sysreg == 16)
             val = emu->primask;
-        else if (sysreg == 17)
+        else if (sysreg == 17 || sysreg == 18)
             val = emu->basepri;
         else if (sysreg == 19)
             val = emu->faultmask;
@@ -1933,11 +1937,18 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
                 emu->regs[13] = val;
             else
                 emu->psp = val;
+        } else if (sysreg == 10 && emu->core_type == CORTEX_EMU_CORE_M33) {
+            if (emu->active_exception || !(emu->control & 1u)) emu->msplim = val & ~7u;
+        } else if (sysreg == 11 && emu->core_type == CORTEX_EMU_CORE_M33) {
+            if (emu->active_exception || !(emu->control & 1u)) emu->psplim = val & ~7u;
         } else if (sysreg == 16)
             emu->primask = val & 1;
         else if (sysreg == 17)
             emu->basepri = val & 0xFF;
-        else if (sysreg == 19)
+        else if (sysreg == 18) {
+            uint32_t masked = val & 0xFFu;
+            if (masked && (!emu->basepri || masked < emu->basepri)) emu->basepri = masked;
+        } else if (sysreg == 19)
             emu->faultmask = val & 1;
         else if (sysreg == 20) {
             if (!emu->active_exception && ((emu->control ^ val) & 2u)) {
