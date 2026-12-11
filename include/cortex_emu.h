@@ -340,11 +340,17 @@ void cortex_emu_set_adc_channel_value(cortex_emu_t *emu, uint32_t channel, uint3
 /** Inject a received byte into UART RDR (external input). */
 void cortex_emu_uart_receive(cortex_emu_t *emu, uint32_t uart_idx, uint32_t data);
 
+/** Inject receiver error flags (PE|FE|NE|ORE|RTOF) into UART status, honoring OVRDIS. */
+void cortex_emu_uart_inject_error(cortex_emu_t *emu, uint32_t uart_idx, uint32_t isr_error_mask);
+
 /** Read next transmitted byte from UART TX buffer. Returns -1 if empty. */
 int32_t cortex_emu_uart_read_tx(cortex_emu_t *emu, uint32_t uart_idx);
 
 /** Get count of bytes pending in UART TX buffer. */
 int32_t cortex_emu_uart_tx_pending(const cortex_emu_t *emu, uint32_t uart_idx);
+
+/** Get count of in-flight UART TX bytes aborted by reset. */
+uint32_t cortex_emu_uart_tx_aborted_on_reset(const cortex_emu_t *emu, uint32_t uart_idx);
 
 /* ═══════════════════════════════════════════════════════════════════════
  *  SPI

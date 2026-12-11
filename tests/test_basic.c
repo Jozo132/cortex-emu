@@ -1965,11 +1965,150 @@ static void test_rp2350_timer_alarm(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_stm32c0_uart_fifo(void) {
+    cortex_emu_t *emu = cortex_emu_create();
+    if (!emu) die("STM32C0 UART FIFO allocation");
+    cortex_emu_configure(emu, CORTEX_EMU_CORE_M0PLUS, 0x08000000u, 32768u, 0x20000000u, 6144u, 48000000u);
+    if (cortex_emu_set_device(emu, CORTEX_EMU_DEVICE_STM32C0)) die("STM32C0 UART device select");
+    cortex_emu_load_flash(emu, 0x00u, 0x20001800u);
+    cortex_emu_load_flash(emu, 0x04u, 0x08000009u);
+    cortex_emu_load_flash(emu, 0x08u, 0xE7FEE7FEu);
+    cortex_emu_reset(emu);
+
+    const uint32_t uart = 0x40013800u;
+    const uint32_t ispr = 0xE000E200u;
+    const uint32_t icpr = 0xE000E280u;
+    const uint32_t irq27 = 1u << 27;
+
+    /* Enable USART1 clock, set BRR = 104, enable FIFO + UE + RE + TE */
+    cortex_emu_write32(emu, 0x40021040u, 1u << 14);
+    cortex_emu_write32(emu, uart + 0x0Cu, 104u);
+    cortex_emu_write32(emu, uart + 0x00u, 0x2000000Du); /* FIFOEN | TE | RE | UE */
+
+    /* 1. Error-interrupt gating + fault injection API */
+    /* PE (bit 0) must NOT pend on CR3.EIE alone, MUST pend on CR1.PEIE (bit 8) */
+    cortex_emu_write32(emu, uart + 0x08u, 1u); /* CR3.EIE = 1 */
+    cortex_emu_write32(emu, icpr, irq27);
+    cortex_emu_uart_inject_error(emu, 0u, 0x01u); /* PE */
+    if (!(cortex_emu_read32(emu, uart + 0x1Cu) & 0x01u)) die("UART inject PE did not set ISR.PE");
+    if (cortex_emu_read32(emu, ispr) & irq27) die("UART PE must not pend IRQ on CR3.EIE alone");
+    cortex_emu_write32(emu, uart + 0x00u, 0x2000010Du); /* + CR1.PEIE (bit 8) */
+    if (!(cortex_emu_read32(emu, ispr) & irq27)) die("UART PE must pend IRQ when CR1.PEIE is set");
+    cortex_emu_write32(emu, uart + 0x20u, 0x01u); /* ICR.PECF */
+    cortex_emu_write32(emu, uart + 0x00u, 0x2000000Du);
+    cortex_emu_write32(emu, icpr, irq27);
+
+    /* FE (bit 1) and NE (bit 2) pend on CR3.EIE */
+    cortex_emu_write32(emu, uart + 0x08u, 0u);    /* CR3.EIE = 0 */
+    cortex_emu_uart_inject_error(emu, 0u, 0x06u); /* FE | NE */
+    if ((cortex_emu_read32(emu, uart + 0x1Cu) & 0x06u) != 0x06u) die("UART inject FE|NE failed");
+    if (cortex_emu_read32(emu, ispr) & irq27) die("UART FE|NE must not pend when CR3.EIE=0");
+    cortex_emu_write32(emu, uart + 0x08u, 1u); /* CR3.EIE = 1 */
+    if (!(cortex_emu_read32(emu, ispr) & irq27)) die("UART FE|NE must pend when CR3.EIE=1");
+    cortex_emu_write32(emu, uart + 0x20u, 0x06u);
+    cortex_emu_write32(emu, uart + 0x08u, 0u);
+    cortex_emu_write32(emu, icpr, irq27);
+
+    /* ORE (bit 3) pends on CR1.RXNEIE (bit 5) or CR3.RXFTIE (bit 28) even when CR3.EIE=0 */
+    cortex_emu_uart_inject_error(emu, 0u, 0x08u); /* ORE */
+    if (cortex_emu_read32(emu, ispr) & irq27) die("UART ORE must not pend with all IEs disabled");
+    cortex_emu_write32(emu, uart + 0x00u, 0x2000002Du); /* + CR1.RXNEIE */
+    if (!(cortex_emu_read32(emu, ispr) & irq27)) die("UART ORE must pend when CR1.RXNEIE is set");
+    cortex_emu_write32(emu, uart + 0x00u, 0x2000000Du);
+    cortex_emu_write32(emu, icpr, irq27);
+    /* Disable UE to update CR3.RXFTIE (bit 28 is protected while UE=1), then re-enable UE */
+    cortex_emu_write32(emu, uart + 0x00u, 0x2000000Cu);
+    cortex_emu_write32(emu, uart + 0x08u, 0x10000000u); /* CR3.RXFTIE = 1, EIE = 0 */
+    cortex_emu_write32(emu, uart + 0x00u, 0x2000000Du);
+    cortex_emu_write32(emu, icpr, irq27);
+    cortex_emu_uart_inject_error(emu, 0u, 0x08u);
+    if (!(cortex_emu_read32(emu, ispr) & irq27)) die("UART ORE must pend when CR3.RXFTIE is set");
+    cortex_emu_write32(emu, uart + 0x20u, 0x08u);
+    cortex_emu_write32(emu, uart + 0x00u, 0x2000000Cu);
+    cortex_emu_write32(emu, uart + 0x08u, 0u);
+    cortex_emu_write32(emu, uart + 0x00u, 0x2000000Du);
+    cortex_emu_write32(emu, icpr, irq27);
+
+    /* RTOF (bit 11) pends on CR1.RTOIE (bit 26) */
+    cortex_emu_uart_inject_error(emu, 0u, 0x800u); /* RTOF */
+    if (!(cortex_emu_read32(emu, uart + 0x1Cu) & 0x800u)) die("UART inject RTOF failed");
+    if (cortex_emu_read32(emu, ispr) & irq27) die("UART RTOF must not pend when CR1.RTOIE=0");
+    cortex_emu_write32(emu, uart + 0x00u, 0x2400000Du); /* + CR1.RTOIE */
+    if (!(cortex_emu_read32(emu, ispr) & irq27)) die("UART RTOF must pend when CR1.RTOIE=1");
+    cortex_emu_write32(emu, uart + 0x20u, 0x800u);
+    cortex_emu_write32(emu, uart + 0x00u, 0x2000000Du);
+    cortex_emu_write32(emu, icpr, irq27);
+
+    /* Inject mask ignores non-error bits and honors CR3.OVRDIS (bit 12) */
+    cortex_emu_write32(emu, uart + 0x08u, 0x1000u); /* CR3.OVRDIS = 1 */
+    cortex_emu_uart_inject_error(emu, 0u, 0xFFFFFFFFu);
+    uint32_t isr_after_ovrdis = cortex_emu_read32(emu, uart + 0x1Cu);
+    if ((isr_after_ovrdis & 0x80Fu) != 0x807u) die("UART inject must mask to PE|FE|NE|ORE|RTOF and honor OVRDIS");
+    if (isr_after_ovrdis & 0x00020010u) die("UART inject must not set IDLE or CMF");
+    cortex_emu_write32(emu, uart + 0x08u, 0u);
+
+    /* 2. USART_ICR write masking preserves read-only status bits */
+    cortex_emu_uart_receive(emu, 0u, 0x41u);
+    cortex_emu_write32(emu, uart + 0x20u, 0xFFFFFFFFu);
+    uint32_t isr_after_icr = cortex_emu_read32(emu, uart + 0x1Cu);
+    if (isr_after_icr & 0x00123B5Fu) die("UART ICR 0xFFFFFFFF must clear clearable flags");
+    if ((isr_after_icr & 0x00E000A0u) != 0x00E000A0u) die("UART ICR 0xFFFFFFFF must preserve RXFNE|TXFNF|TEACK|REACK|TXFE");
+    if (cortex_emu_read32(emu, uart + 0x24u) != 0x41u) die("UART RDR byte mismatch");
+
+    /* 3. USART_ISR.IDLE (bit 4) + CR1.IDLEIE + ICR.IDLECF */
+    cortex_emu_write32(emu, uart + 0x00u, 0x2000001Du); /* + CR1.IDLEIE */
+    cortex_emu_write32(emu, uart + 0x20u, 0x10u);
+    cortex_emu_write32(emu, icpr, irq27);
+    cortex_emu_uart_receive(emu, 0u, 0x55u);
+    emu_uart_tick(emu, 500u);
+    if (cortex_emu_read32(emu, uart + 0x1Cu) & 0x10u) die("UART IDLE fired before 10 bit periods");
+    /* Receiving another byte reloads the idle timer */
+    cortex_emu_uart_receive(emu, 0u, 0x56u);
+    emu_uart_tick(emu, 900u);
+    if (cortex_emu_read32(emu, uart + 0x1Cu) & 0x10u) die("UART IDLE did not reload on second RX byte");
+    emu_uart_tick(emu, 140u); /* 900 + 140 = 1040 = 10 * BRR(104) */
+    if (!(cortex_emu_read32(emu, uart + 0x1Cu) & 0x10u)) die("UART IDLE did not set after 10 bit periods");
+    if (!(cortex_emu_read32(emu, ispr) & irq27)) die("UART IDLE did not pend IRQ when IDLEIE=1");
+    cortex_emu_write32(emu, uart + 0x20u, 0x10u); /* ICR.IDLECF */
+    cortex_emu_write32(emu, icpr, irq27);
+    emu_uart_tick(emu, 2000u);
+    if (cortex_emu_read32(emu, uart + 0x1Cu) & 0x10u) die("UART IDLE must not re-fire without new RX byte");
+    (void)cortex_emu_read32(emu, uart + 0x24u);
+    (void)cortex_emu_read32(emu, uart + 0x24u);
+    cortex_emu_write32(emu, uart + 0x00u, 0x2000000Du);
+
+    /* 4. CR2.ADD / ISR.CMF (bit 17) + CR1.CMIE (bit 14) + ICR.CMCF */
+    cortex_emu_write32(emu, uart + 0x04u, 0x7Eu << 24); /* CR2.ADD = 0x7E */
+    cortex_emu_write32(emu, uart + 0x00u, 0x2000400Du); /* + CR1.CMIE */
+    cortex_emu_write32(emu, uart + 0x20u, 1u << 17);
+    cortex_emu_write32(emu, icpr, irq27);
+    cortex_emu_uart_receive(emu, 0u, 0x33u);
+    if (cortex_emu_read32(emu, uart + 0x1Cu) & (1u << 17)) die("UART CMF set on non-matching byte");
+    if (cortex_emu_read32(emu, ispr) & irq27) die("UART CMF IRQ pended on non-matching byte");
+    cortex_emu_uart_receive(emu, 0u, 0x7Eu);
+    if (!(cortex_emu_read32(emu, uart + 0x1Cu) & (1u << 17))) die("UART CMF not set on matching ADD byte");
+    if (!(cortex_emu_read32(emu, ispr) & irq27)) die("UART CMF did not pend IRQ when CMIE=1");
+    cortex_emu_write32(emu, uart + 0x20u, 1u << 17);
+    if (cortex_emu_read32(emu, uart + 0x1Cu) & (1u << 17)) die("UART ICR.CMCF did not clear CMF");
+
+    /* 5. Mid-shift TX abort on reset */
+    if (cortex_emu_uart_tx_aborted_on_reset(emu, 0u) != 0u) die("UART tx_aborted_on_reset not initially 0");
+    cortex_emu_write32(emu, uart + 0x28u, 0xAAu);
+    emu_uart_tick(emu, 100u); /* shift started, 940 cycles remaining */
+    cortex_emu_reset(emu);
+    if (cortex_emu_uart_tx_aborted_on_reset(emu, 0u) != 1u) die("UART mid-shift TX abort on reset not counted");
+    cortex_emu_reset(emu);
+    if (cortex_emu_uart_tx_aborted_on_reset(emu, 0u) != 1u) die("UART idle reset must not increment tx_aborted_on_reset");
+
+    cortex_emu_destroy(emu);
+}
+
 int main(int argc, char **argv) {
     test_mcu_support_matrix();
     test_wcet_profiler();
     test_mpu_enforcement();
     test_rtc_bkp_syscfg_and_custom_cores();
+    test_stm32c0_uart_fifo();
     if (argc == 3) {
         test_archived_probe_images(argv[1], argv[2]);
         return 0;

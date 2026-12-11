@@ -521,6 +521,16 @@ class CortexEmu {
     uartReceive(handle, uartIdx, data)  { this._ex.cortex_emu_uart_receive(handle, uartIdx, data) }
 
     /**
+     * Inject receiver error flags (PE|FE|NE|ORE|RTOF) into UART status.
+     * @param {EmuHandle} handle
+     * @param {number}    uartIdx
+     * @param {number}    isrErrorMask
+     */
+    uartInjectError(handle, uartIdx, isrErrorMask) {
+        this._ex.cortex_emu_uart_inject_error(handle, uartIdx, isrErrorMask)
+    }
+
+    /**
      * Read the next transmitted byte from the UART TX buffer.
      * @param {EmuHandle} handle
      * @param {number}    uartIdx
@@ -535,6 +545,16 @@ class CortexEmu {
      * @returns {number}
      */
     uartTxPending(handle, uartIdx)      { return this._ex.cortex_emu_uart_tx_pending(handle, uartIdx) }
+
+    /**
+     * Count of in-flight UART TX bytes aborted by reset.
+     * @param {EmuHandle} handle
+     * @param {number}    uartIdx
+     * @returns {number}
+     */
+    uartTxAbortedOnReset(handle, uartIdx) {
+        return this._ex.cortex_emu_uart_tx_aborted_on_reset(handle, uartIdx) >>> 0
+    }
 
     // ── SPI / I2C ─────────────────────────────────────────────────────────
 

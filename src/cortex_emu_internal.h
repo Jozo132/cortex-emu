@@ -559,6 +559,8 @@ struct cortex_emu {
     uint32_t uart_rdr[UART_COUNT];
     uint32_t uart_tdr[UART_COUNT];
     uint32_t uart_tx_remaining[UART_COUNT];
+    uint32_t uart_rx_idle_remaining[UART_COUNT];
+    uint32_t uart_tx_aborted_on_reset[UART_COUNT];
     uint32_t uart_tx_pending[UART_COUNT];
     uint32_t uart_tx_shift[UART_COUNT];
     uint32_t uart_tx_pin_active[UART_COUNT];

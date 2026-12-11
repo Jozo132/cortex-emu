@@ -139,6 +139,15 @@ static void uart_tick_serial(cortex_emu_t *emu, unsigned uart, const uart_profil
     rx->wait -= cycles;
 }
 
+#define UART_FIFO_ERROR_MASK 0x0000080Fu
+#define UART_FIFO_ICR_CLEAR_MASK 0x00123BDFu
+
+static uint32_t uart_fifo_frame_cycles(const cortex_emu_t *emu, uint32_t uart) {
+    uint32_t prescaler = (emu->rcc_cfgr >> 12) & 7u;
+    uint32_t divider = prescaler < 4u ? 1u : 1u << (prescaler - 3u);
+    return emu->uart_brr[uart] * divider * 10u;
+}
+
 static void uart_update_fifo_status(cortex_emu_t *emu, uint32_t uart) {
     static const uint8_t thresholds[6] = {1, 2, 4, 6, 7, 8};
     uint32_t control = emu->uart_cr1[uart];
@@ -161,7 +170,9 @@ static void uart_update_fifo_status(cortex_emu_t *emu, uint32_t uart) {
     uint32_t configuration = emu->uart_cr3[uart];
     if ((status & control & 0xF0u) || ((status & 0x4000000u) && (configuration & 0x10000000u)) ||
         ((status & 0x8000000u) && (configuration & 0x800000u)) || ((status & 0x800000u) && (control & 0x40000000u)) ||
-        ((status & 0x1000000u) && (control & 0x80000000u)) || ((status & 0x0Fu) && (configuration & 1u)))
+        ((status & 0x1000000u) && (control & 0x80000000u)) || ((status & 0x01u) && (control & 0x100u)) ||
+        ((status & 0x0Eu) && (configuration & 1u)) || ((status & 0x08u) && ((control & 0x20u) || (configuration & 0x10000000u))) ||
+        ((status & 0x800u) && (control & 0x4000000u)) || ((status & 0x20000u) && (control & 0x4000u)))
         emu_set_pending_exception(emu, 16u + 27u);
 }
 
@@ -174,8 +185,47 @@ static void uart_receive_fifo(cortex_emu_t *emu, uint32_t uart, uint32_t data, c
     } else {
         emu->uart_rx_fifo[uart][(emu->uart_rx_fifo_head[uart] + count) % 8u] = data & 0x1FFu;
         emu->uart_rx_fifo_count[uart]++;
+        if ((data & 0xFFu) == ((emu->uart_cr2[uart] >> 24) & 0xFFu)) emu->uart_isr[uart] |= 0x20000u;
     }
+    emu->uart_rx_idle_remaining[uart] = uart_fifo_frame_cycles(emu, uart);
     uart_update_fifo_status(emu, uart);
+}
+
+void cortex_emu_uart_inject_error(cortex_emu_t *emu, uint32_t uart, uint32_t isr_error_mask) {
+    if (!emu || uart >= UART_COUNT) return;
+    const uart_profile_t *profile = &uart_profiles(emu)[uart];
+    if (!uart_clock_enabled(emu, profile)) return;
+    if (profile->mode == UART_FIFO) {
+        if ((emu->uart_cr1[uart] & 5u) != 5u) return;
+        uint32_t mask = isr_error_mask & UART_FIFO_ERROR_MASK;
+        if (emu->uart_cr3[uart] & 0x1000u) mask &= ~0x08u;
+        if (!mask) return;
+        emu->uart_isr[uart] |= mask;
+        uart_update_fifo_status(emu, uart);
+        return;
+    }
+    if (profile->mode == UART_PIN_SERIAL) {
+        if ((emu->uart_cr1[uart] & 0x2004u) != 0x2004u) return;
+        uint32_t mask = isr_error_mask & 0x0Fu;
+        if (mask) emu->uart_isr[uart] |= mask;
+        return;
+    }
+    if (profile->mode == UART_IMMEDIATE) {
+        uint32_t mask = isr_error_mask & UART_FIFO_ERROR_MASK;
+        if (emu->uart_cr3[uart] & 0x1000u) mask &= ~0x08u;
+        if (!mask) return;
+        emu->uart_isr[uart] |= mask;
+        uint32_t control = emu->uart_cr1[uart];
+        uint32_t configuration = emu->uart_cr3[uart];
+        if (((mask & 0x01u) && (control & 0x100u)) || ((mask & 0x0Eu) && (configuration & 1u)) || ((mask & 0x08u) && (control & 0x20u)) ||
+            ((mask & 0x800u) && (control & 0x4000000u)))
+            emu->nvic_pending |= 1u << (27u + uart);
+    }
+}
+
+uint32_t cortex_emu_uart_tx_aborted_on_reset(const cortex_emu_t *emu, uint32_t uart) {
+    if (!emu || uart >= UART_COUNT) return 0u;
+    return emu->uart_tx_aborted_on_reset[uart];
 }
 
 void cortex_emu_uart_receive(cortex_emu_t *emu, uint32_t uart, uint32_t data) {
@@ -418,6 +468,7 @@ void emu_uart_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
                 emu->uart_rx_fifo_head[u] = emu->uart_rx_fifo_count[u] = emu->uart_tx_fifo_head[u] = 0;
                 emu->uart_tx_pending[u] = emu->uart_tx_remaining[u] = 0;
             }
+            if ((val & 5u) != 5u) emu->uart_rx_idle_remaining[u] = 0;
             emu->uart_isr[u] &= ~((1u << 21) | (1u << 22));
             if ((val & 9u) == 9u) emu->uart_isr[u] |= 1u << 21;
             if ((val & 5u) == 5u) emu->uart_isr[u] |= 1u << 22;
@@ -457,8 +508,12 @@ void emu_uart_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         return;
     }
     if (reg == 0x20) {
-        emu->uart_isr[u] &= ~val; /* ICR: write-1-to-clear */
-        if (profile->mode == UART_FIFO) uart_update_fifo_status(emu, u);
+        if (profile->mode == UART_FIFO) {
+            emu->uart_isr[u] &= ~(val & UART_FIFO_ICR_CLEAR_MASK); /* ICR: clearable flags only */
+            uart_update_fifo_status(emu, u);
+        } else {
+            emu->uart_isr[u] &= ~val; /* ICR: write-1-to-clear */
+        }
         return;
     }
     if (reg == 0x28) {
@@ -501,9 +556,11 @@ void emu_uart_reset(cortex_emu_t *emu) {
         return;
     }
     for (int u = 0; u < UART_COUNT; u++) {
+        if (emu->uart_tx_remaining[u] > 0u || emu->uart_tx_shift_active[u] != 0u) emu->uart_tx_aborted_on_reset[u]++;
         emu->uart_serial_rx[u] = (uart_serial_rx_t){0};
         emu->uart_tx_shift_active[u] = 0;
         emu->uart_tx_remaining[u] = 0;
+        emu->uart_rx_idle_remaining[u] = 0;
         emu->uart_tx_pending[u] = 0;
         emu->uart_tx_shift[u] = 0;
         emu->uart_tx_pin_active[u] = 0;
@@ -626,6 +683,15 @@ void emu_uart_tick(cortex_emu_t *emu, uint32_t cycles) {
                     uart_tick_timed(emu, u, profile, cycles);
                     uart_update_fifo_status(emu, u);
                 }
+                if ((emu->uart_cr1[u] & 5u) == 5u && emu->uart_rx_idle_remaining[u] && !(u == 0 && emu->uart_rx_wave_active)) {
+                    if (cycles < emu->uart_rx_idle_remaining[u]) {
+                        emu->uart_rx_idle_remaining[u] -= cycles;
+                    } else {
+                        emu->uart_rx_idle_remaining[u] = 0;
+                        emu->uart_isr[u] |= 0x10u; /* IDLE */
+                        uart_update_fifo_status(emu, u);
+                    }
+                }
                 break;
             case UART_CAPTURE: uart_tick_timed(emu, u, profile, cycles); break;
             default: break;
@@ -718,7 +784,10 @@ static void uart_rx_start_next(cortex_emu_t *emu) {
     emu->uart_rx_wave_start_cycle = emu->total_cycles;
     emu->uart_rx_sample_index = 0u;
     const uart_profile_t *profile = &uart_profiles(emu)[0];
-    if (profile->mode == UART_FIFO) emu->uart_rx_frame_valid = uart_fifo_rx_pin_active(emu, profile);
+    if (profile->mode == UART_FIFO) {
+        emu->uart_rx_frame_valid = uart_fifo_rx_pin_active(emu, profile);
+        emu->uart_rx_idle_remaining[0] = 0;
+    }
     uart_rx_set_level(emu, 0u);
 }
 
@@ -786,6 +855,8 @@ int cortex_emu_uart_schedule_pin(cortex_emu_t *emu, uint32_t pin, uint32_t data,
 
 void emu_uart_reset_one(cortex_emu_t *emu, int32_t u) {
     if (u < 0 || u >= UART_COUNT) return;
+    if (emu->uart_tx_remaining[u] > 0u || emu->uart_tx_shift_active[u] != 0u) emu->uart_tx_aborted_on_reset[u]++;
+    emu->uart_rx_idle_remaining[u] = 0;
     emu->uart_cr1[u] = 0;
     emu->uart_cr2[u] = 0;
     emu->uart_cr3[u] = 0;
