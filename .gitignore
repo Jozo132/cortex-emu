@@ -1,5 +1,6 @@
 # Build outputs
 build/
+build-tests/node-compile-cache/
 wasm/dist/
 node_modules/
 .benchmark-baseline.json
