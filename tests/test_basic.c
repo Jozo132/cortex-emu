@@ -646,6 +646,18 @@ static void test_mm32f0010(void) {
     if (!cortex_emu_set_mm32f0010(machine, 1)) die("MM32F0010 profile selection");
     cortex_emu_load_flash(machine, 0, 0x20000800);
     cortex_emu_load_flash(machine, 4, 0x080000c1);
+    cortex_emu_load_flash(machine, 0xc0, 0xe7fee7fe);
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0x4002101cu, 8);
+    cortex_emu_write32(machine, 0x4001402cu, 99);
+    cortex_emu_write32(machine, 0x40014014u, 1);
+    cortex_emu_write32(machine, 0x40014010u, 0);
+    cortex_emu_write32(machine, 0x40014000u, 1);
+    cortex_emu_run(machine, 1000);
+    if (cortex_emu_read32(machine, 0x40014010u) != 3u) die("MM32F0010 TIM14 single compare channel");
+    cortex_emu_reset(machine);
+    cortex_emu_load_flash(machine, 0, 0x20000800);
+    cortex_emu_load_flash(machine, 4, 0x080000c1);
     cortex_emu_load_flash(machine, 0xc0, 0x30012001);
     cortex_emu_load_flash(machine, 0xc4, 0xe7fe46c0);
     cortex_emu_reset(machine);

@@ -564,7 +564,7 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                     emu->tim_dir[t] = dir;
                     int can_fire = (cms == 3) || (cms == 1 && !was_up) || (cms == 2 && was_up);
                     if (can_fire) {
-                        for (int ch = 0; ch < 4; ch++) {
+                        for (int ch = 0; ch < (t == 2 ? 1 : 4); ch++) {
                             if (!channel_is_input(emu, t, ch) && cnt == emu->tim_ccr_eff[t * 4 + ch]) {
                                 sr |= (uint32_t)(1u << (ch + 1));
                                 if (t == 0) {
@@ -590,7 +590,7 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                             rcr_cnt--;
                         emu->tim_rcr_cnt[t] = rcr_cnt;
                     }
-                    for (int ch = 0; ch < 4; ch++) {
+                    for (int ch = 0; ch < (t == 2 ? 1 : 4); ch++) {
                         if (!channel_is_input(emu, t, ch) && cnt == emu->tim_ccr_eff[t * 4 + ch]) {
                             sr |= (uint32_t)(1u << (ch + 1));
                             if (t == 0) {
