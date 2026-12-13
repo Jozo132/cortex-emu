@@ -702,6 +702,8 @@ async function main() {
     ex.cortex_emu_reset(chip)
     assert((ex.cortex_emu_get_reg(chip, 13) >>> 0) === 0x20000800, 'MM32F0010: reset stack pointer matches SRAM bounds')
     assert(ex.cortex_emu_get_hclk_hz(chip) === 8000000, 'MM32F0010: reset SYSCLK is 8 MHz')
+    assert((ex.cortex_emu_read32(chip, 0x40013400) >>> 0) === 0x8c4350d1, 'MM32F0010: chip ID matches silicon')
+    assert(ex.cortex_emu_read32(chip, 0x40013404) === 0, 'MM32F0010: adjacent unmapped register remains isolated')
     for (const address of [0x4002100c, 0x40021018]) {
         ex.cortex_emu_write32(chip, address, 0xffffffff)
         assert(ex.cortex_emu_read32(chip, address) === 0, `MM32F0010: reserved APB2 register 0x${address.toString(16)} is isolated`)
