@@ -655,6 +655,12 @@ static void test_mm32f0010(void) {
     cortex_emu_write32(machine, 0x40014000u, 1);
     cortex_emu_run(machine, 1000);
     if (cortex_emu_read32(machine, 0x40014010u) != 3u) die("MM32F0010 TIM14 single compare channel");
+    cortex_emu_write32(machine, 0x40014000u, 0);
+    for (uint32_t events = 0; events < 16; ++events) {
+        cortex_emu_write32(machine, 0x40014010u, 0);
+        cortex_emu_write32(machine, 0x40014014u, events);
+        if (cortex_emu_read32(machine, 0x40014010u) != (events & 3u)) die("MM32F0010 TIM14 software events");
+    }
     cortex_emu_reset(machine);
     cortex_emu_load_flash(machine, 0, 0x20000800);
     cortex_emu_load_flash(machine, 4, 0x080000c1);

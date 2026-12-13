@@ -257,6 +257,7 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             return;
         }
         if (r == 0x14) {   /* EGR */
+            if (t == 2) val &= 3u;
             if (val & 1) { /* UG */
                 timer_update_transfer(emu, t);
                 emu->tim_cnt[t] = 0;
