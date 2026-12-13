@@ -650,6 +650,8 @@ static void test_mm32f0010(void) {
     cortex_emu_load_flash(machine, 0xc4, 0xe7fe46c0);
     cortex_emu_reset(machine);
     if (cortex_emu_get_hclk_hz(machine) != 8000000) die("MM32F0010 reset clock");
+    if (cortex_emu_read32(machine, 0x40013400u) != 0x8c4350d1u) die("MM32F0010 chip ID");
+    if (cortex_emu_read32(machine, 0x40013404u) != 0) die("MM32F0010 chip ID boundary");
     for (int step = 0; step < 4; step++) {
         uint32_t cycles = cortex_emu_step(machine);
         printf("MM32F0010TRACE:%d:%u", step, cycles);

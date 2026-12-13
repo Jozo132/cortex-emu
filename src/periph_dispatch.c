@@ -845,6 +845,7 @@ static int mm32f0010_peripheral_address_valid(uint32_t addr) {
     static const uint32_t bases[] = {0x40000400u, 0x40002c00u, 0x40003000u, 0x40004400u, 0x40005400u, 0x40007000u,
                                      0x40010000u, 0x40010400u, 0x40012400u, 0x40012c00u, 0x40013000u, 0x40013800u,
                                      0x40014000u, 0x40021000u, 0x40022000u, 0x40023000u, 0x48000000u, 0x48000400u};
+    if (addr == 0x40013400u) return 1;
     if (addr < 0x40000000u || addr >= 0x60000000u) return 1;
     for (uint32_t index = 0; index < sizeof(bases) / sizeof(bases[0]); index++)
         if (addr >= bases[index] && addr < bases[index] + 0x400u) return 1;
