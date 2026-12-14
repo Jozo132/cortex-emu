@@ -335,11 +335,11 @@ void emu_i2c_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             return;
         }
         if (reg == 0x14) {
-            emu->i2c_sshr = val;
+            emu->i2c_sshr = val < 6u ? 6u : val;
             return;
         }
         if (reg == 0x18) {
-            emu->i2c_sslr = val;
+            emu->i2c_sslr = val < 8u ? 8u : val;
             return;
         }
         if (reg == 0x1C) {

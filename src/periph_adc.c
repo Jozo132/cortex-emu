@@ -340,6 +340,7 @@ static uint32_t mm32_adc_slot_channel(const cortex_emu_t *emu, uint32_t idx) {
 }
 
 static uint32_t mm32_adc_seq_len(const cortex_emu_t *emu) {
+    if (!(emu->adc_cr & (3u << 9))) return 1u;
     if (emu->adc_smpr & 1u) return (emu->adc_sqr1 & 0x0Fu) + 1u;
     uint32_t mask = emu->adc_ier & 0xFFFFu;
     if (mask != 0u) {

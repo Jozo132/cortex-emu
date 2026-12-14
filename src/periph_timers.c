@@ -228,6 +228,8 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         int32_t t = emu_timer_index(emu, addr);
         if (t < 0) return;
         uint32_t r = addr & 0x3FF;
+        if (t == 2 && r == 0x18) val &= 0xffu;
+        if (t == 2 && r == 0x1c) return;
         if (t == 1 && (r == 0x0C || r == 0x10)) tim3_trace_access(emu, 1, r, val);
         if (r == 0x00) {
             emu->tim_cr1[t] = val;
@@ -534,11 +536,11 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                 uint32_t sr = emu->tim_sr[t];
                 uint32_t cms = (cr1 >> 5) & 3;
                 int update_event = 0;
+                int can_fire = 1;
 
                 if (cms != 0) {
                     /* Center-aligned */
                     int32_t dir = emu->tim_dir[t];
-                    int was_up = (dir >= 0);
                     if (dir >= 0) {
                         cnt++;
                         if (cnt >= arr) {
@@ -566,7 +568,8 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                         }
                     }
                     emu->tim_dir[t] = dir;
-                    int can_fire = (cms == 3) || (cms == 1 && !was_up) || (cms == 2 && was_up);
+                    /* At a turning point compare uses the new direction. */
+                    can_fire = cms == 3 || (cms == 1 && dir < 0) || (cms == 2 && dir > 0);
                     if (can_fire) {
                         for (int ch = 0; ch < (t == 2 ? 1 : 4); ch++) {
                             if (!channel_is_input(emu, t, ch) && cnt == emu->tim_ccr_eff[t * 4 + ch]) {
@@ -605,7 +608,7 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                     }
                 }
 
-                if (t == 0 && cnt == (emu->tim_ext[2] & 0xffffu)) sr |= 1u << 16;
+                if (t == 0 && can_fire && cnt == (emu->tim_ext[2] & 0xffffu)) sr |= 1u << 16;
                 if (update_event) {
                     sr |= 1;
                     timer_update_transfer(emu, t);
@@ -651,6 +654,11 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                             emu->nvic_pending |= (1u << 19);
                         }
                     }
+                }
+                if (update_event && (cr1 & 8u)) {
+                    emu->tim_cr1[t] &= ~1u;
+                    emu->tim_active_mask &= (uint8_t)~(1u << t);
+                    break;
                 }
             }
             emu->tim_pscnt[t] = pscnt;
@@ -781,6 +789,7 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                     psc = emu->tim_psc_eff[t];
                     if (cr1 & 8u) {
                         emu->tim_cr1[t] &= ~1u;
+                    emu->tim_active_mask &= (uint8_t)~(1u << t);
                         emu->tim_active_mask &= (uint8_t)~(1u << t);
                     }
                 }
