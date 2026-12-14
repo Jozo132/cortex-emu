@@ -675,7 +675,8 @@ static void test_mm32f0010(void) {
     if (cortex_emu_read32(machine, 0x4800040cu) != 3u) die("MM32 GPIOB set priority");
     cortex_emu_write32(machine, 0x4002101cu, 0x201000);
     if (cortex_emu_read32(machine, 0x40013008u) != 1 || cortex_emu_read32(machine, 0x40013010u) ||
-        cortex_emu_read32(machine, 0x4000540cu) != 1) die("MM32 serial reset values");
+        cortex_emu_read32(machine, 0x4000540cu) != 1)
+        die("MM32 serial reset values");
     cortex_emu_write32(machine, 0x4002101cu, 0x20100cu);
     cortex_emu_write32(machine, 0x40005414u, 0);
     cortex_emu_write32(machine, 0x40005418u, 0);
@@ -683,8 +684,7 @@ static void test_mm32f0010(void) {
         die("MM32 standard I2C minimum counts");
     cortex_emu_write32(machine, 0x40014018u, 0xffff);
     cortex_emu_write32(machine, 0x4001401cu, 0xffff);
-    if (cortex_emu_read32(machine, 0x40014018u) != 255 || cortex_emu_read32(machine, 0x4001401cu))
-        die("MM32 TIM14 CCMR width");
+    if (cortex_emu_read32(machine, 0x40014018u) != 255 || cortex_emu_read32(machine, 0x4001401cu)) die("MM32 TIM14 CCMR width");
     for (unsigned cms = 1; cms <= 2; ++cms) {
         cortex_emu_reset(machine);
         cortex_emu_write32(machine, 0x4002101cu, 0x20100cu);
@@ -693,8 +693,7 @@ static void test_mm32f0010(void) {
         cortex_emu_write32(machine, 0x40012c10u, 0);
         cortex_emu_write32(machine, 0x40012c00u, (cms << 5) | 1);
         cortex_emu_run(machine, 300);
-        if (cortex_emu_read32(machine, 0x40012c10u) != (cms == 1 ? 1u : 0x1001fu))
-            die("MM32 TIM1 compare at zero");
+        if (cortex_emu_read32(machine, 0x40012c10u) != (cms == 1 ? 1u : 0x1001fu)) die("MM32 TIM1 compare at zero");
         cortex_emu_write32(machine, 0x40012c00u, 0);
         cortex_emu_write32(machine, 0x40012c30u, 1);
         cortex_emu_write32(machine, 0x40012c14u, 1);
@@ -879,7 +878,8 @@ static void test_mm32f0010(void) {
     cortex_emu_write32(machine, 0x40012408u, 257u);
     cortex_emu_run(machine, 1000);
     if (cortex_emu_read32(machine, 0x4001240cu) || (cortex_emu_read32(machine, 0x40012414u) & 1u) ||
-        !(cortex_emu_read32(machine, 0x40012408u) & 256u)) die("MM32F0010 ADC inactive mask scan");
+        !(cortex_emu_read32(machine, 0x40012408u) & 256u))
+        die("MM32F0010 ADC inactive mask scan");
 
     cortex_emu_destroy(machine);
 }

@@ -789,7 +789,7 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                     psc = emu->tim_psc_eff[t];
                     if (cr1 & 8u) {
                         emu->tim_cr1[t] &= ~1u;
-                    emu->tim_active_mask &= (uint8_t)~(1u << t);
+                        emu->tim_active_mask &= (uint8_t)~(1u << t);
                         emu->tim_active_mask &= (uint8_t)~(1u << t);
                     }
                 }
