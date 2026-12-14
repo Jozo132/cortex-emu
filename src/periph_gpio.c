@@ -219,7 +219,7 @@ void emu_gpio_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             return;
         }
         if (emu->core_type < CORTEX_EMU_CORE_M3) {
-            if (port == 1 && reg == 0x0c) val &= 3u;
+            if (port == 1 && (reg == 0x0c || reg == 0x10)) val &= 0x00030003u;
             if (reg == 0x00) {
                 emu->gpio_crl[port] = val;
                 return;
@@ -234,8 +234,8 @@ void emu_gpio_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             }
             if (reg == 0x10) {
                 uint32_t odr = emu->gpio_odr[port];
-                odr |= val & 0xffffu;
                 odr &= ~((val >> 16) & 0xffffu);
+                odr |= val & 0xffffu;
                 emu->gpio_odr[port] = odr;
                 return;
             }

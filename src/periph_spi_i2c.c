@@ -199,9 +199,9 @@ void emu_spi_reset(cortex_emu_t *emu) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu->spi_cr1 = 0;
         emu->spi_cr2 = 0;
-        emu->spi_sr = 0x0002u; /* TXE=1 */
+        emu->spi_sr = 1u;
         emu->spi_dr = 0;
-        emu->spi_crcpr = 0x0007u;
+        emu->spi_crcpr = 0;
         emu->spi_rxcrcr = 0;
         emu->spi_txcrcr = 0;
         emu->spi_i2scfgr = 0;
@@ -246,6 +246,7 @@ uint32_t emu_i2c_read(cortex_emu_t *emu, uint32_t addr) {
         if (reg == 0x00) return emu->i2c_cr1;
         if (reg == 0x04) return emu->i2c_cr2;
         if (reg == 0x08) return emu->i2c_oar1;
+        if (reg == 0x0c) return 1u;
         if (reg == 0x10) {
             emu->i2c_rxflr = 0u;
             emu->i2c_rawisr &= ~(1u << 2); /* RX_FULL */

@@ -100,22 +100,6 @@ void emu_nvic_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
 /* ── SysTick ──────────────────────────────────────────────────────────── */
 
 uint32_t emu_systick_read(cortex_emu_t *emu, uint32_t addr) {
-    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        emu_reg_offset_t reg = addr - 0xE000E010u;
-        if (reg == 0x00) {
-            uint32_t value = emu->systick_ctrl;
-            emu->systick_ctrl &= ~(1u << 16);
-            return value;
-        }
-        if (reg == 0x04) return emu->systick_load;
-        if (reg == 0x08) {
-            uint32_t v = emu->systick_val;
-            emu->systick_ctrl &= ~(1u << 16);
-            return v;
-        }
-        if (reg == 0x0C) return emu->systick_calib;
-        return 0;
-    }
     emu_reg_offset_t reg = addr - 0xE000E010u;
     if (reg == 0x00) {
         uint32_t value = emu->systick_ctrl;
@@ -131,22 +115,6 @@ uint32_t emu_systick_read(cortex_emu_t *emu, uint32_t addr) {
 }
 
 void emu_systick_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
-    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        emu_reg_offset_t reg = addr - 0xE000E010u;
-        if (reg == 0x00) {
-            emu->systick_ctrl = val & 0x00010007u;
-            return;
-        }
-        if (reg == 0x04) {
-            emu->systick_load = val & 0x00FFFFFFu;
-            return;
-        }
-        if (reg == 0x08) {
-            emu->systick_val = 0;
-            return;
-        }
-        return;
-    }
     emu_reg_offset_t reg = addr - 0xE000E010u;
     if (reg == 0x00) {
         emu->systick_ctrl = (emu->systick_ctrl & 0x10000u) | (val & 7u);
@@ -164,27 +132,6 @@ void emu_systick_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
 }
 
 void emu_systick_tick(cortex_emu_t *emu, uint32_t n) {
-    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        if (!(emu->systick_ctrl & 1)) return;
-        while (n > 0) {
-            if (emu->systick_val == 0) {
-                emu->systick_val = emu->systick_load;
-                emu->systick_ctrl |= (1u << 16);
-                if (emu->systick_ctrl & 2) {
-                    emu_set_pending_exception(emu, 15);
-                    emu->systick_fire_count++;
-                }
-                n--;
-            } else if (emu->systick_val >= n) {
-                emu->systick_val -= n;
-                return;
-            } else {
-                n -= emu->systick_val;
-                emu->systick_val = 0;
-            }
-        }
-        return;
-    }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && !(emu->systick_ctrl & 4u)) {
         uint32_t elapsed = n + emu->systick_clock_phase;
         emu->systick_clock_phase = elapsed & 7u;

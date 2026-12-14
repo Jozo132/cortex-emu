@@ -651,6 +651,31 @@ static void test_mm32f0010(void) {
     cortex_emu_load_flash(machine, 4, 0x080000c1);
     cortex_emu_load_flash(machine, 0xc0, 0xe7fee7fe);
     cortex_emu_reset(machine);
+    cortex_emu_load_flash(machine, 0x40, 0x080000c1);
+    cortex_emu_load_flash(machine, 0x44, 0x080000c1);
+    cortex_emu_write32(machine, 0xe000e400u, 0xc0);
+    cortex_emu_write32(machine, 0xe000e100u, 3);
+    cortex_emu_write32(machine, 0xe000e200u, 1);
+    cortex_emu_step(machine);
+    if (cortex_emu_get_active_exception(machine) != 16) die("MM32 IRQ0 entry");
+    cortex_emu_write32(machine, 0xe000e200u, 2);
+    cortex_emu_step(machine);
+    if (cortex_emu_get_active_exception(machine) != 17) die("MM32 IRQ1 preemption");
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0xe000e014u, 7);
+    cortex_emu_write32(machine, 0xe000e010u, 5);
+    cortex_emu_run(machine, 100);
+    cortex_emu_write32(machine, 0xe000e010u, 0);
+    (void)cortex_emu_read32(machine, 0xe000e018u);
+    if (cortex_emu_read32(machine, 0xe000e010u) != 65536 || cortex_emu_read32(machine, 0xe000e010u))
+        die("MM32 SysTick COUNTFLAG persistence");
+    cortex_emu_reset(machine);
+    cortex_emu_write32(machine, 0x40021014u, 1u << 18);
+    cortex_emu_write32(machine, 0x48000410u, 0xffffffffu);
+    if (cortex_emu_read32(machine, 0x4800040cu) != 3u) die("MM32 GPIOB set priority");
+    cortex_emu_write32(machine, 0x4002101cu, 0x201000);
+    if (cortex_emu_read32(machine, 0x40013008u) != 1 || cortex_emu_read32(machine, 0x40013010u) ||
+        cortex_emu_read32(machine, 0x4000540cu) != 1) die("MM32 serial reset values");
     cortex_emu_write32(machine, 0x4002101cu, 8);
     cortex_emu_write32(machine, 0x4001402cu, 99);
     cortex_emu_write32(machine, 0x40014014u, 1);
@@ -659,10 +684,10 @@ static void test_mm32f0010(void) {
     cortex_emu_run(machine, 1000);
     if (cortex_emu_read32(machine, 0x40014010u) != 3u) die("MM32F0010 TIM14 single compare channel");
     cortex_emu_write32(machine, 0x40014000u, 0);
-    for (uint32_t events = 0; events < 16; ++events) {
+    for (uint32_t events = 0; events < 256; ++events) {
         cortex_emu_write32(machine, 0x40014010u, 0);
         cortex_emu_write32(machine, 0x40014014u, events);
-        if (cortex_emu_read32(machine, 0x40014010u) != (events & 3u)) die("MM32F0010 TIM14 software events");
+        if (cortex_emu_read32(machine, 0x40014010u) != (events & 0xa3u)) die("MM32F0010 TIM14 software events");
     }
     cortex_emu_reset(machine);
     cortex_emu_load_flash(machine, 0, 0x20000800);
@@ -797,14 +822,14 @@ static void test_mm32f0010(void) {
     if (!(cortex_emu_read32(machine, 0x40012414u) & 1u) || (ch7 & 0xffffu) != 0x777u || !(ch7 & (1u << 21)))
         die("MM32F0010 ADC CHANY1 slot 8 conversion");
 
-    /* Single-channel (ANYCFG = 0) and ANY_CR = 0 behavior unchanged */
-    for (uint32_t any_cr = 0u; any_cr <= 1u; any_cr++) {
+    /* Single slot in programmable sequence mode. */
+    {
         cortex_emu_reset(machine);
         cortex_emu_write32(machine, 0x4002101cu, 1u << 9);
         cortex_emu_write32(machine, 0x40012404u, 1u);
         cortex_emu_write32(machine, 0x4001245cu, 0x523u); /* slot 0 = CH3 */
-        cortex_emu_write32(machine, 0x40012464u, any_cr ? 0u : 2u);
-        cortex_emu_write32(machine, 0x40012468u, any_cr);
+        cortex_emu_write32(machine, 0x40012464u, 0u);
+        cortex_emu_write32(machine, 0x40012468u, 1u);
         cortex_emu_set_adc_channel_value(machine, 3, 0x456u);
         cortex_emu_set_adc_channel_value(machine, 2, 0x999u);
         cortex_emu_write32(machine, 0x40012408u, 1u << 8);
@@ -813,24 +838,18 @@ static void test_mm32f0010(void) {
         uint32_t ch2_unused = cortex_emu_read32(machine, 0x40012420u);
         if (!(cortex_emu_read32(machine, 0x40012414u) & 1u) || (ch3 & 0xffffu) != 0x456u || !(ch3 & (1u << 21)) ||
             (ch2_unused & (1u << 21)))
-            die("MM32F0010 ADC single-channel ANYCFG=0 / ANY_CR=0");
+            die("MM32F0010 ADC single-channel ANYCFG=0");
     }
 
-    /* ADCHS (0x0C) channel-mask scan when ANY_CR = 0 */
+    /* The former mask scan test assumed a writable register at +0x0c. */
     cortex_emu_reset(machine);
     cortex_emu_write32(machine, 0x4002101cu, 1u << 9);
-    cortex_emu_write32(machine, 0x40012404u, 1u);
-    cortex_emu_write32(machine, 0x4001240cu, (1u << 1) | (1u << 4)); /* ADCHS: CH1 and CH4 */
-    if (cortex_emu_read32(machine, 0x4001240cu) != ((1u << 1) | (1u << 4))) die("MM32F0010 ADC ADCHS readback");
-    cortex_emu_set_adc_channel_value(machine, 1, 0x101u);
-    cortex_emu_set_adc_channel_value(machine, 4, 0x404u);
-    cortex_emu_write32(machine, 0x40012408u, 1u << 8);
-    for (int step = 0; step < 400 && !(cortex_emu_read32(machine, 0x40012414u) & 1u); step++) cortex_emu_step(machine);
-    uint32_t ch1 = cortex_emu_read32(machine, 0x4001241cu);
-    uint32_t ch4 = cortex_emu_read32(machine, 0x40012428u);
-    if (!(cortex_emu_read32(machine, 0x40012414u) & 1u) || (ch1 & 0xffffu) != 0x101u || !(ch1 & (1u << 21)) || (ch4 & 0xffffu) != 0x404u ||
-        !(ch4 & (1u << 21)))
-        die("MM32F0010 ADC ADCHS channel-mask scan");
+    cortex_emu_write32(machine, 0x40012404u, 0x71u);
+    cortex_emu_write32(machine, 0x4001240cu, 0x12u);
+    cortex_emu_write32(machine, 0x40012408u, 257u);
+    cortex_emu_run(machine, 1000);
+    if (cortex_emu_read32(machine, 0x4001240cu) || (cortex_emu_read32(machine, 0x40012414u) & 1u) ||
+        !(cortex_emu_read32(machine, 0x40012408u) & 256u)) die("MM32F0010 ADC inactive mask scan");
 
     cortex_emu_destroy(machine);
 }

@@ -82,7 +82,7 @@ uint32_t emu_adc_read(cortex_emu_t *emu, uint32_t addr) {
         }
         if (reg == 0x04) return emu->adc_cfgr1;
         if (reg == 0x08) return emu->adc_cr;
-        if (reg == 0x0C) return emu->adc_ier;
+        if (reg == 0x0C) return 0;
         if (reg == 0x14) return emu->adc_isr;
         if (reg >= 0x18 && reg <= 0x38 && (reg & 0x03u) == 0x00) {
             return emu_adc_read_result(emu, (reg - 0x18) >> 2, 0);
@@ -185,7 +185,7 @@ void emu_adc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             return;
         }
         if (reg == 0x0C) {
-            emu->adc_ier = val;
+            /* No channel mask at this offset on F0010. */
             return;
         }
         if (reg == 0x14) {
@@ -365,6 +365,7 @@ void emu_adc_trigger(cortex_emu_t *emu) {
     if (!enabled || emu->adc_conversion_cycles != 0) return;
     emu->adc_sequence_index = 0u;
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010 && !emu->adc_legacy_layout) {
+        if (!(emu->adc_smpr & 1u)) return;
         mm32_adc_schedule_slot(emu, 0u);
         return;
     }

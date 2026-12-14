@@ -208,13 +208,7 @@ void emu_check_pending_interrupts(cortex_emu_t *emu) {
             }
         }
         if (best_irq >= 0) {
-            /* Powered MM32F0010 traces show that programmed NVIC priorities order
-               pending external IRQs but do not provide observable external-IRQ
-               nesting: priority-0 TIM14 samples remain blocked by an active ADC or
-               TIM3 ISR and UIF events coalesce. Preserve architectural nesting on
-               M3 targets, but reproduce the measured M0 peripheral response. */
-            int external_irq_can_preempt = emu->core_type >= CORTEX_EMU_CORE_M3 || emu->active_exception < 16;
-            if (emu->active_exception == 0 || (external_irq_can_preempt && best_prio < active_prio)) {
+            if (emu->active_exception == 0 || best_prio < active_prio) {
                 emu->nvic_pending &= ~(1u << best_irq);
                 emu_enter_exception(emu, best_irq + 16);
             }

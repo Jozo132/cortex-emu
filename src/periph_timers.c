@@ -257,7 +257,10 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             return;
         }
         if (r == 0x14) { /* EGR */
-            if (t == 2) val &= 3u;
+            if (t == 0) emu->tim_sr[t] |= val & (1u << 16);
+            if (t == 2) val &= 0xa3u;
+            if (t == 1) val &= 0x5fu;
+            if (val & 0x40u) emu->tim_sr[t] |= 1u;
             if (val & 1) { /* UG */
                 timer_update_transfer(emu, t);
                 emu->tim_cnt[t] = 0;
@@ -602,6 +605,7 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                     }
                 }
 
+                if (t == 0 && cnt == (emu->tim_ext[2] & 0xffffu)) sr |= 1u << 16;
                 if (update_event) {
                     sr |= 1;
                     timer_update_transfer(emu, t);
