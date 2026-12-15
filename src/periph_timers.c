@@ -238,6 +238,22 @@ static void mm32_timer_irq(cortex_emu_t *emu, int32_t timer) {
     }
 }
 
+static int mm32_break_active(const cortex_emu_t *emu) {
+    uint32_t bdtr = emu->tim_bdtr[0];
+    unsigned mode = (emu->gpio_crl[0] >> 16) & 15u;
+    unsigned af = (emu->gpio_afrl[0] >> 16) & 15u;
+    unsigned input = (af == 2u && !(mode & 3u) && (mode & 12u)) ?
+                     (emu->gpio_idr[0] >> 4) & 1u : 0u;
+    return (bdtr & (1u << 12)) && input == ((bdtr >> 13) & 1u);
+}
+
+static void mm32_apply_break(cortex_emu_t *emu) {
+    emu->tim_bdtr[0] &= ~(1u << 15);
+    emu->tim_sr[0] |= 1u << 7;
+    mm32_timer_irq(emu, 0);
+    timer_update_outputs(emu, 0);
+}
+
 void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         int32_t t = emu_timer_index(emu, addr);
@@ -358,7 +374,10 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             uint32_t protected = lock >= 2 ? 0x7fffu : lock == 1 ? 0x73ffu : 0;
             val = (val & ~protected) | (emu->tim_bdtr[t] & protected);
             emu->tim_bdtr[t] = val;
-            if (t == 0) timer_update_outputs(emu, 0);
+            if (t == 0) {
+                if (mm32_break_active(emu)) mm32_apply_break(emu);
+                else timer_update_outputs(emu, 0);
+            }
             return;
         }
         if (r >= 0x50 && r <= 0x70) {
@@ -1363,7 +1382,47 @@ static void f103_encoder_sample(cortex_emu_t *emu, unsigned slot, unsigned mode,
     emu->tim_encoder[slot].levels = (uint8_t)stable;
 }
 
+static void mm32_timer_inputs_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint32_t value) {
+    if (port != 0) return;
+    static const struct {
+        uint8_t pin, af, timer, input;
+    } routes[] = {
+        {6, 1, 0, 0}, {8, 1, 0, 1}, {10, 1, 0, 2},
+        {9, 2, 0, 0}, {6, 4, 0, 2}, {7, 4, 0, 3}, {2, 4, 1, 1},
+    };
+    for (unsigned i = 0; i < sizeof(routes) / sizeof(routes[0]); ++i) {
+        unsigned pin = routes[i].pin, slot = routes[i].timer;
+        uint32_t bit = 1u << pin;
+        if (!((old ^ value) & bit) || !timer_slot_clock_enabled(emu, (int32_t)slot) ||
+            !(emu->tim_cr1[slot] & 1u)) continue;
+        unsigned shift = 4u * (pin & 7u);
+        uint32_t mode = pin < 8 ? emu->gpio_crl[0] : emu->gpio_crh[0];
+        uint32_t af = pin < 8 ? emu->gpio_afrl[0] : emu->gpio_afrh[0];
+        if (((mode >> shift) & 3u) || !((mode >> shift) & 12u) ||
+            ((af >> shift) & 15u) != routes[i].af) continue;
+        for (unsigned ch = 0; ch < 4; ++ch) {
+            uint32_t ccmr = ch < 2 ? emu->tim_ccmr1_eff[slot] : emu->tim_ccmr2_eff[slot];
+            uint32_t config = (ccmr >> (8u * (ch & 1u))) & 0xffu;
+            if (config != 1u && config != 2u) continue;
+            unsigned input = config == 1u ? ch : ch ^ 1u;
+            uint32_t control = emu->tim_ccer_eff[slot] >> (4u * ch);
+            if (input != routes[i].input || !(control & 1u)) continue;
+            int falling = !(value & bit);
+            if (falling != ((control & 2u) != 0u)) continue;
+            emu->tim_ccr[slot * 4u + ch] = emu->tim_cnt[slot];
+            emu->tim_sr[slot] |= 1u << (1u + ch);
+            mm32_timer_irq(emu, (int32_t)slot);
+        }
+    }
+}
+
 void emu_timers_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint32_t val) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        mm32_timer_inputs_changed(emu, port, old, val);
+        if (port == 0 && ((old ^ val) & (1u << 4)) &&
+            timer_slot_clock_enabled(emu, 0) && mm32_break_active(emu)) mm32_apply_break(emu);
+        return;
+    }
     if (emu->device_type != CORTEX_EMU_DEVICE_STM32F103) return;
     uint32_t changed = (old ^ val) & 0xffffu;
     if (!changed) return;

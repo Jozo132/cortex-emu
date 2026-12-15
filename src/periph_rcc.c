@@ -96,7 +96,6 @@ void emu_rcc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             if (rising & (1u << 16)) emu_uart_reset_one(emu, 0);
             if (rising & (1u << 17)) emu_uart_reset_one(emu, 1);
             if (rising & (1u << 21)) emu_i2c_reset(emu);
-            if (rising & (1u << 28)) emu_pwr_reset(emu);
             if (rising & (1u << 30)) emu_syscfg_reset(emu);
             return;
         }

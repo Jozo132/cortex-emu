@@ -797,7 +797,7 @@ void cortex_emu_reset(cortex_emu_t *emu) {
         emu->adc_clock_remainder = 0;
         emu_clock_update(emu);
 
-        emu->flash_acr = 0;
+        emu_flash_reset(emu);
         emu_timer_reset(emu);
         emu_uart_reset(emu);
         emu_spi_reset(emu);
@@ -2358,6 +2358,11 @@ void cortex_emu_write16(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         return;
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        uint32_t flash_offset = addr - emu->flash_base;
+        if (flash_offset < emu->flash_size) {
+            emu_mm32_flash_program16(emu, flash_offset, (uint16_t)val);
+            return;
+        }
         if (0) {
             emu_bitband_write(emu, addr, val);
             return;
@@ -4029,8 +4034,8 @@ void cortex_emu_trigger_exti(cortex_emu_t *e, uint32_t line, int rising) {
         int triggered = 0;
         if (rising && (e->exti_rtsr & mask)) triggered = 1;
         if (!rising && (e->exti_ftsr & mask)) triggered = 1;
+        if (triggered) e->exti_pr |= mask;
         if (triggered && (e->exti_imr & mask)) {
-            e->exti_pr |= mask;
             if (line <= 1)
                 e->nvic_pending |= (1u << 5);
             else if (line <= 3)
