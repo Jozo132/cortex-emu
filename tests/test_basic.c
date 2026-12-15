@@ -644,6 +644,19 @@ static void test_mm32f0010(void) {
     if (!machine) die("MM32F0010 allocation");
     cortex_emu_configure(machine, CORTEX_EMU_CORE_M0, 0x08000000, 16384, 0x20000000, 2048, 8000000);
     if (!cortex_emu_set_mm32f0010(machine, 1)) die("MM32F0010 profile selection");
+    cortex_emu_write32(machine, 0x40021014u, 1u << 6);
+    cortex_emu_write32(machine, 0x40023010u, 0x12345678);
+    cortex_emu_write32(machine, 0x40023008u, 1);
+    if (cortex_emu_read32(machine, 0x40023010u) || cortex_emu_read32(machine, 0x40023000u) != 0xffffffffu)
+        die("MM32 CRC fixed reset seed");
+    cortex_emu_write32(machine, 0x4002101cu, 1u << 30);
+    cortex_emu_write32(machine, 0x40010410u, 1);
+    if (cortex_emu_read32(machine, 0x40010414u) != 1 || cortex_emu_read32(machine, 0xe000e200u))
+        die("MM32 masked software EXTI still latches pending");
+    cortex_emu_write32(machine, 0x40010414u, 1);
+    if (cortex_emu_read32(machine, 0x40010410u) || cortex_emu_read32(machine, 0x40010414u))
+        die("MM32 EXTI pending clear releases software trigger");
+
     cortex_emu_write32(machine, 0x40021014u, 1u << 18);
     cortex_emu_write32(machine, 0x4800040cu, 0xffffffffu);
     if (cortex_emu_read32(machine, 0x4800040cu) != 3u) die("MM32F0010 GPIOB implemented output bits");

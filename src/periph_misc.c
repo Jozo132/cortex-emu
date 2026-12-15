@@ -249,8 +249,8 @@ void emu_exti_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         }
         if (reg == 0x10) {
             emu->exti_swier = val;
+            emu->exti_pr |= val;
             uint32_t triggered = val & emu->exti_imr;
-            emu->exti_pr |= triggered;
             if (triggered & 0x03u) emu->nvic_pending |= (1u << 5);
             if (triggered & 0x0Cu) emu->nvic_pending |= (1u << 6);
             if (triggered & 0xFFF0u) emu->nvic_pending |= (1u << 7);
@@ -258,6 +258,7 @@ void emu_exti_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         }
         if (reg == 0x14) {
             emu->exti_pr &= ~val;
+            emu->exti_swier &= ~val;
             return;
         } /* rc_w1 */
         return;
@@ -535,7 +536,6 @@ uint32_t emu_crc_read(cortex_emu_t *emu, uint32_t addr) {
         if (reg == 0x00) return emu->crc_dr;
         if (reg == 0x04) return emu->crc_idr;
         if (reg == 0x08) return emu->crc_cr;
-        if (reg == 0x10) return emu->crc_init;
         return 0;
     }
     emu_reg_offset_t reg = addr - 0x40023000u;
@@ -578,12 +578,8 @@ void emu_crc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             return;
         }
         if (reg == 0x08) {
-            if (val & 1) emu->crc_dr = emu->crc_init; /* RESET */
+            if (val & 1) emu->crc_dr = 0xFFFFFFFFu; /* RESET */
             emu->crc_cr = val & ~1u;
-            return;
-        }
-        if (reg == 0x10) {
-            emu->crc_init = val;
             return;
         }
         return;
