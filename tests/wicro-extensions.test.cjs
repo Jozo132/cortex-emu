@@ -86,15 +86,15 @@ void Reset_Handler(void) {
     }
 });
 
-test('Wicro target report separates Armv8.1-M compilation from emulation', async () => {
+test('Wicro scalar workload compiles and executes on generic M55 and M85 cores', async () => {
     const wicro = process.env.WICRO_DIR || path.resolve(__dirname, '../../../../wicro');
     const records = ['cortex-m55', 'cortex-m85'].map(cpu => ({ cpu }));
     const results = await buildWorkloads(wicro, records);
     for (const record of records) {
         assert.equal(results[record.cpu].build, 'passed', results[record.cpu].error);
-        assert.equal(results[record.cpu].execution, 'unsupported-core');
+        assert.equal(results[record.cpu].execution, 'passed', results[record.cpu].error);
         assert.equal(record.build, 'generic-core-passed');
-        assert.equal(record.execution, 'generic-core-unsupported-core');
+        assert.equal(record.execution, 'generic-core-passed');
     }
 });
 
