@@ -124,11 +124,12 @@ async function replayTimingCalibration() {
     for (let index = 0; index < 4; index++) {
         const divider = 1 << index;
         check(0x6102 + index * 0x20, divider - 1);
+        check(0x6112 + index * 0x20, 0);
         check(0x6202 + index * 4, 1);
     }
     check(0x6302, 0);
     console.log(`PASS STM32C011 timing calibration: ${checks} checks; 4 captures x 48 raw observations`);
-    console.log('KNOWN GAP STM32C011 timing: 4 APB buffered-write deltas and absolute instruction/bus sample offsets are diagnostic only');
+    console.log('KNOWN GAP STM32C011 timing: absolute instruction/bus sample offsets are diagnostic only');
 }
 
 async function replayFixture() {

@@ -2175,12 +2175,48 @@ static void test_stm32c0_uart_fifo(void) {
     cortex_emu_destroy(emu);
 }
 
+static void test_stm32c0_buffered_apb_writes(void) {
+    cortex_emu_t *emu = cortex_emu_create();
+    if (!emu) die("STM32C0 APB write test allocation");
+    cortex_emu_configure(emu, CORTEX_EMU_CORE_M0PLUS, 0x08000000u, 32768u, 0x20000000u, 6144u, 12000000u);
+    if (cortex_emu_set_device(emu, CORTEX_EMU_DEVICE_STM32C0) != 0) die("STM32C0 APB write device select");
+    cortex_emu_load_flash(emu, 0x00u, 0x20001800u);
+    cortex_emu_load_flash(emu, 0x04u, 0x08000009u);
+    /* STR R1,[R0]; STR R1,[R0]; STR R1,[R0]; LDR R2,[R0]; B . */
+    cortex_emu_load_flash(emu, 0x08u, 0x60016001u);
+    cortex_emu_load_flash(emu, 0x0Cu, 0x68026001u);
+    cortex_emu_load_flash(emu, 0x10u, 0xE7FEE7FEu);
+
+    const uint32_t ppre_bits[4] = {0u, 4u, 5u, 6u};
+    const uint32_t expected_second[4] = {3u, 5u, 9u, 17u};
+    const uint32_t expected_third[4] = {2u, 4u, 8u, 16u};
+    const uint32_t expected_read[4] = {5u, 8u, 18u, 38u};
+
+    for (uint32_t i = 0; i < 4u; i++) {
+        cortex_emu_reset(emu);
+        cortex_emu_write32(emu, 0x4002103Cu, 2u); /* TIM3EN */
+        cortex_emu_write32(emu, 0x40021008u, ppre_bits[i] << 12);
+        cortex_emu_set_reg(emu, 0, 0x4000043Cu); /* TIM3->CCR3 */
+        cortex_emu_set_reg(emu, 1, 2u);
+        uint32_t c1 = cortex_emu_step(emu);
+        uint32_t c2 = cortex_emu_step(emu);
+        uint32_t c3 = cortex_emu_step(emu);
+        uint32_t c4 = cortex_emu_step(emu);
+        if (c1 != 2u) die("STM32C0 isolated APB write must be posted in 2 cycles");
+        if (c2 != expected_second[i]) die("STM32C0 second back-to-back APB write stall mismatch");
+        if (c3 != expected_third[i]) die("STM32C0 third back-to-back APB write steady-state mismatch");
+        if (c4 != expected_read[i]) die("STM32C0 APB read after posted write drain mismatch");
+    }
+    cortex_emu_destroy(emu);
+}
+
 int main(int argc, char **argv) {
     test_mcu_support_matrix();
     test_wcet_profiler();
     test_mpu_enforcement();
     test_rtc_bkp_syscfg_and_custom_cores();
     test_stm32c0_uart_fifo();
+    test_stm32c0_buffered_apb_writes();
     if (argc == 3) {
         test_archived_probe_images(argv[1], argv[2]);
         return 0;

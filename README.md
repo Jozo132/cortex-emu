@@ -24,7 +24,7 @@ npm run build
 npm run test:hardware
 ```
 
-The build produces `wasm/dist/cortex_emu.wasm`. The replay runs four recorded STM32C011 SRAM probe images and compares **261 observations** with results captured on silicon. It also checks **12 timing assertions** against measured tolerances. The fixtures include the probe images, so replay needs neither a connected board nor an Arm cross-compiler. [Hardware fixtures](tests/hardware/) · [Replay runner](scripts/test_hardware.js)
+The build produces `wasm/dist/cortex_emu.wasm`. The replay runs four recorded STM32C011 SRAM probe images and compares **261 observations** with results captured on silicon. It also checks **16 timing assertions** against measured tolerances (including buffered APB writes). The fixtures include the probe images, so replay needs neither a connected board nor an Arm cross-compiler. [Hardware fixtures & HIL calibration guide](tests/hardware/README.md) · [Replay runner](scripts/test_hardware.js)
 
 For a native build, use CMake and a C compiler:
 
@@ -88,7 +88,7 @@ For an offline target inventory, `node scripts/wicro-targets.cjs` reads Wicro bo
 
 | Target | What is exercised | Calibration limits |
 | --- | --- | --- |
-| **STM32C011** | Exact silicon observations for CPU operations, exceptions, GPIO, timers, ADC, USART, CRC, EXTI, and DMA. Timing fixtures cover selected SRAM instruction windows, APB reads, timer scaling, and SysTick. | Timing tolerances apply to the measured configurations. Buffered APB writes, flash fetch timing, and general bus contention remain open. |
+| **STM32C011** | Exact silicon observations for CPU operations, exceptions, GPIO, timers, ADC, USART, CRC, EXTI, and DMA. Timing fixtures cover selected SRAM instruction windows, APB reads, buffered APB writes, timer scaling, and SysTick. | Timing tolerances apply to the measured configurations. Flash fetch timing and general bus contention remain open. |
 | **STM32F103C8** | GPIO and EXTI, timer output and input capture, selected USART and SPI routes, ADC scan, and DMA. On Cortex-probe’s 16-line Profile A bench, **37 of 43 defined routes** have matched silicon observations. | Two I²C routes are inconclusive and four entries are blocked by the fixture. The memory-to-memory DMA timing model was calibrated on an 8 MHz SRAM workload. Peripheral DMA service time and analog accuracy remain open. |
 | **STM32F401** | An experimental profile covers selected startup and clock registers, GPIO, TIM2 update interrupts, USART2 TX, CRC, and a DMA2 SRAM-copy subset. Selected CRC behavior was measured on STM32F401RC. | Coverage is register- and mode-specific. USB enumeration, general timer capture/compare, and peripheral DMA requests remain outside the modeled subset. |
 | **MM32F0010** | A Cortex-M0 profile with its own memory geometry, clock selection, GPIO, timer and UART mappings, interrupt routing, and native/WASM regression tests. | Flash erase/program behavior and silicon timing remain unverified. |

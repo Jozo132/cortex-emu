@@ -439,6 +439,7 @@ struct cortex_emu {
     uint32_t systick_pending;
     uint32_t systick_clock_phase;
     uint32_t instruction_bus_cycles;
+    uint64_t apb_write_free_cycle;
     uint32_t pendsv_pending;
 
     /* ── DMA ────────────────────────────────────────────────────────── */
