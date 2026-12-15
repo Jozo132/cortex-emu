@@ -426,23 +426,16 @@ uint32_t emu_gpio_output_state(const cortex_emu_t *emu, uint32_t port) {
         uint8_t pin, af, timer, channel;
         unsigned complement;
     } routes[] = {
-        {0, 2, 0, 2, 1},  {0, 4, 1, 2, 0},
-        {2, 2, 0, 1, 1},  {2, 4, 1, 1, 0},
-        {6, 1, 0, 0, 0}, {6, 2, 0, 0, 1},  {6, 4, 0, 2, 0},
-        {7, 1, 0, 0, 1},  {7, 2, 0, 1, 1},  {7, 4, 0, 3, 0},
-        {8, 1, 0, 1, 0}, {8, 4, 1, 0, 0},
-        {9, 1, 0, 1, 1},  {9, 2, 0, 0, 0},
-        {10, 1, 0, 2, 0},{10, 2, 0, 1, 0},
-        {11, 2, 0, 1, 0},{11, 4, 1, 0, 0},
-        {15, 1, 0, 2, 1}, {15, 4, 1, 2, 0},
+        {0, 2, 0, 2, 1},  {0, 4, 1, 2, 0},  {2, 2, 0, 1, 1},  {2, 4, 1, 1, 0},  {6, 1, 0, 0, 0},  {6, 2, 0, 0, 1},  {6, 4, 0, 2, 0},
+        {7, 1, 0, 0, 1},  {7, 2, 0, 1, 1},  {7, 4, 0, 3, 0},  {8, 1, 0, 1, 0},  {8, 4, 1, 0, 0},  {9, 1, 0, 1, 1},  {9, 2, 0, 0, 0},
+        {10, 1, 0, 2, 0}, {10, 2, 0, 1, 0}, {11, 2, 0, 1, 0}, {11, 4, 1, 0, 0}, {15, 1, 0, 2, 1}, {15, 4, 1, 2, 0},
     };
     for (unsigned i = 0; i < sizeof(routes) / sizeof(routes[0]); ++i) {
         unsigned pin = routes[i].pin;
         uint32_t mode = pin < 8 ? emu->gpio_crl[0] : emu->gpio_crh[0];
         uint32_t af = pin < 8 ? emu->gpio_afrl[0] : emu->gpio_afrh[0];
         unsigned shift = 4u * (pin & 7u);
-        if (!((mode >> shift) & 8u) || !((mode >> shift) & 3u) ||
-            ((af >> shift) & 15u) != routes[i].af) continue;
+        if (!((mode >> shift) & 8u) || !((mode >> shift) & 3u) || ((af >> shift) & 15u) != routes[i].af) continue;
         state &= ~(1u << pin);
         state |= emu_mm32_timer_pin_level(emu, routes[i].timer, routes[i].channel, routes[i].complement) << pin;
     }

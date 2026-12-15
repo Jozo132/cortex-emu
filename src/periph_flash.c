@@ -20,7 +20,9 @@
 #define MM32_FLASH_PAGE_BYTES 1024u
 
 void emu_flash_reset(cortex_emu_t *emu) {
-    emu->flash_acr = emu->device_type == CORTEX_EMU_DEVICE_STM32C0 ? 0x00040600u : 0u;
+    emu->flash_acr = emu->device_type == CORTEX_EMU_DEVICE_STM32C0     ? 0x00040600u
+                     : emu->device_type == CORTEX_EMU_DEVICE_MM32F0010 ? 0x38u
+                                                                       : 0u;
     emu->flash_cr = emu->device_type == CORTEX_EMU_DEVICE_MM32F0010 ? MM32_FLASH_LOCK : FLASH_LOCK | FLASH_OPTLOCK;
     emu->flash_sr = 0u;
     emu->flash_key_stage = 0u;
@@ -34,10 +36,21 @@ void emu_flash_reset(cortex_emu_t *emu) {
     emu->flash_busy_cycles = 0u;
 }
 
+static void mm32_finish_erase(cortex_emu_t *emu) {
+    uint32_t offset = emu->flash_pending_address - emu->flash_base;
+    uint32_t page = offset & ~(MM32_FLASH_PAGE_BYTES - 1u);
+    memset(emu->mem + CORTEX_EMU_FLASH_OFFSET + page, 0xff, MM32_FLASH_PAGE_BYTES);
+    emu->flash_sr = (emu->flash_sr & ~1u) | MM32_FLASH_EOP;
+}
+
 void emu_flash_tick(cortex_emu_t *emu, uint32_t cycles) {
     if (!emu->flash_busy_cycles) return;
     if (cycles >= emu->flash_busy_cycles) {
         emu->flash_busy_cycles = 0u;
+        if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+            mm32_finish_erase(emu);
+            return;
+        }
         emu->flash_sr &= ~(FLASH_BSY1 | FLASH_CFGBSY);
         emu->flash_cr &= ~((1u << 16) | FLASH_OPTSTRT);
         if (emu->flash_cr & FLASH_EOPIE) emu->flash_sr |= 1u;
@@ -120,33 +133,45 @@ void emu_mm32_flash_program16(cortex_emu_t *emu, uint32_t offset, uint16_t value
     }
     mem_store16(emu->mem, target, value);
     emu->flash_sr |= MM32_FLASH_EOP;
+    if (emu->in_cpu_exec) {
+        // HSI/6 and full HSI use distinct measured program timings.
+        uint32_t hclk = emu->clock_hclk_hz;
+        uint32_t stall = emu->clock_sysclk_hz == 8000000u ? (uint32_t)(((uint64_t)hclk * 451u) / 8000000u) : 12u + hclk / 20000u;
+        emu->instruction_bus_cycles += (int32_t)stall;
+    }
 }
 
 static void mm32_flash_write(cortex_emu_t *emu, uint32_t reg, uint32_t value) {
+    if (emu->flash_busy_cycles && reg != 0x0cu) return;
     switch (reg) {
         case 0x00: emu->flash_acr = value; return;
         case 0x04:
-            if (emu->flash_key_stage == 1u && value == 0xcdef89abu) {
-                emu->flash_cr &= ~MM32_FLASH_LOCK;
-                emu->flash_key_stage = 0;
-            } else {
-                emu->flash_key_stage = value == 0x45670123u;
+            if (!(emu->flash_cr & MM32_FLASH_LOCK)) return;
+            if (emu->flash_key_stage == 1u) {
+                if (value == 0xcdef89abu) {
+                    emu->flash_cr &= ~MM32_FLASH_LOCK;
+                    emu->flash_key_stage = 0u;
+                } else {
+                    // A wrong second key leaves the controller locked until reset.
+                    emu->flash_key_stage = 2u;
+                    if (emu->in_cpu_exec) emu->pending_bus_fault = 1u;
+                }
+            } else if (!emu->flash_key_stage && value == 0x45670123u) {
+                emu->flash_key_stage = 1u;
             }
             return;
-        case 0x0c:
-            emu->flash_sr &= ~(value & (MM32_FLASH_PROGRAM_ERROR | MM32_FLASH_PROTECT_ERROR | MM32_FLASH_EOP));
-            return;
+        case 0x0c: emu->flash_sr &= ~(value & MM32_FLASH_EOP); return;
         case 0x10:
             if (emu->flash_cr & MM32_FLASH_LOCK) return;
             emu->flash_cr = value & ~(1u << 6);
             if ((value & 0x42u) == 0x42u && !(value & MM32_FLASH_LOCK)) {
                 uint32_t offset = emu->flash_pending_address - emu->flash_base;
-                uint32_t page = offset & ~(MM32_FLASH_PAGE_BYTES - 1u);
                 if (offset >= emu->flash_size) {
                     emu->flash_sr |= MM32_FLASH_PROGRAM_ERROR;
                 } else {
-                    memset(emu->mem + CORTEX_EMU_FLASH_OFFSET + page, 0xff, MM32_FLASH_PAGE_BYTES);
-                    emu->flash_sr |= MM32_FLASH_EOP;
+                    uint32_t erase_cycles = (uint32_t)(((uint64_t)emu->clock_hclk_hz * 9141u) / 1000000u);
+                    emu->flash_busy_cycles = erase_cycles ? erase_cycles : 1u;
+                    emu->flash_sr |= 1u;
                 }
             }
             return;

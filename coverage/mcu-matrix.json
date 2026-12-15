@@ -313,7 +313,7 @@
                 { "id": "nvic_32_irq", "status": "verified", "notes": "Silicon IRQ and NEST signatures cover two lines in all 16 priority pairs. Other lines and exception timing remain open." },
                 { "id": "systick", "status": "verified", "notes": "Silicon SYSTICK and WAKE signatures cover 12 reloads, COUNTFLAG reads and WFI delivery. Absolute timing remains open." },
                 { "id": "vector_thumb_fault_lockup", "status": "verified", "notes": "Even IRQ vector escalation and double-fault lockup matched silicon through SRAM vectors and DHCSR." },
-                { "id": "silicon_cycle_timing", "status": "unimplemented", "notes": "Silicon-verified flash/bus timing open" }
+                { "id": "silicon_cycle_timing", "status": "partial", "notes": "Scratch flash program, erase, word-load and two fetch patterns calibrated at 8, 24 and 48 MHz. General bus timing and absolute clock calibration remain open." }
             ],
             "peripherals": [
                 { "id": "TIM3", "base": "0x40000400", "size": "0x0400", "irqs": [16], "status": "verified", "notes": "Silicon replay covers wrap, software-event IRQs, register ranges, PWM1 mux and PA2 AF4 direct channel 2 capture. Filter behavior remains open." },
@@ -329,7 +329,7 @@
                 { "id": "UART2", "base": "0x40004400", "size": "0x0400", "irqs": [28], "status": "partial", "notes": "Silicon replay covers reset and divider registers plus PA1 AF2 0x55 transmit. Receive and broader frame formats remain open." },
                 { "id": "TIM14", "base": "0x40014000", "size": "0x0400", "irqs": [19], "status": "verified", "notes": "Silicon replay covers wrap flags, event and CCMR masks, register ranges and software-event IRQ pending. No PWM route was observed on the fixture." },
                 { "id": "RCC", "base": "0x40021000", "size": "0x0400", "irqs": [4], "status": "verified", "notes": "Silicon replay covers 16 AHB/APB prescaler setting combinations by readback. Clock rates and peripheral reset timing remain open." },
-                { "id": "FLASH", "base": "0x40022000", "size": "0x0400", "irqs": [3], "status": "verified", "notes": "Silicon replay matches lock state, eight halfword programs and final 1 KiB page erase. Busy timing, options and protection errors remain open." },
+                { "id": "FLASH", "base": "0x40022000", "size": "0x0400", "irqs": [3], "status": "verified", "notes": "Silicon replay matches scratch-page reads, all 512 halfword programs, page erase, lock and error behavior. Timing is calibrated at 8, 24 and 48 MHz. Mass erase, option bytes and protection coverage remain open." },
                 { "id": "CRC", "base": "0x40023000", "size": "0x0400", "irqs": [], "status": "verified", "notes": "Silicon replay covers fixed reset seed, 256 IDR bytes and 16 word accumulations. Byte and halfword writes not qualified." },
                 { "id": "GPIOA", "base": "0x48000000", "size": "0x0400", "irqs": [], "status": "verified", "notes": "Silicon replay covers ODR, BSRR and BRR register sequences. Alternate functions and electrical timing require separate evidence." },
                 { "id": "GPIOB", "base": "0x48000400", "size": "0x0400", "irqs": [], "status": "verified", "notes": "Silicon replay covers ODR, BSRR, BRR and simultaneous set/clear on PB0/PB1. Alternate functions require separate evidence." }

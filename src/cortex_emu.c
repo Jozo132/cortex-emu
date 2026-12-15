@@ -1946,6 +1946,13 @@ static void stm32c0_account_bus_write(cortex_emu_t *emu, uint32_t addr) {
     }
 }
 
+static void mm32_account_flash_read(cortex_emu_t *emu, uint32_t address) {
+    if (!emu->in_cpu_exec) return;
+    if (address - emu->flash_base < emu->flash_size ||
+        (address < emu->flash_size && ((emu->syscfg_cfgr1 & 3u) != 3u || address >= emu->sram_size)))
+        emu->instruction_bus_cycles += (int32_t)(1u + (emu->flash_acr & 7u));
+}
+
 uint32_t cortex_emu_read8(cortex_emu_t *emu, uint32_t addr) {
     if (emu_mpu_reject_data(emu, addr, 1, 0)) return 0;
     if (addr < 0x40000000u && !emu->profile_active && emu->device_type != CORTEX_EMU_DEVICE_RP2350) {
@@ -1955,7 +1962,10 @@ uint32_t cortex_emu_read8(cortex_emu_t *emu, uint32_t addr) {
             return (uint32_t)mem_load8(emu->sram_ptr, off);
         }
         off = addr - emu->flash_base;
-        if (off < emu->flash_size) return (uint32_t)mem_load8(emu->flash_ptr, off);
+        if (off < emu->flash_size) {
+            if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) mm32_account_flash_read(emu, addr);
+            return (uint32_t)mem_load8(emu->flash_ptr, off);
+        }
     }
     uint32_t result = 0;
     if (profile_access(emu, CORTEX_EMU_CUSTOM_READ, addr, 1, &result)) return result & 0xffu;
@@ -1968,6 +1978,7 @@ uint32_t cortex_emu_read8(cortex_emu_t *emu, uint32_t addr) {
     }
     if (custom_mmio(emu, addr)) return custom_event(emu, CORTEX_EMU_CUSTOM_READ, addr, 1, 0) & 0xFFu;
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        mm32_account_flash_read(emu, addr);
         if (0) return emu_bitband_read(emu, addr);
         uint32_t sr = emu_periph_read(emu, addr);
         if (sr != PERIPH_NOT_HANDLED) return sr & 0xFF;
@@ -2000,7 +2011,10 @@ uint32_t cortex_emu_read16(cortex_emu_t *emu, uint32_t addr) {
             return (uint32_t)mem_load16(emu->sram_ptr, off);
         }
         off = addr - emu->flash_base;
-        if (off < emu->flash_size && 2u <= emu->flash_size - off) return (uint32_t)mem_load16(emu->flash_ptr, off);
+        if (off < emu->flash_size && 2u <= emu->flash_size - off) {
+            if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) mm32_account_flash_read(emu, addr);
+            return (uint32_t)mem_load16(emu->flash_ptr, off);
+        }
     }
     uint32_t result = 0;
     if (profile_access(emu, CORTEX_EMU_CUSTOM_READ, addr, 2, &result)) return result & 0xffffu;
@@ -2014,6 +2028,7 @@ uint32_t cortex_emu_read16(cortex_emu_t *emu, uint32_t addr) {
     if (custom_mmio(emu, addr)) return custom_event(emu, CORTEX_EMU_CUSTOM_READ, addr, 2, 0) & 0xFFFFu;
     stm32c0_account_bus_read(emu, addr);
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        mm32_account_flash_read(emu, addr);
         if (0) return emu_bitband_read(emu, addr);
         uint32_t sr = emu_periph_read(emu, addr);
         if (sr != PERIPH_NOT_HANDLED) return sr & 0xFFFF;
@@ -2045,7 +2060,10 @@ uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
             return mem_load32(emu->sram_ptr, off);
         }
         off = addr - emu->flash_base;
-        if (off < emu->flash_size && 4u <= emu->flash_size - off) return mem_load32(emu->flash_ptr, off);
+        if (off < emu->flash_size && 4u <= emu->flash_size - off) {
+            if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) mm32_account_flash_read(emu, addr);
+            return mem_load32(emu->flash_ptr, off);
+        }
     }
     uint32_t result = 0;
     if (profile_access(emu, CORTEX_EMU_CUSTOM_READ, addr, 4, &result)) return result;
@@ -2225,6 +2243,7 @@ uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
     if (custom_mmio(emu, addr)) return custom_event(emu, CORTEX_EMU_CUSTOM_READ, addr, 4, 0);
     stm32c0_account_bus_read(emu, addr);
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        mm32_account_flash_read(emu, addr);
         if (0) return emu_bitband_read(emu, addr);
         uint32_t sr = emu_periph_read(emu, addr);
         if (sr != PERIPH_NOT_HANDLED) return sr;
@@ -3149,27 +3168,40 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         uint32_t cycles;
         uint32_t hw2 = 0;
         int is_thumb32 = (hw >> 11) >= 0x1D;
-        if (is_thumb32) {
-            hw2 = cortex_emu_read16(emu, pc + 2);
-            emu->regs[15] = pc + 4;
+        if (is_thumb32) hw2 = cortex_emu_read16(emu, pc + 2);
+        emu->instruction_bus_cycles = 0;
+        emu->pending_bus_fault = 0;
+        emu->in_cpu_exec = 1;
+        emu->regs[15] = pc + (is_thumb32 ? 4u : 2u);
+        if (is_thumb32)
             cycles = emu_exec_thumb32(emu, hw, hw2);
-        } else {
-            emu->regs[15] = pc + 2;
+        else
             cycles = emu_exec_thumb16(emu, hw, in_it_block);
+        emu->in_cpu_exec = 0;
+        if (emu->pending_bus_fault) {
+            emu->pending_bus_fault = 0;
+            emu->regs[15] = pc;
+            return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNKNOWN);
         }
 
-        /* MM32F0010 runs A16 from 48 MHz Flash with one programmed wait state.
-           Account for instruction fetches; the previous zero-wait model made ISR
-           bodies materially shorter than the powered timing captures. */
-        if (emu->core_type <= CORTEX_EMU_CORE_M0PLUS && pc >= emu->flash_base && pc < emu->flash_base + emu->flash_size) {
+        if (pc - emu->flash_base < emu->flash_size) {
             uint32_t wait_states = emu->flash_acr & 7u;
-            uint32_t halfwords = is_thumb32 ? 2u : 1u;
-            cycles += wait_states * halfwords;
+            uint32_t next = emu->flash_fetch_last_pc;
+            if (next == 0xffffffffu)
+                cycles += 1u + 2u * wait_states;
+            else if (pc < next)
+                cycles += 3u + 3u * wait_states;
+            else if (pc != next)
+                cycles += 1u + 2u * wait_states;
+            emu->flash_fetch_last_pc = pc + (is_thumb32 ? 4u : 2u);
+        } else {
+            emu->flash_fetch_last_pc = 0xffffffffu;
         }
-        cycles += emu->exception_return_penalty;
+        cycles += emu->exception_return_penalty + (uint32_t)emu->instruction_bus_cycles;
         emu->exception_return_penalty = 0u;
 
         emu_systick_tick(emu, cycles);
+        emu_flash_tick(emu, cycles);
         emu_timer_tick(emu, cycles);
         emu_uart_tick(emu, cycles);
         emu_iwdg_tick(emu, cycles);
