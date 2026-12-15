@@ -223,6 +223,21 @@ static void timer_tick_update(cortex_emu_t *emu, int32_t timer, const timer_prof
     }
 }
 
+static void mm32_timer_irq(cortex_emu_t *emu, int32_t timer) {
+    uint32_t pending = emu->tim_sr[timer] & emu->tim_dier[timer];
+    uint32_t raised = pending & ~emu->tim_irq_asserted[timer];
+    emu->tim_irq_asserted[timer] = pending;
+    if (!raised) return;
+    if (timer == 0) {
+        if (raised & 0xe1u) emu->nvic_pending |= 1u << 13;
+        if (raised & 0x1eu) emu->nvic_pending |= 1u << 14;
+    } else if (timer == 1) {
+        emu->nvic_pending |= 1u << 16;
+    } else if (timer == 2 || timer == 5) {
+        emu->nvic_pending |= 1u << 19;
+    }
+}
+
 void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         int32_t t = emu_timer_index(emu, addr);
@@ -231,6 +246,7 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         if (t == 2 && r == 0x18) val &= 0xffu;
         if (t == 2 && r == 0x1c) return;
         if (t == 1 && (r == 0x0C || r == 0x10)) tim3_trace_access(emu, 1, r, val);
+        unsigned lock = t == 0 ? (emu->tim_bdtr[t] >> 8) & 3u : 0;
         if (r == 0x00) {
             emu->tim_cr1[t] = val;
             if (val & 1u)
@@ -280,7 +296,7 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
                 if (val & (uint32_t)(1u << (ch + 1))) emu->tim_sr[t] |= (uint32_t)(1u << (ch + 1));
             }
             if (val & (1u << 7)) { /* BG immediately removes the main output enable. */
-                emu->tim_bdtr[t] &= ~(1u << 15);
+                if (t != 0 || (emu->tim_bdtr[t] & (1u << 12))) emu->tim_bdtr[t] &= ~(1u << 15);
                 emu->tim_sr[t] |= (1u << 7);
                 if (t == 0) {
                     timer_trace(emu, TIM1_TRACE_BREAK, 1);
@@ -289,21 +305,25 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             }
             if (val & (1u << 6)) emu->tim_sr[t] |= (1u << 6); /* TG */
             if (t == 0 && (val & (1u << 6))) timer_trgo_pulse(emu);
+            mm32_timer_irq(emu, t);
             return;
         }
         if (r == 0x18) {
+            if (lock == 3) val = (val & ~0x7878u) | (emu->tim_ccmr1[t] & 0x7878u);
             emu->tim_ccmr1[t] = val;
             if (!is_ccpc(emu, t)) emu->tim_ccmr1_eff[t] = val;
             if (t == 0) timer_update_outputs(emu, 0);
             return;
         }
         if (r == 0x1C) {
+            if (lock == 3) val = (val & ~0x7878u) | (emu->tim_ccmr2[t] & 0x7878u);
             emu->tim_ccmr2[t] = val;
             if (!is_ccpc(emu, t)) emu->tim_ccmr2_eff[t] = val;
             if (t == 0) timer_update_outputs(emu, 0);
             return;
         }
         if (r == 0x20) {
+            if (lock >= 2) val = (val & ~0x2aaau) | (emu->tim_ccer[t] & 0x2aaau);
             emu->tim_ccer[t] = val;
             if (!is_ccpc(emu, t)) emu->tim_ccer_eff[t] = val;
             if (t == 0) timer_update_outputs(emu, 0);
@@ -335,6 +355,8 @@ void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             return;
         }
         if (r == 0x44) {
+            uint32_t protected = lock >= 2 ? 0x7fffu : lock == 1 ? 0x73ffu : 0;
+            val = (val & ~protected) | (emu->tim_bdtr[t] & protected);
             emu->tim_bdtr[t] = val;
             if (t == 0) timer_update_outputs(emu, 0);
             return;
@@ -626,35 +648,7 @@ void emu_timer_tick(cortex_emu_t *emu, uint32_t ticks) {
                     emu_bldc_tick(emu, 1);
                 }
 
-                uint32_t dier = emu->tim_dier[t];
-                uint32_t pending = sr & dier;
-                uint32_t raised = pending & ~emu->tim_irq_asserted[t];
-                emu->tim_irq_asserted[t] = pending;
-                if (raised != 0) {
-                    if (emu->core_type >= CORTEX_EMU_CORE_M3) {
-                        /* STM32F103 IRQ mapping */
-                        if (t == 0) {
-                            if (raised & 1) emu->nvic_pending |= (1u << 25);
-                            if (raised & 0x1E) emu->nvic_pending |= (1u << 27);
-                        } else if (t == 1) {
-                            emu->nvic_pending |= (1u << 29);
-                        } else if (t == 3) {
-                            emu->nvic_pending |= (1u << 28);
-                        } else if (t == 4) {
-                            emu->nvic_pending |= (1u << 30);
-                        }
-                    } else {
-                        /* Cortex-M0 timer IRQ mapping used by the MM32F0010 target. */
-                        if (t == 0) {
-                            if (raised & 0xE1u) emu->nvic_pending |= (1u << 13);
-                            if (raised & 0x1Eu) emu->nvic_pending |= (1u << 14);
-                        } else if (t == 1) {
-                            emu->nvic_pending |= (1u << 16);
-                        } else if (t == 2 || t == 5) {
-                            emu->nvic_pending |= (1u << 19);
-                        }
-                    }
-                }
+                mm32_timer_irq(emu, t);
                 if (update_event && (cr1 & 8u)) {
                     emu->tim_cr1[t] &= ~1u;
                     emu->tim_active_mask &= (uint8_t)~(1u << t);
@@ -977,6 +971,20 @@ static uint32_t timer_oc_ref(const cortex_emu_t *emu, int32_t t, int ch) {
         case 7: return cnt >= ccr; /* PWM mode 2. */
         default: return 0;         /* Match-driven modes need retained state. */
     }
+}
+
+uint32_t emu_mm32_timer_pin_level(const cortex_emu_t *emu, unsigned timer, unsigned channel, unsigned complement) {
+    unsigned shift = 4u * channel;
+    uint32_t control = emu->tim_ccer_eff[timer] >> shift;
+    if (timer == 0) {
+        if (channel < 3) {
+            uint32_t bit = 1u << (channel * 2u + complement);
+            return (emu->tim1_output_enable & emu->tim1_output_state & bit) != 0;
+        }
+        if (!(emu->tim_bdtr[0] & 0x8000u)) return 0;
+    }
+    if (!(control & 1u)) return 0;
+    return timer_oc_ref(emu, (int32_t)timer, (int)channel) ^ ((control >> 1) & 1u);
 }
 
 uint32_t emu_tim1_reference_state(const cortex_emu_t *emu) {

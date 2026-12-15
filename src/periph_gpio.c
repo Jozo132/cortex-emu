@@ -419,37 +419,38 @@ uint32_t emu_gpio_output_state(const cortex_emu_t *emu, uint32_t port) {
         }
         return state;
     }
-    if (emu->core_type >= CORTEX_EMU_CORE_M3 || port != 0) return state;
+    if (emu->device_type != CORTEX_EMU_DEVICE_MM32F0010 || port != 0) return state;
 
-    /* MM32F0010 TIM1 high-side mappings used by the motor-controller PCB. */
-    static const uint8_t pins[3] = {9, 8, 6};
-    static const uint8_t afs[3] = {2, 1, 4};
-    for (int ch = 0; ch < 3; ch++) {
-        uint32_t pin = pins[ch];
-        uint32_t mode_reg = pin < 8 ? emu->gpio_crl[0] : emu->gpio_crh[0];
-        uint32_t af_reg = pin < 8 ? emu->gpio_afrl[0] : emu->gpio_afrh[0];
-        uint32_t shift = (pin & 7u) * 4u;
-        if (((mode_reg >> shift) & 0x0fu) != 0x0bu || ((af_reg >> shift) & 0x0fu) != afs[ch]) continue;
+    // MM32F0010 timer output routes observed on the bonded Port A pins.
+    static const struct {
+        uint8_t pin, af, timer, channel;
+        unsigned complement;
+    } routes[] = {
+        {0, 2, 0, 2, 1},  {0, 4, 1, 2, 0},
+        {2, 2, 0, 1, 1},  {2, 4, 1, 1, 0},
+        {6, 1, 0, 0, 0}, {6, 2, 0, 0, 1},  {6, 4, 0, 2, 0},
+        {7, 1, 0, 0, 1},  {7, 2, 0, 1, 1},  {7, 4, 0, 3, 0},
+        {8, 1, 0, 1, 0}, {8, 4, 1, 0, 0},
+        {9, 1, 0, 1, 1},  {9, 2, 0, 0, 0},
+        {10, 1, 0, 2, 0},{10, 2, 0, 1, 0},
+        {11, 2, 0, 1, 0},{11, 4, 1, 0, 0},
+        {15, 1, 0, 2, 1}, {15, 4, 1, 2, 0},
+    };
+    for (unsigned i = 0; i < sizeof(routes) / sizeof(routes[0]); ++i) {
+        unsigned pin = routes[i].pin;
+        uint32_t mode = pin < 8 ? emu->gpio_crl[0] : emu->gpio_crh[0];
+        uint32_t af = pin < 8 ? emu->gpio_afrl[0] : emu->gpio_afrh[0];
+        unsigned shift = 4u * (pin & 7u);
+        if (!((mode >> shift) & 8u) || !((mode >> shift) & 3u) ||
+            ((af >> shift) & 15u) != routes[i].af) continue;
         state &= ~(1u << pin);
-        if ((emu->tim1_output_enable & (1u << (ch * 2))) && (emu->tim1_output_state & (1u << (ch * 2)))) state |= 1u << pin;
+        state |= emu_mm32_timer_pin_level(emu, routes[i].timer, routes[i].channel, routes[i].complement) << pin;
     }
 
-    /* Sink-side diagnostic mappings: PA7=CH1N, PA10=CH2, PA0=CH3N. */
-    static const uint8_t low_pins[3] = {7, 10, 0};
-    static const uint8_t low_afs[3] = {1, 2, 2};
-    static const uint8_t output_bits[3] = {1, 2, 5};
-    for (int ch = 0; ch < 3; ch++) {
-        uint32_t pin = low_pins[ch];
-        uint32_t mode_reg = pin < 8 ? emu->gpio_crl[0] : emu->gpio_crh[0];
-        uint32_t af_reg = pin < 8 ? emu->gpio_afrl[0] : emu->gpio_afrh[0];
-        uint32_t shift = (pin & 7u) * 4u;
-        if (((mode_reg >> shift) & 0x0fu) != 0x0bu || ((af_reg >> shift) & 0x0fu) != low_afs[ch]) continue;
-        state &= ~(1u << pin);
-        uint32_t bit = 1u << output_bits[ch];
-        if ((emu->tim1_output_enable & bit) && (emu->tim1_output_state & bit)) state |= 1u << pin;
+    /* UART1_TX is PA12 AF1. UART2_TX is PA1 AF2. */
+    if (((emu->gpio_crh[0] >> 16) & 0x0fu) == 0x0bu && ((emu->gpio_afrh[0] >> 16) & 0x0fu) == 1u) {
+        state = (state & ~(1u << 12)) | ((uint32_t)(emu->uart_tx_level[0] != 0u) << 12);
     }
-
-    /* MM32F0010 UART2_TX is PA1 AF2. */
     if (((emu->gpio_crl[0] >> 4) & 0x0fu) == 0x0bu && ((emu->gpio_afrl[0] >> 4) & 0x0fu) == 2u) {
         state &= ~(1u << 1);
         if (emu->uart_tx_level[1] != 0u) state |= 1u << 1;

@@ -979,6 +979,7 @@ void emu_profile_reset_instance(cortex_emu_t *emu, uint32_t base);
 void emu_adc_timer_trigger(cortex_emu_t *emu, unsigned timer_slot);
 void emu_uart_note_pa11_sample(cortex_emu_t *emu);
 void emu_timer_reset_one(cortex_emu_t *emu, int32_t timer);
+uint32_t emu_mm32_timer_pin_level(const cortex_emu_t *emu, unsigned timer, unsigned channel, unsigned complement);
 uint32_t emu_tim1_reference_state(const cortex_emu_t *emu);
 uint32_t emu_tim1_output_state(const cortex_emu_t *emu);
 uint32_t emu_tim1_output_enable(const cortex_emu_t *emu);
