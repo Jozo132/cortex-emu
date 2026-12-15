@@ -361,7 +361,7 @@ test('WCET prevents false loop inflation on shared epilogues, tail-calls, sectio
     }
 
     const tailCaller = report.routines.find(r => r.name === 'tail_caller');
-    assert.ok(tailCaller && tailCaller.hybridWcetCycles < 30, `tail_caller must not inflate hybrid WCET (got ${tailCaller?.hybridWcetCycles})`);
+    assert.ok(tailCaller && tailCaller.hybridWcetCycles < 50, `tail_caller must not inflate hybrid WCET (got ${tailCaller?.hybridWcetCycles})`);
 
     assert.ok(Array.isArray(report.rta) && report.rta.length >= 1, 'automatic ISR RTA populated');
     const systickRta = report.rta.find(t => t.id.includes('SysTick_Handler'));

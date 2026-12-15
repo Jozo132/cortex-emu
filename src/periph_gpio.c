@@ -45,6 +45,21 @@ static uint32_t gpio_merge_unlocked_config(const cortex_emu_t *emu, int port, un
     return (value & ~nibbles) | (prior & nibbles);
 }
 
+uint32_t emu_gpio_c0_visible_state(const cortex_emu_t *emu, int port) {
+    if (port < 0 || port >= GPIO_PORTS) return 0;
+    uint32_t state = emu->gpio_idr[port];
+    for (uint32_t pin = 0u; pin < 16u; pin++) {
+        uint32_t mask = 1u << pin;
+        uint32_t mode = (emu->gpio_moder[port] >> (pin * 2u)) & 3u;
+        if (mode == 3u) state &= ~mask;
+        if (port == 0 && pin == 2u && mode == 2u && ((emu->gpio_afrl[0] >> 8) & 15u) == 5u)
+            state = (state & ~mask) | (emu_gpio_output_state(emu, 0) & mask);
+        if (mode == 1u && (!(emu->gpio_otyper[port] & mask) || !(emu->gpio_odr[port] & mask)))
+            state = (state & ~mask) | (emu->gpio_odr[port] & mask);
+    }
+    return state & 0xFFFFu;
+}
+
 uint32_t emu_gpio_read(cortex_emu_t *emu, uint32_t addr) {
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
         int port = gpio_port_index(addr);
@@ -54,19 +69,7 @@ uint32_t emu_gpio_read(cortex_emu_t *emu, uint32_t addr) {
         if (reg == 0x04) return emu->gpio_otyper[port];
         if (reg == 0x08) return emu->gpio_ospeedr[port];
         if (reg == 0x0C) return emu->gpio_pupdr[port];
-        if (reg == 0x10) {
-            uint32_t state = emu->gpio_idr[port];
-            for (uint32_t pin = 0u; pin < 16u; pin++) {
-                uint32_t mask = 1u << pin;
-                uint32_t mode = (emu->gpio_moder[port] >> (pin * 2u)) & 3u;
-                if (mode == 3u) state &= ~mask;
-                if (port == 0 && pin == 2u && mode == 2u && ((emu->gpio_afrl[0] >> 8) & 15u) == 5u)
-                    state = (state & ~mask) | (emu_gpio_output_state(emu, 0) & mask);
-                if (mode == 1u && (!(emu->gpio_otyper[port] & mask) || !(emu->gpio_odr[port] & mask)))
-                    state = (state & ~mask) | (emu->gpio_odr[port] & mask);
-            }
-            return state & 0xFFFFu;
-        }
+        if (reg == 0x10) return emu_gpio_c0_visible_state(emu, port);
         if (reg == 0x14) return emu->gpio_odr[port];
         if (reg == 0x20) return emu->gpio_afrl[port];
         if (reg == 0x24) return emu->gpio_afrh[port];
@@ -184,6 +187,7 @@ void emu_gpio_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         if (reg == 0x20) emu->gpio_afrl[port] = val;
         if (reg == 0x24) emu->gpio_afrh[port] = val;
         if (reg == 0x28) emu->gpio_odr[port] &= ~(val & 0xFFFFu);
+        emu_exti_gpio_update(emu, port, emu_gpio_c0_visible_state(emu, port));
         return;
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {

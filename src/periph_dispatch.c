@@ -58,6 +58,7 @@ uint32_t emu_periph_read(cortex_emu_t *emu, uint32_t addr) {
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && addr >= 0x40021800u && addr < 0x40021900u) return emu_exti_read(emu, addr);
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && addr >= 0x40020800u && addr < 0x4002080Cu) return emu_dma_read(emu, addr);
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && addr >= 0x50000000u && addr < 0x50000800u) return emu_gpio_read(emu, addr);
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && addr >= 0x1FFF7800u && addr < 0x1FFF7830u) return emu_flash_read(emu, addr);
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         if (!mm32f0010_peripheral_address_valid(addr)) return 0;
         if (addr >= 0xE000E100u && addr < 0xE000E500u) return emu_nvic_read(emu, addr);

@@ -700,7 +700,7 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
             int32_t offset = (int32_t)(hw & 0xFF);
             if (offset & 0x80) offset |= (int32_t)0xFFFFFF00;
             emu->regs[15] = (uint32_t)((int32_t)(pc + 2) + (offset << 1));
-            return 3;
+            return emu->core_type == CORTEX_EMU_CORE_M0PLUS ? 2 : 3;
         }
         return 1;
     }
@@ -710,7 +710,7 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
         int32_t offset = (int32_t)(hw & 0x7FF);
         if (offset & 0x400) offset |= (int32_t)0xFFFFF800;
         emu->regs[15] = (uint32_t)((int32_t)(pc + 2) + (offset << 1));
-        return 3;
+        return emu->core_type == CORTEX_EMU_CORE_M0PLUS ? 2 : 3;
     }
 
     return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNDEFINED_INSN);

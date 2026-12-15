@@ -4,17 +4,40 @@
 
 #define FLASH_LOCK (1u << 31)
 #define FLASH_OPTLOCK (1u << 30)
+#define FLASH_OBL_LAUNCH (1u << 27)
+#define FLASH_EOPIE (1u << 24)
+#define FLASH_OPTSTRT (1u << 17)
+#define FLASH_BSY1 (1u << 16)
+#define FLASH_CFGBSY (1u << 18)
+#define FLASH_OPTVERR (1u << 15)
 #define FLASH_WRPERR (1u << 4)
 #define FLASH_PGAERR (1u << 5)
 #define FLASH_PROGERR (1u << 3)
 
 void emu_flash_reset(cortex_emu_t *emu) {
-    emu->flash_acr = emu->device_type == CORTEX_EMU_DEVICE_STM32C0 ? 0x0200u : 0u;
+    emu->flash_acr = emu->device_type == CORTEX_EMU_DEVICE_STM32C0 ? 0x00040600u : 0u;
     emu->flash_cr = FLASH_LOCK | FLASH_OPTLOCK;
     emu->flash_sr = 0u;
     emu->flash_key_stage = 0u;
     emu->flash_optkey_stage = 0u;
     emu->flash_pending = 0u;
+    emu->flash_fetch_last_pc = 0xFFFFFFFFu;
+    emu->flash_fetch_last_word = 0xFFFFFFFFu;
+    emu->flash_icache_valid = 0u;
+    emu->flash_icache_next = 0u;
+    emu->flash_busy_cycles = 0u;
+}
+
+void emu_flash_tick(cortex_emu_t *emu, uint32_t cycles) {
+    if (!emu->flash_busy_cycles) return;
+    if (cycles >= emu->flash_busy_cycles) {
+        emu->flash_busy_cycles = 0u;
+        emu->flash_sr &= ~(FLASH_BSY1 | FLASH_CFGBSY);
+        emu->flash_cr &= ~((1u << 16) | FLASH_OPTSTRT);
+        if (emu->flash_cr & FLASH_EOPIE) emu->flash_sr |= 1u;
+    } else {
+        emu->flash_busy_cycles -= cycles;
+    }
 }
 
 static int protected_page(cortex_emu_t *emu, uint32_t page) {
@@ -64,10 +87,29 @@ void emu_flash_program32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     }
     mem_store32(emu->mem, target, emu->flash_pending_value);
     mem_store32(emu->mem, target + 4u, val);
-    emu->flash_sr |= 1u;
+    emu->flash_icache_valid = 0u;
+    emu->flash_fetch_last_word = 0xFFFFFFFFu;
+    if (emu->in_cpu_exec && emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
+        uint32_t prog_cycles = (uint32_t)(((uint64_t)emu->clock_hclk_hz * 8617ull) / 100000000ull);
+        emu->flash_busy_cycles = prog_cycles ? prog_cycles : 1u;
+        emu->flash_sr |= FLASH_BSY1 | FLASH_CFGBSY;
+    } else if (emu->flash_cr & FLASH_EOPIE) {
+        emu->flash_sr |= 1u;
+    }
 }
 
 uint32_t emu_flash_read(cortex_emu_t *emu, uint32_t addr) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && addr >= 0x1FFF7800u && addr < 0x1FFF7830u) {
+        switch (addr - 0x1FFF7800u) {
+            case 0x00: return emu->flash_optr_nvm;
+            case 0x04: return ~emu->flash_optr_nvm;
+            case 0x18: return emu->flash_wrp1ar_nvm;
+            case 0x1C: return ~emu->flash_wrp1ar_nvm;
+            case 0x20: return emu->flash_wrp1br_nvm;
+            case 0x24: return ~emu->flash_wrp1br_nvm;
+            default: return 0xFFFFFFFFu;
+        }
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         if ((addr & 0x3FF) == 0x00) return emu->flash_acr;
         return 0;
@@ -93,6 +135,12 @@ void emu_flash_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         return;
     }
     if ((addr & 0x3FFu) == 0u) {
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && (val & 0x0800u)) {
+            emu->flash_icache_valid = 0u;
+            emu->flash_icache_next = 0u;
+            emu->flash_fetch_last_word = 0xFFFFFFFFu;
+            val &= ~0x0800u;
+        }
         emu->flash_acr = val;
         return;
     }
@@ -119,20 +167,65 @@ void emu_flash_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         case 0x10: emu->flash_sr &= ~(val & 0xC3FBu); break;
         case 0x14:
             if (emu->flash_cr & FLASH_LOCK) break;
-            emu->flash_cr = val | (emu->flash_cr & FLASH_OPTLOCK);
-            if (!(val & 1u)) emu->flash_pending = 0u;
-            if ((val & ((1u << 16) | 2u)) == ((1u << 16) | 2u)) {
-                uint32_t page = (val >> 3) & 15u;
-                uint32_t offset = page * 2048u;
-                if (protected_page(emu, page))
-                    emu->flash_sr |= FLASH_WRPERR;
-                else if (emu->flash_size < 2048u || offset > emu->flash_size - 2048u)
-                    emu->flash_sr |= FLASH_PGAERR;
-                else {
-                    memset(emu->mem + CORTEX_EMU_FLASH_OFFSET + offset, 0xFF, 2048u);
-                    emu->flash_sr |= 1u;
+            {
+                uint32_t was_optlock = emu->flash_cr & FLASH_OPTLOCK;
+                emu->flash_cr = val | was_optlock;
+                if (val & FLASH_LOCK) emu->flash_cr |= FLASH_LOCK | FLASH_OPTLOCK;
+                if (!(val & 1u)) emu->flash_pending = 0u;
+                if ((val & ((1u << 16) | 2u)) == ((1u << 16) | 2u)) {
+                    uint32_t page = (val >> 3) & 15u;
+                    uint32_t offset = page * 2048u;
+                    if (protected_page(emu, page))
+                        emu->flash_sr |= FLASH_WRPERR;
+                    else if (emu->flash_size < 2048u || offset > emu->flash_size - 2048u)
+                        emu->flash_sr |= FLASH_PGAERR;
+                    else {
+                        memset(emu->mem + CORTEX_EMU_FLASH_OFFSET + offset, 0xFF, 2048u);
+                        emu->flash_icache_valid = 0u;
+                        emu->flash_fetch_last_word = 0xFFFFFFFFu;
+                        if (emu->in_cpu_exec) {
+                            uint32_t erase_cycles = (uint32_t)(((uint64_t)emu->clock_hclk_hz * 22024ull) / 1000000ull);
+                            emu->flash_busy_cycles = erase_cycles ? erase_cycles : 1u;
+                            emu->flash_sr |= FLASH_BSY1 | FLASH_CFGBSY;
+                        } else if (emu->flash_cr & FLASH_EOPIE) {
+                            emu->flash_sr |= 1u;
+                        }
+                    }
+                    if (!emu->flash_busy_cycles) emu->flash_cr &= ~(1u << 16);
                 }
-                emu->flash_cr &= ~(1u << 16);
+                if ((val & FLASH_OPTSTRT) && !was_optlock && !(val & FLASH_LOCK)) {
+                    uint8_t prev_rdp = emu->flash_rdp_committed ? emu->flash_rdp_committed : 0xAAu;
+                    uint8_t next_rdp = (uint8_t)(emu->flash_optr & 0xFFu);
+                    if (prev_rdp == 0xCCu) {
+                        emu->flash_sr |= FLASH_WRPERR;
+                        emu->flash_cr &= ~FLASH_OPTSTRT;
+                    } else {
+                        if (prev_rdp != 0xAAu && next_rdp == 0xAAu) {
+                            memset(emu->mem + CORTEX_EMU_FLASH_OFFSET, 0xFF, emu->flash_size);
+                            emu->flash_icache_valid = 0u;
+                            emu->flash_fetch_last_word = 0xFFFFFFFFu;
+                        }
+                        emu->flash_rdp_committed = next_rdp;
+                        emu->flash_optr_nvm = emu->flash_optr;
+                        emu->flash_wrp1ar_nvm = emu->flash_wrp1ar;
+                        emu->flash_wrp1br_nvm = emu->flash_wrp1br;
+                        if (emu->in_cpu_exec) {
+                            uint32_t ob_cycles = (uint32_t)(((uint64_t)emu->clock_hclk_hz * 22024ull) / 1000000ull);
+                            emu->flash_busy_cycles = ob_cycles ? ob_cycles : 1u;
+                            emu->flash_sr |= FLASH_BSY1 | FLASH_CFGBSY;
+                        } else {
+                            emu->flash_cr &= ~FLASH_OPTSTRT;
+                        }
+                    }
+                }
+                if ((val & FLASH_OBL_LAUNCH) && !was_optlock && !(val & FLASH_LOCK)) {
+                    extern void cortex_emu_reset(cortex_emu_t *);
+                    emu->flash_optr = emu->flash_optr_nvm;
+                    emu->flash_wrp1ar = emu->flash_wrp1ar_nvm;
+                    emu->flash_wrp1br = emu->flash_wrp1br_nvm;
+                    emu->flash_cr &= ~FLASH_OBL_LAUNCH;
+                    cortex_emu_reset(emu);
+                }
             }
             break;
         case 0x20:

@@ -37,8 +37,8 @@
                 { "id": "nvic_32_irq", "status": "verified", "notes": "2-bit priority lanes, tail/preemption tested" },
                 { "id": "systick", "status": "verified", "notes": "HCLK and HCLK/8 timing fixtures" },
                 { "id": "vector_thumb_fault_lockup", "status": "implemented", "notes": "EPSR.T vector validation and HardFault/NMI lockup" },
-                { "id": "flash_wait_states", "status": "unimplemented", "notes": "Flash fetch timing and prefetch buffer open" },
-                { "id": "buffered_apb_writes", "status": "unimplemented", "notes": "Bus contention and write-buffer timing open" }
+                { "id": "flash_wait_states", "status": "verified", "notes": "0/1-WS flash fetch, prefetch, and 4-line 64-bit icache calibrated on STM32C011" },
+                { "id": "buffered_apb_writes", "status": "verified", "notes": "1-entry posted APB write buffer, single-cycle IOPORT, and DMA/CPU bus contention calibrated on STM32C011" }
             ],
             "peripherals": [
                 { "id": "TIM3", "base": "0x40000400", "size": "0x0400", "irqs": [16], "status": "verified", "notes": "Update, compare, prescaler, and timing probes" },

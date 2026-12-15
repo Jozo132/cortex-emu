@@ -438,8 +438,12 @@ struct cortex_emu {
     uint32_t systick_fire_count;
     uint32_t systick_pending;
     uint32_t systick_clock_phase;
-    uint32_t instruction_bus_cycles;
+    int32_t instruction_bus_cycles;
     uint64_t apb_write_free_cycle;
+    uint64_t apb_dma_free_cycle;
+    uint64_t sram_dma_start_cycle;
+    uint64_t sram_dma_free_cycle;
+    uint64_t dma_bus_free_cycle;
     uint32_t pendsv_pending;
 
     /* ── DMA ────────────────────────────────────────────────────────── */
@@ -473,6 +477,7 @@ struct cortex_emu {
     uint8_t gpio_f1_lock_phase[GPIO_PORTS];
     uint32_t gpio_afrl[GPIO_PORTS];
     uint32_t gpio_afrh[GPIO_PORTS];
+    uint32_t gpio_c0_pin_state[GPIO_PORTS];
 
     /* ── RCC ────────────────────────────────────────────────────────── */
     uint32_t rcc_cr;
@@ -511,6 +516,7 @@ struct cortex_emu {
     uint32_t flash_acr;
     uint32_t flash_locked;
     uint32_t flash_sr, flash_cr, flash_optr, flash_wrp1ar, flash_wrp1br;
+    uint32_t flash_optr_nvm, flash_wrp1ar_nvm, flash_wrp1br_nvm;
     uint32_t flash_key_stage, flash_optkey_stage;
     uint32_t flash_pending_address, flash_pending_value, flash_pending;
 
@@ -626,6 +632,15 @@ struct cortex_emu {
     uint32_t exti_ftsr;
     uint32_t exti_swier;
     uint32_t exti_pr;
+    uint32_t exti_fpr;
+    uint32_t exti_exticr[4];
+    uint32_t flash_fetch_last_pc;
+    uint32_t flash_fetch_last_word;
+    uint32_t flash_icache_tags[4];
+    uint8_t flash_icache_valid;
+    uint8_t flash_icache_next;
+    uint32_t flash_busy_cycles;
+    uint8_t flash_rdp_committed;
 
     /* ── SYSCFG / AFIO ──────────────────────────────────────────────── */
     uint32_t syscfg_cfgr1;
@@ -825,6 +840,7 @@ uint32_t emu_scb_read(cortex_emu_t *emu, uint32_t addr);
 void emu_scb_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 uint32_t emu_gpio_read(cortex_emu_t *emu, uint32_t addr);
 void emu_gpio_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+uint32_t emu_gpio_c0_visible_state(const cortex_emu_t *emu, int port);
 uint32_t emu_rcc_read(cortex_emu_t *emu, uint32_t addr);
 void emu_rcc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 uint32_t emu_adc_read(cortex_emu_t *emu, uint32_t addr);
@@ -833,6 +849,7 @@ uint32_t emu_flash_read(cortex_emu_t *emu, uint32_t addr);
 void emu_flash_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_flash_reset(cortex_emu_t *emu);
 void emu_flash_program32(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_flash_tick(cortex_emu_t *emu, uint32_t cycles);
 int32_t emu_timer_index(const cortex_emu_t *emu, uint32_t addr);
 uint32_t emu_timer_read(cortex_emu_t *emu, uint32_t addr);
 void emu_timer_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
@@ -865,6 +882,7 @@ void emu_wwdg_reset(cortex_emu_t *emu);
 uint32_t emu_exti_read(cortex_emu_t *emu, uint32_t addr);
 void emu_exti_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_exti_reset(cortex_emu_t *emu);
+void emu_exti_gpio_update(cortex_emu_t *emu, int port, uint32_t new_state);
 uint32_t emu_syscfg_read(cortex_emu_t *emu, uint32_t addr);
 void emu_syscfg_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_syscfg_reset(cortex_emu_t *emu);

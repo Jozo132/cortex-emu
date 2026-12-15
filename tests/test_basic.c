@@ -2190,7 +2190,7 @@ static void test_stm32c0_buffered_apb_writes(void) {
     const uint32_t ppre_bits[4] = {0u, 4u, 5u, 6u};
     const uint32_t expected_second[4] = {3u, 5u, 9u, 17u};
     const uint32_t expected_third[4] = {2u, 4u, 8u, 16u};
-    const uint32_t expected_read[4] = {5u, 8u, 18u, 38u};
+    const uint32_t expected_read[4] = {5u, 7u, 17u, 37u};
 
     for (uint32_t i = 0; i < 4u; i++) {
         cortex_emu_reset(emu);
@@ -2210,6 +2210,119 @@ static void test_stm32c0_buffered_apb_writes(void) {
     cortex_emu_destroy(emu);
 }
 
+static void test_stm32c0_ioport_and_dma_contention(void) {
+    cortex_emu_t *emu = cortex_emu_create();
+    if (!emu) die("STM32C0 contention test allocation");
+    cortex_emu_configure(emu, CORTEX_EMU_CORE_M0PLUS, 0x08000000u, 32768u, 0x20000000u, 6144u, 12000000u);
+    if (cortex_emu_set_device(emu, CORTEX_EMU_DEVICE_STM32C0) != 0) die("STM32C0 contention device select");
+    cortex_emu_load_flash(emu, 0x00u, 0x20001800u);
+    cortex_emu_load_flash(emu, 0x04u, 0x08000009u);
+    /* 8x LDR R2,[R0] followed by B . */
+    cortex_emu_load_flash(emu, 0x08u, 0x68026802u);
+    cortex_emu_load_flash(emu, 0x0Cu, 0x68026802u);
+    cortex_emu_load_flash(emu, 0x10u, 0x68026802u);
+    cortex_emu_load_flash(emu, 0x14u, 0x68026802u);
+    cortex_emu_load_flash(emu, 0x18u, 0xE7FEE7FEu);
+
+    /* 1. Single-cycle GPIO IOPORT read (0x50000010) */
+    cortex_emu_reset(emu);
+    cortex_emu_write32(emu, 0x40021034u, 1u); /* GPIOAEN */
+    cortex_emu_set_reg(emu, 0, 0x50000010u);
+    uint64_t t0 = cortex_emu_get_total_cycles(emu);
+    for (int i = 0; i < 8; i++) cortex_emu_step(emu);
+    if (cortex_emu_get_total_cycles(emu) - t0 != 8u) die("STM32C0 GPIO IOPORT LDR must take 1 cycle");
+
+    /* 2. DMA SRAM->SRAM stalls CPU SRAM LDR but not CPU APB LDR */
+    cortex_emu_reset(emu);
+    cortex_emu_write32(emu, 0x40021038u, 1u); /* DMA1EN */
+    cortex_emu_write32(emu, 0x4002103Cu, 2u); /* TIM3EN */
+    cortex_emu_write32(emu, 0x4002000Cu, 1024u);
+    cortex_emu_write32(emu, 0x40020010u, 0x20000200u);
+    cortex_emu_write32(emu, 0x40020014u, 0x20000300u);
+    cortex_emu_write32(emu, 0x40020008u, 0x4A01u);
+    cortex_emu_set_reg(emu, 0, 0x20000100u);
+    t0 = cortex_emu_get_total_cycles(emu);
+    for (int i = 0; i < 8; i++) cortex_emu_step(emu);
+    uint64_t sram_dma_cycles = cortex_emu_get_total_cycles(emu) - t0;
+    if (sram_dma_cycles <= 16u) die("STM32C0 DMA SRAM->SRAM must contend with CPU SRAM LDR");
+
+    /* 3. DMA APB->SRAM stalls CPU APB LDR */
+    cortex_emu_reset(emu);
+    cortex_emu_write32(emu, 0x40021038u, 1u); /* DMA1EN */
+    cortex_emu_write32(emu, 0x4002103Cu, 2u); /* TIM3EN */
+    cortex_emu_write32(emu, 0x4002000Cu, 1024u);
+    cortex_emu_write32(emu, 0x40020010u, 0x4000042Cu);
+    cortex_emu_write32(emu, 0x40020014u, 0x20000300u);
+    cortex_emu_write32(emu, 0x40020008u, 0x4A01u);
+    cortex_emu_set_reg(emu, 0, 0x4000042Cu);
+    t0 = cortex_emu_get_total_cycles(emu);
+    for (int i = 0; i < 8; i++) cortex_emu_step(emu);
+    uint64_t apb_dma_cycles = cortex_emu_get_total_cycles(emu) - t0;
+    if (apb_dma_cycles <= 32u) die("STM32C0 DMA APB->SRAM must contend with CPU APB LDR");
+
+    /* 4. FLASH_CR.LOCK=1 re-locks both LOCK and OPTLOCK */
+    cortex_emu_reset(emu);
+    cortex_emu_write32(emu, 0x40022008u, 0x45670123u);
+    cortex_emu_write32(emu, 0x40022008u, 0xCDEF89ABu);
+    cortex_emu_write32(emu, 0x4002200Cu, 0x08192A3Bu);
+    cortex_emu_write32(emu, 0x4002200Cu, 0x4C5D6E7Fu);
+    if ((cortex_emu_read32(emu, 0x40022014u) & 0xC0000000u) != 0u) die("STM32C0 FLASH unlock failed");
+    cortex_emu_write32(emu, 0x40022014u, 0x80000000u);
+    if ((cortex_emu_read32(emu, 0x40022014u) & 0xC0000000u) != 0xC0000000u) die("STM32C0 FLASH LOCK must also set OPTLOCK");
+
+    /* 5. External-pin EXTI rising/falling edge via GPIOA PA2 */
+    cortex_emu_reset(emu);
+    cortex_emu_write32(emu, 0x40021034u, 1u);
+    cortex_emu_write32(emu, 0x50000000u, 0x10u); /* PA2 output */
+    cortex_emu_write32(emu, 0x40021800u, 4u);    /* RTSR1 bit 2 */
+    cortex_emu_write32(emu, 0x40021804u, 4u);    /* FTSR1 bit 2 */
+    cortex_emu_write32(emu, 0x40021880u, 4u);    /* IMR1 bit 2 */
+    cortex_emu_write32(emu, 0x50000018u, 4u);    /* PA2 high -> rising */
+    if ((cortex_emu_read32(emu, 0x4002180Cu) & 4u) != 4u) die("STM32C0 EXTI RPR1 did not latch rising edge");
+    cortex_emu_write32(emu, 0x50000028u, 4u); /* PA2 low -> falling */
+    if ((cortex_emu_read32(emu, 0x40021810u) & 4u) != 4u) die("STM32C0 EXTI FPR1 did not latch falling edge");
+
+    /* 6. STM32C0 Option-Byte OPTSTRT + OBL_LAUNCH + NVM (0x1FFF7800) positive & negative tests */
+    cortex_emu_reset(emu);
+    uint32_t resets0 = cortex_emu_get_reset_count(emu);
+    /* Negative: locked writes & locked OPTSTRT / OBL_LAUNCH must be ignored */
+    cortex_emu_write32(emu, 0x40022020u, 0xFFFFFEBBu);
+    cortex_emu_write32(emu, 0x40022014u, 1u << 17);
+    cortex_emu_write32(emu, 0x40022014u, 1u << 27);
+    if (cortex_emu_get_reset_count(emu) != resets0) die("Locked OBL_LAUNCH must not reset");
+    if ((cortex_emu_read32(emu, 0x1FFF7800u) & 0xFFu) != 0xAAu) die("Locked OPTSTRT must not alter OB NVM");
+    /* Negative: staged OPTR/WRP1AR write WITHOUT OPTSTRT must not alter OB NVM */
+    cortex_emu_write32(emu, 0x40022008u, 0x45670123u);
+    cortex_emu_write32(emu, 0x40022008u, 0xCDEF89ABu);
+    cortex_emu_write32(emu, 0x4002200Cu, 0x08192A3Bu);
+    cortex_emu_write32(emu, 0x4002200Cu, 0x4C5D6E7Fu);
+    cortex_emu_write32(emu, 0x40022020u, 0xFFFFFEBBu); /* RDP Level 1 staged */
+    cortex_emu_write32(emu, 0x4002202Cu, 0x00010000u); /* WRP pages 0..1 staged */
+    if ((cortex_emu_read32(emu, 0x1FFF7800u) & 0xFFu) != 0xAAu) die("Staged OPTR without OPTSTRT must not alter NVM");
+    /* Positive: OPTSTRT commits OPTR + WRP1AR and complements to NVM without resetting */
+    cortex_emu_write32(emu, 0x40022014u, 1u << 17); /* OPTSTRT */
+    if (cortex_emu_get_reset_count(emu) != resets0) die("OPTSTRT alone must not reset MCU");
+    if (cortex_emu_read32(emu, 0x1FFF7800u) != 0xFFFFFEBBu) die("OPTSTRT must commit OPTR to 0x1FFF7800");
+    if (cortex_emu_read32(emu, 0x1FFF7804u) != ~0xFFFFFEBBu) die("OPTSTRT must commit ~OPTR to 0x1FFF7804");
+    if (cortex_emu_read32(emu, 0x1FFF7818u) != 0x00010000u) die("OPTSTRT must commit WRP1AR to 0x1FFF7818");
+    if (cortex_emu_read32(emu, 0x1FFF781Cu) != ~0x00010000u) die("OPTSTRT must commit ~WRP1AR to 0x1FFF781C");
+    /* Positive: unlocked OBL_LAUNCH resets and loads NVM into active registers */
+    cortex_emu_write32(emu, 0x40022014u, 1u << 27); /* OBL_LAUNCH while unlocked */
+    if (cortex_emu_get_reset_count(emu) != resets0 + 1u) die("Unlocked OBL_LAUNCH must trigger reset");
+    if ((cortex_emu_read32(emu, 0x40022020u) & 0xFFu) != 0xBBu) die("RDP Level 1 must persist across OBL_LAUNCH");
+    if ((cortex_emu_read32(emu, 0x40022014u) & 0xC0000000u) != 0xC0000000u) die("OBL_LAUNCH reset must re-lock FLASH_CR");
+    /* Positive: RDP Level 1 -> Level 0 regression mass-erases flash */
+    cortex_emu_write32(emu, 0x40022008u, 0x45670123u);
+    cortex_emu_write32(emu, 0x40022008u, 0xCDEF89ABu);
+    cortex_emu_write32(emu, 0x4002200Cu, 0x08192A3Bu);
+    cortex_emu_write32(emu, 0x4002200Cu, 0x4C5D6E7Fu);
+    cortex_emu_write32(emu, 0x40022020u, 0xFFFFFEAAu); /* RDP Level 0 */
+    cortex_emu_write32(emu, 0x40022014u, 1u << 17);    /* OPTSTRT -> mass erase */
+    if (cortex_emu_read32(emu, 0x08000000u) != 0xFFFFFFFFu) die("RDP 1->0 regression must mass erase flash");
+
+    cortex_emu_destroy(emu);
+}
+
 int main(int argc, char **argv) {
     test_mcu_support_matrix();
     test_wcet_profiler();
@@ -2217,6 +2330,7 @@ int main(int argc, char **argv) {
     test_rtc_bkp_syscfg_and_custom_cores();
     test_stm32c0_uart_fifo();
     test_stm32c0_buffered_apb_writes();
+    test_stm32c0_ioport_and_dma_contention();
     if (argc == 3) {
         test_archived_probe_images(argv[1], argv[2]);
         return 0;

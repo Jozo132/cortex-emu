@@ -184,6 +184,8 @@ uint32_t emu_exti_read(cortex_emu_t *emu, uint32_t addr) {
         if (reg == 0x00) return emu->exti_rtsr;
         if (reg == 0x04) return emu->exti_ftsr;
         if (reg == 0x0C) return emu->exti_pr;
+        if (reg == 0x10) return emu->exti_fpr;
+        if (reg >= 0x60 && reg <= 0x6C && !(reg & 0x03u)) return emu->exti_exticr[(reg - 0x60u) >> 2];
         if (reg == 0x80) return emu->exti_imr;
         if (reg == 0x84) return emu->exti_emr;
         return 0;
@@ -214,6 +216,8 @@ void emu_exti_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         if (reg == 0x00) emu->exti_rtsr = val;
         if (reg == 0x04) emu->exti_ftsr = val;
         if (reg == 0x0C) emu->exti_pr &= ~val;
+        if (reg == 0x10) emu->exti_fpr &= ~val;
+        if (reg >= 0x60 && reg <= 0x6C && !(reg & 0x03u)) emu->exti_exticr[(reg - 0x60u) >> 2] = val;
         if (reg == 0x80) emu->exti_imr = val;
         if (reg == 0x84) emu->exti_emr = val;
         if (reg == 0x08) {
@@ -290,6 +294,34 @@ void emu_exti_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     } /* rc_w1 */
 }
 
+void emu_exti_gpio_update(cortex_emu_t *emu, int port, uint32_t new_state) {
+    if (emu->device_type != CORTEX_EMU_DEVICE_STM32C0 || port < 0 || port >= GPIO_PORTS) return;
+    new_state &= 0xFFFFu;
+    uint32_t old_state = emu->gpio_c0_pin_state[port] & 0xFFFFu;
+    emu->gpio_c0_pin_state[port] = new_state;
+    uint32_t changed = old_state ^ new_state;
+    if (!changed) return;
+    uint32_t triggered = 0u;
+    for (uint32_t pin = 0u; pin < 16u; pin++) {
+        uint32_t mask = 1u << pin;
+        if (!(changed & mask)) continue;
+        uint32_t selected_port = (emu->exti_exticr[pin >> 2] >> ((pin & 3u) * 8u)) & 0xFFu;
+        if (selected_port != (uint32_t)port) continue;
+        if ((new_state & mask) && (emu->exti_rtsr & mask)) {
+            emu->exti_pr |= mask;
+            triggered |= mask;
+        }
+        if (!(new_state & mask) && (emu->exti_ftsr & mask)) {
+            emu->exti_fpr |= mask;
+            triggered |= mask;
+        }
+    }
+    triggered &= emu->exti_imr & 0xFFFFu;
+    if (triggered & 0x03u) emu->nvic_pending |= 1u << 5;
+    if (triggered & 0x0Cu) emu->nvic_pending |= 1u << 6;
+    if (triggered & 0xFFF0u) emu->nvic_pending |= 1u << 7;
+}
+
 void emu_exti_reset(cortex_emu_t *emu) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu->exti_imr = 0;
@@ -306,6 +338,8 @@ void emu_exti_reset(cortex_emu_t *emu) {
     emu->exti_ftsr = 0;
     emu->exti_swier = 0;
     emu->exti_pr = 0;
+    emu->exti_fpr = 0;
+    for (int i = 0; i < 4; i++) emu->exti_exticr[i] = 0;
 }
 
 /* ── SYSCFG ───────────────────────────────────────────────────────────── */

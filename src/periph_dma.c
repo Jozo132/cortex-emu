@@ -188,6 +188,13 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
                     emu->dma_next_cycle[ch] = emu->total_cycles + 6u;
                 }
                 emu->dma_ccr[ch] = val;
+                if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && !(val & 1u) &&
+                    !((emu->dma_ccr[0] | emu->dma_ccr[1] | emu->dma_ccr[2]) & 1u)) {
+                    emu->dma_bus_free_cycle = 0;
+                    emu->apb_dma_free_cycle = 0;
+                    emu->sram_dma_start_cycle = 0;
+                    emu->sram_dma_free_cycle = 0;
+                }
                 return;
             }
             if (off == 0x04) {
@@ -227,23 +234,29 @@ static int dma_request_ready(const cortex_emu_t *emu, dma_request_mode_t mode, u
     return 0;
 }
 
+static int dma_apb_range(uint32_t address) { return address >= 0x40000000u && address < 0x40020000u; }
+
 void emu_dma_tick(cortex_emu_t *emu) {
     dma_channel_profile_t profile = dma_channel_profile(emu);
     if (profile.request_mode != DMA_REQUEST_NONE) {
         if (!(emu->rcc_ahbenr & 1u)) return;
         uint32_t channels = profile.transfer_channels;
-        uint32_t selected = channels;
-        uint32_t selected_priority = 0u;
-        for (uint32_t channel = 0u; channel < channels; channel++) {
-            uint32_t priority = (emu->dma_ccr[channel] >> 12) & 3u;
-            int ready = dma_request_ready(emu, profile.request_mode, channel);
-            if (ready && (selected == channels || priority > selected_priority)) {
-                selected = channel;
-                selected_priority = priority;
+        int is_c0 = emu->device_type == CORTEX_EMU_DEVICE_STM32C0;
+        for (uint32_t iter = 0u; iter < (is_c0 ? 8u : 1u); iter++) {
+            if (is_c0 && iter > 0u && emu->dma_bus_free_cycle > emu->total_cycles) break;
+            uint32_t selected = channels;
+            uint32_t selected_priority = 0u;
+            for (uint32_t channel = 0u; channel < channels; channel++) {
+                uint32_t priority = (emu->dma_ccr[channel] >> 12) & 3u;
+                int ready = dma_request_ready(emu, profile.request_mode, channel);
+                if (ready && is_c0 && emu->dma_progress[channel] > 0u && emu->dma_bus_free_cycle > emu->total_cycles) ready = 0;
+                if (ready && (selected == channels || priority > selected_priority)) {
+                    selected = channel;
+                    selected_priority = priority;
+                }
             }
-        }
-        for (uint32_t channel = 0u; channel < channels; channel++) {
-            if (channel != selected) continue;
+            if (selected == channels) break;
+            uint32_t channel = selected;
             uint32_t control = emu->dma_ccr[channel];
             uint32_t count = emu->dma_cndtr[channel];
             uint32_t peripheral = emu->dma_cpar[channel];
@@ -258,8 +271,11 @@ void emu_dma_tick(cortex_emu_t *emu) {
             uint32_t source_width = transmit ? memory_width : peripheral_width;
             uint32_t destination_width = transmit ? peripheral_width : memory_width;
             uint32_t flags = 0u;
+            int dest_valid = (control & 0x4000u)
+                                 ? (dma_sram_range(emu, destination, 1u, destination_width) || (is_c0 && dma_apb_range(destination)))
+                                 : dma_sram_range(emu, memory, 1u, memory_width);
             if (source_width > 4u || destination_width > 4u || (source & (source_width - 1u)) || (destination & (destination_width - 1u)) ||
-                !dma_sram_range(emu, (control & 0x4000u) ? destination : memory, 1u, memory_width) ||
+                !dest_valid ||
                 (profile.request_mode == DMA_REQUEST_FIXED && (control & 0x4000u) && !dma_sram_range(emu, source, 1u, source_width))) {
                 flags = 8u;
                 emu->dma_ccr[channel] &= ~1u;
@@ -275,6 +291,44 @@ void emu_dma_tick(cortex_emu_t *emu) {
                     cortex_emu_write32(emu, destination, value);
                 emu->dma_progress[channel]++;
                 emu->dma_cndtr[channel] = --count;
+                if (is_c0) {
+                    uint32_t divider = emu->clock_pclk_hz ? emu->clock_hclk_hz / emu->clock_pclk_hz : 1u;
+                    int src_apb = dma_apb_range(source);
+                    int dst_apb = dma_apb_range(destination);
+                    int src_sram = dma_sram_range(emu, source, 1u, source_width);
+                    int dst_sram = dma_sram_range(emu, destination, 1u, destination_width);
+                    uint64_t start = emu->dma_bus_free_cycle > emu->total_cycles ? emu->dma_bus_free_cycle : emu->total_cycles;
+                    uint64_t apb_busy =
+                        emu->apb_write_free_cycle > emu->apb_dma_free_cycle ? emu->apb_write_free_cycle : emu->apb_dma_free_cycle;
+                    if ((src_apb || dst_apb) && apb_busy > start) start = apb_busy;
+                    uint32_t beat_cycles = 4u;
+                    if (src_apb && dst_apb) {
+                        uint32_t apb_cost = divider > 1u ? 4u * divider : 4u;
+                        emu->apb_dma_free_cycle = start + apb_cost;
+                        beat_cycles = apb_cost + (divider > 1u ? 2u * divider : 4u);
+                    } else if (src_apb) {
+                        uint32_t apb_cost = divider > 1u ? 2u * divider : 3u;
+                        emu->apb_dma_free_cycle = start + apb_cost;
+                        if (dst_sram) {
+                            emu->sram_dma_start_cycle = start + apb_cost;
+                            emu->sram_dma_free_cycle = start + apb_cost + 1u;
+                        }
+                        beat_cycles = apb_cost + (divider > 1u ? divider : 2u);
+                    } else if (dst_apb) {
+                        uint32_t apb_cost = divider > 1u ? 2u * divider + 2u : 2u;
+                        if (src_sram) {
+                            emu->sram_dma_start_cycle = start + 1u;
+                            emu->sram_dma_free_cycle = start + 2u;
+                        }
+                        emu->apb_dma_free_cycle = start + apb_cost;
+                        beat_cycles = apb_cost + (divider > 1u ? divider : 2u);
+                    } else if (src_sram || dst_sram) {
+                        emu->sram_dma_start_cycle = start;
+                        emu->sram_dma_free_cycle = start + 4u;
+                        beat_cycles = 4u;
+                    }
+                    emu->dma_bus_free_cycle = start + beat_cycles;
+                }
                 if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (control & 0x4000u)) {
                     emu->dma_next_cycle[channel] += 6u + (((emu->dma_progress[channel] & 3u) == 0u) ? 1u : 0u);
                 }
