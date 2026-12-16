@@ -113,6 +113,8 @@ typedef void (*emu_trace_fn)(void *, const emu_execution_event_t *);
 emu_machine_t *emu_machine_create(uint32_t time_hz);
 void emu_machine_destroy(emu_machine_t *);
 emu_result_t emu_machine_map_ram(emu_machine_t *, uint64_t base, size_t size, int writable);
+/* Map caller-owned storage. It must outlive the machine and remain at the same address. */
+emu_result_t emu_machine_map_memory(emu_machine_t *, uint64_t base, void *storage, size_t size, int writable);
 emu_result_t emu_machine_map_mmio(emu_machine_t *, uint64_t base, size_t size, emu_mmio_fn, void *);
 emu_result_t emu_machine_map_device(emu_machine_t *, uint64_t base, size_t size, const emu_device_ops_t *, void *);
 emu_result_t emu_machine_reset(emu_machine_t *);

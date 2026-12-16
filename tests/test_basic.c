@@ -1657,6 +1657,22 @@ static void test_rp2350_startup(void) {
     cortex_emu_destroy(machine);
 }
 
+static void test_rp2350_shared_flash_fetch(void) {
+    static const uint8_t rom[0x8000] = {
+        [0x10] = 0x00, [0x11] = 0x48, [0x12] = 0x00, [0x13] = 0x47, [0x14] = 0x09, [0x15] = 0x00, [0x16] = 0x00, [0x17] = 0x10};
+    cortex_emu_t *emu = cortex_emu_create();
+    if (!emu || cortex_emu_configure_rp2350(emu, 4u << 20) || cortex_emu_load_rp2350_rom(emu, rom, sizeof(rom)))
+        die("RP2350 shared flash setup");
+    cortex_emu_load_flash(emu, 0, 0x20001000u);
+    cortex_emu_load_flash(emu, 4, 0x10000009u);
+    cortex_emu_load_flash(emu, 8, 0xe7fe2263u);
+    cortex_emu_reset(emu);
+    if (cortex_emu_start_rp2350_core1(emu, 0x11)) die("RP2350 core 1 startup");
+    for (unsigned i = 0; i < 12; ++i) cortex_emu_step(emu);
+    if (cortex_emu_get_rp2350_core_reg(emu, 1, 2) != 99) die("RP2350 core 1 must fetch shared flash");
+    cortex_emu_destroy(emu);
+}
+
 typedef struct {
     uint32_t values[2], ticks, read_bias;
 } profile_state_t;
@@ -2378,6 +2394,7 @@ int main(int argc, char **argv) {
     test_extended_irq_count();
     test_production_trace();
     test_rp2350_startup();
+    test_rp2350_shared_flash_fetch();
     test_rp2350_watchdog();
     test_runtime_profiles();
     test_rp2350_pio_dma();

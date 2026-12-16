@@ -23,7 +23,7 @@ int main(void) {
         if (run)
             printf("run=%u steps=%u seconds=%.6f Msteps/s=%.3f owner_bytes=%zu core1_bytes=%zu shared_extra_bytes=%zu\n", run, steps,
                    seconds, steps / seconds / 1e6, sizeof(*emu) + CORTEX_EMU_MEM_SIZE, sizeof(*emu) + CORTEX_EMU_MEM_SIZE,
-                   (size_t)emu->flash_size + emu->sram_size);
+                   (size_t)emu->flash_size + emu->sram_size + sizeof(rp2350_device_t));
         cortex_emu_destroy(emu);
     }
     return 0;

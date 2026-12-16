@@ -6,6 +6,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 set(SOURCES
     src/emu_machine.c
+    src/rp2350_device.c
     src/backend_cortex_m.c
     src/cortex_emu.c
     src/cpu_thumb16.c

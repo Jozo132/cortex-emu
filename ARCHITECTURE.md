@@ -78,11 +78,14 @@ Compatibility entry points bind their existing Cortex-M state to the shared
 machine scheduler. RP2350 binds the second CPU when it starts and synchronizes
 its power state. The private compatibility fast path runs without machine
 observers. Existing profile memory maps and peripheral handlers remain owned
-by the compatibility device state. They are not yet independently composable
-generic device mappings. RP2350 interrupt routing, peripheral timing and
-watchdog handling still use the existing device implementation. A future
-backend must integrate with that state through a device interface. Complete
-bus arbitration and contention models remain open.
+by the compatibility device state. RP2350 physical peripheral state is held
+in a separate shared object. The machine maps shared flash, SRAM and SIO;
+SIO access and its FIFO and spinlock lifecycle are independent of the CPU ISA.
+Other RP2350 register handlers, interrupt routing, peripheral timing and
+watchdog handling still use the compatibility implementation. These require
+further extraction before a different CPU backend can use the entire device
+through the generic bus. Complete bus arbitration and contention models remain
+open.
 
 Existing WCET analysis uses Thumb instruction metadata and profiling hooks
 in `src/cortex_emu.c` and `scripts/wcet.cjs`. Execution events are populated

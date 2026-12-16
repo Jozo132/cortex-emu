@@ -426,7 +426,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && hw1 == 0xee60u && (hw2 & 0x0fffu) == 0x0014u && (hw2 >> 12) < 13u &&
         (emu->fpu_cpacr & 3u) == 3u) {
-        emu->rp2350_gpio_oe &= ~emu->regs[hw2 >> 12];
+        emu->rp2350_hw->rp2350_gpio_oe &= ~emu->regs[hw2 >> 12];
         return 1;
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && (hw1 & 0xfff0u) == 0xec40u && (hw2 & 0x0ffbu) == 0x0040u &&
@@ -434,7 +434,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         uint32_t pin = emu->regs[hw2 >> 12];
         if (pin < 30u) {
             uint32_t bit = 1u << pin;
-            uint32_t *latch = hw2 & 4u ? &emu->rp2350_gpio_oe : &emu->rp2350_gpio_out;
+            uint32_t *latch = hw2 & 4u ? &emu->rp2350_hw->rp2350_gpio_oe : &emu->rp2350_hw->rp2350_gpio_out;
             *latch = (*latch & ~bit) | ((emu->regs[hw1 & 15u] & 1u) << pin);
             return 1;
         }

@@ -9,7 +9,7 @@ typedef struct {
     uint64_t base;
     size_t size;
     uint8_t *ram;
-    int writable;
+    int writable, owned;
     emu_mmio_fn mmio;
     void *context;
     const emu_device_ops_t *device;
@@ -32,7 +32,7 @@ struct emu_machine {
     emu_bus_t bus;
     emu_trace_fn trace;
     void *trace_context;
-    int debug_stopped, skip_break;
+    int debug_stopped, skip_break, has_timed_device;
 };
 
 emu_machine_t *emu_machine_create(uint32_t hz) {
@@ -48,41 +48,46 @@ emu_machine_t *emu_machine_create(uint32_t hz) {
 void emu_machine_destroy(emu_machine_t *m) {
     if (!m) return;
     for (uint32_t i = 0; i < m->count; ++i) m->cpu[i].backend->destroy(m->cpu[i].state);
-    for (uint32_t i = 0; i < m->regions; ++i) free(m->region[i].ram);
+    for (uint32_t i = 0; i < m->regions; ++i)
+        if (m->region[i].owned) free(m->region[i].ram);
     free(m->region);
     free(m->cpu);
     free(m);
 }
-static emu_result_t map(emu_machine_t *m, uint64_t base, size_t size, int writable, emu_mmio_fn fn, void *ctx) {
+static emu_result_t map(emu_machine_t *m, uint64_t base, size_t size, int writable, emu_mmio_fn fn, void *ctx, uint8_t *storage) {
     if (!m || !size || size > UINT64_MAX - base) return EMU_INVALID;
     for (uint32_t i = 0; i < m->regions; ++i) {
         region_t *r = &m->region[i];
         if (base < r->base + r->size && r->base < base + size) return EMU_INVALID;
     }
-    uint8_t *ram = fn ? NULL : calloc(size, 1);
+    uint8_t *ram = fn ? NULL : storage ? storage : calloc(size, 1);
     if (!fn && !ram) return EMU_NOMEM;
     region_t *regions = calloc((size_t)m->regions + 1, sizeof(*regions));
     if (!regions) {
-        free(ram);
+        if (!storage) free(ram);
         return EMU_NOMEM;
     }
     if (m->regions) memcpy(regions, m->region, m->regions * sizeof(*regions));
     free(m->region);
     m->region = regions;
-    m->region[m->regions++] = (region_t){base, size, ram, !!writable, fn, ctx, NULL};
+    m->region[m->regions++] = (region_t){base, size, ram, !!writable, !!(ram && !storage), fn, ctx, NULL};
     ++m->topology;
     return EMU_OK;
 }
 emu_result_t emu_machine_map_ram(emu_machine_t *m, uint64_t base, size_t size, int writable) {
-    return map(m, base, size, writable, NULL, NULL);
+    return map(m, base, size, writable, NULL, NULL, NULL);
+}
+emu_result_t emu_machine_map_memory(emu_machine_t *m, uint64_t base, void *storage, size_t size, int writable) {
+    return storage ? map(m, base, size, writable, NULL, NULL, storage) : EMU_INVALID;
 }
 emu_result_t emu_machine_map_mmio(emu_machine_t *m, uint64_t base, size_t size, emu_mmio_fn fn, void *ctx) {
-    return fn ? map(m, base, size, 1, fn, ctx) : EMU_INVALID;
+    return fn ? map(m, base, size, 1, fn, ctx, NULL) : EMU_INVALID;
 }
 emu_result_t emu_machine_map_device(emu_machine_t *m, uint64_t base, size_t size, const emu_device_ops_t *ops, void *ctx) {
     if (!ops || !ops->access) return EMU_INVALID;
-    emu_result_t r = map(m, base, size, 1, ops->access, ctx);
+    emu_result_t r = map(m, base, size, 1, ops->access, ctx, NULL);
     if (r == EMU_OK) m->region[m->regions - 1].device = ops;
+    if (r == EMU_OK && ops->advance) m->has_timed_device = 1;
     return r;
 }
 emu_result_t emu_machine_access(emu_machine_t *m, uint32_t core, emu_access_t op, uint64_t addr, unsigned width, uint64_t *value) {
@@ -212,7 +217,7 @@ emu_result_t emu_machine_run(emu_machine_t *m, uint64_t until) {
 /* The compatibility owner can execute a single CPU in a batch when no
    machine-level observers or devices need instruction boundaries. */
 uint32_t emu_machine_run_borrowed(emu_machine_t *m, uint32_t limit, uint32_t (*run)(void *, uint32_t)) {
-    if (!m || m->count != 1 || m->regions || m->trace || m->debug_stopped || !run) return 0;
+    if (!m || m->count != 1 || m->has_timed_device || m->trace || m->debug_stopped || !run) return 0;
     cpu_t *c = &m->cpu[0];
     if (!c->schedule.enabled || c->scale != 1 || c->break_enabled || c->watch_enabled) return 0;
     uint32_t cycles = run(c->state, limit);
@@ -224,7 +229,7 @@ uint32_t emu_machine_run_borrowed(emu_machine_t *m, uint32_t limit, uint32_t (*r
 /* Boundary-free specialization for a private compatibility machine. The
    scheduler still selects the CPU and owns its deadline. */
 uint32_t emu_machine_step_borrowed(emu_machine_t *m, uint32_t (*step)(void *)) {
-    if (!m || !m->count || m->regions || m->trace || m->debug_stopped) return 0;
+    if (!m || !m->count || m->has_timed_device || m->trace || m->debug_stopped) return 0;
     uint32_t id = emu_schedule_next(m->cpu, sizeof(*m->cpu), m->count);
     if (id == UINT32_MAX) return 0;
     cpu_t *c = &m->cpu[id];

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "emu_machine.h"
+#include "../src/rp2350_device.h"
 #include "cortex_emu.h"
 #undef NDEBUG
 #include <assert.h>
@@ -316,5 +317,24 @@ int main(void) {
     assert(emu_machine_load_esp(m, esp, sizeof(esp), EMU_ARCH_RISCV, &image) == EMU_OK);
     assert(emu_machine_access(m, 0, EMU_READ, 0, 4, &v) == EMU_OK && v == 0x04030201);
     emu_machine_destroy(m);
+    rp2350_device_t *rp = calloc(1, sizeof(*rp));
+    assert(rp);
+    m = emu_machine_create(1);
+    uint8_t shared_ram[16] = {0};
+    assert(emu_machine_map_memory(m, 0x20000000u, shared_ram, sizeof(shared_ram), 1) == EMU_OK);
+    assert(emu_machine_map_device(m, 0xd0000000u, 0x180, &rp2350_sio_ops, rp) == EMU_OK);
+    v = 0x12345678;
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0xd0000054u, 4, &v) == EMU_OK);
+    assert(emu_machine_snapshot(m, &machine_snapshot) == EMU_OK);
+    assert(emu_machine_access(m, 1, EMU_READ, 0xd0000058u, 4, &v) == EMU_OK && v == 0x12345678);
+    assert(emu_machine_access(m, 0, EMU_READ, 0xd0000100u, 4, &v) == EMU_OK && v == 1);
+    assert(emu_machine_access(m, 1, EMU_READ, 0xd0000100u, 4, &v) == EMU_OK && v == 0);
+    assert(emu_machine_access(m, 1, EMU_WRITE, 0xd0000100u, 4, &v) == EMU_OK);
+    shared_ram[0] = 9;
+    assert(emu_machine_restore(m, machine_snapshot) == EMU_OK && shared_ram[0] == 0);
+    assert(emu_machine_access(m, 1, EMU_READ, 0xd0000058u, 4, &v) == EMU_OK && v == 0x12345678);
+    emu_snapshot_destroy(machine_snapshot);
+    emu_machine_destroy(m);
+    free(rp);
     return 0;
 }
