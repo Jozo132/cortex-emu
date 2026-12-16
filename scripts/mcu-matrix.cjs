@@ -274,20 +274,61 @@ function formatReport(data) {
     return out.join('\n') + '\n';
 }
 
+const README_PATH = path.join(ROOT, 'README.md');
+const readmeStart = '<!-- mcu-support:start -->';
+const readmeEnd = '<!-- mcu-support:end -->';
+
+function renderReadmeMatrix(data) {
+    const lines = [
+        '**' + data.mcus.length + ' MCU profiles** · [MCU inventory](coverage/mcu-matrix.json)',
+        '',
+        'Each fraction counts entries marked `implemented` or `verified` out of the entries listed in the inventory. Peripheral gaps count entries marked `partial` or `unimplemented`. Silicon evidence is described in the calibration notes below.',
+        '',
+        '| Target | Core | CPU features | Peripherals | AF routes | Peripheral gaps |',
+        '| --- | --- | ---: | ---: | ---: | ---: |',
+    ];
+    for (const mcu of data.mcus) {
+        const name = mcu.name.replaceAll('|', '&#124;');
+        const core = mcu.coreEnum.slice('CORTEX_EMU_CORE_'.length).replace('PLUS', '+');
+        const groups = [mcu.cpuFeatures, mcu.peripherals, mcu.alternateFunctions].map(summarize);
+        const ratios = groups.map(({ready, total}) => `${ready}/${total}`);
+        const peripherals = groups[1];
+        lines.push(`| ${name} | ${core} | ${ratios.join(' | ')} | ${peripherals.total - peripherals.ready} |`);
+    }
+    lines.push('', 'Regenerate with `node scripts/mcu-matrix.cjs --generate`.');
+    return lines.join('\n');
+}
+
+function updateReadmeMatrix(readme, data) {
+    const start = readme.indexOf(readmeStart);
+    const end = readme.indexOf(readmeEnd);
+    assert(start >= 0 && end > start && start === readme.lastIndexOf(readmeStart) &&
+        end === readme.lastIndexOf(readmeEnd), 'Expected one ordered MCU support marker pair');
+    const block = '\n\n' + renderReadmeMatrix(data) + '\n\n';
+    const newline = readme.includes('\r\n') ? '\r\n' : '\n';
+    return readme.slice(0, start + readmeStart.length) + block.replaceAll('\n', newline) + readme.slice(end);
+}
+
 if (require.main === module) {
     const data = JSON.parse(fs.readFileSync(MATRIX_PATH, 'utf8'));
     validate(data);
     const expectedHeader = generateHeader(data);
     if (process.argv.includes('--generate')) {
+        const readme = fs.readFileSync(README_PATH, 'utf8');
+        const updated = updateReadmeMatrix(readme, data);
         fs.writeFileSync(HEADER_PATH, expectedHeader, 'utf8');
+        if (updated !== readme) fs.writeFileSync(README_PATH, updated, 'utf8');
         console.log(`Generated ${path.relative(ROOT, HEADER_PATH)} (${data.mcus.length} MCUs).`);
     } else if (process.argv.includes('--check')) {
         assert(fs.existsSync(HEADER_PATH), `Missing generated header ${path.relative(ROOT, HEADER_PATH)}; run node scripts/mcu-matrix.cjs --generate`);
         const actualHeader = fs.readFileSync(HEADER_PATH, 'utf8').replace(/\r\n/g, '\n');
         assert(actualHeader === expectedHeader, `Generated header ${path.relative(ROOT, HEADER_PATH)} is out of date; run node scripts/mcu-matrix.cjs --generate`);
+        const readme = fs.readFileSync(README_PATH, 'utf8');
+        assert(readme === updateReadmeMatrix(readme, data),
+            'Generated README matrix is out of date. Run node scripts/mcu-matrix.cjs --generate.');
     } else {
         process.stdout.write(formatReport(data));
     }
 }
 
-module.exports = { validate, generateHeader, summarize, formatReport };
+module.exports = { validate, generateHeader, summarize, formatReport, updateReadmeMatrix };

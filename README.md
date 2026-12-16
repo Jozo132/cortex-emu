@@ -74,6 +74,31 @@ For a regression test, give the firmware an observable result: a completion word
 
 ## Device and calibration coverage
 
+<!-- mcu-support:start -->
+
+**12 MCU profiles** · [MCU inventory](coverage/mcu-matrix.json)
+
+Each fraction counts entries marked `implemented` or `verified` out of the entries listed in the inventory. Peripheral gaps count entries marked `partial` or `unimplemented`. Silicon evidence is described in the calibration notes below.
+
+| Target | Core | CPU features | Peripherals | AF routes | Peripheral gaps |
+| --- | --- | ---: | ---: | ---: | ---: |
+| STM32C011F6 | M0+ | 7/7 | 13/24 | 9/19 | 11 |
+| STM32F103C8 | M3 | 6/7 | 18/30 | 18/24 | 12 |
+| STM32F401RC | M4 | 4/7 | 5/37 | 1/14 | 32 |
+| MM32F0010 | M0 | 4/5 | 12/17 | 24/27 | 5 |
+| RP2350A | M33 | 1/7 | 14/27 | 4/12 | 13 |
+| STM32H743VIT6 | M7 | 4/7 | 8/34 | 0/12 | 26 |
+| STM32H723VGT6 | M7 | 4/7 | 8/31 | 0/10 | 23 |
+| STM32G431CB | M4 | 4/6 | 7/35 | 0/12 | 28 |
+| STM32WB55CG | M4 | 4/7 | 8/29 | 0/10 | 21 |
+| Air105 (MH1903S) | M4 | 5/7 | 4/31 | 0/22 | 27 |
+| STM32N657X0 | M55 | 4/8 | 8/28 | 0/10 | 20 |
+| Renesas RA8M1 (R7FA8M1AF) | M85 | 4/9 | 4/29 | 0/11 | 25 |
+
+Regenerate with `node scripts/mcu-matrix.cjs --generate`.
+
+<!-- mcu-support:end -->
+
 Cortex-emu has Cortex-M0, M0+, M3, M4, M7 and M33 core selectors, plus an experimental RP2350A execution path. Support depends on the selected device and the operations the firmware uses. M7 execution is partial; cache, TCM, optional double-precision FPU and M7-specific timing are not modeled.
 
 CPU instruction and architecture coverage is incomplete. The [machine-readable inventory](coverage/instructions.json) records the first audited encoding variants and separates implementation, conformance, differential and silicon evidence. Run `node scripts/cpu-coverage.cjs` to generate its tables. No architecture-wide percentage is available until the specification inventory is complete. The current M33 selector retains a legacy DSP-enabled default; optional feature configuration and discovery are not complete.

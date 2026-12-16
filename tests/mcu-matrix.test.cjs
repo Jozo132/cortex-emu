@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const matrix = require('../coverage/mcu-matrix.json');
-const { validate, generateHeader } = require('../scripts/mcu-matrix.cjs');
+const { validate, generateHeader, updateReadmeMatrix } = require('../scripts/mcu-matrix.cjs');
 
 test('MCU support matrix validates and rejects invalid coverage entries', () => {
     assert.doesNotThrow(() => validate(matrix));
@@ -23,4 +23,25 @@ test('MCU support matrix validates and rejects invalid coverage entries', () => 
         mutate(data);
         assert.throws(() => validate(data));
     }
+});
+
+test('README matrix counts implemented and verified entries and preserves surrounding text', () => {
+    const entries = ['verified', 'implemented', 'partial', 'unimplemented'].map(status => ({status}));
+    const data = {mcus: [{
+        name: 'Test MCU',
+        coreEnum: 'CORTEX_EMU_CORE_M0PLUS',
+        cpuFeatures: entries,
+        peripherals: entries,
+        alternateFunctions: entries.slice(1),
+    }]};
+    const start = '<!-- mcu-support:start -->';
+    const end = '<!-- mcu-support:end -->';
+    const original = 'before\r\n' + start + '\r\nstale\r\n' + end + '\r\nafter';
+    const generated = updateReadmeMatrix(original, data);
+    assert.notEqual(generated, original);
+    assert.match(generated, /\| Test MCU \| M0\+ \| 2\/4 \| 2\/4 \| 1\/3 \| 2 \|/);
+    assert.equal(updateReadmeMatrix(generated, data), generated);
+    assert.ok(generated.startsWith('before\r\n' + start + '\r\n'));
+    assert.ok(generated.endsWith('\r\n' + end + '\r\nafter'));
+    assert.throws(() => updateReadmeMatrix(start + start + end, data), /marker pair/);
 });
