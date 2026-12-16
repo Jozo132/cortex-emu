@@ -152,7 +152,7 @@ static void mm32_flash_write(cortex_emu_t *emu, uint32_t reg, uint32_t value) {
                     emu->flash_cr &= ~MM32_FLASH_LOCK;
                     emu->flash_key_stage = 0u;
                 } else {
-                    // A wrong second key leaves the controller locked until reset.
+                    // A wrong second key faults with the controller still locked.
                     emu->flash_key_stage = 2u;
                     if (emu->in_cpu_exec) emu->pending_bus_fault = 1u;
                 }
