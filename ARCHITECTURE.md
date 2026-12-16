@@ -87,6 +87,6 @@ remain Milestone 2 work. Existing WCET estimates retain their previous
 limitations and calibration envelopes.
 
 The WASM facade is `wasm/emu_machine.mjs`. It uses the same exported C
-functions and preserves the existing `CortexEmu` wrapper. The existing
-bare-metal WASM allocator is a bump allocator, so destroying a machine does
-not reclaim linear memory until the module is reinitialized.
+functions and preserves the existing `CortexEmu` wrapper. The bare-metal WASM allocator coalesces freed blocks and reuses them across
+machines. The fixed heap bounds total live allocations. Image scratch storage
+is temporary and must not survive another allocation.

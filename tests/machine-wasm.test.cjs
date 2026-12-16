@@ -23,3 +23,21 @@ test('machine facade executes Cortex-M through WASM', async () => {
         assert.ok(m.time() >= 4n);
     } finally { m.destroy(); }
 });
+
+test('WASM reuses freed machine allocations and keeps instances independent', async () => {
+    const { EmuMachine } = await import('../wasm/emu_machine.mjs');
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(require.resolve('../wasm/dist/cortex_emu.wasm')),
+        { env: { cortex_emu_custom_v1: () => 0 } });
+    const e = instance.exports;
+    e.initialize();
+    const stable = new EmuMachine(e, 1);
+    assert.equal(stable.mapRam(0, 16), 0);
+    assert.equal(stable.write(0, 0, 4, 42n), 0);
+    for (let i = 0; i < 500; ++i) {
+        const m = new EmuMachine(e, 1);
+        assert.equal(m.mapRam(0, 65536), 0);
+        m.destroy();
+    }
+    assert.equal(stable.read(0, 0, 4), 42n);
+    stable.destroy();
+});
