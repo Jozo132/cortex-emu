@@ -737,8 +737,12 @@ struct cortex_emu {
     wcet_frame_t wcet_stack[WCET_CALL_STACK_MAX];
 
     /* ── Flat Memory Buffer (MUST be last — ~768 KB) ────────────────── */
+    /* Optional machine bus bridge, used only by architecture-neutral machines. */
+    int (*machine_access)(void *, uint32_t, int, unsigned, uint32_t *);
+    void *machine_context;
+    int machine_watch;
     uint8_t *extended_memory;
-    uint8_t mem[CORTEX_EMU_MEM_SIZE];
+    uint8_t mem[];
 };
 
 /* ═══════════════════════════════════════════════════════════════════════

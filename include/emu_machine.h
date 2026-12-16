@@ -1,0 +1,136 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef EMU_MACHINE_H
+#define EMU_MACHINE_H
+#include <stddef.h>
+#include <stdint.h>
+#if defined(__wasm__)
+#pragma GCC visibility push(default)
+#endif
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define EMU_BACKEND_ABI 1u
+#define EMU_ARCH_CORTEX_M 1u
+#define EMU_ARCH_RISCV 2u
+#define EMU_ARCH_XTENSA 3u
+#define EMU_ARCH_TEST 0x80000000u
+#define EMU_CORTEX_FEATURE_DSP 1u
+#define EMU_CORTEX_FEATURE_FPU 2u
+#define EMU_CAP_REGISTERS 1u
+#define EMU_CAP_SNAPSHOT 2u
+#define EMU_CAP_INTERRUPT 4u
+#define EMU_CAP_TRACE 8u
+#define EMU_CAP_BUS_WATCH 16u
+
+typedef enum { EMU_OK = 0, EMU_INVALID = -1, EMU_UNSUPPORTED = -2, EMU_FAULT = -3, EMU_NOMEM = -4, EMU_BUSY = -5 } emu_result_t;
+typedef enum { EMU_RUNNING, EMU_SLEEPING, EMU_HALTED, EMU_FAULTED } emu_state_t;
+typedef enum { EMU_INSN, EMU_INTERRUPT, EMU_IDLE, EMU_TRAP } emu_outcome_t;
+
+typedef struct {
+    uint32_t architecture, model, features, clock_hz;
+    uint64_t code_base, data_base;
+    uint32_t code_size, data_size;
+} emu_cpu_config_t;
+typedef struct {
+    uint32_t core, length;
+    uint64_t address, next_address, cycles;
+    emu_outcome_t outcome;
+    uint32_t fault;
+} emu_execution_event_t;
+typedef struct {
+    const char *name;
+    uint32_t bits;
+} emu_register_info_t;
+
+/* Width is 1, 2, 4 or 8 bytes. Values are in target little-endian order.
+   Fetch, read and write are distinct so a bus can enforce permissions. */
+typedef enum { EMU_FETCH, EMU_READ, EMU_WRITE } emu_access_t;
+typedef struct {
+    void *context;
+    emu_result_t (*access)(void *, uint32_t core, emu_access_t, uint64_t address, unsigned width, uint64_t *value);
+    /* Optional stable contiguous mapping for backends with direct memory fast paths. */
+    uint8_t *(*direct)(void *, uint64_t address, size_t size, int writable);
+} emu_bus_t;
+
+/* Backend owns its state. Optional operations return EMU_UNSUPPORTED when absent.
+   step advances at most one instruction or one bounded idle/exception transition.
+   A successful step must return nonzero cycles. reset receives an explicit entry. */
+typedef struct {
+    uint32_t abi, architecture, capabilities;
+    emu_result_t (*create)(const emu_cpu_config_t *, const emu_bus_t *, uint32_t core, void **state);
+    void (*destroy)(void *);
+    emu_result_t (*reset)(void *, uint64_t entry);
+    emu_result_t (*step)(void *, emu_execution_event_t *);
+    emu_state_t (*state)(const void *);
+    uint64_t (*pc)(const void *);
+    emu_result_t (*interrupt)(void *, uint32_t source, int asserted);
+    uint32_t (*register_count)(const void *);
+    emu_result_t (*register_info)(const void *, uint32_t, emu_register_info_t *);
+    emu_result_t (*register_read)(const void *, uint32_t, uint64_t *);
+    emu_result_t (*register_write)(void *, uint32_t, uint64_t);
+    /* Backend-defined, versioned byte representation. NULL buffer queries size. */
+    emu_result_t (*save)(const void *, void *, size_t *);
+    emu_result_t (*restore)(void *, const void *, size_t);
+    /* Optional notification when bus watchpoints require instrumented accesses. */
+    void (*watch_enable)(void *, int);
+} emu_cpu_backend_t;
+
+/* Built-in adapter for the existing Thumb Cortex-M implementation. */
+const emu_cpu_backend_t *emu_cortex_m_backend(void);
+
+typedef struct emu_machine emu_machine_t;
+typedef emu_result_t (*emu_mmio_fn)(void *, uint32_t, emu_access_t, uint64_t, unsigned, uint64_t *);
+typedef struct {
+    uint32_t architecture, bits, big_endian;
+    uint64_t entry;
+} emu_image_info_t;
+/* ELF loading does not reset a CPU. Only mapped RAM is modified. */
+emu_result_t emu_image_inspect_elf(const void *, size_t, emu_image_info_t *);
+emu_result_t emu_machine_load_elf(emu_machine_t *, const void *, size_t, uint32_t architecture, emu_image_info_t *);
+emu_result_t emu_machine_breakpoint(emu_machine_t *, uint32_t core, uint64_t address, int enabled);
+emu_result_t emu_machine_watchpoint(emu_machine_t *, uint32_t core, uint64_t address, size_t size, int enabled);
+int emu_machine_debug_stopped(const emu_machine_t *);
+void emu_machine_debug_resume(emu_machine_t *);
+typedef struct {
+    emu_mmio_fn access;
+    void (*reset)(void *);
+    void (*advance)(void *, uint64_t elapsed_ticks);
+} emu_device_ops_t;
+typedef void (*emu_trace_fn)(void *, const emu_execution_event_t *);
+
+/* time_hz must be divisible by every configured CPU clock. Regions cannot overlap. */
+emu_machine_t *emu_machine_create(uint32_t time_hz);
+void emu_machine_destroy(emu_machine_t *);
+emu_result_t emu_machine_map_ram(emu_machine_t *, uint64_t base, size_t size, int writable);
+emu_result_t emu_machine_map_mmio(emu_machine_t *, uint64_t base, size_t size, emu_mmio_fn, void *);
+emu_result_t emu_machine_map_device(emu_machine_t *, uint64_t base, size_t size, const emu_device_ops_t *, void *);
+emu_result_t emu_machine_reset(emu_machine_t *);
+emu_result_t emu_machine_access(emu_machine_t *, uint32_t core, emu_access_t, uint64_t, unsigned, uint64_t *);
+emu_result_t emu_machine_add_cpu(emu_machine_t *, const emu_cpu_backend_t *, const emu_cpu_config_t *, uint64_t entry, uint32_t *core);
+emu_result_t emu_machine_reset_cpu(emu_machine_t *, uint32_t core, uint64_t entry);
+emu_result_t emu_machine_interrupt(emu_machine_t *, uint32_t core, uint32_t source, int asserted);
+emu_result_t emu_machine_step(emu_machine_t *, emu_execution_event_t *);
+emu_result_t emu_machine_run(emu_machine_t *, uint64_t until_tick);
+/* Scratch storage for foreign-function callers. */
+void *emu_machine_scratch_create(void);
+void emu_machine_scratch_destroy(void *);
+/* Scalar convenience entry points for WASM clients. */
+int32_t emu_machine_add_cortex_m(emu_machine_t *, uint32_t model, uint32_t hz, uint32_t code_base, uint32_t code_size, uint32_t data_base,
+                                 uint32_t data_size, uint32_t entry);
+uint32_t emu_machine_register_count(const emu_machine_t *, uint32_t core);
+emu_result_t emu_machine_register_read(const emu_machine_t *, uint32_t core, uint32_t reg, uint64_t *);
+emu_result_t emu_machine_register_write(emu_machine_t *, uint32_t core, uint32_t reg, uint64_t);
+uint64_t emu_machine_time(const emu_machine_t *);
+uint64_t emu_machine_core_cycles(const emu_machine_t *, uint32_t);
+uint32_t emu_machine_cpu_count(const emu_machine_t *);
+const emu_cpu_backend_t *emu_machine_backend(const emu_machine_t *, uint32_t);
+void *emu_machine_cpu_state(emu_machine_t *, uint32_t);
+void emu_machine_set_trace(emu_machine_t *, emu_trace_fn, void *);
+#ifdef __cplusplus
+}
+#endif
+#if defined(__wasm__)
+#pragma GCC visibility pop
+#endif
+#endif

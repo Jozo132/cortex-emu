@@ -24,6 +24,8 @@ const EXE     = isWin ? '.exe' : ''
 
 /* ── Source files ─────────────────────────────────────────────────────── */
 const LIB_SOURCES = [
+    'src/emu_machine.c',
+    'src/backend_cortex_m.c',
     'src/cortex_emu.c',
     'src/cpu_thumb16.c',
     'src/cpu_thumb32.c',

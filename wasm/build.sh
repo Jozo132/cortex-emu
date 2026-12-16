@@ -41,6 +41,8 @@ mkdir -p "$OUT_DIR"
 
 # ── Source file list ───────────────────────────────────────────────────────
 SOURCES=(
+    "$REPO_DIR/src/emu_machine.c"
+    "$REPO_DIR/src/backend_cortex_m.c"
     "$REPO_DIR/src/cortex_emu.c"
     "$REPO_DIR/src/cpu_thumb16.c"
     "$REPO_DIR/src/cpu_thumb32.c"

@@ -5,6 +5,8 @@ set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
 set(SOURCES
+    src/emu_machine.c
+    src/backend_cortex_m.c
     src/cortex_emu.c
     src/cpu_thumb16.c
     src/cpu_thumb32.c
@@ -68,8 +70,12 @@ else()
     target_compile_options(cortex_emu_test PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 
+add_executable(emu_machine_test tests/test_machine.c)
+target_link_libraries(emu_machine_test PRIVATE cortex_emu)
+
 enable_testing()
 add_test(NAME cortex_emu_basic COMMAND cortex_emu_test)
+add_test(NAME emu_machine COMMAND emu_machine_test)
 
 # ── WebAssembly build ──────────────────────────────────────────────────────
 # The WASM build uses a bare-metal LLVM pipeline (clang++ + wasm-ld, not Emscripten).
