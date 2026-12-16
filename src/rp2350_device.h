@@ -19,6 +19,9 @@ typedef struct {
 
 /* Physical state shared by both processors, independent of the ISA. */
 typedef struct {
+    uint64_t clock_now;
+    unsigned io_fault_pending;
+    uint32_t io_fault_kind, io_fault_address, io_fault_width, io_fault_value;
     uint32_t rp2350_fifo[2][8];
     uint8_t rp2350_fifo_head[2];
     uint8_t rp2350_fifo_count[2];
@@ -49,6 +52,8 @@ typedef struct {
     uint32_t rp2350_watchdog_ctrl, rp2350_watchdog_time, rp2350_watchdog_reason;
     uint32_t rp2350_watchdog_scratch[8], rp2350_watchdog_select, rp2350_watchdog_pending;
     uint32_t rp2350_run_control;
+    uint32_t core1_off, core1_power_pending;
+    uint32_t irq_cache[2], irq_valid;
     uint64_t rp2350_watchdog_phase;
     uint32_t rp2350_gpio_ctrl[30];
     uint32_t rp2350_gpio_pad[30];
@@ -65,4 +70,45 @@ typedef struct {
 /* SIO access independent of the processor implementation. */
 emu_result_t rp2350_sio_access(void *, uint32_t core, emu_access_t, uint64_t address, unsigned width, uint64_t *value);
 extern const emu_device_ops_t rp2350_sio_ops;
+unsigned rp2350_pio_fifo_capacity(const rp2350_pio_sm_t *, int tx);
+void rp2350_pio_set_pins(uint32_t *, const rp2350_pio_sm_t *, unsigned value);
+uint32_t rp2350_gpio_status(const rp2350_device_t *, unsigned pin);
+unsigned rp2350_gpio_input(const rp2350_device_t *, unsigned pin);
+int rp2350_pio_step(rp2350_device_t *, rp2350_pio_t *, unsigned index);
+void rp2350_dma_trigger(rp2350_device_t *, unsigned channel);
+typedef struct {
+    /* 0 is a read fault, 1 a write fault, 2 an unsupported peripheral operation. */
+    unsigned kind;
+    uint32_t address, width, value;
+} rp2350_io_fault_t;
+int rp2350_advance_io(rp2350_device_t *, uint64_t cycles, const emu_bus_t *, rp2350_io_fault_t *);
+void rp2350_usb_reset(rp2350_device_t *);
+uint32_t rp2350_usb_interrupts(const rp2350_device_t *);
+uint32_t rp2350_usb_masked_interrupts(const rp2350_device_t *);
+int rp2350_usb_addressed(const rp2350_device_t *, uint32_t address);
+uint32_t rp2350_xosc_status(const rp2350_device_t *, uint64_t now);
+int rp2350_pll_lock(const rp2350_device_t *, uint64_t now, uint32_t pll);
+uint32_t rp2350_watchdog_tick_count(const rp2350_device_t *);
+int rp2350_timed_active(const rp2350_device_t *);
+void rp2350_advance_timers(rp2350_device_t *, uint64_t cycles);
+int rp2350_register_read(rp2350_device_t *, uint32_t core, uint64_t now, uint32_t address, uint32_t *value);
+int rp2350_register_write(rp2350_device_t *, uint32_t core, uint64_t now, uint32_t address, uint32_t value);
+void rp2350_device_reset(rp2350_device_t *);
+extern const emu_device_ops_t rp2350_device_ops;
+static inline uint32_t rp2350_interrupt_lines(const rp2350_device_t *d, uint32_t core) {
+    uint32_t usb = (d->rp2350_usb_regs[0x50 / 4] & 0x80000u ? 0x1000u : 0) | (d->rp2350_usb_regs[0x50 / 4] & 0x20000u ? 0x10000u : 0) |
+                   (d->rp2350_usb_regs[0x58 / 4] ? 0x10u : 0) | (d->rp2350_usb_sof_pending ? 0x20000u : 0);
+    uint32_t lines = ((usb & d->rp2350_usb_regs[0x90 / 4]) | d->rp2350_usb_regs[0x94 / 4]) ? 1u << 14 : 0;
+    for (unsigned timer = 0; timer < 2; ++timer)
+        lines |= (((d->rp2350_timer_intr[timer] & d->rp2350_timer_inte[timer]) | d->rp2350_timer_intf[timer]) & 15u) << (timer * 4);
+    if (d->rp2350_fifo_count[core] || d->rp2350_fifo_errors[core]) lines |= 1u << 25;
+    return lines;
+}
+static inline uint32_t rp2350_cached_interrupt_lines(rp2350_device_t *d, uint32_t core) {
+    if (!(d->irq_valid & (1u << core))) {
+        d->irq_cache[core] = rp2350_interrupt_lines(d, core);
+        d->irq_valid |= 1u << core;
+    }
+    return d->irq_cache[core];
+}
 #endif

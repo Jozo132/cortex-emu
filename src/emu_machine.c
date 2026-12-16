@@ -4,36 +4,21 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+static emu_result_t bus_access(void *, uint32_t, emu_access_t, uint64_t, unsigned, uint64_t *);
+static uint8_t *bus_direct(void *, uint64_t, size_t, int);
+static emu_result_t bus_interrupt(void *context, uint32_t core, uint32_t source, int asserted) {
+    return emu_machine_interrupt(context, core, source, asserted);
+}
 
-typedef struct {
-    uint64_t base;
-    size_t size;
-    uint8_t *ram;
-    int writable, owned;
-    emu_mmio_fn mmio;
-    void *context;
-    const emu_device_ops_t *device;
-} region_t;
-typedef struct {
-    emu_schedule_slot_t schedule;
-    const emu_cpu_backend_t *backend;
-    void *state;
-    uint64_t breakpoint, watch_base;
-    size_t watch_size;
-    int break_enabled, watch_enabled;
-    uint64_t cycles, entry;
-    uint32_t scale;
-} cpu_t;
-struct emu_machine {
-    uint32_t hz, count, regions;
-    uint64_t time, topology;
-    region_t *region;
-    cpu_t *cpu;
-    emu_bus_t bus;
-    emu_trace_fn trace;
-    void *trace_context;
-    int debug_stopped, skip_break, has_timed_device, in_trace;
-};
+static emu_result_t bus_core_power(void *context, uint32_t core, int enabled) {
+    emu_machine_t *m = context;
+    if (core >= m->count) return EMU_INVALID;
+    if (enabled && !m->cpu[core].schedule.enabled) {
+        emu_result_t result = emu_machine_reset_cpu(m, core, m->cpu[core].entry);
+        if (result != EMU_OK) return result;
+    }
+    return emu_machine_core_enable(m, core, enabled);
+}
 
 emu_machine_t *emu_machine_create(uint32_t hz) {
     if (!hz) return NULL;
@@ -41,7 +26,10 @@ emu_machine_t *emu_machine_create(uint32_t hz) {
     if (m) {
         m->hz = hz;
         m->bus.context = m;
-        m->bus.access = NULL;
+        m->bus.access = bus_access;
+        m->bus.direct = bus_direct;
+        m->bus.interrupt = bus_interrupt;
+        m->bus.core_power = bus_core_power;
     }
     return m;
 }
@@ -87,7 +75,16 @@ emu_result_t emu_machine_map_device(emu_machine_t *m, uint64_t base, size_t size
     if (!ops || !ops->access) return EMU_INVALID;
     emu_result_t r = map(m, base, size, 1, ops->access, ctx, NULL);
     if (r == EMU_OK) m->region[m->regions - 1].device = ops;
-    if (r == EMU_OK && ops->advance) m->has_timed_device = 1;
+    if (r == EMU_OK && (ops->advance || ops->advance_bus)) {
+        if (!m->has_timed_device) {
+            m->device_time = m->time;
+            m->timed_ops = ops;
+            m->timed_context = ctx;
+        } else if (m->timed_ops != ops || m->timed_context != ctx)
+            m->multiple_timed = 1;
+        m->has_timed_device = 1;
+    }
+    if (r == EMU_OK && ops->prepare_core) m->has_prepare = 1;
     return r;
 }
 emu_result_t emu_machine_access(emu_machine_t *m, uint32_t core, emu_access_t op, uint64_t addr, unsigned width, uint64_t *value) {
@@ -117,6 +114,10 @@ static uint8_t *bus_direct(void *ctx, uint64_t addr, size_t size, int writable) 
     }
     return NULL;
 }
+emu_result_t emu_machine_memory_access(emu_machine_t *m, uint32_t core, emu_access_t op, uint64_t addr, unsigned width, uint64_t *value) {
+    if (!m || !bus_direct(m, addr, width, op == EMU_WRITE)) return EMU_FAULT;
+    return emu_machine_access(m, core, op, addr, width, value);
+}
 static emu_result_t bus_access(void *ctx, uint32_t core, emu_access_t op, uint64_t addr, unsigned width, uint64_t *v) {
     emu_machine_t *m = ctx;
     if (op != EMU_FETCH && core < m->count) {
@@ -124,7 +125,14 @@ static emu_result_t bus_access(void *ctx, uint32_t core, emu_access_t op, uint64
         if (c->watch_enabled && addr < c->watch_base + c->watch_size && addr <= UINT64_MAX - width && c->watch_base < addr + width)
             m->debug_stopped = 1;
     }
-    return emu_machine_access(ctx, core, op, addr, width, v);
+    emu_result_t result = emu_machine_access(ctx, core, op, addr, width, v);
+    if (result == EMU_OK && op == EMU_WRITE) {
+        for (uint32_t i = 0; i < m->count; ++i) {
+            cpu_t *c = &m->cpu[i];
+            if (i != core && c->backend->memory_written) c->backend->memory_written(c->state, addr, width);
+        }
+    }
+    return result;
 }
 emu_result_t emu_machine_add_cpu(emu_machine_t *m, const emu_cpu_backend_t *b, const emu_cpu_config_t *c, uint64_t entry, uint32_t *id) {
     if (!m || !b || !c || !id || b->abi != EMU_BACKEND_ABI || !b->create || !b->destroy || !b->reset || !b->step || !b->state || !b->pc ||
@@ -184,6 +192,12 @@ emu_result_t emu_machine_step(emu_machine_t *m, emu_execution_event_t *event) {
         return EMU_BUSY;
     }
     m->skip_break = 0;
+    if (m->has_prepare && !m->defer_devices) {
+        for (uint32_t i = 0; i < m->regions; ++i) {
+            region_t *r = &m->region[i];
+            if (first_device(m, i) && r->device->prepare_core) r->device->prepare_core(r->context, &m->bus, id);
+        }
+    }
     emu_state_t state = c->backend->state(c->state);
     if (state == EMU_HALTED || state == EMU_FAULTED) return EMU_BUSY;
     memset(event, 0, sizeof(*event));
@@ -194,14 +208,8 @@ emu_result_t emu_machine_step(emu_machine_t *m, emu_execution_event_t *event) {
     event->core = id;
     c->cycles += event->cycles;
     c->schedule.deadline += event->cycles * c->scale;
-    uint64_t previous_time = m->time;
-    m->time = emu_schedule_time(m->cpu, sizeof(*m->cpu), m->count, previous_time);
-    if (m->time > previous_time) {
-        for (uint32_t i = 0; i < m->regions; ++i) {
-            region_t *region = &m->region[i];
-            if (first_device(m, i) && region->device->advance) region->device->advance(region->context, m->time - previous_time);
-        }
-    }
+    m->time = emu_schedule_time(m->cpu, sizeof(*m->cpu), m->count, m->time);
+    if (!m->defer_devices) emu_machine_flush_devices(m);
     if (m->trace) {
         m->in_trace = 1;
         m->trace(m->trace_context, event);
@@ -228,20 +236,6 @@ uint32_t emu_machine_run_borrowed(emu_machine_t *m, uint32_t limit, uint32_t (*r
     c->cycles += cycles;
     c->schedule.deadline += cycles;
     m->time = c->schedule.deadline;
-    return cycles;
-}
-/* Boundary-free specialization for a private compatibility machine. The
-   scheduler still selects the CPU and owns its deadline. */
-uint32_t emu_machine_step_borrowed(emu_machine_t *m, uint32_t (*step)(void *)) {
-    if (!m || !m->count || m->has_timed_device || m->trace || m->debug_stopped) return 0;
-    uint32_t id = emu_schedule_next(m->cpu, sizeof(*m->cpu), m->count);
-    if (id == UINT32_MAX) return 0;
-    cpu_t *c = &m->cpu[id];
-    if (c->scale != 1 || c->break_enabled || c->watch_enabled) return 0;
-    uint32_t cycles = step(c->state);
-    c->cycles += cycles;
-    c->schedule.deadline += cycles;
-    m->time = emu_schedule_time(m->cpu, sizeof(*m->cpu), m->count, m->time);
     return cycles;
 }
 uint64_t emu_machine_time(const emu_machine_t *m) { return m ? m->time : 0; }
@@ -396,6 +390,7 @@ emu_result_t emu_machine_load_esp(emu_machine_t *m, const void *image, size_t si
 emu_result_t emu_machine_reset(emu_machine_t *m) {
     if (!m) return EMU_INVALID;
     m->time = 0;
+    m->device_time = 0;
     m->debug_stopped = m->skip_break = 0;
     for (uint32_t i = 0; i < m->regions; ++i) {
         region_t *r = &m->region[i];
@@ -441,7 +436,7 @@ typedef struct {
 } snapshot_blob_t;
 struct emu_snapshot {
     const emu_machine_t *owner;
-    uint64_t topology, time;
+    uint64_t topology, time, device_time;
     uint32_t count, regions;
     cpu_t *cpus;
     snapshot_blob_t *cpu_data, *region_data;
@@ -475,6 +470,7 @@ emu_result_t emu_machine_snapshot(const emu_machine_t *m, emu_snapshot_t **out) 
     s->owner = m;
     s->topology = m->topology;
     s->time = m->time;
+    s->device_time = m->device_time;
     s->count = m->count;
     s->regions = m->regions;
     s->cpus = calloc(s->count ? s->count : 1, sizeof(*s->cpus));
@@ -541,6 +537,7 @@ static emu_result_t restore_snapshot(emu_machine_t *m, const emu_snapshot_t *s) 
         }
     }
     m->time = s->time;
+    m->device_time = s->device_time;
     m->debug_stopped = m->skip_break = 0;
     return EMU_OK;
 }

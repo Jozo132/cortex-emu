@@ -51,6 +51,9 @@ typedef struct {
     emu_result_t (*access)(void *, uint32_t core, emu_access_t, uint64_t address, unsigned width, uint64_t *value);
     /* Optional stable contiguous mapping for backends with direct memory fast paths. */
     uint8_t *(*direct)(void *, uint64_t address, size_t size, int writable);
+    emu_result_t (*interrupt)(void *, uint32_t core, uint32_t source, int asserted);
+    /* Apply a device-requested core power transition at an interval boundary. */
+    emu_result_t (*core_power)(void *, uint32_t core, int enabled);
 } emu_bus_t;
 
 /* Backend owns its state. Optional operations return EMU_UNSUPPORTED when absent.
@@ -74,6 +77,8 @@ typedef struct {
     emu_result_t (*restore)(void *, const void *, size_t);
     /* Optional notification when bus watchpoints require instrumented accesses. */
     void (*watch_enable)(void *, int);
+    /* Notify a backend about writes by other bus masters, including DMA. */
+    void (*memory_written)(void *, uint64_t address, unsigned width);
 } emu_cpu_backend_t;
 
 /* Built-in adapter for the existing Thumb Cortex-M implementation. */
@@ -101,6 +106,10 @@ typedef struct {
     /* Optional portable device state. NULL buffer queries the required size. */
     emu_result_t (*save)(const void *, void *, size_t *);
     emu_result_t (*restore)(void *, const void *, size_t);
+    /* Optional bus-aware advance. Called once per elapsed machine interval. */
+    void (*advance_bus)(void *, const emu_bus_t *, uint64_t elapsed_ticks);
+    /* Re-evaluate level-sensitive lines before the selected CPU executes. */
+    void (*prepare_core)(void *, const emu_bus_t *, uint32_t core);
 } emu_device_ops_t;
 typedef struct emu_snapshot emu_snapshot_t;
 /* Snapshots are bound to the creating machine and its current topology. */
@@ -119,6 +128,8 @@ emu_result_t emu_machine_map_mmio(emu_machine_t *, uint64_t base, size_t size, e
 emu_result_t emu_machine_map_device(emu_machine_t *, uint64_t base, size_t size, const emu_device_ops_t *, void *);
 emu_result_t emu_machine_reset(emu_machine_t *);
 emu_result_t emu_machine_access(emu_machine_t *, uint32_t core, emu_access_t, uint64_t, unsigned, uint64_t *);
+/* Restrict a bus transaction to mapped memory, excluding MMIO devices. */
+emu_result_t emu_machine_memory_access(emu_machine_t *, uint32_t core, emu_access_t, uint64_t, unsigned, uint64_t *);
 emu_result_t emu_machine_add_cpu(emu_machine_t *, const emu_cpu_backend_t *, const emu_cpu_config_t *, uint64_t entry, uint32_t *core);
 emu_result_t emu_machine_core_enable(emu_machine_t *, uint32_t core, int enabled);
 emu_result_t emu_machine_reset_cpu(emu_machine_t *, uint32_t core, uint64_t entry);

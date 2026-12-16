@@ -72,30 +72,38 @@ are validated for segment bounds and checksum before loading. Hash-appended
 images and other chip IDs return an unsupported error. Loading does not reset
 a CPU. The existing ARM ELF and UF2 loaders remain available.
 
-## Compatibility and remaining integration
+## Production integration
 
-Compatibility entry points bind their existing Cortex-M state to the shared
-machine scheduler. RP2350 binds the second CPU when it starts and synchronizes
-its power state. The private compatibility fast path runs without machine
-observers. Existing profile memory maps and peripheral handlers remain owned
-by the compatibility device state. RP2350 physical peripheral state is held
-in a separate shared object. The machine maps shared flash, SRAM and SIO;
-SIO access and its FIFO and spinlock lifecycle are independent of the CPU ISA.
-Other RP2350 register handlers, interrupt routing, peripheral timing and
-watchdog handling still use the compatibility implementation. These require
-further extraction before a different CPU backend can use the entire device
-through the generic bus. Complete bus arbitration and contention models remain
-open.
+Compatibility entry points bind existing Cortex-M state to the shared machine
+scheduler. RP2350 maps its shared flash, SRAM, ROM and physical device through
+the machine. The device owns GPIO, SIO, PIO, DMA, clocks, resets, timer,
+watchdog and USB register state. Its bus-aware advancement runs once per
+elapsed machine interval, including when the same device has multiple address
+aliases. DMA uses the shared bus and interrupt lines are exposed through the
+machine interface. CPU-local system registers, core startup and watchdog
+reset orchestration remain in the compatibility adapter.
 
-Existing WCET analysis uses Thumb instruction metadata and profiling hooks
-in `src/cortex_emu.c` and `scripts/wcet.cjs`. Execution events are populated
-from actual fetch and exception execution. Machine traces expose these events
-for future analysis. The compatibility batch path retains the existing hooks.
-Static disassembly, control-flow recovery and architecture-independent WCET
-remain Milestone 2 work. Existing WCET estimates retain their previous
-limitations and calibration envelopes.
+The synthetic backend tests the physical device through the same mapping and
+bus operations used by production. A future backend must provide its own
+interrupt controller and reset behavior. Full bus arbitration and contention
+models remain open.
 
-The WASM facade is `wasm/emu_machine.mjs`. It uses the same exported C
-functions and preserves the existing `CortexEmu` wrapper. The bare-metal WASM allocator coalesces freed blocks and reuses them across
-machines. The fixed heap bounds total live allocations. Image scratch storage
-is temporary and must not survive another allocation.
+Production snapshots include the CPU, mapped memory, physical device and
+scheduler state. They are bound to the creating instance and build. Reset or
+topology changes invalidate them. Host callbacks and active custom profiles
+cannot be snapshotted. Runtime WCET consumes execution events from actual
+execution while retaining the existing Thumb analysis and report format.
+Static architecture-independent WCET remains Milestone 2 work.
+
+The WASM facade is `wasm/emu_machine.mjs`. Its allocator coalesces freed blocks
+and reuses them across machines. The fixed heap bounds live allocations.
+Image scratch storage is temporary and must not survive another allocation.
+
+## Scheduling measurements
+
+The native `benchmark_machine` executable runs the production RP2350 dual-core
+step path. Compare Release builds with identical compiler settings and
+interleave repeated runs against commit `55d5196`. The benchmark reports
+process CPU time, and its memory figures include CPU objects and shared
+storage. See the qualification report for measured results. Performance
+depends on the host and compiler.

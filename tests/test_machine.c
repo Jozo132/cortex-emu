@@ -60,6 +60,11 @@ static emu_result_t toy_step(void *p, emu_execution_event_t *e) {
         s->pc += 2;
         e->length = 2;
         e->cycles = 2;
+    } else if (op == 3) {
+        value = s->accumulator;
+        if (s->bus->access(s->bus->context, s->core, EMU_WRITE, 0xd0000054u, 4, &value) != EMU_OK) return EMU_FAULT;
+        ++s->pc;
+        e->length = 1;
     } else {
         s->state = EMU_FAULTED;
         e->outcome = EMU_TRAP;
@@ -71,7 +76,7 @@ static emu_result_t toy_step(void *p, emu_execution_event_t *e) {
 static emu_state_t toy_state(const void *p) { return ((const toy_t *)p)->state; }
 static uint64_t toy_pc(const void *p) { return ((const toy_t *)p)->pc; }
 static emu_result_t toy_irq(void *p, uint32_t source, int asserted) {
-    if (source != 0) return EMU_INVALID;
+    if (source >= 256) return EMU_INVALID;
     ((toy_t *)p)->irq = !!asserted;
     return EMU_OK;
 }
@@ -322,7 +327,7 @@ int main(void) {
     m = emu_machine_create(1);
     uint8_t shared_ram[16] = {0};
     assert(emu_machine_map_memory(m, 0x20000000u, shared_ram, sizeof(shared_ram), 1) == EMU_OK);
-    assert(emu_machine_map_device(m, 0xd0000000u, 0x180, &rp2350_sio_ops, rp) == EMU_OK);
+    assert(emu_machine_map_device(m, 0xd0000000u, 0x180, &rp2350_device_ops, rp) == EMU_OK);
     v = 0x12345678;
     assert(emu_machine_access(m, 0, EMU_WRITE, 0xd0000054u, 4, &v) == EMU_OK);
     assert(emu_machine_snapshot(m, &machine_snapshot) == EMU_OK);
@@ -334,6 +339,27 @@ int main(void) {
     assert(emu_machine_restore(m, machine_snapshot) == EMU_OK && shared_ram[0] == 0);
     assert(emu_machine_access(m, 1, EMU_READ, 0xd0000058u, 4, &v) == EMU_OK && v == 0x12345678);
     emu_snapshot_destroy(machine_snapshot);
+    assert(emu_machine_map_ram(m, 0x1000, 4, 1) == EMU_OK);
+    v = 3;
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0x1000, 1, &v) == EMU_OK);
+    c = (emu_cpu_config_t){EMU_ARCH_TEST, 0, 0, 1, 0, 0, 0, 0};
+    assert(emu_machine_add_cpu(m, &toy, &c, 0x1000, &id) == EMU_OK);
+    assert(emu_machine_register_write(m, id, 0, 0x42) == EMU_OK);
+    emu_execution_event_t event;
+    assert(emu_machine_step(m, &event) == EMU_OK);
+    assert(emu_machine_access(m, 1, EMU_READ, 0xd0000058u, 4, &v) == EMU_OK && v == 0x42);
+    rp->rp2350_pio[0].sm[0].rx[0] = 0xabcdef12;
+    rp->rp2350_pio[0].sm[0].rx_count = 1;
+    rp->rp2350_dma_channel[0][0] = 0x50200020;
+    rp->rp2350_dma_channel[0][1] = 0x20000000;
+    rp->rp2350_dma_channel[0][2] = rp->rp2350_dma_channel[0][4] = 1;
+    rp->rp2350_dma_channel[0][3] = (4u << 17) | 9u;
+    rp->rp2350_dma_busy = 1;
+    shared_ram[0] = 0;
+    v = 1;
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0x1001, 1, &v) == EMU_OK);
+    assert(emu_machine_step(m, &event) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_READ, 0x20000000u, 4, &v) == EMU_OK && v == 0xabcdef12);
     emu_machine_destroy(m);
     free(rp);
     return 0;

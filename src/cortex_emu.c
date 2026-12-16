@@ -392,6 +392,9 @@ void cortex_emu_set_rp2350_gpio_drive(cortex_emu_t *emu, uint32_t mask, uint32_t
 
 int cortex_emu_load_rp2350_rom(cortex_emu_t *emu, const uint8_t *image, uint32_t size) {
     if (!emu || emu->device_type != CORTEX_EMU_DEVICE_RP2350 || !image || size != sizeof(emu->rp2350_hw->rp2350_rom)) return -1;
+    if (emu->production_machine && !emu->rp2350_hw->rp2350_rom_loaded &&
+        emu_machine_map_memory(emu->production_machine, 0, emu->rp2350_hw->rp2350_rom, size, 0) != EMU_OK)
+        return -1;
     memcpy(emu->rp2350_hw->rp2350_rom, image, size);
     emu->rp2350_hw->rp2350_rom_loaded = 1;
     return 0;
@@ -453,22 +456,6 @@ uint32_t cortex_emu_get_rp2350_next_core(const cortex_emu_t *emu) {
     return emu_schedule_next(slots, sizeof(slots[0]), 2) == 1;
 }
 
-static void rp2350_pio_reset(rp2350_pio_t *pio) {
-    memset(pio, 0, sizeof(*pio));
-    for (unsigned index = 0; index < 4; ++index) {
-        pio->sm[index].clkdiv = 0x10000u;
-        pio->sm[index].execctrl = 0x1f000u;
-        pio->sm[index].shiftctrl = 0xc0000u;
-        pio->sm[index].pinctrl = 0x14000000u;
-    }
-}
-
-static void rp2350_dma_reset(cortex_emu_t *emu) {
-    memset(emu->rp2350_hw->rp2350_dma_channel, 0, sizeof(emu->rp2350_hw->rp2350_dma_channel));
-    memset(emu->rp2350_hw->rp2350_dma_inte, 0, sizeof(emu->rp2350_hw->rp2350_dma_inte));
-    emu->rp2350_hw->rp2350_dma_busy = emu->rp2350_hw->rp2350_dma_intr = 0;
-}
-
 double cortex_emu_get_rp2350_instructions(const cortex_emu_t *emu, uint32_t core) {
     const cortex_emu_t *cpu = emu && core == 1 ? emu->rp2350_core1 : emu;
     return cpu && core < 2 ? (double)cpu->rp2350_instructions : 0;
@@ -500,30 +487,12 @@ static uint8_t *rp2350_usb_ram(cortex_emu_t *emu, uint32_t addr, uint32_t width)
         return NULL;
     return emu->rp2350_hw->rp2350_usb_dpram + offset;
 }
-static emu_result_t rp2350_sio_compat(cortex_emu_t *emu, uint32_t core, emu_access_t op, uint32_t addr, uint64_t *value) {
+static emu_result_t rp2350_compat_access(cortex_emu_t *emu, uint32_t core, emu_access_t op, uint32_t addr, uint64_t *value) {
+    if (!((addr >= 0x40000000u && addr < 0x60000000u) || (addr >= 0xd0000000u && addr < 0xd0000180u))) return EMU_UNSUPPORTED;
+    emu->rp2350_hw->clock_now = emu->total_cycles;
     if (emu->production_machine) return emu_machine_access(emu->production_machine, core, op, addr, 4, value);
-    return rp2350_sio_access(emu->rp2350_hw, core, op, addr, 4, value);
+    return rp2350_device_ops.access(emu->rp2350_hw, core, op, addr, 4, value);
 }
-
-static void rp2350_usb_reset(cortex_emu_t *emu) {
-    memset(emu->rp2350_hw->rp2350_usb_regs, 0, sizeof(emu->rp2350_hw->rp2350_usb_regs));
-    emu->rp2350_hw->rp2350_usb_regs[0x40 / 4] = 4;
-    emu->rp2350_hw->rp2350_usb_regs[0x74 / 4] = 1;
-    emu->rp2350_hw->rp2350_sie_ctrl = 0x8000u;
-    emu->rp2350_hw->rp2350_usb_frame_phase = 0;
-    emu->rp2350_hw->rp2350_usb_sof_pending = 0;
-}
-
-static uint32_t rp2350_usb_interrupts(const cortex_emu_t *emu) {
-    uint32_t status = emu->rp2350_hw->rp2350_usb_regs[0x50 / 4];
-    return (status & 0x80000u ? 0x1000u : 0) | (status & 0x20000u ? 0x10000u : 0) |
-           (emu->rp2350_hw->rp2350_usb_regs[0x58 / 4] ? 0x10u : 0) | (emu->rp2350_hw->rp2350_usb_sof_pending ? 0x20000u : 0);
-}
-
-static uint32_t rp2350_usb_masked_interrupts(const cortex_emu_t *emu) {
-    return (rp2350_usb_interrupts(emu) & emu->rp2350_hw->rp2350_usb_regs[0x90 / 4]) | emu->rp2350_hw->rp2350_usb_regs[0x94 / 4];
-}
-
 int cortex_emu_rp2350_usb_bus_reset(cortex_emu_t *emu) {
     if (!emu || emu->device_type != CORTEX_EMU_DEVICE_RP2350 || emu->rp2350_owner || (emu->rp2350_hw->rp2350_reset & (1u << 28)) ||
         !(emu->rp2350_hw->rp2350_usb_regs[0x40 / 4] & 1u) || !(emu->rp2350_hw->rp2350_sie_ctrl & 0x10000u))
@@ -533,26 +502,24 @@ int cortex_emu_rp2350_usb_bus_reset(cortex_emu_t *emu) {
     emu->rp2350_hw->rp2350_usb_regs[0x48 / 4] = 0;
     emu->rp2350_hw->rp2350_usb_frame_phase = 0;
     emu->rp2350_hw->rp2350_usb_sof_pending = 0;
+    emu->rp2350_hw->irq_valid = 0;
     return 0;
 }
 
-static int rp2350_usb_addressed(const cortex_emu_t *emu, uint32_t address) {
-    return emu && emu->device_type == CORTEX_EMU_DEVICE_RP2350 && !emu->rp2350_owner && !(emu->rp2350_hw->rp2350_reset & (1u << 28)) &&
-           (emu->rp2350_hw->rp2350_usb_regs[0x40 / 4] & 1u) && (emu->rp2350_hw->rp2350_sie_ctrl & 0x10000u) &&
-           (emu->rp2350_hw->rp2350_usb_regs[0x50 / 4] & 0x10000u) && emu->rp2350_hw->rp2350_usb_regs[0] == address;
-}
-
 int cortex_emu_rp2350_usb_setup(cortex_emu_t *emu, uint32_t address, const uint8_t setup[8]) {
-    if (!setup || !rp2350_usb_addressed(emu, address)) return -2;
+    if (!setup || !rp2350_usb_addressed(emu && emu->device_type == CORTEX_EMU_DEVICE_RP2350 ? emu->rp2350_hw : NULL, address)) return -2;
     if (emu->rp2350_hw->rp2350_usb_regs[0x50 / 4] & 0xa0000u) return -1;
     memcpy(emu->rp2350_hw->rp2350_usb_dpram, setup, 8);
     emu->rp2350_hw->rp2350_usb_regs[0x68 / 4] = 0;
     emu->rp2350_hw->rp2350_usb_regs[0x50 / 4] |= 0x20000u;
+    emu->rp2350_hw->irq_valid = 0;
     return 0;
 }
 
 int cortex_emu_rp2350_usb_packet(cortex_emu_t *emu, uint32_t address, uint32_t endpoint, uint8_t *data, uint32_t size) {
-    if (!rp2350_usb_addressed(emu, address) || (endpoint & ~0x8fu) || (!data && size)) return -2;
+    if (!rp2350_usb_addressed(emu && emu->device_type == CORTEX_EMU_DEVICE_RP2350 ? emu->rp2350_hw : NULL, address) ||
+        (endpoint & ~0x8fu) || (!data && size))
+        return -2;
     int in = (endpoint & 0x80u) != 0;
     uint32_t number = endpoint & 15u;
     uint32_t index = 2u * number + !in;
@@ -586,6 +553,7 @@ int cortex_emu_rp2350_usb_packet(cortex_emu_t *emu, uint32_t address, uint32_t e
     mem_store16(ram, buffer + bank * 2u, status);
     if (!(control & 0x40000000u) || bank || length < 64u || !(mem_load16(ram, buffer + 2) & 0x400u))
         emu->rp2350_hw->rp2350_usb_regs[0x58 / 4] |= bit;
+    emu->rp2350_hw->irq_valid = 0;
     return (int)length;
 }
 
@@ -1069,57 +1037,12 @@ void cortex_emu_reset(cortex_emu_t *emu) {
         emu->rp2350_mpu_rnr = 0;
         memset(emu->rp2350_mpu_rbar, 0, sizeof(emu->rp2350_mpu_rbar));
         memset(emu->rp2350_mpu_rlar, 0, sizeof(emu->rp2350_mpu_rlar));
-        emu->rp2350_hw->rp2350_spinlocks = 0;
-        memset(emu->rp2350_hw->rp2350_fifo_head, 0, sizeof(emu->rp2350_hw->rp2350_fifo_head));
-        memset(emu->rp2350_hw->rp2350_fifo_count, 0, sizeof(emu->rp2350_hw->rp2350_fifo_count));
-        memset(emu->rp2350_hw->rp2350_fifo_errors, 0, sizeof(emu->rp2350_hw->rp2350_fifo_errors));
         memset(emu->rp2350_stop, 0, sizeof(emu->rp2350_stop));
         emu->scb_vtor = emu->flash_base;
-        memset(emu->rp2350_hw->rp2350_bootram, 0, sizeof(emu->rp2350_hw->rp2350_bootram));
-        mem_store32(emu->rp2350_hw->rp2350_bootram, 0x3f8, 0x434f5254u);
-        mem_store32(emu->rp2350_hw->rp2350_bootram, 0x3fc, 0x45584d55u);
-        emu->rp2350_hw->rp2350_bootlocks = 0xffu;
+        rp2350_device_reset(emu->rp2350_hw);
         emu->rp2350_rcp_sequence = 0;
         emu->rp2350_exclusive_width = 0;
         emu->rp2350_actlr = 0;
-        emu->rp2350_hw->rp2350_gpio_out = 0;
-        emu->rp2350_hw->rp2350_gpio_oe = 0;
-        for (unsigned pin = 0; pin < 30; ++pin) {
-            emu->rp2350_hw->rp2350_gpio_ctrl[pin] = 0x1fu;
-            emu->rp2350_hw->rp2350_gpio_pad[pin] = 0x116u;
-        }
-        emu->rp2350_hw->rp2350_reset = 0x1fffffffu & ~((1u << 7) | (1u << 10));
-        emu->rp2350_hw->rp2350_wdsel = 0;
-        rp2350_usb_reset(emu);
-        memset(emu->rp2350_hw->rp2350_usb_dpram, 0, sizeof(emu->rp2350_hw->rp2350_usb_dpram));
-        for (unsigned pio = 0; pio < 3; ++pio) rp2350_pio_reset(&emu->rp2350_hw->rp2350_pio[pio]);
-        rp2350_dma_reset(emu);
-        emu->rp2350_hw->rp2350_resus_ctrl = 0xffu;
-        emu->rp2350_hw->rp2350_xosc_ctrl = 0;
-        emu->rp2350_hw->rp2350_xosc_startup = 0;
-        emu->rp2350_hw->rp2350_xosc_enabled_at = 0;
-        memset(emu->rp2350_hw->rp2350_clocks, 0, sizeof(emu->rp2350_hw->rp2350_clocks));
-        for (uint32_t clock = 0; clock < 6; clock++) emu->rp2350_hw->rp2350_clocks[clock][1] = 0x10000u;
-        memset(emu->rp2350_hw->rp2350_ticks, 0, sizeof(emu->rp2350_hw->rp2350_ticks));
-        emu->rp2350_hw->rp2350_watchdog_ctrl = 0x07000000u;
-        emu->rp2350_hw->rp2350_watchdog_time = emu->rp2350_hw->rp2350_watchdog_reason = 0;
-        emu->rp2350_hw->rp2350_watchdog_select = emu->rp2350_hw->rp2350_watchdog_pending = emu->rp2350_hw->rp2350_run_control = 0;
-        emu->rp2350_hw->rp2350_watchdog_phase = 0;
-        memset(emu->rp2350_hw->rp2350_watchdog_scratch, 0, sizeof(emu->rp2350_hw->rp2350_watchdog_scratch));
-        memset(emu->rp2350_hw->rp2350_timer_armed, 0, sizeof(emu->rp2350_hw->rp2350_timer_armed));
-        memset(emu->rp2350_hw->rp2350_timer_alarm, 0, sizeof(emu->rp2350_hw->rp2350_timer_alarm));
-        memset(emu->rp2350_hw->rp2350_timer_intr, 0, sizeof(emu->rp2350_hw->rp2350_timer_intr));
-        memset(emu->rp2350_hw->rp2350_timer_intf, 0, sizeof(emu->rp2350_hw->rp2350_timer_intf));
-        memset(emu->rp2350_hw->rp2350_timer_inte, 0, sizeof(emu->rp2350_hw->rp2350_timer_inte));
-        memset(emu->rp2350_hw->rp2350_timer_count, 0, sizeof(emu->rp2350_hw->rp2350_timer_count));
-        memset(emu->rp2350_hw->rp2350_timer_phase, 0, sizeof(emu->rp2350_hw->rp2350_timer_phase));
-        for (uint32_t pll = 0; pll < 2; pll++) {
-            emu->rp2350_hw->rp2350_pll[pll][0] = 1;
-            emu->rp2350_hw->rp2350_pll[pll][1] = 0x2du;
-            emu->rp2350_hw->rp2350_pll[pll][2] = 0;
-            emu->rp2350_hw->rp2350_pll[pll][3] = 0x77000u;
-            emu->rp2350_hw->rp2350_pll_changed_at[pll] = 0;
-        }
         emu->regs[14] = UINT32_MAX;
         if (!(vector & 1u) || (emu->msp & 7u) || emu->msp <= emu->sram_base || emu->msp > emu->sram_base + emu->sram_size ||
             !extended_ptr(emu, vector & ~1u, 2, 0))
@@ -1336,30 +1259,6 @@ static uint32_t rp2350_atomic_write(uint32_t address, uint32_t state, uint32_t v
     }
 }
 
-static int rp2350_pio_instance(const cortex_emu_t *emu, uint32_t addr) {
-    uint32_t offset = addr - 0x50200000u;
-    unsigned instance = offset >> 20;
-    if (instance >= 3 || (offset & 0xfc003u) || (emu->rp2350_hw->rp2350_reset & (1u << (11 + instance)))) return -1;
-    return (int)instance;
-}
-
-static unsigned rp2350_pio_fifo_capacity(const rp2350_pio_sm_t *sm, int tx) {
-    unsigned join = sm->shiftctrl >> 30;
-    if (!join) return 4;
-    return join == (tx ? 1u : 2u) ? 8u : 0u;
-}
-
-static uint32_t *rp2350_pio_sm_config(rp2350_pio_sm_t *sm, uint32_t offset, uint32_t *mask) {
-    *mask = UINT32_MAX;
-    switch (offset) {
-        case 0: *mask = 0xffffff00u; return &sm->clkdiv;
-        case 4: *mask = 0x7fffffffu; return &sm->execctrl;
-        case 8: *mask = 0xffffc01fu; return &sm->shiftctrl;
-        case 20: return &sm->pinctrl;
-        default: return NULL;
-    }
-}
-
 static void rp2350_memory_stop(cortex_emu_t *emu, uint32_t addr, uint32_t width, uint32_t write, uint32_t value) {
     if (!emu->rp2350_stop[0]) {
         emu->rp2350_stop[0] = write ? CORTEX_EMU_RP2350_STOP_WRITE : CORTEX_EMU_RP2350_STOP_READ;
@@ -1370,339 +1269,12 @@ static void rp2350_memory_stop(cortex_emu_t *emu, uint32_t addr, uint32_t width,
     emu->halted = 1;
 }
 
-static int rp2350_dma_offset(const cortex_emu_t *emu, uint32_t addr) {
-    uint32_t offset = addr - 0x50000000u;
-    return offset < 0x4000u && !(offset & 3u) && !(emu->rp2350_hw->rp2350_reset & 4u) ? (int)(offset & 0xfffu) : -1;
-}
-
-static unsigned rp2350_dma_field(unsigned offset) {
-    static const uint8_t fields[] = {0, 1, 2, 3, 3, 0, 1, 2, 3, 2, 0, 1, 3, 1, 2, 0};
-    return fields[(offset >> 2) & 15u];
-}
-
-static void rp2350_dma_trigger(cortex_emu_t *emu, unsigned channel) {
-    uint32_t *regs = emu->rp2350_hw->rp2350_dma_channel[channel];
-    if (!(emu->rp2350_hw->rp2350_dma_busy & (1u << channel)) && (regs[3] & 1u) && regs[4]) {
-        regs[2] = regs[4];
-        emu->rp2350_hw->rp2350_dma_busy |= 1u << channel;
-    }
-}
-
 static void rp2350_peripheral_stop(cortex_emu_t *emu, uint32_t addr, uint32_t value) {
     emu->rp2350_stop[0] = CORTEX_EMU_RP2350_STOP_FAULT;
     emu->rp2350_stop[1] = addr;
     emu->rp2350_stop[3] = value;
     emu->halted = 1;
 }
-
-static unsigned rp2350_gpio_override(unsigned value, unsigned selector) { return selector < 2u ? value ^ selector : selector & 1u; }
-
-static void rp2350_pio_set_pins(uint32_t *pins, const rp2350_pio_sm_t *sm, unsigned value) {
-    unsigned base = (sm->pinctrl >> 5) & 31u, count = (sm->pinctrl >> 26) & 7u;
-    for (unsigned bit = 0; bit < count && bit < 5u; ++bit) {
-        uint32_t mask = 1u << ((base + bit) & 31u);
-        *pins = (*pins & ~mask) | ((value & (1u << bit)) ? mask : 0);
-    }
-}
-
-static uint32_t rp2350_gpio_status(const cortex_emu_t *emu, unsigned pin) {
-    uint32_t pad = emu->rp2350_hw->rp2350_gpio_pad[pin], ctrl = emu->rp2350_hw->rp2350_gpio_ctrl[pin];
-    unsigned function = ctrl & 31u, sio = function == 5u;
-    unsigned direction = sio && ((emu->rp2350_hw->rp2350_gpio_oe >> pin) & 1u);
-    unsigned value = sio && ((emu->rp2350_hw->rp2350_gpio_out >> pin) & 1u);
-    if (function >= 6u && function <= 8u) {
-        const rp2350_pio_t *pio = &emu->rp2350_hw->rp2350_pio[function - 6u];
-        if (pin >= pio->gpio_base) {
-            direction = (pio->pin_dirs >> (pin - pio->gpio_base)) & 1u;
-            value = (pio->pin_values >> (pin - pio->gpio_base)) & 1u;
-        }
-    }
-    unsigned oe = rp2350_gpio_override(direction, (ctrl >> 14) & 3u);
-    unsigned out = rp2350_gpio_override(value, (ctrl >> 12) & 3u);
-    unsigned level = 0;
-    if ((pad & 0x140u) == 0x40u) {
-        if (!(pad & 0x80u) && oe)
-            level = out;
-        else if (emu->rp2350_hw->rp2350_gpio_external_mask & (1u << pin))
-            level = (emu->rp2350_hw->rp2350_gpio_external_levels >> pin) & 1u;
-        else
-            level = (pad & 0xcu) == 8u;
-    }
-    return (out << 9) | (oe << 13) | (level << 17);
-}
-
-static unsigned rp2350_gpio_input(const cortex_emu_t *emu, unsigned pin) {
-    if (pin >= 30u) return 0;
-    return rp2350_gpio_override((rp2350_gpio_status(emu, pin) >> 17) & 1u, (emu->rp2350_hw->rp2350_gpio_ctrl[pin] >> 16) & 3u);
-}
-
-static int rp2350_pio_step(cortex_emu_t *emu, rp2350_pio_t *pio, unsigned index) {
-    rp2350_pio_sm_t *sm = &pio->sm[index];
-    if (sm->delay) {
-        --sm->delay;
-        return 0;
-    }
-    unsigned instruction = pio->program[sm->pc];
-    unsigned next = sm->pc == ((sm->execctrl >> 12) & 31u) ? (sm->execctrl >> 7) & 31u : (sm->pc + 1u) & 31u;
-    if ((sm->pinctrl >> 29) && (instruction & 0x1f00u)) return -1;
-    unsigned operand = instruction & 31u;
-    unsigned source = (instruction >> 5) & 7u;
-    switch (instruction >> 13) {
-        case 0:
-            switch (source) {
-                case 0: next = operand; break;
-                case 1:
-                    if (!sm->x) next = operand;
-                    break;
-                case 2:
-                    if (sm->x-- != 0) next = operand;
-                    break;
-                case 3:
-                    if (!sm->y) next = operand;
-                    break;
-                case 4:
-                    if (sm->y-- != 0) next = operand;
-                    break;
-                case 5:
-                    if (sm->x != sm->y) next = operand;
-                    break;
-                case 6:
-                    if (rp2350_gpio_input(emu, pio->gpio_base + ((sm->execctrl >> 24) & 31u))) next = operand;
-                    break;
-                default: return -1;
-            }
-            break;
-        case 1:
-            if (source & 3u) return -1;
-            if (rp2350_gpio_input(emu, operand) != (source >> 2)) return 0;
-            break;
-        case 2: {
-            if (source > 2) return -1;
-            unsigned bits = operand ? operand : 32u;
-            unsigned threshold = (sm->shiftctrl >> 20) & 31u;
-            int push = (sm->shiftctrl & 0x10000u) && sm->shift_count + bits >= (threshold ? threshold : 32u);
-            if (push && sm->rx_count >= rp2350_pio_fifo_capacity(sm, 0)) {
-                pio->debug |= 1u << index;
-                return 0;
-            }
-            uint32_t value = source == 1 ? sm->x : source == 2 ? sm->y : 0;
-            if (!source) {
-                unsigned base = (sm->pinctrl >> 15) & 31u;
-                unsigned count = sm->shiftctrl & 31u;
-                for (unsigned bit = 0; bit < bits && (!count || bit < count); ++bit)
-                    value |= rp2350_gpio_input(emu, pio->gpio_base + ((base + bit) & 31u)) << bit;
-            }
-            value &= UINT32_MAX >> (32u - bits);
-            if (bits == 32u)
-                sm->isr = value;
-            else if (sm->shiftctrl & 0x40000u)
-                sm->isr = (sm->isr >> bits) | (value << (32u - bits));
-            else
-                sm->isr = (sm->isr << bits) | value;
-            if (push) {
-                sm->rx[(sm->rx_head + sm->rx_count++) & 7u] = sm->isr;
-                sm->shift_count = sm->isr = 0;
-            } else if (sm->shift_count < 32u) {
-                sm->shift_count += bits;
-                if (sm->shift_count > 32u) sm->shift_count = 32u;
-            }
-            break;
-        }
-        case 3: {
-            if ((source != 0 && source != 1 && source != 4) || (sm->shiftctrl & 0x20000u)) return -1;
-            unsigned bits = operand ? operand : 32u;
-            unsigned base = sm->pinctrl & 31u, count = (sm->pinctrl >> 20) & 63u;
-            int right = (sm->shiftctrl & 0x80000u) != 0;
-            uint32_t value = right ? sm->osr : sm->osr >> (32u - bits);
-            value &= UINT32_MAX >> (32u - bits);
-            sm->osr = bits == 32u ? 0 : right ? sm->osr >> bits : sm->osr << bits;
-            if (source == 1) {
-                sm->x = value;
-                break;
-            }
-            uint32_t *pins = source == 4 ? &pio->pin_dirs : &pio->pin_values;
-            for (unsigned bit = 0; bit < count && bit < 32u; ++bit) {
-                uint32_t mask = 1u << ((base + bit) & 31u);
-                *pins = (*pins & ~mask) | ((value & (1u << bit)) ? mask : 0);
-            }
-            break;
-        }
-        case 4:
-            if ((instruction & 0xffu) == 0 || (instruction & 0xffu) == 0x20u) {
-                if (sm->rx_count < rp2350_pio_fifo_capacity(sm, 0))
-                    sm->rx[(sm->rx_head + sm->rx_count++) & 7u] = sm->isr;
-                else {
-                    pio->debug |= 1u << index;
-                    if (instruction & 0x20u) return 0;
-                }
-                sm->isr = sm->shift_count = 0;
-                break;
-            }
-            if ((instruction & 0xffu) != 0xa0u) return -1;
-            if (!sm->tx_count) {
-                pio->debug |= 1u << (24u + index);
-                return 0;
-            }
-            sm->osr = sm->tx[sm->tx_head];
-            sm->tx_head = (sm->tx_head + 1u) & 7u;
-            --sm->tx_count;
-            break;
-        case 5: {
-            uint32_t value;
-            switch (operand & 7u) {
-                case 1: value = sm->x; break;
-                case 2: value = sm->y; break;
-                case 3: value = 0; break;
-                case 5: {
-                    unsigned fifo = (sm->execctrl >> 5) & 3u;
-                    if (fifo > 1) return -1;
-                    value = (fifo ? sm->rx_count : sm->tx_count) < (sm->execctrl & 31u) ? UINT32_MAX : 0;
-                    break;
-                }
-                case 6: value = sm->isr; break;
-                case 7: value = sm->osr; break;
-                default: return -1;
-            }
-            if ((operand >> 3) == 1)
-                value = ~value;
-            else if (operand >> 3)
-                return -1;
-            if (source == 1)
-                sm->x = value;
-            else if (source == 2)
-                sm->y = value;
-            else if (source == 6) {
-                sm->isr = value;
-                sm->shift_count = 0;
-            } else if (source == 7)
-                sm->osr = value;
-            else
-                return -1;
-            break;
-        }
-        case 7:
-            if (source == 0)
-                rp2350_pio_set_pins(&pio->pin_values, sm, operand);
-            else if (source == 1)
-                sm->x = operand;
-            else if (source == 2)
-                sm->y = operand;
-            else if (source == 4)
-                rp2350_pio_set_pins(&pio->pin_dirs, sm, operand);
-            else
-                return -1;
-            break;
-        default: return -1;
-    }
-    sm->delay = (instruction >> 8) & 31u;
-    sm->pc = next;
-    return 0;
-}
-
-static void rp2350_advance_capture_io(cortex_emu_t *emu, uint64_t cycles) {
-    for (unsigned block = 0; block < 3; ++block) {
-        rp2350_pio_t *pio = &emu->rp2350_hw->rp2350_pio[block];
-        for (unsigned index = 0; index < 4; ++index) {
-            if (!(pio->control & (1u << index))) continue;
-            rp2350_pio_sm_t *sm = &pio->sm[index];
-            uint32_t divisor = sm->clkdiv >> 8;
-            if (!(divisor >> 8)) divisor = 65536u * 256u;
-            uint64_t phase = sm->phase + cycles * 256u;
-            while (phase >= divisor) {
-                if (rp2350_pio_step(emu, pio, index)) {
-                    rp2350_peripheral_stop(emu, 0x50200048u + (block << 20) + sm->pc * 4u, pio->program[sm->pc]);
-                    return;
-                }
-                phase -= divisor;
-            }
-            sm->phase = (uint32_t)phase;
-        }
-    }
-    if (!emu->rp2350_hw->rp2350_dma_busy) return;
-    uint32_t ready = emu->rp2350_hw->rp2350_dma_busy;
-    for (unsigned channel = 0; channel < 16; ++channel) {
-        uint32_t *regs = emu->rp2350_hw->rp2350_dma_channel[channel];
-        if (!(ready & (1u << channel)) || !(regs[3] & 1u)) continue;
-        unsigned dreq = (regs[3] >> 17) & 63u;
-        unsigned block = dreq >> 3, index = dreq & 3u;
-        int receive = (dreq & 4u) != 0;
-        uint32_t fifo = 0x50200010u + (block << 20) + index * 4u + (receive ? 0x10u : 0);
-        if (block >= 3 || regs[receive ? 0 : 1] != fifo || (regs[3] & ~(receive ? 0x00ffff4bu : 0x00ffe01bu)) || (regs[3] & 0xcu) != 8u ||
-            regs[2] >> 28) {
-            rp2350_peripheral_stop(emu, 0x5000000cu + channel * 64u, regs[3]);
-            return;
-        }
-        rp2350_pio_sm_t *sm = &emu->rp2350_hw->rp2350_pio[block].sm[index];
-        if (receive) {
-            if (!sm->rx_count) continue;
-            uint32_t value = sm->rx[sm->rx_head];
-            if (!extended_ptr(emu, regs[1], 4, 1)) {
-                rp2350_memory_stop(emu, regs[1], 4, 1, value);
-                return;
-            }
-            cortex_emu_write32(emu, regs[1], value);
-            sm->rx_head = (sm->rx_head + 1u) & 7u;
-            --sm->rx_count;
-            if (regs[3] & 0x40u) {
-                unsigned ring_bits = (regs[3] & 0x1000u) ? (regs[3] >> 8) & 15u : 0;
-                uint32_t mask = ring_bits ? (1u << ring_bits) - 1u : UINT32_MAX;
-                regs[1] = (regs[1] & ~mask) | ((regs[1] + 4u) & mask);
-            }
-        } else {
-            if (sm->tx_count >= rp2350_pio_fifo_capacity(sm, 1)) continue;
-            if (!extended_ptr(emu, regs[0], 4, 0)) {
-                rp2350_memory_stop(emu, regs[0], 4, 0, 0);
-                return;
-            }
-            sm->tx[(sm->tx_head + sm->tx_count++) & 7u] = cortex_emu_read32(emu, regs[0]);
-            if (regs[3] & 0x10u) regs[0] += 4u;
-        }
-        if (--regs[2] == 0) {
-            emu->rp2350_hw->rp2350_dma_busy &= ~(1u << channel);
-            if (!(regs[3] & 0x800000u)) emu->rp2350_hw->rp2350_dma_intr |= 1u << channel;
-            unsigned peer = (regs[3] >> 13) & 15u;
-            if (peer != channel) rp2350_dma_trigger(emu, peer);
-        }
-    }
-}
-
-static uint32_t rp2350_usb_mask(uint32_t address) {
-    switch (address) {
-        case 0x50110000u: return 0x7fu;
-        case 0x50110040u: return 7u;
-        case 0x50110068u: return 3u;
-        case 0x50110074u: return 0x8000001fu;
-        case 0x50110078u: return 0x3fu;
-        case 0x50110090u:
-        case 0x50110094u: return 0x00ffffffu;
-        default: return 0;
-    }
-}
-
-static uint32_t rp2350_xosc_status(const cortex_emu_t *emu) {
-    if ((emu->rp2350_hw->rp2350_xosc_ctrl >> 12) != 0xfabu) return 0;
-    uint64_t delay = (uint64_t)(emu->rp2350_hw->rp2350_xosc_startup & 0x3fffu) * 256u;
-    if (emu->rp2350_hw->rp2350_xosc_startup & 0x100000u) delay *= 4u;
-    return 0x1000u | (emu->total_cycles - emu->rp2350_hw->rp2350_xosc_enabled_at >= delay ? 0x80000000u : 0);
-}
-
-static int rp2350_pll_lock(const cortex_emu_t *emu, uint32_t pll) {
-    const uint32_t *regs = emu->rp2350_hw->rp2350_pll[pll];
-    uint32_t reference = regs[0] & 0x3fu;
-    if (!reference || !(rp2350_xosc_status(emu) & 0x80000000u) || (regs[1] & 0x21u) || (emu->rp2350_hw->rp2350_reset & (1u << (14 + pll))))
-        return 0;
-    uint64_t vco = 12000000ull * regs[2] / reference;
-    return vco >= 750000000u && vco <= 1600000000u && emu->total_cycles - emu->rp2350_hw->rp2350_pll_changed_at[pll] >= 32u;
-}
-
-enum {
-    RP2350_WATCHDOG_CTRL = 0x400d8000u,
-    RP2350_WATCHDOG_LOAD = 0x400d8004u,
-    RP2350_WATCHDOG_REASON = 0x400d8008u,
-    RP2350_WATCHDOG_SCRATCH = 0x400d800cu,
-    RP2350_PSM_WDSEL = 0x40018008u,
-    RP2350_WATCHDOG_TICK = 0x40108030u
-};
 
 static void rp2350_watchdog_reset(cortex_emu_t *emu) {
     uint32_t reason = emu->rp2350_hw->rp2350_watchdog_pending, select = emu->rp2350_hw->rp2350_watchdog_select;
@@ -1713,7 +1285,7 @@ static void rp2350_watchdog_reset(cortex_emu_t *emu) {
         return;
     }
     if ((select & 0x01fffff3u) != 0x01fffff3u) {
-        rp2350_peripheral_stop(emu, RP2350_PSM_WDSEL, select);
+        rp2350_peripheral_stop(emu, 0x40018008u, select);
         return;
     }
     uint32_t scratch[8], core1_entry = emu->rp2350_core1_entry;
@@ -1732,87 +1304,7 @@ static void rp2350_watchdog_reset(cortex_emu_t *emu) {
     }
     memcpy(emu->rp2350_hw->rp2350_watchdog_scratch, scratch, sizeof(scratch));
     emu->rp2350_hw->rp2350_watchdog_reason = reason;
-    if (core1_entry && cortex_emu_start_rp2350_core1(emu, core1_entry)) rp2350_peripheral_stop(emu, RP2350_PSM_WDSEL, select);
-}
-
-static uint32_t rp2350_watchdog_divider(const cortex_emu_t *emu) {
-    uint32_t divisor = emu->rp2350_hw->rp2350_ticks[4][1];
-    return divisor ? divisor : 512u;
-}
-
-static void rp2350_timer_clock_ratio(const cortex_emu_t *emu, uint32_t *sys_num, uint32_t *sys_den) {
-    *sys_num = *sys_den = 1;
-    if ((emu->rp2350_hw->rp2350_clocks[1][0] & 1u) && !(emu->rp2350_hw->rp2350_clocks[1][0] & 0xe0u)) {
-        const uint32_t *pll = emu->rp2350_hw->rp2350_pll[0];
-        *sys_num = pll[2];
-        *sys_den = (pll[0] & 63u) * ((pll[3] >> 16) & 7u) * ((pll[3] >> 12) & 7u);
-    }
-}
-
-static uint32_t rp2350_watchdog_tick_count(const cortex_emu_t *emu) {
-    uint32_t sys_num, sys_den;
-    rp2350_timer_clock_ratio(emu, &sys_num, &sys_den);
-    if (!emu->rp2350_hw->rp2350_ticks[4][0] || !sys_num || !sys_den) return 0;
-    uint32_t divider = rp2350_watchdog_divider(emu);
-    return (divider - (uint32_t)(emu->rp2350_hw->rp2350_watchdog_phase / sys_num % divider)) & 0x1ffu;
-}
-
-static void rp2350_advance_timers(cortex_emu_t *emu, uint64_t cycles) {
-    if (!cycles) return;
-    uint32_t sys_num, sys_den;
-    rp2350_timer_clock_ratio(emu, &sys_num, &sys_den);
-    if (!sys_num || !sys_den) return;
-    if (emu->rp2350_hw->rp2350_ticks[4][0] & 1u) {
-        uint64_t period = (uint64_t)sys_num * rp2350_watchdog_divider(emu);
-        emu->rp2350_hw->rp2350_watchdog_phase += cycles * sys_den;
-        uint64_t ticks = emu->rp2350_hw->rp2350_watchdog_phase / period;
-        emu->rp2350_hw->rp2350_watchdog_phase %= period;
-        uint32_t pause = ((emu->rp2350_hw->rp2350_run_control & 12u) << 23) | ((emu->rp2350_hw->rp2350_run_control & 16u) << 20);
-        if (ticks && (emu->rp2350_hw->rp2350_watchdog_ctrl & 0x40000000u) && !(emu->rp2350_hw->rp2350_watchdog_ctrl & pause)) {
-            if (ticks >= emu->rp2350_hw->rp2350_watchdog_time) {
-                emu->rp2350_hw->rp2350_watchdog_time = 0;
-                if (!emu->rp2350_hw->rp2350_watchdog_pending) emu->rp2350_hw->rp2350_watchdog_pending = 1;
-            } else
-                emu->rp2350_hw->rp2350_watchdog_time -= (uint32_t)ticks;
-        }
-    }
-    for (unsigned timer = 0; timer < 2; ++timer) {
-        if (!(emu->rp2350_hw->rp2350_ticks[2 + timer][0] & 1u) || (emu->rp2350_hw->rp2350_reset & (1u << (23 + timer)))) continue;
-        uint32_t divisor = emu->rp2350_hw->rp2350_ticks[2 + timer][1];
-        uint64_t period = (uint64_t)sys_num * (divisor ? divisor : 512u);
-        emu->rp2350_hw->rp2350_timer_phase[timer] += cycles * sys_den;
-        uint32_t before = (uint32_t)emu->rp2350_hw->rp2350_timer_count[timer];
-        uint64_t elapsed = emu->rp2350_hw->rp2350_timer_phase[timer] / period;
-        emu->rp2350_hw->rp2350_timer_count[timer] += elapsed;
-        for (unsigned alarm = 0; elapsed && alarm < 4; ++alarm) {
-            uint32_t bit = 1u << alarm;
-            uint64_t distance = (uint64_t)(uint32_t)(emu->rp2350_hw->rp2350_timer_alarm[timer][alarm] - before - 1u) + 1u;
-            if ((emu->rp2350_hw->rp2350_timer_armed[timer] & bit) && distance <= elapsed) {
-                emu->rp2350_hw->rp2350_timer_armed[timer] &= ~bit;
-                emu->rp2350_hw->rp2350_timer_intr[timer] |= bit;
-            }
-        }
-        emu->rp2350_hw->rp2350_timer_phase[timer] %= period;
-    }
-    if (rp2350_usb_addressed(emu, emu->rp2350_hw->rp2350_usb_regs[0])) {
-        uint64_t period = (uint64_t)sys_num * 12000u;
-        emu->rp2350_hw->rp2350_usb_frame_phase += cycles * sys_den;
-        uint64_t frames = emu->rp2350_hw->rp2350_usb_frame_phase / period;
-        if (frames) {
-            emu->rp2350_hw->rp2350_usb_frame_phase %= period;
-            emu->rp2350_hw->rp2350_usb_regs[0x48 / 4] = (emu->rp2350_hw->rp2350_usb_regs[0x48 / 4] + frames) & 0x7ffu;
-            emu->rp2350_hw->rp2350_usb_sof_pending = 1;
-        }
-    }
-}
-
-static int rp2350_pll_offset(uint32_t addr, uint32_t *pll, uint32_t *reg) {
-    if ((addr & 3u) || (addr & 0xfffu) > 0x0cu || (addr & 0xffffc000u) < 0x40050000u || (addr & 0xffffc000u) > 0x40058000u ||
-        (addr & 0x4000u))
-        return 0;
-    *pll = (addr >> 15) & 1u;
-    *reg = (addr & 0xfu) >> 2;
-    return 1;
+    if (core1_entry && cortex_emu_start_rp2350_core1(emu, core1_entry)) rp2350_peripheral_stop(emu, 0x40018008u, select);
 }
 
 static int rp2350_reject_access(cortex_emu_t *emu, uint32_t addr, uint32_t width, uint32_t write, uint32_t value) {
@@ -1986,7 +1478,7 @@ static void mm32_account_flash_read(cortex_emu_t *emu, uint32_t address) {
 
 uint32_t cortex_emu_read8(cortex_emu_t *emu, uint32_t addr) {
     if (emu_mpu_reject_data(emu, addr, 1, 0)) return 0;
-    if (addr < 0x40000000u && !emu->machine_watch && !emu->profile_active && emu->device_type != CORTEX_EMU_DEVICE_RP2350) {
+    if (addr < 0x40000000u && !emu->machine_watch && !emu->profile_active) {
         uint32_t off = addr - emu->sram_base;
         if (off < emu->sram_size) {
             stm32c0_account_sram_contention(emu);
@@ -2043,7 +1535,7 @@ uint32_t cortex_emu_read8(cortex_emu_t *emu, uint32_t addr) {
 
 uint32_t cortex_emu_read16(cortex_emu_t *emu, uint32_t addr) {
     if (emu_mpu_reject_data(emu, addr, 2, 0)) return 0;
-    if (addr < 0x40000000u && !emu->machine_watch && !emu->profile_active && emu->device_type != CORTEX_EMU_DEVICE_RP2350) {
+    if (addr < 0x40000000u && !emu->machine_watch && !emu->profile_active) {
         uint32_t off = addr - emu->sram_base;
         if (off < emu->sram_size && 2u <= emu->sram_size - off) {
             stm32c0_account_sram_contention(emu);
@@ -2100,7 +1592,7 @@ uint32_t cortex_emu_read16(cortex_emu_t *emu, uint32_t addr) {
 
 uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
     if (emu_mpu_reject_data(emu, addr, 4, 0)) return 0;
-    if (addr < 0x40000000u && !emu->machine_watch && !emu->profile_active && emu->device_type != CORTEX_EMU_DEVICE_RP2350) {
+    if (addr < 0x40000000u && !emu->machine_watch && !emu->profile_active) {
         uint32_t off = addr - emu->sram_base;
         if (off < emu->sram_size && 4u <= emu->sram_size - off) {
             stm32c0_account_sram_contention(emu);
@@ -2125,18 +1617,7 @@ uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
     uint8_t *usb = rp2350_usb_ram(emu, addr, 4);
     if (usb) return mem_load32(usb, 0);
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
-        cortex_emu_t *cpu = emu;
-        uint32_t core = cpu->rp2350_owner != NULL;
-        cortex_emu_t *emu = core ? cpu->rp2350_owner : cpu;
-        uint32_t pll, reg;
-        if (addr == RP2350_WATCHDOG_CTRL) return emu->rp2350_hw->rp2350_watchdog_ctrl | emu->rp2350_hw->rp2350_watchdog_time;
-        if (addr == RP2350_WATCHDOG_REASON) return emu->rp2350_hw->rp2350_watchdog_reason;
-        if (addr == RP2350_PSM_WDSEL) return emu->rp2350_hw->rp2350_watchdog_select;
-        if (addr >= RP2350_WATCHDOG_SCRATCH && addr < RP2350_WATCHDOG_SCRATCH + 32u && !(addr & 3u))
-            return emu->rp2350_hw->rp2350_watchdog_scratch[(addr - RP2350_WATCHDOG_SCRATCH) / 4u];
-        if (addr == RP2350_WATCHDOG_TICK) return emu->rp2350_hw->rp2350_ticks[4][0] ? 3u : 0;
-        if (addr == RP2350_WATCHDOG_TICK + 4u) return emu->rp2350_hw->rp2350_ticks[4][1];
-        if (addr == RP2350_WATCHDOG_TICK + 8u) return rp2350_watchdog_tick_count(emu);
+        cortex_emu_t *cpu = emu, *owner = cpu->rp2350_owner ? cpu->rp2350_owner : cpu;
         if (addr == 0xe000e008u) return cpu->rp2350_actlr;
         if (addr == 0xe000ed00u) return 0x411fd210u;
         if (addr == 0xe000ed10u) return cpu->rp2350_scr;
@@ -2147,135 +1628,10 @@ uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
         if (addr == 0xe000ed9cu) return cpu->rp2350_mpu_rbar[cpu->rp2350_mpu_rnr];
         if (addr == 0xe000eda0u) return cpu->rp2350_mpu_rlar[cpu->rp2350_mpu_rnr];
         if (addr >= 0xe000e010u && addr <= 0xe000e01cu && !(addr & 3u)) return emu_systick_read(cpu, addr);
-        if (addr == 0x40000004u) return 0;
-        if (addr == 0x40000008u) return 2;
-        if (addr >= 0x40028000u && addr <= 0x400280e8u && !(addr & 7u)) return rp2350_gpio_status(emu, (addr - 0x40028000u) / 8u);
-        if (addr >= 0x40028004u && addr <= 0x400280ecu && (addr & 7u) == 4u)
-            return emu->rp2350_hw->rp2350_gpio_ctrl[(addr - 0x40028004u) / 8];
-        if (addr >= 0x40038004u && addr <= 0x40038078u && (addr & 3u) == 0)
-            return emu->rp2350_hw->rp2350_gpio_pad[(addr - 0x40038004u) / 4];
         if (rp2350_nvic_word(addr)) return emu_nvic_read(cpu, addr);
-        if (addr == 0x400b0020u || addr == 0x400b8020u) return emu->rp2350_hw->rp2350_timer_armed[(addr >> 15) & 1u];
-        if (addr == 0x400b0024u || addr == 0x400b8024u) return (uint32_t)(emu->rp2350_hw->rp2350_timer_count[(addr >> 15) & 1u] >> 32);
-        if (addr == 0x400b0028u || addr == 0x400b8028u) return (uint32_t)emu->rp2350_hw->rp2350_timer_count[(addr >> 15) & 1u];
-        if ((addr & 0xffff7000u) == 0x400b0000u) {
-            unsigned timer = (addr >> 15) & 1u, offset = addr & 0xfffu;
-            if (offset >= 0x10u && offset <= 0x1cu) return emu->rp2350_hw->rp2350_timer_alarm[timer][(offset - 0x10u) / 4u];
-            if (offset == 0x3cu) return emu->rp2350_hw->rp2350_timer_intr[timer];
-            if (offset == 0x40u) return emu->rp2350_hw->rp2350_timer_inte[timer];
-            if (offset == 0x44u) return emu->rp2350_hw->rp2350_timer_intf[timer];
-            if (offset == 0x48u)
-                return (emu->rp2350_hw->rp2350_timer_intr[timer] & emu->rp2350_hw->rp2350_timer_inte[timer]) |
-                       emu->rp2350_hw->rp2350_timer_intf[timer];
-        }
-        if (!(addr & 0x3000u) && rp2350_pll_offset(addr, &pll, &reg))
-            return emu->rp2350_hw->rp2350_pll[pll][reg] | (!reg && rp2350_pll_lock(emu, pll) ? 0x80000000u : 0);
-        if (addr >= 0x40010030u && addr < 0x40010078u && !(addr & 3u)) {
-            uint32_t word = (addr - 0x40010030u) >> 2;
-            uint32_t clock = word / 3u, field = word % 3u;
-            uint32_t control = emu->rp2350_hw->rp2350_clocks[clock][0];
-            if (field < 2) return emu->rp2350_hw->rp2350_clocks[clock][field];
-            if (clock == 0) {
-                uint32_t source = control & 3u;
-                if (source == 0 || (source == 2 && (rp2350_xosc_status(emu) & 0x80000000u))) return 1u << source;
-                return 0;
-            }
-            if (clock == 1 && (control & 1u))
-                return !(control & 0xe0u) && rp2350_pll_lock(emu, 0) && !(emu->rp2350_hw->rp2350_pll[0][1] & 8u) ? 2 : 0;
-            return 1;
-        }
-        if (addr == 0xd0000004u) {
-            uint32_t pins = 0;
-            for (unsigned pin = 0; pin < 30; ++pin) pins |= rp2350_gpio_input(emu, pin) << pin;
-            return pins;
-        }
-        if (addr >= 0xd0000000u && addr < 0xd0000180u) {
-            uint64_t value = 0;
-            if (rp2350_sio_compat(emu, core, EMU_READ, addr, &value) == EMU_OK) return (uint32_t)value;
-        }
-        if (addr == 0x40018004u) return emu->rp2350_core1_off;
-        if (addr == 0x40020000u) return emu->rp2350_hw->rp2350_reset;
-        if (addr == 0x40020004u) return emu->rp2350_hw->rp2350_wdsel;
-        if (addr == 0x40020008u) return ~emu->rp2350_hw->rp2350_reset & 0x1fffffffu;
-        int dma = rp2350_dma_offset(emu, addr);
-        if (dma >= 0 && dma < 0x400) {
-            unsigned channel = (unsigned)dma >> 6, field = rp2350_dma_field((unsigned)dma);
-            uint32_t busy = field == 3 && (emu->rp2350_hw->rp2350_dma_busy & (1u << channel)) ? 0x4000000u : 0;
-            return emu->rp2350_hw->rp2350_dma_channel[channel][field] | busy;
-        }
-        if (dma == 0x400) return emu->rp2350_hw->rp2350_dma_intr;
-        if (dma == 0x450) return 0;
-        int pio = rp2350_pio_instance(emu, addr);
-        if (pio >= 0) {
-            rp2350_pio_t *block = &emu->rp2350_hw->rp2350_pio[pio];
-            uint32_t offset = addr & 0x3fffu;
-            if (offset == 0x168u) return block->gpio_base;
-            if (offset == 0) return block->control;
-            if (offset == 4) {
-                uint32_t status = 0;
-                for (unsigned index = 0; index < 4; ++index) {
-                    rp2350_pio_sm_t *sm = &block->sm[index];
-                    if (!sm->rx_count) status |= 1u << (8u + index);
-                    if (!sm->tx_count) status |= 1u << (24u + index);
-                    if (sm->rx_count >= rp2350_pio_fifo_capacity(sm, 0)) status |= 1u << index;
-                    if (sm->tx_count >= rp2350_pio_fifo_capacity(sm, 1)) status |= 1u << (16u + index);
-                }
-                return status;
-            }
-            if (offset == 8) return block->debug;
-            if (offset == 0x3cu) return block->pin_values;
-            if (offset == 0x40u) return block->pin_dirs;
-            if (offset >= 0x20u && offset < 0x30u && !(offset & 3u)) {
-                unsigned index = (offset - 0x20u) / 4u;
-                rp2350_pio_sm_t *sm = &block->sm[index];
-                if (!sm->rx_count) {
-                    block->debug |= 1u << (8u + index);
-                    return 0;
-                }
-                uint32_t word = sm->rx[sm->rx_head];
-                sm->rx_head = (sm->rx_head + 1u) & 7u;
-                --sm->rx_count;
-                return word;
-            }
-            if (offset == 0xcu) {
-                uint32_t levels = 0;
-                for (unsigned index = 0; index < 4; ++index)
-                    levels |= ((uint32_t)block->sm[index].tx_count | ((uint32_t)block->sm[index].rx_count << 4)) << (8 * index);
-                return levels;
-            }
-            if (offset >= 0xc8u && offset < 0x128u) {
-                rp2350_pio_sm_t *sm = &block->sm[(offset - 0xc8u) / 24u];
-                uint32_t sm_offset = (offset - 0xc8u) % 24u, mask;
-                uint32_t *config = rp2350_pio_sm_config(sm, sm_offset, &mask);
-                if (config) return *config;
-                if (sm_offset == 12) return sm->pc;
-                if (sm_offset == 16) return block->program[sm->pc];
-            }
-        }
-        if (addr == 0x5011004cu) return emu->rp2350_hw->rp2350_sie_ctrl;
-        if (!(emu->rp2350_hw->rp2350_reset & (1u << 28))) {
-            if (addr == 0x50110048u) {
-                emu->rp2350_hw->rp2350_usb_sof_pending = 0;
-                return emu->rp2350_hw->rp2350_usb_regs[0x48 / 4];
-            }
-            if (rp2350_usb_mask(addr) || addr == 0x50110050u || addr == 0x50110058u || addr == 0x50110060u || addr == 0x50110064u)
-                return emu->rp2350_hw->rp2350_usb_regs[(addr - 0x50110000u) >> 2];
-            if (addr == 0x5011008cu) return rp2350_usb_interrupts(emu);
-            if (addr == 0x50110098u) return rp2350_usb_masked_interrupts(emu);
-        }
-        if (addr == 0x40010084u) return emu->rp2350_hw->rp2350_resus_ctrl;
-        if (addr == 0x40048000u) return emu->rp2350_hw->rp2350_xosc_ctrl;
-        if (addr == 0x40048004u) return rp2350_xosc_status(emu);
-        if (addr == 0x4004800cu) return emu->rp2350_hw->rp2350_xosc_startup;
-        if (addr >= 0x400e0000u && addr < 0x400e0400u && !(addr & 3u))
-            return mem_load32(emu->rp2350_hw->rp2350_bootram, addr - 0x400e0000u);
-        if (addr == 0x400e0808u) return emu->rp2350_hw->rp2350_bootlocks;
-        if (addr >= 0x400e080cu && addr <= 0x400e0828u && !(addr & 3u)) {
-            uint32_t lock = 1u << ((addr - 0x400e080cu) >> 2);
-            uint32_t claimed = emu->rp2350_hw->rp2350_bootlocks & lock;
-            emu->rp2350_hw->rp2350_bootlocks &= ~lock;
-            return claimed;
-        }
+        if (addr == 0x40018004u) return owner->rp2350_core1_off;
+        uint64_t value = 0;
+        if (rp2350_compat_access(owner, cpu != owner, EMU_READ, addr, &value) == EMU_OK) return (uint32_t)value;
     }
     if (rp2350_reject_access(emu, addr, 4, 0, 0)) return 0;
     if (emu->extended_memory && addr < 0x40000000u) {
@@ -2498,50 +1854,14 @@ void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         return;
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
-        cortex_emu_t *cpu = emu;
-        uint32_t core = cpu->rp2350_owner != NULL;
-        cortex_emu_t *emu = core ? cpu->rp2350_owner : cpu;
+        cortex_emu_t *cpu = emu, *owner = cpu->rp2350_owner ? cpu->rp2350_owner : cpu;
         uint32_t normal = addr & ~0x3000u;
-        uint32_t pll, reg;
-        if (normal == RP2350_WATCHDOG_CTRL) {
-            uint32_t control = rp2350_atomic_write(addr, emu->rp2350_hw->rp2350_watchdog_ctrl, val);
-            emu->rp2350_hw->rp2350_watchdog_ctrl = control & 0x47000000u;
-            if (control & 0x80000000u) emu->rp2350_hw->rp2350_watchdog_pending = 2;
-            return;
-        }
-        if (normal == RP2350_WATCHDOG_LOAD) {
-            emu->rp2350_hw->rp2350_watchdog_time = val & 0xffffffu;
-            if (emu->watch_enabled && addr == emu->watch_addr) emu->watch_triggered = 1;
-            return;
-        }
-        if (normal == RP2350_PSM_WDSEL) {
-            emu->rp2350_hw->rp2350_watchdog_select = rp2350_atomic_write(addr, emu->rp2350_hw->rp2350_watchdog_select, val) & 0x01ffffffu;
-            return;
-        }
-        if (normal >= RP2350_WATCHDOG_SCRATCH && normal < RP2350_WATCHDOG_SCRATCH + 32u && !(addr & 3u)) {
-            uint32_t *scratch = &emu->rp2350_hw->rp2350_watchdog_scratch[(normal - RP2350_WATCHDOG_SCRATCH) / 4u];
-            *scratch = rp2350_atomic_write(addr, *scratch, val);
-            return;
-        }
-        if (addr >= 0xd0000000u && addr < 0xd0000180u) {
-            uint64_t value = val;
-            if (rp2350_sio_compat(emu, core, EMU_WRITE, addr, &value) == EMU_OK) return;
-        }
-        if (normal == 0x40018004u && !core && !(val & ~0x01000000u)) {
-            uint32_t previous = emu->rp2350_core1_off;
-            emu->rp2350_core1_off = rp2350_atomic_write(addr, previous, val);
-            emu->production_dirty = 1;
-            if (emu->rp2350_core1_off || !previous || !cortex_emu_start_rp2350_core1(emu, emu->rp2350_core1_entry)) return;
-        }
-        if (normal >= 0x40028004u && normal <= 0x400280ecu && (normal & 7u) == 4u) {
-            uint32_t *ctrl = &emu->rp2350_hw->rp2350_gpio_ctrl[(normal - 0x40028004u) / 8];
-            *ctrl = rp2350_atomic_write(addr, *ctrl, val) & 0x3003f01fu;
-            return;
-        }
-        if (normal >= 0x40038004u && normal <= 0x40038078u && (normal & 3u) == 0) {
-            uint32_t *pad = &emu->rp2350_hw->rp2350_gpio_pad[(normal - 0x40038004u) / 4];
-            *pad = rp2350_atomic_write(addr, *pad, val) & 0x1ffu;
-            return;
+        if (normal == 0x40018004u && cpu == owner && !(val & ~0x01000000u)) {
+            uint32_t previous = owner->rp2350_core1_off;
+            owner->rp2350_core1_off = rp2350_atomic_write(addr, previous, val);
+            owner->rp2350_hw->core1_off = owner->rp2350_core1_off;
+            owner->production_dirty = 1;
+            if (owner->rp2350_core1_off || !previous || !cortex_emu_start_rp2350_core1(owner, owner->rp2350_core1_entry)) return;
         }
         if (addr == 0xe000e008u && !(val & ~0x20000000u)) {
             cpu->rp2350_actlr = val;
@@ -2579,239 +1899,9 @@ void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             emu_nvic_write(cpu, addr, addr >= 0xe000e400u ? val & 0xf0f0f0f0u : val);
             return;
         }
-        if (addr == 0x400b0020u || addr == 0x400b8020u) {
-            emu->rp2350_hw->rp2350_timer_armed[(addr >> 15) & 1u] &= ~(val & 0xfu);
-            return;
-        }
-        if ((normal & 0xfffff000u) == 0x400b0000u || (normal & 0xfffff000u) == 0x400b8000u) {
-            unsigned timer = (normal >> 15) & 1u, offset = normal & 0xfffu;
-            if (offset >= 0x10u && offset <= 0x1cu) {
-                unsigned alarm = (offset - 0x10u) / 4u;
-                uint32_t *target = &emu->rp2350_hw->rp2350_timer_alarm[timer][alarm];
-                *target = rp2350_atomic_write(addr, *target, val);
-                emu->rp2350_hw->rp2350_timer_armed[timer] |= 1u << alarm;
-                return;
-            }
-            if (offset == 0x3cu && addr == normal) {
-                emu->rp2350_hw->rp2350_timer_intr[timer] &= ~(val & 0xfu);
-                return;
-            }
-            if (offset == 0x44u) {
-                uint32_t *force = &emu->rp2350_hw->rp2350_timer_intf[timer];
-                *force = rp2350_atomic_write(addr, *force, val) & 0xfu;
-                return;
-            }
-        }
-        if (normal == 0x400b0040u || normal == 0x400b8040u) {
-            uint32_t *value = &emu->rp2350_hw->rp2350_timer_inte[(addr >> 15) & 1u];
-            *value = rp2350_atomic_write(addr, *value, val) & 0xfu;
-            return;
-        }
-        if (rp2350_pll_offset(addr, &pll, &reg)) {
-            static const uint32_t masks[] = {0x13fu, 0x2du, 0xfffu, 0x77000u};
-            uint32_t *value = &emu->rp2350_hw->rp2350_pll[pll][reg];
-            if (!(emu->rp2350_hw->rp2350_reset & (1u << (14 + pll)))) {
-                uint32_t next = rp2350_atomic_write(addr, *value, val) & masks[reg];
-                if (reg < 3 && next != *value && (reg != 1 || ((next ^ *value) & 0x21u)))
-                    emu->rp2350_hw->rp2350_pll_changed_at[pll] = emu->total_cycles;
-                *value = next;
-            }
-            return;
-        }
-        if (normal >= 0x40010030u && normal < 0x40010078u && !(addr & 3u)) {
-            uint32_t word = (normal - 0x40010030u) >> 2;
-            if (word % 3u < 2) {
-                uint32_t *value = &emu->rp2350_hw->rp2350_clocks[word / 3u][word % 3u];
-                *value = rp2350_atomic_write(addr, *value, val);
-                return;
-            }
-        }
-        if (normal >= 0x40108000u && normal < 0x40108048u && !(addr & 3u)) {
-            uint32_t word = (normal - 0x40108000u) >> 2;
-            if (word % 3u < 2) {
-                uint32_t *value = &emu->rp2350_hw->rp2350_ticks[word / 3u][word % 3u];
-                *value = rp2350_atomic_write(addr, *value, val) & (word % 3u == 0 ? 1u : 0x1ffu);
-                if (word / 3u == 4u) emu->rp2350_hw->rp2350_watchdog_phase = 0;
-                return;
-            }
-        }
-        if (normal == 0x40010084u && val == 0) {
-            emu->rp2350_hw->rp2350_resus_ctrl = rp2350_atomic_write(addr, emu->rp2350_hw->rp2350_resus_ctrl, val);
-            return;
-        }
-        if (normal == 0x40048000u) {
-            uint32_t next = rp2350_atomic_write(addr, emu->rp2350_hw->rp2350_xosc_ctrl, val) & 0xffffffu;
-            if ((next & 0xfffu) == 0xaa0u && (!(next >> 12) || (next >> 12) == 0xfabu || (next >> 12) == 0xd1eu)) {
-                if ((next >> 12) == 0xfabu && (emu->rp2350_hw->rp2350_xosc_ctrl >> 12) != 0xfabu)
-                    emu->rp2350_hw->rp2350_xosc_enabled_at = emu->total_cycles;
-                emu->rp2350_hw->rp2350_xosc_ctrl = next;
-                return;
-            }
-        }
-        if (normal == 0x4004800cu) {
-            emu->rp2350_hw->rp2350_xosc_startup = rp2350_atomic_write(addr, emu->rp2350_hw->rp2350_xosc_startup, val) & 0x103fffu;
-            return;
-        }
-        if (normal == 0x40020000u) {
-            uint32_t previous = emu->rp2350_hw->rp2350_reset;
-            emu->rp2350_hw->rp2350_reset = rp2350_atomic_write(addr, previous, val) & 0x1fffffffu;
-            if ((emu->rp2350_hw->rp2350_reset & ~previous) & (1u << 28)) rp2350_usb_reset(emu);
-            if ((emu->rp2350_hw->rp2350_reset & ~previous) & 4u) rp2350_dma_reset(emu);
-            for (unsigned pio = 0; pio < 3; ++pio) {
-                if ((emu->rp2350_hw->rp2350_reset & ~previous) & (1u << (11 + pio))) rp2350_pio_reset(&emu->rp2350_hw->rp2350_pio[pio]);
-            }
-            for (pll = 0; pll < 2; pll++) {
-                if ((emu->rp2350_hw->rp2350_reset & ~previous) & (1u << (14 + pll))) {
-                    emu->rp2350_hw->rp2350_pll[pll][0] = 1;
-                    emu->rp2350_hw->rp2350_pll[pll][1] = 0x2du;
-                    emu->rp2350_hw->rp2350_pll[pll][2] = 0;
-                    emu->rp2350_hw->rp2350_pll[pll][3] = 0x77000u;
-                }
-            }
-            return;
-        }
-        if (normal == 0x40020004u) {
-            emu->rp2350_hw->rp2350_wdsel = rp2350_atomic_write(addr, emu->rp2350_hw->rp2350_wdsel, val) & 0x1fffffffu;
-            return;
-        }
-        int pio = rp2350_pio_instance(emu, addr);
-        uint32_t pio_register = addr & 0xfffu;
-        if (pio >= 0) {
-            rp2350_pio_t *block = &emu->rp2350_hw->rp2350_pio[pio];
-            if (pio_register == 0x168u) {
-                block->gpio_base = rp2350_atomic_write(addr, block->gpio_base, val) & 0x10u;
-                return;
-            }
-            if (pio_register == 0 && !(val & ~0x07ff0fffu)) {
-                uint32_t next = rp2350_atomic_write(addr, block->control, val);
-                block->control = next & 15u;
-                for (unsigned index = 0; index < 4; ++index) {
-                    rp2350_pio_sm_t *sm = &block->sm[index];
-                    if (next & (0x10u << index)) sm->isr = sm->shift_count = sm->delay = 0;
-                    if (next & (0x100u << index)) sm->phase = 0;
-                }
-                for (unsigned direction = 0; direction < 2; ++direction) {
-                    rp2350_pio_t *neighbor = &emu->rp2350_hw->rp2350_pio[(pio + 2u - direction) % 3u];
-                    unsigned mask = (next >> (16u + 4u * direction)) & 15u;
-                    if (next & (1u << 25))
-                        neighbor->control &= ~mask;
-                    else if (next & (1u << 24))
-                        neighbor->control |= mask;
-                    if (next & (1u << 26)) {
-                        for (unsigned index = 0; index < 4; ++index)
-                            if (mask & (1u << index)) neighbor->sm[index].phase = 0;
-                    }
-                }
-                return;
-            }
-            if (pio_register == 8 && (addr & 0x3000u) == 0) {
-                block->debug &= ~val;
-                return;
-            }
-            if (pio_register >= 0x10u && pio_register < 0x20u && (addr & 0x3000u) == 0) {
-                unsigned index = (pio_register - 0x10u) / 4u;
-                rp2350_pio_sm_t *sm = &block->sm[index];
-                if (sm->tx_count < rp2350_pio_fifo_capacity(sm, 1))
-                    sm->tx[(sm->tx_head + sm->tx_count++) & 7u] = val;
-                else
-                    block->debug |= 1u << (16u + index);
-                return;
-            }
-            if (pio_register >= 0x48u && pio_register < 0xc8u) {
-                uint16_t *instruction = &block->program[(pio_register - 0x48u) / 4u];
-                *instruction = (uint16_t)rp2350_atomic_write(addr, *instruction, val);
-                return;
-            }
-            if (pio_register >= 0xc8u && pio_register < 0x128u) {
-                rp2350_pio_sm_t *sm = &block->sm[(pio_register - 0xc8u) / 24u];
-                uint32_t sm_offset = (pio_register - 0xc8u) % 24u, mask;
-                uint32_t *config = rp2350_pio_sm_config(sm, sm_offset, &mask);
-                if (config) {
-                    uint32_t next = rp2350_atomic_write(addr, *config, val) & mask;
-                    if (sm_offset == 8 && ((next ^ *config) >> 30)) sm->tx_head = sm->rx_head = sm->tx_count = sm->rx_count = 0;
-                    *config = next;
-                    return;
-                }
-                if (sm_offset == 16 && val <= 31u && (addr & 0x3000u) == 0) {
-                    sm->pc = val;
-                    return;
-                }
-                if (sm_offset == 16 && (val & ~0x9fu) == 0xe000u && (addr & 0x3000u) == 0) {
-                    rp2350_pio_set_pins(val & 0x80u ? &block->pin_dirs : &block->pin_values, sm, val & 31u);
-                    return;
-                }
-            }
-        }
-        int dma = rp2350_dma_offset(emu, addr);
-        if (dma >= 0 && dma < 0x400) {
-            unsigned channel = (unsigned)dma >> 6, field = rp2350_dma_field((unsigned)dma);
-            uint32_t *regs = emu->rp2350_hw->rp2350_dma_channel[channel];
-            uint32_t next = rp2350_atomic_write(addr, regs[field], val);
-            if (field == 3) next &= 0x03ffffffu;
-            if (field == 2) regs[4] = next;
-            if (field != 2 || !(emu->rp2350_hw->rp2350_dma_busy & (1u << channel))) regs[field] = next;
-            if (((unsigned)dma & 15u) == 12u && (addr & 0x3000u) == 0 && val) rp2350_dma_trigger(emu, channel);
-            return;
-        }
-        if (dma == 0x400 && (addr & 0x3000u) == 0) {
-            emu->rp2350_hw->rp2350_dma_intr &= ~val;
-            return;
-        }
-        if (dma >= 0x404 && dma <= 0x434 && ((dma - 0x404) & 15) == 0) {
-            uint32_t *inte = &emu->rp2350_hw->rp2350_dma_inte[(dma - 0x404) / 16];
-            *inte = rp2350_atomic_write(addr, *inte, val) & 0xffffu;
-            return;
-        }
-        if (dma == 0x450 && (addr & 0x3000u) == 0) {
-            for (unsigned channel = 0; channel < 16; ++channel)
-                if (val & (1u << channel)) rp2350_dma_trigger(emu, channel);
-            return;
-        }
-        if (dma == 0x464 && (addr & 0x3000u) == 0) {
-            emu->rp2350_hw->rp2350_dma_busy &= ~val;
-            return;
-        }
-        if (normal == 0x5011004cu && addr == 0x5011204cu && val == 0x40000u) {
-            emu->rp2350_hw->rp2350_sie_ctrl = rp2350_atomic_write(addr, emu->rp2350_hw->rp2350_sie_ctrl, val);
-            return;
-        }
-        if (!(emu->rp2350_hw->rp2350_reset & (1u << 28))) {
-            uint32_t mask = rp2350_usb_mask(normal);
-            if (mask) {
-                uint32_t *value = &emu->rp2350_hw->rp2350_usb_regs[(normal - 0x50110000u) >> 2];
-                *value = rp2350_atomic_write(addr, *value, val) & mask;
-                return;
-            }
-            if (normal == 0x5011004cu) {
-                emu->rp2350_hw->rp2350_sie_ctrl = rp2350_atomic_write(addr, emu->rp2350_hw->rp2350_sie_ctrl, val) & 0x7f0fbf5fu;
-                return;
-            }
-            if ((addr == 0x50113050u || addr == 0x50110050u) && !(val & ~0xff8f1f1du)) {
-                emu->rp2350_hw->rp2350_usb_regs[0x50 / 4] &= ~val;
-                return;
-            }
-            if (addr == 0x50113058u || addr == 0x50110058u) {
-                emu->rp2350_hw->rp2350_usb_regs[0x58 / 4] &= ~val;
-                return;
-            }
-            if (normal == 0x50110060u) {
-                uint32_t *abort = &emu->rp2350_hw->rp2350_usb_regs[0x60 / 4];
-                uint32_t next = rp2350_atomic_write(addr, *abort, val);
-                emu->rp2350_hw->rp2350_usb_regs[0x64 / 4] |= next & ~*abort;
-                *abort = next;
-                return;
-            }
-            if (addr == 0x50113064u || addr == 0x50110064u) {
-                emu->rp2350_hw->rp2350_usb_regs[0x64 / 4] &= ~val;
-                return;
-            }
-        }
-        if (addr >= 0x400e0000u && addr < 0x400e0400u && !(addr & 3u)) {
-            mem_store32(emu->rp2350_hw->rp2350_bootram, addr - 0x400e0000u, val);
-            return;
-        }
-        if (addr >= 0x400e080cu && addr <= 0x400e0828u && !(addr & 3u)) {
-            emu->rp2350_hw->rp2350_bootlocks |= 1u << ((addr - 0x400e080cu) >> 2);
+        uint64_t value = val;
+        if (rp2350_compat_access(owner, cpu != owner, EMU_WRITE, addr, &value) == EMU_OK) {
+            if (owner->watch_enabled && addr == owner->watch_addr) owner->watch_triggered = 1;
             return;
         }
     }
@@ -2962,7 +2052,9 @@ void emu_wcet_on_exception_exit(cortex_emu_t *emu) {
     }
 }
 
-static void emu_wcet_on_step(cortex_emu_t *emu, uint32_t pc, uint32_t hw, uint32_t hw2, int is_thumb32, uint32_t next_pc) {
+static void emu_wcet_on_event(cortex_emu_t *emu, const emu_execution_event_t *event, uint32_t hw, uint32_t hw2) {
+    uint32_t pc = (uint32_t)event->address, next_pc = (uint32_t)event->next_address;
+    int is_thumb32 = event->length == 4;
     int is_call = 0;
     if (is_thumb32) {
         if ((hw & 0xF800u) == 0xF000u && (hw2 & 0xD000u) == 0xD000u) is_call = 1; /* BL */
@@ -3039,6 +2131,15 @@ static void emu_wcet_on_step(cortex_emu_t *emu, uint32_t pc, uint32_t hw, uint32
             }
         }
     }
+}
+/* The decoder supplies its already fetched instruction for ARM call metadata.
+   Timing and control-flow accounting consume the common execution event. */
+static void emu_wcet_instruction(cortex_emu_t *emu, uint32_t pc, uint32_t hw, uint32_t hw2, int wide, uint32_t cycles) {
+    emu_execution_event_t local = {.address = pc, .length = wide ? 4u : 2u, .outcome = EMU_INSN};
+    emu_execution_event_t *event = emu->execution_event ? emu->execution_event : &local;
+    event->next_address = emu->regs[15];
+    event->cycles = cycles;
+    emu_wcet_on_event(emu, event, hw, hw2);
 }
 
 void cortex_emu_wcet_reset(cortex_emu_t *emu) {
@@ -3263,7 +2364,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         emu_uart_tick(emu, cycles);
         emu_iwdg_tick(emu, cycles);
         emu->total_cycles += (uint64_t)cycles;
-        if (emu->wcet_enabled) emu_wcet_on_step(emu, pc, hw, hw2, is_thumb32, emu->regs[15]);
+        if (emu->wcet_enabled) emu_wcet_instruction(emu, pc, hw, hw2, is_thumb32, cycles);
         emu_debug_scope_sample(emu);
         return cycles;
     }
@@ -3333,8 +2434,9 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
     emu->instruction_bus_cycles = 0;
     uint32_t hw = 0;
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
-        if (!extended_ptr(emu, pc, 2, 0) || !rp2350_can_execute(emu, pc)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_INVALID_PC);
-        hw = cortex_emu_read16(emu, pc);
+        const uint8_t *instruction = extended_ptr(emu, pc, 2, 0);
+        if (!instruction || !rp2350_can_execute(emu, pc)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_INVALID_PC);
+        hw = emu->machine_access || emu->profile_active ? cortex_emu_read16(emu, pc) : mem_load16(instruction, 0);
     } else {
         if (!emu_fetch16_fast(emu, pc, &hw)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_INVALID_PC);
         if ((emu->mpu_ctrl & 1u) && !emu_mpu_check(emu, pc, 2, 0, 1))
@@ -3471,7 +2573,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         if (emu->rcc_ahbenr & 1u) emu_dma_tick(emu);
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && (emu->dma_stream_control & 1u)) emu_dma_tick(emu);
-    if (emu->wcet_enabled) emu_wcet_on_step(emu, pc, hw, hw2, is_thumb32, emu->regs[15]);
+    if (emu->wcet_enabled) emu_wcet_instruction(emu, pc, hw, hw2, is_thumb32, cycles);
     if (emu->profile_active)
         profile_lifecycle(emu, CORTEX_EMU_CUSTOM_TICK, cycles);
     else if (emu->device_type == CORTEX_EMU_DEVICE_CUSTOM)
@@ -3484,22 +2586,22 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
 uint32_t emu_cortex_step_local(cortex_emu_t *emu) { return step_cpu(emu); }
 static uint32_t rp2350_step_core(cortex_emu_t *emu, cortex_emu_t *cpu) {
     uint32_t core = cpu != emu;
-    if (cpu->active_exception != 30 && rp2350_usb_masked_interrupts(emu)) cpu->nvic_pending |= UINT64_C(1) << 14;
-    for (unsigned timer = 0; timer < 2; ++timer) {
-        uint32_t active = (emu->rp2350_hw->rp2350_timer_intr[timer] & emu->rp2350_hw->rp2350_timer_inte[timer]) |
-                          emu->rp2350_hw->rp2350_timer_intf[timer];
-        for (unsigned alarm = 0; alarm < 4; ++alarm) {
-            unsigned irq = timer * 4u + alarm;
-            if ((active & (1u << alarm)) && cpu->active_exception != 16 + (int)irq) cpu->nvic_pending |= UINT64_C(1) << irq;
-        }
-    }
+    uint32_t lines = rp2350_cached_interrupt_lines(emu->rp2350_hw, core);
+    if ((cpu->active_exception >= 16 && cpu->active_exception < 24) || cpu->active_exception == 30)
+        lines &= ~(1u << (cpu->active_exception - 16));
     if (emu->rp2350_hw->rp2350_fifo_count[core] || emu->rp2350_hw->rp2350_fifo_errors[core]) {
         const uint64_t fifo_irq = UINT64_C(1) << 25;
         if (!(cpu->nvic_pending & fifo_irq) && (cpu->rp2350_scr & 16u)) {
             cpu->rp2350_event = cpu->sleeping != 2;
             if (cpu->sleeping == 2) cpu->sleeping = 0;
         }
-        cpu->nvic_pending |= fifo_irq;
+    }
+    while (lines) {
+        unsigned irq = 0;
+        uint32_t bit = lines & (0u - lines);
+        while ((bit >> irq) != 1u) ++irq;
+        emu_machine_interrupt(emu->production_machine, core, irq, 1);
+        lines &= lines - 1;
     }
     int waiting = cpu->sleeping && !(cpu->nvic_enabled & cpu->nvic_pending) && !cpu->systick_pending && !cpu->pendsv_pending;
     uint32_t entries_before = cpu->exception_entry_count;
@@ -3533,6 +2635,12 @@ static emu_state_t borrowed_state(const void *state) {
     return cpu->lockup ? EMU_FAULTED : cpu->halted ? EMU_HALTED : cpu->sleeping ? EMU_SLEEPING : EMU_RUNNING;
 }
 static uint64_t borrowed_pc(const void *state) { return ((const cortex_emu_t *)state)->regs[15]; }
+static emu_result_t borrowed_interrupt(void *state, uint32_t source, int asserted) {
+    cortex_emu_t *cpu = state;
+    if (source >= 64) return EMU_INVALID;
+    if (asserted) cpu->nvic_pending |= UINT64_C(1) << source;
+    return EMU_OK;
+}
 /* Compatibility snapshots are bound to this live instance and build.
    The machine separately saves scheduling and mapped device state. */
 static size_t borrowed_snapshot_size(const cortex_emu_t *cpu) {
@@ -3592,6 +2700,13 @@ static emu_result_t borrowed_step(void *state, emu_execution_event_t *event) {
     if (!cycles) return EMU_BUSY;
     return EMU_OK;
 }
+static void borrowed_memory_written(void *state, uint64_t address, unsigned width) {
+    cortex_emu_t *cpu = state;
+    if (cpu->rp2350_exclusive_width && (address & ~UINT64_C(3)) == (cpu->rp2350_exclusive_address & ~3u)) cpu->rp2350_exclusive_width = 0;
+    cortex_emu_t *owner = cpu->rp2350_owner ? cpu->rp2350_owner : cpu;
+    if (owner->watch_enabled && address == owner->watch_addr) owner->watch_triggered = 1;
+    (void)width;
+}
 static const emu_cpu_backend_t borrowed_backend = {.abi = EMU_BACKEND_ABI,
                                                    .architecture = EMU_ARCH_CORTEX_M,
                                                    .destroy = borrowed_destroy,
@@ -3599,8 +2714,10 @@ static const emu_cpu_backend_t borrowed_backend = {.abi = EMU_BACKEND_ABI,
                                                    .step = borrowed_step,
                                                    .state = borrowed_state,
                                                    .pc = borrowed_pc,
+                                                   .interrupt = borrowed_interrupt,
                                                    .save = borrowed_save,
-                                                   .restore = borrowed_restore};
+                                                   .restore = borrowed_restore,
+                                                   .memory_written = borrowed_memory_written};
 static int production_sync(cortex_emu_t *emu) {
     uint32_t id;
     if (!emu->production_machine) {
@@ -3614,11 +2731,15 @@ static int production_sync(cortex_emu_t *emu) {
         if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 &&
             (emu_machine_map_memory(emu->production_machine, emu->flash_base, emu->flash_ptr, emu->flash_size, 0) != EMU_OK ||
              emu_machine_map_memory(emu->production_machine, emu->sram_base, emu->sram_ptr, emu->sram_size, 1) != EMU_OK ||
-             emu_machine_map_device(emu->production_machine, 0xd0000000u, 0x180, &rp2350_sio_ops, emu->rp2350_hw) != EMU_OK)) {
+             (emu->rp2350_hw->rp2350_rom_loaded && emu_machine_map_memory(emu->production_machine, 0, emu->rp2350_hw->rp2350_rom,
+                                                                          sizeof(emu->rp2350_hw->rp2350_rom), 0) != EMU_OK) ||
+             emu_machine_map_device(emu->production_machine, 0x40000000u, 0x20000000u, &rp2350_device_ops, emu->rp2350_hw) != EMU_OK ||
+             emu_machine_map_device(emu->production_machine, 0xd0000000u, 0x180, &rp2350_device_ops, emu->rp2350_hw) != EMU_OK)) {
             emu_machine_destroy(emu->production_machine);
             emu->production_machine = NULL;
             return 0;
         }
+        if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) emu->production_machine->defer_devices = 1;
         emu_machine_set_trace(emu->production_machine, emu->production_trace, emu->production_trace_context);
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
@@ -3674,40 +2795,40 @@ void cortex_emu_set_execution_trace(cortex_emu_t *emu, emu_trace_fn trace, void 
     emu->production_trace_context = context;
     if (emu->production_machine) emu_machine_set_trace(emu->production_machine, trace, context);
 }
+static inline void production_rp2350_advance(cortex_emu_t *emu) {
+    emu_machine_t *machine = emu->production_machine;
+    rp2350_device_t *d = emu->rp2350_hw;
+    if (machine->time == machine->device_time && !d->io_fault_pending && !d->rp2350_watchdog_pending) return;
+    emu_machine_flush_devices(emu->production_machine);
+    emu->rp2350_time = emu->production_machine->time;
+    if (d->io_fault_pending) {
+        d->io_fault_pending = 0;
+        if (d->io_fault_kind == 2)
+            rp2350_peripheral_stop(emu, d->io_fault_address, d->io_fault_value);
+        else
+            rp2350_memory_stop(emu, d->io_fault_address, d->io_fault_width, d->io_fault_kind, d->io_fault_value);
+    }
+    if (d->rp2350_watchdog_pending) rp2350_watchdog_reset(emu);
+}
+static __attribute__((noinline)) uint32_t cortex_emu_step_observed(cortex_emu_t *emu) {
+    emu_execution_event_t event;
+    emu_result_t result = emu_machine_step(emu->production_machine, &event);
+    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
+        if (emu->production_dirty && !production_sync(emu)) return 0;
+        production_rp2350_advance(emu);
+    }
+    return result == EMU_OK ? (uint32_t)event.cycles : 0;
+}
 uint32_t cortex_emu_step(cortex_emu_t *emu) {
     if (emu->halted || emu->lockup) return 0;
     if ((!emu->production_machine || emu->production_dirty) && !production_sync(emu)) return 0;
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && !emu->production_trace) {
         uint32_t cycles = emu_machine_step_borrowed(emu->production_machine, borrowed_fast_step);
         if (emu->production_dirty && !production_sync(emu)) return 0;
-        uint64_t next_time = emu_machine_time(emu->production_machine);
-        uint64_t elapsed = next_time - emu->rp2350_time;
-        if (elapsed) {
-            rp2350_advance_timers(emu, elapsed);
-            emu->rp2350_time = next_time;
-        }
-        if (emu->rp2350_hw->rp2350_watchdog_pending)
-            rp2350_watchdog_reset(emu);
-        else if (elapsed)
-            rp2350_advance_capture_io(emu, elapsed);
+        production_rp2350_advance(emu);
         return cycles;
     }
-    emu_execution_event_t event;
-    emu_result_t result = emu_machine_step(emu->production_machine, &event);
-    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
-        if (emu->production_dirty && !production_sync(emu)) return 0;
-        uint64_t next_time = emu_machine_time(emu->production_machine);
-        uint64_t elapsed = next_time - emu->rp2350_time;
-        if (elapsed) {
-            rp2350_advance_timers(emu, elapsed);
-            emu->rp2350_time = next_time;
-        }
-        if (emu->rp2350_hw->rp2350_watchdog_pending)
-            rp2350_watchdog_reset(emu);
-        else if (elapsed)
-            rp2350_advance_capture_io(emu, elapsed);
-    }
-    return result == EMU_OK ? (uint32_t)event.cycles : 0;
+    return cortex_emu_step_observed(emu);
 }
 
 static uint32_t borrowed_run(void *state, uint32_t max_cycles) {
