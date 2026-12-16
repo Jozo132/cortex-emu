@@ -32,7 +32,7 @@ struct emu_machine {
     emu_bus_t bus;
     emu_trace_fn trace;
     void *trace_context;
-    int debug_stopped, skip_break, has_timed_device;
+    int debug_stopped, skip_break, has_timed_device, in_trace;
 };
 
 emu_machine_t *emu_machine_create(uint32_t hz) {
@@ -202,7 +202,11 @@ emu_result_t emu_machine_step(emu_machine_t *m, emu_execution_event_t *event) {
             if (first_device(m, i) && region->device->advance) region->device->advance(region->context, m->time - previous_time);
         }
     }
-    if (m->trace) m->trace(m->trace_context, event);
+    if (m->trace) {
+        m->in_trace = 1;
+        m->trace(m->trace_context, event);
+        m->in_trace = 0;
+    }
     return EMU_OK;
 }
 emu_result_t emu_machine_run(emu_machine_t *m, uint64_t until) {
@@ -464,6 +468,7 @@ static emu_result_t save_blob(snapshot_blob_t *b, const void *state, emu_result_
 }
 emu_result_t emu_machine_snapshot(const emu_machine_t *m, emu_snapshot_t **out) {
     if (!m || !out) return EMU_INVALID;
+    if (m->in_trace) return EMU_BUSY;
     *out = NULL;
     emu_snapshot_t *s = calloc(1, sizeof(*s));
     if (!s) return EMU_NOMEM;
@@ -541,6 +546,7 @@ static emu_result_t restore_snapshot(emu_machine_t *m, const emu_snapshot_t *s) 
 }
 emu_result_t emu_machine_restore(emu_machine_t *m, const emu_snapshot_t *s) {
     if (!m || !s || s->owner != m || s->topology != m->topology) return EMU_INVALID;
+    if (m->in_trace) return EMU_BUSY;
     /* Preserve the current state if a backend rejects the snapshot. */
     emu_snapshot_t *backup = NULL;
     emu_result_t r = emu_machine_snapshot(m, &backup);

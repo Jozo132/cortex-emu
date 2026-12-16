@@ -294,6 +294,12 @@ uint32_t cortex_emu_step(cortex_emu_t *emu);
 /* Trace actual execution boundaries on the compatibility production machine.
    The callback and context must remain valid until cleared. */
 void cortex_emu_set_execution_trace(cortex_emu_t *emu, emu_trace_fn trace, void *context);
+/* Instance-bound snapshots. Reset or reconfiguration invalidates them.
+   Custom peripheral callbacks and runtime profiles are currently unsupported. */
+typedef struct cortex_emu_snapshot cortex_emu_snapshot_t;
+emu_result_t cortex_emu_snapshot_create(cortex_emu_t *, cortex_emu_snapshot_t **);
+emu_result_t cortex_emu_snapshot_restore(cortex_emu_t *, const cortex_emu_snapshot_t *);
+void cortex_emu_snapshot_destroy(cortex_emu_snapshot_t *);
 
 /** Execute up to max_cycles.  Returns actual cycles executed. */
 uint32_t cortex_emu_run(cortex_emu_t *emu, uint32_t max_cycles);

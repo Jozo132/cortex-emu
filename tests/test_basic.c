@@ -1668,8 +1668,18 @@ static void test_rp2350_shared_flash_fetch(void) {
     cortex_emu_load_flash(emu, 8, 0xe7fe2263u);
     cortex_emu_reset(emu);
     if (cortex_emu_start_rp2350_core1(emu, 0x11)) die("RP2350 core 1 startup");
+    cortex_emu_snapshot_t *snapshot = NULL;
+    if (cortex_emu_snapshot_create(emu, &snapshot) != EMU_OK) die("RP2350 multicore snapshot");
     for (unsigned i = 0; i < 12; ++i) cortex_emu_step(emu);
     if (cortex_emu_get_rp2350_core_reg(emu, 1, 2) != 99) die("RP2350 core 1 must fetch shared flash");
+    double elapsed = cortex_emu_get_rp2350_time(emu);
+    if (cortex_emu_snapshot_restore(emu, snapshot) != EMU_OK) die("RP2350 multicore restore");
+    for (unsigned i = 0; i < 12; ++i) cortex_emu_step(emu);
+    if (cortex_emu_get_rp2350_core_reg(emu, 1, 2) != 99 || cortex_emu_get_rp2350_time(emu) != elapsed)
+        die("RP2350 multicore snapshot replay");
+    cortex_emu_reset(emu);
+    if (cortex_emu_snapshot_restore(emu, snapshot) != EMU_INVALID) die("Reset must invalidate snapshots");
+    cortex_emu_snapshot_destroy(snapshot);
     cortex_emu_destroy(emu);
 }
 
@@ -1846,12 +1856,19 @@ static void test_rp2350_pio_dma(void) {
         !(cortex_emu_read32(machine, dma + 0x8cu) & busy) || (cortex_emu_read32(machine, dma + 0xccu) & busy))
         die("RP2350 DMA multi-trigger must start both selected enabled channels and ignore a disabled channel");
     cortex_emu_write32(machine, dma + 0x464u, 4);
+    cortex_emu_snapshot_t *snapshot = NULL;
+    if (cortex_emu_snapshot_create(machine, &snapshot) != EMU_OK) die("RP2350 active DMA snapshot");
     for (unsigned instruction = 0; instruction < 8; ++instruction) cortex_emu_step(machine);
     if (!(cortex_emu_read32(machine, dma + 12u) & busy) || (cortex_emu_read32(machine, dma + 0x8cu) & busy) ||
         cortex_emu_read32(machine, dma + 0x88u) != 2 || cortex_emu_read32(machine, target + 4u))
         die("RP2350 DMA must wait for a PIO RX request");
     cortex_emu_write32(machine, pio, 1);
     for (unsigned instruction = 0; instruction < 16; ++instruction) cortex_emu_step(machine);
+    if (cortex_emu_snapshot_restore(machine, snapshot) != EMU_OK) die("RP2350 active DMA restore");
+    for (unsigned instruction = 0; instruction < 8; ++instruction) cortex_emu_step(machine);
+    cortex_emu_write32(machine, pio, 1);
+    for (unsigned instruction = 0; instruction < 16; ++instruction) cortex_emu_step(machine);
+    cortex_emu_snapshot_destroy(snapshot);
     if (cortex_emu_get_rp2350_stop(machine, CORTEX_EMU_RP2350_STOP_KIND) || cortex_emu_read32(machine, target + 4u) != 0x00010203u ||
         cortex_emu_read32(machine, dma + 4u) != target || cortex_emu_read32(machine, dma) != pio + 0x20u ||
         cortex_emu_read32(machine, dma + 8u) || (cortex_emu_read32(machine, dma + 12u) & busy) ||

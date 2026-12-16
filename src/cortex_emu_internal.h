@@ -695,6 +695,7 @@ struct cortex_emu {
     emu_machine_t *production_machine;
     uint32_t production_core1_bound;
     uint32_t production_dirty;
+    uint64_t production_generation;
     emu_trace_fn production_trace;
     void *production_trace_context;
     emu_execution_event_t *execution_event;

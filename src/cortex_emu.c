@@ -259,6 +259,7 @@ void cortex_emu_set_stm32c0(cortex_emu_t *emu, uint32_t enabled) {
 
 void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base, uint32_t flash_size, uint32_t sram_base,
                           uint32_t sram_size, uint32_t clock_hz) {
+    ++emu->production_generation;
     emu_machine_destroy(emu->production_machine);
     emu->production_machine = NULL;
     emu->production_core1_bound = 0;
@@ -740,6 +741,7 @@ uint32_t cortex_emu_get_unhandled_peripheral(const cortex_emu_t *emu) { return e
  * ═══════════════════════════════════════════════════════════════════════ */
 
 void cortex_emu_reset(cortex_emu_t *emu) {
+    ++emu->production_generation;
     emu_machine_destroy(emu->production_machine);
     emu->production_machine = NULL;
     emu->production_core1_bound = 0;
@@ -3531,6 +3533,45 @@ static emu_state_t borrowed_state(const void *state) {
     return cpu->lockup ? EMU_FAULTED : cpu->halted ? EMU_HALTED : cpu->sleeping ? EMU_SLEEPING : EMU_RUNNING;
 }
 static uint64_t borrowed_pc(const void *state) { return ((const cortex_emu_t *)state)->regs[15]; }
+/* Compatibility snapshots are bound to this live instance and build.
+   The machine separately saves scheduling and mapped device state. */
+static size_t borrowed_snapshot_size(const cortex_emu_t *cpu) {
+    size_t extra = !cpu->rp2350_owner && cpu->extended_memory ? (size_t)cpu->flash_size + cpu->sram_size : 0;
+    return sizeof(*cpu) + CORTEX_EMU_MEM_SIZE + extra;
+}
+static emu_result_t borrowed_save(const void *state, void *buffer, size_t *size) {
+    const cortex_emu_t *cpu = state;
+    if (!size) return EMU_INVALID;
+    if (cpu->custom_callback || cpu->profile_active || cpu->execution_event) return EMU_UNSUPPORTED;
+    size_t needed = borrowed_snapshot_size(cpu);
+    if (!buffer) {
+        *size = needed;
+        return EMU_OK;
+    }
+    if (*size < needed) return EMU_INVALID;
+    size_t inline_size = sizeof(*cpu) + CORTEX_EMU_MEM_SIZE;
+    memcpy(buffer, cpu, inline_size);
+    if (needed > inline_size) memcpy((uint8_t *)buffer + inline_size, cpu->extended_memory, needed - inline_size);
+    *size = needed;
+    return EMU_OK;
+}
+static emu_result_t borrowed_restore(void *state, const void *buffer, size_t size) {
+    cortex_emu_t *cpu = state;
+    if (!buffer || size != borrowed_snapshot_size(cpu)) return EMU_INVALID;
+    const cortex_emu_t *saved = buffer;
+    if (saved->production_machine != cpu->production_machine || saved->rp2350_owner != cpu->rp2350_owner ||
+        saved->rp2350_core1 != cpu->rp2350_core1 || saved->rp2350_hw != cpu->rp2350_hw || saved->extended_memory != cpu->extended_memory ||
+        saved->production_generation != cpu->production_generation)
+        return EMU_INVALID;
+    emu_trace_fn trace = cpu->production_trace;
+    void *trace_context = cpu->production_trace_context;
+    size_t inline_size = sizeof(*cpu) + CORTEX_EMU_MEM_SIZE;
+    memcpy(cpu, buffer, inline_size);
+    cpu->production_trace = trace;
+    cpu->production_trace_context = trace_context;
+    if (size > inline_size) memcpy(cpu->extended_memory, (const uint8_t *)buffer + inline_size, size - inline_size);
+    return EMU_OK;
+}
 static emu_result_t borrowed_step(void *state, emu_execution_event_t *event) {
     cortex_emu_t *cpu = state;
     cortex_emu_t *owner = cpu->rp2350_owner ? cpu->rp2350_owner : cpu;
@@ -3557,7 +3598,9 @@ static const emu_cpu_backend_t borrowed_backend = {.abi = EMU_BACKEND_ABI,
                                                    .reset = borrowed_reset,
                                                    .step = borrowed_step,
                                                    .state = borrowed_state,
-                                                   .pc = borrowed_pc};
+                                                   .pc = borrowed_pc,
+                                                   .save = borrowed_save,
+                                                   .restore = borrowed_restore};
 static int production_sync(cortex_emu_t *emu) {
     uint32_t id;
     if (!emu->production_machine) {
@@ -3590,6 +3633,40 @@ static int production_sync(cortex_emu_t *emu) {
     }
     emu->production_dirty = 0;
     return 1;
+}
+struct cortex_emu_snapshot {
+    cortex_emu_t *owner;
+    emu_machine_t *machine;
+    uint64_t generation;
+    emu_snapshot_t *state;
+};
+emu_result_t cortex_emu_snapshot_create(cortex_emu_t *emu, cortex_emu_snapshot_t **out) {
+    if (!emu || !out) return EMU_INVALID;
+    *out = NULL;
+    if (emu->execution_event || emu->custom_callback || emu->profile_active) return EMU_UNSUPPORTED;
+    if ((!emu->production_machine || emu->production_dirty) && !production_sync(emu)) return EMU_NOMEM;
+    cortex_emu_snapshot_t *s = calloc(1, sizeof(*s));
+    if (!s) return EMU_NOMEM;
+    emu_result_t r = emu_machine_snapshot(emu->production_machine, &s->state);
+    if (r != EMU_OK) {
+        free(s);
+        return r;
+    }
+    s->owner = emu;
+    s->machine = emu->production_machine;
+    s->generation = emu->production_generation;
+    *out = s;
+    return EMU_OK;
+}
+emu_result_t cortex_emu_snapshot_restore(cortex_emu_t *emu, const cortex_emu_snapshot_t *s) {
+    if (!emu || !s || s->owner != emu || s->generation != emu->production_generation || s->machine != emu->production_machine)
+        return EMU_INVALID;
+    return emu_machine_restore(emu->production_machine, s->state);
+}
+void cortex_emu_snapshot_destroy(cortex_emu_snapshot_t *s) {
+    if (!s) return;
+    emu_snapshot_destroy(s->state);
+    free(s);
 }
 void cortex_emu_set_execution_trace(cortex_emu_t *emu, emu_trace_fn trace, void *context) {
     if (!emu) return;
