@@ -67,21 +67,27 @@ mapped RAM.
 
 The ELF loader validates architecture metadata and all loadable segments before
 writing mapped RAM. It recognizes ARM, RISC-V and Xtensa ELF machine IDs,
-including 32- and 64-bit metadata. Loading does not reset a CPU. Raw binaries
-and ESP image formats require explicit mapping or additional format adapters.
-The existing ARM ELF and UF2 loaders remain unchanged.
+including 32- and 64-bit metadata. ESP application images for ESP32 and ESP32-C3
+are validated for segment bounds and checksum before loading. Hash-appended
+images and other chip IDs return an unsupported error. Loading does not reset
+a CPU. The existing ARM ELF and UF2 loaders remain available.
 
 ## Compatibility and remaining integration
 
-The legacy RP2350 dual-core path retains its device-specific interrupt,
-peripheral and watchdog handling. It shares the deadline ordering primitive
-with the new scheduler. It has not been migrated onto the generic machine.
-The new adapter does not yet expose all legacy device profiles through the
-generic machine, nor does it provide complete board or bus arbitration models.
+Compatibility entry points bind their existing Cortex-M state to the shared
+machine scheduler. RP2350 binds the second CPU when it starts and synchronizes
+its power state. The private compatibility fast path runs without machine
+observers. Existing profile memory maps and peripheral handlers remain owned
+by the compatibility device state. They are not yet independently composable
+generic device mappings. RP2350 interrupt routing, peripheral timing and
+watchdog handling still use the existing device implementation. A future
+backend must integrate with that state through a device interface. Complete
+bus arbitration and contention models remain open.
 
-Existing WCET analysis still uses Thumb instruction metadata and legacy
-profiling hooks in `src/cortex_emu.c` and `scripts/wcet.cjs`. New machine
-traces expose architecture-neutral execution events for future analysis.
+Existing WCET analysis uses Thumb instruction metadata and profiling hooks
+in `src/cortex_emu.c` and `scripts/wcet.cjs`. Execution events are populated
+from actual fetch and exception execution. Machine traces expose these events
+for future analysis. The compatibility batch path retains the existing hooks.
 Static disassembly, control-flow recovery and architecture-independent WCET
 remain Milestone 2 work. Existing WCET estimates retain their previous
 limitations and calibration envelopes.

@@ -50,6 +50,7 @@ static emu_result_t create(const emu_cpu_config_t *c, const emu_bus_t *bus, uint
     s->emu->extended_memory = code;
     s->bus = bus;
     s->core = core;
+    s->emu->external_irq_count = c->model <= CORTEX_EMU_CORE_M0PLUS ? 32 : NVIC_IRQ_CAPACITY;
     s->emu->machine_access = machine_access;
     s->emu->machine_context = s;
     *out = s;
@@ -65,6 +66,7 @@ static emu_result_t reset(void *ptr, uint64_t entry) {
     cortex_backend_t *s = ptr;
     if (entry > UINT32_MAX || (entry & 1u)) return EMU_INVALID;
     cortex_emu_reset(s->emu);
+    memset(s->emu->machine_irq_level, 0, sizeof(s->emu->machine_irq_level));
     cortex_emu_set_reg(s->emu, 15, (uint32_t)entry);
     return EMU_OK;
 }
@@ -72,21 +74,26 @@ static emu_result_t step(void *ptr, emu_execution_event_t *event) {
     cortex_backend_t *s = ptr;
     cortex_emu_t *e = s->emu;
     uint32_t pc = cortex_emu_get_reg(e, 15);
-    uint32_t exc = e->exception_entry_count;
-    int sleeping = e->sleeping;
-    uint64_t fetched = 0;
-    s->bus->access(s->bus->context, s->core, EMU_FETCH, pc, 2, &fetched);
-    uint32_t hw = (uint32_t)fetched;
-    uint32_t cycles = cortex_emu_step(e);
-    if (!cycles) return cortex_emu_is_halted(e) ? EMU_FAULT : EMU_BUSY;
+    uint32_t exc = e->exception_entry_count, faults = e->hard_fault_count;
     event->address = pc;
+    event->outcome = EMU_IDLE;
+    for (unsigned i = 0; i < 4; ++i) {
+        if (i == 0)
+            e->nvic_pending |= e->machine_irq_level[i];
+        else
+            e->nvic_pending_ext[i - 1] |= e->machine_irq_level[i];
+    }
+    e->execution_event = event;
+    uint32_t cycles = emu_cortex_step_local(e);
+    e->execution_event = NULL;
+    if (!cycles) return cortex_emu_is_halted(e) ? EMU_FAULT : EMU_BUSY;
     event->next_address = cortex_emu_get_reg(e, 15);
     event->cycles = cycles;
-    event->length = sleeping ? 0 : (hw >> 11) >= 0x1d ? 4 : 2;
-    event->outcome = e->exception_entry_count != exc ? EMU_INTERRUPT : sleeping && event->next_address == pc ? EMU_IDLE : EMU_INSN;
-    if (cortex_emu_is_halted(e) || e->lockup) {
+    if (e->hard_fault_count != faults || cortex_emu_is_halted(e) || e->lockup) {
         event->outcome = EMU_TRAP;
         event->fault = cortex_emu_get_fault_code(e);
+    } else if (e->exception_entry_count != exc) {
+        event->outcome = event->length ? EMU_EXCEPTION : EMU_INTERRUPT;
     }
     return EMU_OK;
 }
@@ -99,11 +106,16 @@ static emu_state_t state(const void *ptr) {
 static uint64_t pc(const void *ptr) { return cortex_emu_get_reg(((const cortex_backend_t *)ptr)->emu, 15); }
 static emu_result_t interrupt(void *ptr, uint32_t source, int asserted) {
     cortex_emu_t *e = ((cortex_backend_t *)ptr)->emu;
-    if (source >= 32) return EMU_INVALID;
-    if (asserted)
-        e->nvic_pending |= (uint32_t)1 << source;
-    else
-        e->nvic_pending &= ~((uint32_t)1 << source);
+    if (source >= (uint32_t)emu_irq_count(e)) return EMU_INVALID;
+    uint64_t mask = UINT64_C(1) << (source & 63);
+    unsigned bank = source >> 6;
+    if (asserted) {
+        e->machine_irq_level[bank] |= mask;
+        emu_set_pending_exception(e, (int32_t)source + 16);
+    } else {
+        /* Deasserting a line does not clear an already latched NVIC pending bit. */
+        e->machine_irq_level[bank] &= ~mask;
+    }
     return EMU_OK;
 }
 static uint32_t count(const void *ptr) {
@@ -208,6 +220,12 @@ static size_t snapshot(cortex_emu_t *e, uint8_t *bytes, int reading) {
         snapshot_word(bytes, &offset, &lo, reading);
         snapshot_word(bytes, &offset, &hi, reading);
         if (reading) *wide[i] = (uint64_t)hi << 32 | lo;
+    }
+    for (unsigned i = 0; i < 4; ++i) {
+        uint32_t lo = (uint32_t)e->machine_irq_level[i], hi = (uint32_t)(e->machine_irq_level[i] >> 32);
+        snapshot_word(bytes, &offset, &lo, reading);
+        snapshot_word(bytes, &offset, &hi, reading);
+        if (reading) e->machine_irq_level[i] = (uint64_t)hi << 32 | lo;
     }
     WORD(exception_return_penalty);
     WORD(flash_fetch_last_pc);

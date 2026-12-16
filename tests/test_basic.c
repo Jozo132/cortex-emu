@@ -2335,6 +2335,32 @@ static void test_stm32c0_ioport_and_dma_contention(void) {
     cortex_emu_destroy(emu);
 }
 
+typedef struct {
+    emu_execution_event_t events[4];
+    unsigned count;
+} production_trace_test_t;
+static void record_production_trace(void *context, const emu_execution_event_t *event) {
+    production_trace_test_t *trace = context;
+    if (trace->count < 4) trace->events[trace->count++] = *event;
+}
+static void test_production_trace(void) {
+    cortex_emu_t *emu = cortex_emu_create();
+    production_trace_test_t trace = {0};
+    if (!emu) die("trace allocation");
+    cortex_emu_configure(emu, CORTEX_EMU_CORE_M0, 0x08000000u, 16384, 0x20000000u, 2048, 8000000);
+    cortex_emu_load_flash(emu, 0, 0x20000800u);
+    cortex_emu_load_flash(emu, 4, 0x08000009u);
+    cortex_emu_load_flash(emu, 8, 0xe7fe2001u);
+    cortex_emu_reset(emu);
+    cortex_emu_set_execution_trace(emu, record_production_trace, &trace);
+    cortex_emu_run(emu, 4);
+    if (trace.count < 2 || trace.events[0].address != 0x08000008u || trace.events[0].length != 2 || trace.events[0].outcome != EMU_INSN ||
+        trace.events[1].address != 0x0800000au)
+        die("production trace must describe executed instructions");
+    cortex_emu_set_execution_trace(emu, NULL, NULL);
+    cortex_emu_destroy(emu);
+}
+
 int main(int argc, char **argv) {
     test_mcu_support_matrix();
     test_wcet_profiler();
@@ -2350,6 +2376,7 @@ int main(int argc, char **argv) {
     if (argc != 1) die("expected no arguments or the archived Cortex-probe ELF and UF2 paths");
     test_extended_memory();
     test_extended_irq_count();
+    test_production_trace();
     test_rp2350_startup();
     test_rp2350_watchdog();
     test_runtime_profiles();

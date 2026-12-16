@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-#include "emu_machine.h"
+#include "emu_machine_internal.h"
 #include "emu_schedule.h"
 #include <stdlib.h>
 #include <string.h>
@@ -15,12 +15,13 @@ typedef struct {
     const emu_device_ops_t *device;
 } region_t;
 typedef struct {
+    emu_schedule_slot_t schedule;
     const emu_cpu_backend_t *backend;
     void *state;
     uint64_t breakpoint, watch_base;
     size_t watch_size;
     int break_enabled, watch_enabled;
-    uint64_t cycles, deadline, entry;
+    uint64_t cycles, entry;
     uint32_t scale;
 } cpu_t;
 struct emu_machine {
@@ -144,7 +145,7 @@ emu_result_t emu_machine_add_cpu(emu_machine_t *m, const emu_cpu_backend_t *b, c
     m->cpu = cpus;
     *id = m->count;
     ++m->topology;
-    m->cpu[m->count++] = (cpu_t){.backend = b, .state = state, .deadline = m->time, .entry = entry, .scale = m->hz / c->clock_hz};
+    m->cpu[m->count++] = (cpu_t){.backend = b, .state = state, .schedule = {m->time, 1}, .entry = entry, .scale = m->hz / c->clock_hz};
     return EMU_OK;
 }
 emu_result_t emu_machine_reset_cpu(emu_machine_t *m, uint32_t core, uint64_t entry) {
@@ -170,27 +171,26 @@ static int first_device(const emu_machine_t *m, uint32_t index) {
 emu_result_t emu_machine_step(emu_machine_t *m, emu_execution_event_t *event) {
     if (!m || !event || !m->count) return EMU_INVALID;
     if (m->debug_stopped) return EMU_BUSY;
-    uint32_t id = 0;
-    for (uint32_t i = 1; i < m->count; ++i)
-        if (emu_deadline_before(m->cpu[i].deadline, m->cpu[id].deadline)) id = i;
+    uint32_t id = emu_schedule_next(m->cpu, sizeof(*m->cpu), m->count);
+    if (id == UINT32_MAX) return EMU_BUSY;
     cpu_t *c = &m->cpu[id];
     if (c->break_enabled && c->backend->pc(c->state) == c->breakpoint && !m->skip_break) {
         m->debug_stopped = 1;
         return EMU_BUSY;
     }
     m->skip_break = 0;
-    if (c->backend->state(c->state) == EMU_HALTED || c->backend->state(c->state) == EMU_FAULTED) return EMU_BUSY;
+    emu_state_t state = c->backend->state(c->state);
+    if (state == EMU_HALTED || state == EMU_FAULTED) return EMU_BUSY;
     memset(event, 0, sizeof(*event));
     emu_result_t r = c->backend->step(c->state, event);
     if (r != EMU_OK) return r;
-    if (!event->cycles || event->cycles > (UINT64_MAX - c->deadline) / c->scale || event->cycles > UINT64_MAX - c->cycles) return EMU_FAULT;
+    if (!event->cycles || event->cycles > (UINT64_MAX - c->schedule.deadline) / c->scale || event->cycles > UINT64_MAX - c->cycles)
+        return EMU_FAULT;
     event->core = id;
     c->cycles += event->cycles;
-    c->deadline += event->cycles * c->scale;
+    c->schedule.deadline += event->cycles * c->scale;
     uint64_t previous_time = m->time;
-    m->time = m->cpu[0].deadline;
-    for (uint32_t i = 1; i < m->count; ++i)
-        if (emu_deadline_before(m->cpu[i].deadline, m->time)) m->time = m->cpu[i].deadline;
+    m->time = emu_schedule_time(m->cpu, sizeof(*m->cpu), m->count, previous_time);
     if (m->time > previous_time) {
         for (uint32_t i = 0; i < m->regions; ++i) {
             region_t *region = &m->region[i];
@@ -208,6 +208,32 @@ emu_result_t emu_machine_run(emu_machine_t *m, uint64_t until) {
         if (r != EMU_OK) return r;
     }
     return EMU_OK;
+}
+/* The compatibility owner can execute a single CPU in a batch when no
+   machine-level observers or devices need instruction boundaries. */
+uint32_t emu_machine_run_borrowed(emu_machine_t *m, uint32_t limit, uint32_t (*run)(void *, uint32_t)) {
+    if (!m || m->count != 1 || m->regions || m->trace || m->debug_stopped || !run) return 0;
+    cpu_t *c = &m->cpu[0];
+    if (!c->schedule.enabled || c->scale != 1 || c->break_enabled || c->watch_enabled) return 0;
+    uint32_t cycles = run(c->state, limit);
+    c->cycles += cycles;
+    c->schedule.deadline += cycles;
+    m->time = c->schedule.deadline;
+    return cycles;
+}
+/* Boundary-free specialization for a private compatibility machine. The
+   scheduler still selects the CPU and owns its deadline. */
+uint32_t emu_machine_step_borrowed(emu_machine_t *m, uint32_t (*step)(void *)) {
+    if (!m || !m->count || m->regions || m->trace || m->debug_stopped) return 0;
+    uint32_t id = emu_schedule_next(m->cpu, sizeof(*m->cpu), m->count);
+    if (id == UINT32_MAX) return 0;
+    cpu_t *c = &m->cpu[id];
+    if (c->scale != 1 || c->break_enabled || c->watch_enabled) return 0;
+    uint32_t cycles = step(c->state);
+    c->cycles += cycles;
+    c->schedule.deadline += cycles;
+    m->time = emu_schedule_time(m->cpu, sizeof(*m->cpu), m->count, m->time);
+    return cycles;
 }
 uint64_t emu_machine_time(const emu_machine_t *m) { return m ? m->time : 0; }
 uint64_t emu_machine_core_cycles(const emu_machine_t *m, uint32_t i) { return m && i < m->count ? m->cpu[i].cycles : 0; }
@@ -316,6 +342,48 @@ int32_t emu_machine_add_cortex_m(emu_machine_t *m, uint32_t model, uint32_t hz, 
     return r == EMU_OK ? (int32_t)id : (int32_t)r;
 }
 
+/* ESP application images with the extended 24-byte header. Hash-appended
+   images require verification and are explicitly unsupported until available. */
+static emu_result_t esp_image(emu_machine_t *m, const void *image, size_t size, emu_image_info_t *out, int write) {
+    if (!image || !out || size < 24) return EMU_INVALID;
+    const uint8_t *p = image;
+    if (p[0] != 0xe9 || !p[1] || p[1] > 16) return EMU_INVALID;
+    if (p[23]) return EMU_UNSUPPORTED;
+    uint32_t chip = (uint32_t)image_uint(p + 12, 2, 0);
+    uint32_t arch = chip == 0 ? EMU_ARCH_XTENSA : chip == 5 ? EMU_ARCH_RISCV : 0;
+    if (!arch) return EMU_UNSUPPORTED;
+    size_t pos = 24;
+    uint8_t checksum = 0xef;
+    for (unsigned i = 0; i < p[1]; ++i) {
+        if (size - pos < 8) return EMU_INVALID;
+        uint64_t address = image_uint(p + pos, 4, 0);
+        uint64_t length = image_uint(p + pos + 4, 4, 0);
+        pos += 8;
+        if (length > size - pos || address + length > UINT64_C(0x100000000)) return EMU_INVALID;
+        uint8_t *dest = m && length ? image_ram(m, address, length) : NULL;
+        if (m && length && !dest) return EMU_INVALID;
+        for (size_t j = 0; j < length; ++j) checksum ^= p[pos + j];
+        if (write && length) memcpy(dest, p + pos, (size_t)length);
+        pos += (size_t)length;
+    }
+    size_t padding = 15 - (pos & 15);
+    if (padding >= size - pos || p[pos + padding] != checksum) return EMU_INVALID;
+    if (pos + padding + 1 != size) return EMU_UNSUPPORTED;
+    *out = (emu_image_info_t){arch, 32, 0, image_uint(p + 4, 4, 0)};
+    return EMU_OK;
+}
+emu_result_t emu_image_inspect_esp(const void *image, size_t size, emu_image_info_t *out) { return esp_image(NULL, image, size, out, 0); }
+emu_result_t emu_machine_load_esp(emu_machine_t *m, const void *image, size_t size, uint32_t arch, emu_image_info_t *out) {
+    if (!m || !out) return EMU_INVALID;
+    emu_image_info_t info;
+    emu_result_t r = esp_image(m, image, size, &info, 0);
+    if (r != EMU_OK) return r;
+    if (info.architecture != arch) return EMU_UNSUPPORTED;
+    r = esp_image(m, image, size, &info, 1);
+    if (r == EMU_OK) *out = info;
+    return r;
+}
+
 emu_result_t emu_machine_reset(emu_machine_t *m) {
     if (!m) return EMU_INVALID;
     m->time = 0;
@@ -326,7 +394,8 @@ emu_result_t emu_machine_reset(emu_machine_t *m) {
     }
     for (uint32_t i = 0; i < m->count; ++i) {
         cpu_t *c = &m->cpu[i];
-        c->cycles = c->deadline = 0;
+        c->cycles = c->schedule.deadline = 0;
+        c->schedule.enabled = 1;
         emu_result_t r = c->backend->reset(c->state, c->entry);
         if (r != EMU_OK) return r;
     }
@@ -337,6 +406,11 @@ uint32_t emu_machine_register_count(const emu_machine_t *m, uint32_t core) {
     if (!m || core >= m->count) return 0;
     const cpu_t *c = &m->cpu[core];
     return c->backend->register_count ? c->backend->register_count(c->state) : 0;
+}
+emu_result_t emu_machine_register_info(const emu_machine_t *m, uint32_t core, uint32_t reg, emu_register_info_t *out) {
+    if (!m || core >= m->count || !out) return EMU_INVALID;
+    const cpu_t *c = &m->cpu[core];
+    return c->backend->register_info ? c->backend->register_info(c->state, reg, out) : EMU_UNSUPPORTED;
 }
 emu_result_t emu_machine_register_read(const emu_machine_t *m, uint32_t core, uint32_t reg, uint64_t *value) {
     if (!m || core >= m->count || !value) return EMU_INVALID;
@@ -443,7 +517,7 @@ static emu_result_t restore_snapshot(emu_machine_t *m, const emu_snapshot_t *s) 
         emu_result_t r = c->backend->restore(c->state, s->cpu_data[i].data, s->cpu_data[i].size);
         if (r != EMU_OK) return r;
         c->cycles = s->cpus[i].cycles;
-        c->deadline = s->cpus[i].deadline;
+        c->schedule = s->cpus[i].schedule;
         c->entry = s->cpus[i].entry;
     }
     for (uint32_t i = 0; i < m->regions; ++i) {
@@ -470,4 +544,33 @@ emu_result_t emu_machine_restore(emu_machine_t *m, const emu_snapshot_t *s) {
     if (r != EMU_OK && restore_snapshot(m, backup) != EMU_OK) r = EMU_FAULT;
     emu_snapshot_destroy(backup);
     return r;
+}
+
+emu_result_t emu_machine_core_enable(emu_machine_t *m, uint32_t core, int enabled) {
+    if (!m || core >= m->count) return EMU_INVALID;
+    cpu_t *c = &m->cpu[core];
+    if (enabled && !c->schedule.enabled && c->schedule.deadline < m->time) c->schedule.deadline = m->time;
+    c->schedule.enabled = !!enabled;
+    return EMU_OK;
+}
+
+emu_result_t emu_machine_bind_cpu(emu_machine_t *m, const emu_cpu_backend_t *b, void *state, uint64_t deadline, uint32_t *id) {
+    if (!m || !b || !state || !id || b->abi != EMU_BACKEND_ABI || !b->destroy || !b->step || !b->state || !b->pc) return EMU_INVALID;
+    cpu_t *cpus = calloc((size_t)m->count + 1, sizeof(*cpus));
+    if (!cpus) return EMU_NOMEM;
+    if (m->count) memcpy(cpus, m->cpu, m->count * sizeof(*cpus));
+    free(m->cpu);
+    m->cpu = cpus;
+    *id = m->count;
+    m->cpu[m->count++] = (cpu_t){.schedule = {deadline, 1}, .backend = b, .state = state, .scale = 1, .cycles = deadline};
+    ++m->topology;
+    m->time = emu_schedule_time(m->cpu, sizeof(*m->cpu), m->count, m->time);
+    return EMU_OK;
+}
+emu_result_t emu_machine_sync_cpu(emu_machine_t *m, uint32_t id, uint64_t deadline, int enabled) {
+    if (!m || id >= m->count) return EMU_INVALID;
+    if (m->cpu[id].schedule.deadline == deadline && m->cpu[id].schedule.enabled == !!enabled) return EMU_OK;
+    m->cpu[id].schedule = (emu_schedule_slot_t){deadline, !!enabled};
+    m->time = emu_schedule_time(m->cpu, sizeof(*m->cpu), m->count, m->time);
+    return EMU_OK;
 }

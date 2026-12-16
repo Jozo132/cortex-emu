@@ -7,6 +7,7 @@
 
 #include "cortex_emu_internal.h"
 #include "emu_schedule.h"
+#include "emu_machine_internal.h"
 #include "mcu_support_matrix.h"
 static int32_t debug_scope_value(const cortex_emu_t *e, uint32_t type, uint32_t index);
 #include <stdlib.h>
@@ -238,6 +239,7 @@ cortex_emu_t *cortex_emu_create(void) {
 }
 
 void cortex_emu_destroy(cortex_emu_t *emu) {
+    if (emu) emu_machine_destroy(emu->production_machine);
     if (emu) free(emu->rp2350_core1);
     if (emu && emu->extended_memory) free(emu->extended_memory);
     free(emu);
@@ -256,6 +258,9 @@ void cortex_emu_set_stm32c0(cortex_emu_t *emu, uint32_t enabled) {
 
 void cortex_emu_configure(cortex_emu_t *emu, uint32_t core, uint32_t flash_base, uint32_t flash_size, uint32_t sram_base,
                           uint32_t sram_size, uint32_t clock_hz) {
+    emu_machine_destroy(emu->production_machine);
+    emu->production_machine = NULL;
+    emu->production_core1_bound = 0;
     if (emu->profile_active) {
         emu->profile_active = emu->profile_count = 0;
         emu->custom_callback = NULL;
@@ -417,6 +422,7 @@ int cortex_emu_start_rp2350_core1(cortex_emu_t *emu, uint32_t rom_thumb_entry) {
     core->regs[15] = rom_thumb_entry & ~1u;
     core->xpsr = 0x01000000u;
     emu->rp2350_core1_entry = rom_thumb_entry;
+    emu->production_dirty = 1;
     return 0;
 }
 
@@ -432,7 +438,10 @@ void cortex_emu_set_rp2350_run_control(cortex_emu_t *emu, uint32_t flags) {
 }
 
 uint32_t cortex_emu_get_rp2350_next_core(const cortex_emu_t *emu) {
-    return emu && !emu->rp2350_core1_off && emu->rp2350_core1 && emu_deadline_before(emu->rp2350_core1->total_cycles, emu->total_cycles);
+    if (!emu) return 0;
+    emu_schedule_slot_t slots[2] = {{emu->total_cycles, 1},
+                                    {emu->rp2350_core1 ? emu->rp2350_core1->total_cycles : 0, emu->rp2350_core1 && !emu->rp2350_core1_off}};
+    return emu_schedule_next(slots, sizeof(slots[0]), 2) == 1;
 }
 
 static void rp2350_pio_reset(rp2350_pio_t *pio) {
@@ -718,6 +727,9 @@ uint32_t cortex_emu_get_unhandled_peripheral(const cortex_emu_t *emu) { return e
  * ═══════════════════════════════════════════════════════════════════════ */
 
 void cortex_emu_reset(cortex_emu_t *emu) {
+    emu_machine_destroy(emu->production_machine);
+    emu->production_machine = NULL;
+    emu->production_core1_bound = 0;
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu->reset_count++;
 
@@ -2530,6 +2542,7 @@ void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         if (normal == 0x40018004u && !core && !(val & ~0x01000000u)) {
             uint32_t previous = emu->rp2350_core1_off;
             emu->rp2350_core1_off = rp2350_atomic_write(addr, previous, val);
+            emu->production_dirty = 1;
             if (emu->rp2350_core1_off || !previous || !cortex_emu_start_rp2350_core1(emu, emu->rp2350_core1_entry)) return;
         }
         if (normal >= 0x40028004u && normal <= 0x400280ecu && (normal & 7u) == 4u) {
@@ -3183,6 +3196,10 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         /* Validate PC and fetch first halfword */
         uint32_t hw = 0;
         if (!emu_fetch16_fast(emu, pc, &hw)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_INVALID_PC);
+        if (emu->execution_event) {
+            emu->execution_event->length = (hw >> 11) >= 0x1D ? 4 : 2;
+            emu->execution_event->outcome = EMU_INSN;
+        }
 
         /* Breakpoint check */
         if (emu->breakpoint_count) {
@@ -3335,6 +3352,11 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
             return emu_raise_configurable_fault(emu, 4, 1u << 0, pc, 0, CORTEX_EMU_FAULT_INVALID_PC);
     }
 
+    if (emu->execution_event) {
+        emu->execution_event->length = (hw >> 11) >= 0x1D ? 4 : 2;
+        emu->execution_event->outcome = EMU_INSN;
+    }
+
     /* Breakpoint check */
     if (emu->breakpoint_count) {
         for (int i = 0; i < emu->breakpoint_count; i++) {
@@ -3468,11 +3490,11 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
     return cycles;
 }
 
-uint32_t cortex_emu_step(cortex_emu_t *emu) {
-    if (emu->device_type != CORTEX_EMU_DEVICE_RP2350) return step_cpu(emu);
-    if (emu->halted || emu->lockup) return 0;
-    uint32_t core = cortex_emu_get_rp2350_next_core(emu);
-    cortex_emu_t *cpu = core ? emu->rp2350_core1 : emu;
+/* Compatibility CPU adapter: hardware state remains owned by the device.
+   Both legacy and new callers dispatch through the machine scheduler. */
+uint32_t emu_cortex_step_local(cortex_emu_t *emu) { return step_cpu(emu); }
+static uint32_t rp2350_step_core(cortex_emu_t *emu, cortex_emu_t *cpu) {
+    uint32_t core = cpu != emu;
     if (cpu->active_exception != 30 && rp2350_usb_masked_interrupts(emu)) cpu->nvic_pending |= UINT64_C(1) << 14;
     for (unsigned timer = 0; timer < 2; ++timer) {
         uint32_t active = (emu->rp2350_timer_intr[timer] & emu->rp2350_timer_inte[timer]) | emu->rp2350_timer_intf[timer];
@@ -3503,35 +3525,134 @@ uint32_t cortex_emu_step(cortex_emu_t *emu) {
         memcpy(emu->rp2350_stop, cpu->rp2350_stop, sizeof(emu->rp2350_stop));
         emu->halted = 1;
     }
-    cortex_emu_t *other = emu->rp2350_core1_off ? NULL : emu->rp2350_core1;
-    uint64_t next_time = other && emu_deadline_before(other->total_cycles, emu->total_cycles) ? other->total_cycles : emu->total_cycles;
-    rp2350_advance_timers(emu, next_time - emu->rp2350_time);
-    uint64_t elapsed = next_time - emu->rp2350_time;
-    emu->rp2350_time = next_time;
-    if (emu->rp2350_watchdog_pending)
-        rp2350_watchdog_reset(emu);
-    else if (elapsed)
-        rp2350_advance_capture_io(emu, elapsed);
     return cycles;
+}
+static uint32_t borrowed_fast_step(void *state) {
+    cortex_emu_t *cpu = state;
+    cortex_emu_t *owner = cpu->rp2350_owner ? cpu->rp2350_owner : cpu;
+    return rp2350_step_core(owner, cpu);
+}
+static void borrowed_destroy(void *state) { (void)state; }
+static emu_result_t borrowed_reset(void *state, uint64_t entry) {
+    (void)state;
+    (void)entry;
+    return EMU_UNSUPPORTED;
+}
+static emu_state_t borrowed_state(const void *state) {
+    const cortex_emu_t *cpu = state;
+    return cpu->lockup ? EMU_FAULTED : cpu->halted ? EMU_HALTED : cpu->sleeping ? EMU_SLEEPING : EMU_RUNNING;
+}
+static uint64_t borrowed_pc(const void *state) { return ((const cortex_emu_t *)state)->regs[15]; }
+static emu_result_t borrowed_step(void *state, emu_execution_event_t *event) {
+    cortex_emu_t *cpu = state;
+    cortex_emu_t *owner = cpu->rp2350_owner ? cpu->rp2350_owner : cpu;
+    uint32_t exceptions = cpu->exception_entry_count, faults = cpu->hard_fault_count;
+    event->address = cpu->regs[15];
+    event->outcome = EMU_IDLE;
+    cpu->execution_event = event;
+    uint32_t cycles = owner->device_type == CORTEX_EMU_DEVICE_RP2350 ? rp2350_step_core(owner, cpu) : step_cpu(cpu);
+    cpu->execution_event = NULL;
+    event->next_address = cpu->regs[15];
+    event->cycles = cycles;
+    if (cpu->hard_fault_count != faults || cpu->lockup) {
+        event->outcome = EMU_TRAP;
+        event->fault = cpu->hard_fault_code;
+    } else if (cpu->exception_entry_count != exceptions) {
+        event->outcome = event->length ? EMU_EXCEPTION : EMU_INTERRUPT;
+    }
+    if (!cycles) return EMU_BUSY;
+    return EMU_OK;
+}
+static const emu_cpu_backend_t borrowed_backend = {.abi = EMU_BACKEND_ABI,
+                                                   .architecture = EMU_ARCH_CORTEX_M,
+                                                   .destroy = borrowed_destroy,
+                                                   .reset = borrowed_reset,
+                                                   .step = borrowed_step,
+                                                   .state = borrowed_state,
+                                                   .pc = borrowed_pc};
+static int production_sync(cortex_emu_t *emu) {
+    uint32_t id;
+    if (!emu->production_machine) {
+        emu->production_machine = emu_machine_create(1);
+        if (!emu->production_machine) return 0;
+        if (emu_machine_bind_cpu(emu->production_machine, &borrowed_backend, emu, emu->total_cycles, &id) != EMU_OK) {
+            emu_machine_destroy(emu->production_machine);
+            emu->production_machine = NULL;
+            return 0;
+        }
+        emu_machine_set_trace(emu->production_machine, emu->production_trace, emu->production_trace_context);
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
+        if (emu->rp2350_core1 && !emu->production_core1_bound) {
+            if (emu_machine_bind_cpu(emu->production_machine, &borrowed_backend, emu->rp2350_core1, emu->rp2350_core1->total_cycles, &id) !=
+                EMU_OK)
+                return 0;
+            emu->production_core1_bound = 1;
+        }
+        if (emu->production_core1_bound && emu->rp2350_core1)
+            emu_machine_sync_cpu(emu->production_machine, 1, emu->rp2350_core1->total_cycles, !emu->rp2350_core1_off);
+    }
+    emu->production_dirty = 0;
+    return 1;
+}
+void cortex_emu_set_execution_trace(cortex_emu_t *emu, emu_trace_fn trace, void *context) {
+    if (!emu) return;
+    emu->production_trace = trace;
+    emu->production_trace_context = context;
+    if (emu->production_machine) emu_machine_set_trace(emu->production_machine, trace, context);
+}
+uint32_t cortex_emu_step(cortex_emu_t *emu) {
+    if (emu->halted || emu->lockup) return 0;
+    if ((!emu->production_machine || emu->production_dirty) && !production_sync(emu)) return 0;
+    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && !emu->production_trace) {
+        uint32_t cycles = emu_machine_step_borrowed(emu->production_machine, borrowed_fast_step);
+        if (emu->production_dirty && !production_sync(emu)) return 0;
+        uint64_t next_time = emu_machine_time(emu->production_machine);
+        uint64_t elapsed = next_time - emu->rp2350_time;
+        rp2350_advance_timers(emu, elapsed);
+        emu->rp2350_time = next_time;
+        if (emu->rp2350_watchdog_pending)
+            rp2350_watchdog_reset(emu);
+        else if (elapsed)
+            rp2350_advance_capture_io(emu, elapsed);
+        return cycles;
+    }
+    emu_execution_event_t event;
+    emu_result_t result = emu_machine_step(emu->production_machine, &event);
+    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
+        if (emu->production_dirty && !production_sync(emu)) return 0;
+        uint64_t next_time = emu_machine_time(emu->production_machine);
+        uint64_t elapsed = next_time - emu->rp2350_time;
+        rp2350_advance_timers(emu, elapsed);
+        emu->rp2350_time = next_time;
+        if (emu->rp2350_watchdog_pending)
+            rp2350_watchdog_reset(emu);
+        else if (elapsed)
+            rp2350_advance_capture_io(emu, elapsed);
+    }
+    return result == EMU_OK ? (uint32_t)event.cycles : 0;
+}
+
+static uint32_t borrowed_run(void *state, uint32_t max_cycles) {
+    cortex_emu_t *emu = state;
+    uint32_t cycles_run = 0;
+    while (cycles_run < max_cycles) {
+        if (emu->halted || emu->lockup || emu->breakpoint_hit || emu->watch_triggered) break;
+        uint32_t c = step_cpu(emu);
+        if (!c) break;
+        cycles_run += c;
+    }
+    return cycles_run;
 }
 
 uint32_t cortex_emu_run(cortex_emu_t *emu, uint32_t max_cycles) {
-    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
-        uint32_t cycles_run = 0;
-        emu->breakpoint_hit = 0;
-        emu->watch_triggered = 0;
-        while (cycles_run < max_cycles) {
-            if (emu->halted || emu->lockup || emu->breakpoint_hit || emu->watch_triggered) break;
-            uint32_t c = cortex_emu_step(emu);
-            if (c == 0) break;
-            cycles_run += c;
-        }
-        return cycles_run;
-    }
-
     uint32_t cycles_run = 0;
     emu->breakpoint_hit = 0;
     emu->watch_triggered = 0;
+    if (emu->device_type != CORTEX_EMU_DEVICE_RP2350 && !emu->production_trace) {
+        if (!max_cycles || emu->halted || emu->lockup || !production_sync(emu)) return 0;
+        return emu_machine_run_borrowed(emu->production_machine, max_cycles, borrowed_run);
+    }
     while (cycles_run < max_cycles) {
         if (emu->halted || emu->lockup || emu->breakpoint_hit || emu->watch_triggered) break;
         uint32_t c = cortex_emu_step(emu);

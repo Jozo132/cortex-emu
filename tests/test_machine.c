@@ -233,6 +233,7 @@ int main(void) {
     s = emu_machine_cpu_state(m, 0);
     assert(emu_cortex_m_backend()->register_read(s, 0, &reg) == EMU_OK && reg == 1);
     const emu_cpu_backend_t *arm = emu_cortex_m_backend();
+    assert(emu_machine_interrupt(m, 0, 32, 1) == EMU_INVALID);
     size = 0;
     assert(arm->save(s, NULL, &size) == EMU_OK);
     buf = malloc(size);
@@ -253,6 +254,18 @@ int main(void) {
     assert(emu_machine_step(m, &e) == EMU_OK && peripheral == 42);
     assert(emu_machine_debug_stopped(m));
     emu_machine_debug_resume(m);
+    emu_machine_destroy(m);
+
+    m = emu_machine_create(12);
+    assert(emu_machine_map_ram(m, 0x08000000, 256, 1) == EMU_OK);
+    assert(emu_machine_map_ram(m, 0x20000000, 256, 1) == EMU_OK);
+    c = (emu_cpu_config_t){EMU_ARCH_CORTEX_M, CORTEX_EMU_CORE_M3, 0, 6, 0x08000000, 0x20000000, 256, 256};
+    assert(emu_machine_add_cpu(m, arm, &c, 0x08000008, &id) == EMU_OK);
+    assert(emu_machine_interrupt(m, 0, 255, 1) == EMU_OK);
+    assert(emu_machine_interrupt(m, 0, 255, 0) == EMU_OK);
+    assert(emu_machine_interrupt(m, 0, 256, 1) == EMU_INVALID);
+    assert(emu_machine_snapshot(m, &machine_snapshot) == EMU_OK);
+    emu_snapshot_destroy(machine_snapshot);
     emu_machine_destroy(m);
 
     /* ELF machine metadata is checked before any mapped bytes change. */
@@ -282,6 +295,26 @@ int main(void) {
     assert(emu_machine_load_elf(m, elf, sizeof(elf), EMU_ARCH_RISCV, &image) == EMU_OK);
     v = 0;
     assert(emu_machine_access(m, 0, EMU_READ, 4, 4, &v) == EMU_OK && v == 0x04030201);
+    emu_machine_destroy(m);
+    unsigned char esp[48] = {0xe9, 1};
+    esp[4] = 4;
+    esp[12] = 5;
+    esp[28] = 4;
+    esp[32] = 1;
+    esp[33] = 2;
+    esp[34] = 3;
+    esp[35] = 4;
+    esp[47] = 0xef ^ 1 ^ 2 ^ 3 ^ 4;
+    m = emu_machine_create(1);
+    assert(emu_machine_map_ram(m, 0, 16, 1) == EMU_OK);
+    assert(emu_image_inspect_esp(esp, sizeof(esp), &image) == EMU_OK && image.architecture == EMU_ARCH_RISCV);
+    assert(emu_machine_load_esp(m, esp, sizeof(esp), EMU_ARCH_XTENSA, &image) == EMU_UNSUPPORTED);
+    esp[47] ^= 1;
+    assert(emu_machine_load_esp(m, esp, sizeof(esp), EMU_ARCH_RISCV, &image) == EMU_INVALID);
+    assert(emu_machine_access(m, 0, EMU_READ, 0, 4, &v) == EMU_OK && v == 0);
+    esp[47] ^= 1;
+    assert(emu_machine_load_esp(m, esp, sizeof(esp), EMU_ARCH_RISCV, &image) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_READ, 0, 4, &v) == EMU_OK && v == 0x04030201);
     emu_machine_destroy(m);
     return 0;
 }

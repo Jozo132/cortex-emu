@@ -9,9 +9,12 @@
 #define CORTEX_EMU_INTERNAL_H
 
 #include "cortex_emu.h"
+#include "emu_machine.h"
 #include <string.h>
 
 typedef uint32_t emu_reg_offset_t;
+
+uint32_t emu_cortex_step_local(cortex_emu_t *);
 
 /* ── Internal constants ──────────────────────────────────────────────── */
 #define REG_COUNT 16
@@ -741,6 +744,13 @@ struct cortex_emu {
     int (*machine_access)(void *, uint32_t, int, unsigned, uint32_t *);
     void *machine_context;
     int machine_watch;
+    emu_machine_t *production_machine;
+    uint32_t production_core1_bound;
+    uint32_t production_dirty;
+    emu_trace_fn production_trace;
+    void *production_trace_context;
+    emu_execution_event_t *execution_event;
+    uint64_t machine_irq_level[4];
     uint8_t *extended_memory;
     uint8_t mem[];
 };

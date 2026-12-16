@@ -16,6 +16,7 @@
 #define CORTEX_EMU_H
 
 #include <stdint.h>
+#include "emu_machine.h"
 
 #define CORTEX_EMU_SCOPE_GPIO_INPUT 1u
 #define CORTEX_EMU_SCOPE_GPIO_OUTPUT 2u
@@ -290,6 +291,9 @@ void cortex_emu_reset(cortex_emu_t *emu);
 
 /** Execute one instruction.  Returns cycle count (0 if halted/lockup). */
 uint32_t cortex_emu_step(cortex_emu_t *emu);
+/* Trace actual execution boundaries on the compatibility production machine.
+   The callback and context must remain valid until cleared. */
+void cortex_emu_set_execution_trace(cortex_emu_t *emu, emu_trace_fn trace, void *context);
 
 /** Execute up to max_cycles.  Returns actual cycles executed. */
 uint32_t cortex_emu_run(cortex_emu_t *emu, uint32_t max_cycles);

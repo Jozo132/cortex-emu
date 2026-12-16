@@ -25,7 +25,7 @@ extern "C" {
 
 typedef enum { EMU_OK = 0, EMU_INVALID = -1, EMU_UNSUPPORTED = -2, EMU_FAULT = -3, EMU_NOMEM = -4, EMU_BUSY = -5 } emu_result_t;
 typedef enum { EMU_RUNNING, EMU_SLEEPING, EMU_HALTED, EMU_FAULTED } emu_state_t;
-typedef enum { EMU_INSN, EMU_INTERRUPT, EMU_IDLE, EMU_TRAP } emu_outcome_t;
+typedef enum { EMU_INSN, EMU_INTERRUPT, EMU_IDLE, EMU_TRAP, EMU_EXCEPTION } emu_outcome_t;
 
 typedef struct {
     uint32_t architecture, model, features, clock_hz;
@@ -88,6 +88,8 @@ typedef struct {
 /* ELF loading does not reset a CPU. Only mapped RAM is modified. */
 emu_result_t emu_image_inspect_elf(const void *, size_t, emu_image_info_t *);
 emu_result_t emu_machine_load_elf(emu_machine_t *, const void *, size_t, uint32_t architecture, emu_image_info_t *);
+emu_result_t emu_image_inspect_esp(const void *, size_t, emu_image_info_t *);
+emu_result_t emu_machine_load_esp(emu_machine_t *, const void *, size_t, uint32_t architecture, emu_image_info_t *);
 emu_result_t emu_machine_breakpoint(emu_machine_t *, uint32_t core, uint64_t address, int enabled);
 emu_result_t emu_machine_watchpoint(emu_machine_t *, uint32_t core, uint64_t address, size_t size, int enabled);
 int emu_machine_debug_stopped(const emu_machine_t *);
@@ -116,6 +118,7 @@ emu_result_t emu_machine_map_device(emu_machine_t *, uint64_t base, size_t size,
 emu_result_t emu_machine_reset(emu_machine_t *);
 emu_result_t emu_machine_access(emu_machine_t *, uint32_t core, emu_access_t, uint64_t, unsigned, uint64_t *);
 emu_result_t emu_machine_add_cpu(emu_machine_t *, const emu_cpu_backend_t *, const emu_cpu_config_t *, uint64_t entry, uint32_t *core);
+emu_result_t emu_machine_core_enable(emu_machine_t *, uint32_t core, int enabled);
 emu_result_t emu_machine_reset_cpu(emu_machine_t *, uint32_t core, uint64_t entry);
 emu_result_t emu_machine_interrupt(emu_machine_t *, uint32_t core, uint32_t source, int asserted);
 emu_result_t emu_machine_step(emu_machine_t *, emu_execution_event_t *);
@@ -127,6 +130,7 @@ void emu_machine_scratch_destroy(void *);
 int32_t emu_machine_add_cortex_m(emu_machine_t *, uint32_t model, uint32_t hz, uint32_t code_base, uint32_t code_size, uint32_t data_base,
                                  uint32_t data_size, uint32_t entry);
 uint32_t emu_machine_register_count(const emu_machine_t *, uint32_t core);
+emu_result_t emu_machine_register_info(const emu_machine_t *, uint32_t core, uint32_t reg, emu_register_info_t *);
 emu_result_t emu_machine_register_read(const emu_machine_t *, uint32_t core, uint32_t reg, uint64_t *);
 emu_result_t emu_machine_register_write(emu_machine_t *, uint32_t core, uint32_t reg, uint64_t);
 uint64_t emu_machine_time(const emu_machine_t *);
