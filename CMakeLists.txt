@@ -72,6 +72,9 @@ endif()
 
 add_executable(emu_machine_test tests/test_machine.c)
 target_link_libraries(emu_machine_test PRIVATE cortex_emu)
+add_executable(benchmark_machine EXCLUDE_FROM_ALL scripts/benchmark-machine.c)
+target_link_libraries(benchmark_machine PRIVATE cortex_emu)
+target_include_directories(benchmark_machine PRIVATE include src third_party/softfloat/include)
 
 enable_testing()
 add_test(NAME cortex_emu_basic COMMAND cortex_emu_test)

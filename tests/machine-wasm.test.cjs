@@ -19,6 +19,18 @@ test('machine facade executes Cortex-M through WASM', async () => {
         assert.equal(m.addCortexM(0, 6, 0x08000000, 256, 0x20000000, 256, 0x08000008), 0);
         assert.equal(m.step().length, 2);
         assert.equal(m.readRegister(0, 0), 1n);
+        assert.equal(m.registerCount(0), 21);
+        assert.deepEqual(m.registerInfo(0, 15), { name: 'pc', bits: 32 });
+        const snapshot = m.snapshot();
+        assert.equal(m.writeRegister(0, 0, 99n), 0);
+        assert.equal(m.restore(snapshot), 0);
+        assert.equal(m.readRegister(0, 0), 1n);
+        m.releaseSnapshot(snapshot);
+        assert.equal(m.breakpoint(0, 0x0800000a), 0);
+        assert.throws(() => m.step());
+        assert.equal(m.debugStopped(), true);
+        m.debugResume();
+        assert.equal(m.breakpoint(0, 0x0800000a, false), 0);
         assert.equal(m.run(4n), 0);
         assert.ok(m.time() >= 4n);
     } finally { m.destroy(); }
