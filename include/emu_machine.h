@@ -96,7 +96,15 @@ typedef struct {
     emu_mmio_fn access;
     void (*reset)(void *);
     void (*advance)(void *, uint64_t elapsed_ticks);
+    /* Optional portable device state. NULL buffer queries the required size. */
+    emu_result_t (*save)(const void *, void *, size_t *);
+    emu_result_t (*restore)(void *, const void *, size_t);
 } emu_device_ops_t;
+typedef struct emu_snapshot emu_snapshot_t;
+/* Snapshots are bound to the creating machine and its current topology. */
+emu_result_t emu_machine_snapshot(const emu_machine_t *, emu_snapshot_t **);
+emu_result_t emu_machine_restore(emu_machine_t *, const emu_snapshot_t *);
+void emu_snapshot_destroy(emu_snapshot_t *);
 typedef void (*emu_trace_fn)(void *, const emu_execution_event_t *);
 
 /* time_hz must be divisible by every configured CPU clock. Regions cannot overlap. */

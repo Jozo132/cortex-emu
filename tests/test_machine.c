@@ -148,7 +148,24 @@ static emu_result_t mmio(void *p, uint32_t core, emu_access_t op, uint64_t addr,
         *v = *(uint64_t *)p;
     return EMU_OK;
 }
-static const emu_device_ops_t device_ops = {mmio, device_reset, device_advance};
+static emu_result_t device_save(const void *p, void *out, size_t *size) {
+    if (!size) return EMU_INVALID;
+    if (!out) {
+        *size = sizeof(uint64_t) * 2;
+        return EMU_OK;
+    }
+    if (*size != sizeof(uint64_t) * 2) return EMU_INVALID;
+    memcpy(out, p, sizeof(uint64_t));
+    memcpy((uint8_t *)out + sizeof(uint64_t), &elapsed, sizeof(uint64_t));
+    return EMU_OK;
+}
+static emu_result_t device_restore(void *p, const void *in, size_t size) {
+    if (size != sizeof(uint64_t) * 2) return EMU_INVALID;
+    memcpy(p, in, sizeof(uint64_t));
+    memcpy(&elapsed, (const uint8_t *)in + sizeof(uint64_t), sizeof(uint64_t));
+    return EMU_OK;
+}
+static const emu_device_ops_t device_ops = {mmio, device_reset, device_advance, device_save, device_restore};
 int main(void) {
     emu_machine_t *m = emu_machine_create(12);
     assert(m);
@@ -156,6 +173,7 @@ int main(void) {
     uint64_t peripheral = 0, v = 1;
     assert(emu_machine_map_device(m, 64, 8, &device_ops, &peripheral) == EMU_OK);
     assert(emu_machine_map_ram(m, 60, 8, 1) == EMU_INVALID);
+    assert(emu_machine_map_device(m, 80, 8, &device_ops, &peripheral) == EMU_OK);
     assert(emu_machine_access(m, 0, EMU_WRITE, 0, 1, &v) == EMU_OK);
     v = 2;
     assert(emu_machine_access(m, 0, EMU_WRITE, 1, 1, &v) == EMU_OK);
@@ -175,6 +193,15 @@ int main(void) {
     emu_machine_debug_resume(m);
     assert(emu_machine_run(m, 9) == EMU_OK);
     assert(peripheral == 1 && traces >= 4 && elapsed == emu_machine_time(m));
+    emu_snapshot_t *machine_snapshot = NULL;
+    assert(emu_machine_snapshot(m, &machine_snapshot) == EMU_OK);
+    uint64_t saved_time = emu_machine_time(m);
+    assert(emu_machine_step(m, &e) == EMU_OK);
+    v = 99;
+    assert(emu_machine_access(m, 0, EMU_WRITE, 64, 1, &v) == EMU_OK);
+    assert(emu_machine_restore(m, machine_snapshot) == EMU_OK && emu_machine_time(m) == saved_time);
+    assert(peripheral == 1 && elapsed == saved_time);
+    emu_snapshot_destroy(machine_snapshot);
     void *s = emu_machine_cpu_state(m, 0);
     size_t size = 0;
     assert(toy.save(s, NULL, &size) == EMU_OK);
@@ -182,6 +209,7 @@ int main(void) {
     assert(buf && toy.save(s, buf, &size) == EMU_OK);
     assert(toy.reset(s, 0) == EMU_OK && toy.restore(s, buf, size) == EMU_OK);
     free(buf);
+    assert(emu_machine_reset(m) == EMU_OK && elapsed == 0 && peripheral == 0);
     emu_machine_destroy(m);
 
     /* Mix Cortex-M and a synthetic CPU on the same machine and memory. */

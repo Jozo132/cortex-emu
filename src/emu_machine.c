@@ -25,7 +25,7 @@ typedef struct {
 } cpu_t;
 struct emu_machine {
     uint32_t hz, count, regions;
-    uint64_t time;
+    uint64_t time, topology;
     region_t *region;
     cpu_t *cpu;
     emu_bus_t bus;
@@ -69,6 +69,7 @@ static emu_result_t map(emu_machine_t *m, uint64_t base, size_t size, int writab
     free(m->region);
     m->region = regions;
     m->region[m->regions++] = (region_t){base, size, ram, !!writable, fn, ctx, NULL};
+    ++m->topology;
     return EMU_OK;
 }
 emu_result_t emu_machine_map_ram(emu_machine_t *m, uint64_t base, size_t size, int writable) {
@@ -142,6 +143,7 @@ emu_result_t emu_machine_add_cpu(emu_machine_t *m, const emu_cpu_backend_t *b, c
     free(m->cpu);
     m->cpu = cpus;
     *id = m->count;
+    ++m->topology;
     m->cpu[m->count++] = (cpu_t){.backend = b, .state = state, .deadline = m->time, .entry = entry, .scale = m->hz / c->clock_hz};
     return EMU_OK;
 }
@@ -155,6 +157,15 @@ emu_result_t emu_machine_interrupt(emu_machine_t *m, uint32_t core, uint32_t sou
     if (!m || core >= m->count) return EMU_INVALID;
     cpu_t *c = &m->cpu[core];
     return c->backend->interrupt ? c->backend->interrupt(c->state, source, asserted) : EMU_UNSUPPORTED;
+}
+/* A device can be mapped at several aliases. Its context and operations
+   identify one physical instance for lifecycle and snapshot purposes. */
+static int first_device(const emu_machine_t *m, uint32_t index) {
+    const region_t *r = &m->region[index];
+    if (!r->device) return 0;
+    for (uint32_t i = 0; i < index; ++i)
+        if (m->region[i].device == r->device && m->region[i].context == r->context) return 0;
+    return 1;
 }
 emu_result_t emu_machine_step(emu_machine_t *m, emu_execution_event_t *event) {
     if (!m || !event || !m->count) return EMU_INVALID;
@@ -183,7 +194,7 @@ emu_result_t emu_machine_step(emu_machine_t *m, emu_execution_event_t *event) {
     if (m->time > previous_time) {
         for (uint32_t i = 0; i < m->regions; ++i) {
             region_t *region = &m->region[i];
-            if (region->device && region->device->advance) region->device->advance(region->context, m->time - previous_time);
+            if (first_device(m, i) && region->device->advance) region->device->advance(region->context, m->time - previous_time);
         }
     }
     if (m->trace) m->trace(m->trace_context, event);
@@ -311,7 +322,7 @@ emu_result_t emu_machine_reset(emu_machine_t *m) {
     m->debug_stopped = m->skip_break = 0;
     for (uint32_t i = 0; i < m->regions; ++i) {
         region_t *r = &m->region[i];
-        if (r->device && r->device->reset) r->device->reset(r->context);
+        if (first_device(m, i) && r->device->reset) r->device->reset(r->context);
     }
     for (uint32_t i = 0; i < m->count; ++i) {
         cpu_t *c = &m->cpu[i];
@@ -340,3 +351,123 @@ emu_result_t emu_machine_register_write(emu_machine_t *m, uint32_t core, uint32_
 
 void *emu_machine_scratch_create(void) { return calloc(1, sizeof(emu_execution_event_t)); }
 void emu_machine_scratch_destroy(void *p) { free(p); }
+
+typedef struct {
+    void *data;
+    size_t size;
+} snapshot_blob_t;
+struct emu_snapshot {
+    const emu_machine_t *owner;
+    uint64_t topology, time;
+    uint32_t count, regions;
+    cpu_t *cpus;
+    snapshot_blob_t *cpu_data, *region_data;
+};
+void emu_snapshot_destroy(emu_snapshot_t *s) {
+    if (!s) return;
+    if (s->cpu_data)
+        for (uint32_t i = 0; i < s->count; ++i) free(s->cpu_data[i].data);
+    if (s->region_data)
+        for (uint32_t i = 0; i < s->regions; ++i) free(s->region_data[i].data);
+    free(s->cpu_data);
+    free(s->region_data);
+    free(s->cpus);
+    free(s);
+}
+static emu_result_t save_blob(snapshot_blob_t *b, const void *state, emu_result_t (*save)(const void *, void *, size_t *)) {
+    if (!save) return EMU_UNSUPPORTED;
+    emu_result_t r = save(state, NULL, &b->size);
+    if (r != EMU_OK) return r;
+    if (!b->size) return EMU_INVALID;
+    b->data = malloc(b->size);
+    if (!b->data) return EMU_NOMEM;
+    return save(state, b->data, &b->size);
+}
+emu_result_t emu_machine_snapshot(const emu_machine_t *m, emu_snapshot_t **out) {
+    if (!m || !out) return EMU_INVALID;
+    *out = NULL;
+    emu_snapshot_t *s = calloc(1, sizeof(*s));
+    if (!s) return EMU_NOMEM;
+    s->owner = m;
+    s->topology = m->topology;
+    s->time = m->time;
+    s->count = m->count;
+    s->regions = m->regions;
+    s->cpus = calloc(s->count ? s->count : 1, sizeof(*s->cpus));
+    s->cpu_data = calloc(s->count ? s->count : 1, sizeof(*s->cpu_data));
+    s->region_data = calloc(s->regions ? s->regions : 1, sizeof(*s->region_data));
+    emu_result_t result = EMU_NOMEM;
+    if (!s->cpus || !s->cpu_data || !s->region_data) goto fail;
+    if (s->count) memcpy(s->cpus, m->cpu, s->count * sizeof(*s->cpus));
+    for (uint32_t i = 0; i < m->count; ++i) {
+        const cpu_t *c = &m->cpu[i];
+        if (!c->backend->restore) {
+            result = EMU_UNSUPPORTED;
+            goto fail;
+        }
+        result = save_blob(&s->cpu_data[i], c->state, c->backend->save);
+        if (result != EMU_OK) goto fail;
+    }
+    for (uint32_t i = 0; i < m->regions; ++i) {
+        const region_t *r = &m->region[i];
+        snapshot_blob_t *b = &s->region_data[i];
+        if (r->ram) {
+            b->size = r->size;
+            b->data = malloc(b->size);
+            if (!b->data) {
+                result = EMU_NOMEM;
+                goto fail;
+            }
+            memcpy(b->data, r->ram, b->size);
+        } else if (first_device(m, i)) {
+            if (!r->device->restore) {
+                result = EMU_UNSUPPORTED;
+                goto fail;
+            }
+            result = save_blob(b, r->context, r->device->save);
+            if (result != EMU_OK) goto fail;
+        } else if (!r->device) {
+            result = EMU_UNSUPPORTED;
+            goto fail;
+        }
+    }
+    *out = s;
+    return EMU_OK;
+fail:
+    emu_snapshot_destroy(s);
+    return result;
+}
+static emu_result_t restore_snapshot(emu_machine_t *m, const emu_snapshot_t *s) {
+    for (uint32_t i = 0; i < m->count; ++i) {
+        cpu_t *c = &m->cpu[i];
+        emu_result_t r = c->backend->restore(c->state, s->cpu_data[i].data, s->cpu_data[i].size);
+        if (r != EMU_OK) return r;
+        c->cycles = s->cpus[i].cycles;
+        c->deadline = s->cpus[i].deadline;
+        c->entry = s->cpus[i].entry;
+    }
+    for (uint32_t i = 0; i < m->regions; ++i) {
+        region_t *r = &m->region[i];
+        const snapshot_blob_t *b = &s->region_data[i];
+        if (r->ram)
+            memcpy(r->ram, b->data, b->size);
+        else if (first_device(m, i)) {
+            emu_result_t result = r->device->restore(r->context, b->data, b->size);
+            if (result != EMU_OK) return result;
+        }
+    }
+    m->time = s->time;
+    m->debug_stopped = m->skip_break = 0;
+    return EMU_OK;
+}
+emu_result_t emu_machine_restore(emu_machine_t *m, const emu_snapshot_t *s) {
+    if (!m || !s || s->owner != m || s->topology != m->topology) return EMU_INVALID;
+    /* Preserve the current state if a backend rejects the snapshot. */
+    emu_snapshot_t *backup = NULL;
+    emu_result_t r = emu_machine_snapshot(m, &backup);
+    if (r != EMU_OK) return r;
+    r = restore_snapshot(m, s);
+    if (r != EMU_OK && restore_snapshot(m, backup) != EMU_OK) r = EMU_FAULT;
+    emu_snapshot_destroy(backup);
+    return r;
+}
