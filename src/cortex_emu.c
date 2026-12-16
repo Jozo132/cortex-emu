@@ -2291,7 +2291,8 @@ uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
 
 void cortex_emu_write8(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu_mpu_reject_data(emu, addr, 1, 1)) return;
-    if (addr < 0x40000000u && !emu->machine_watch && !emu->watch_enabled && !emu->profile_active && emu->device_type != CORTEX_EMU_DEVICE_RP2350) {
+    if (addr < 0x40000000u && !emu->machine_watch && !emu->watch_enabled && !emu->profile_active &&
+        emu->device_type != CORTEX_EMU_DEVICE_RP2350) {
         uint32_t off = addr - emu->sram_base;
         if (off < emu->sram_size) {
             stm32c0_account_sram_contention(emu);
@@ -2378,7 +2379,8 @@ void cortex_emu_write8(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
 
 void cortex_emu_write16(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu_mpu_reject_data(emu, addr, 2, 1)) return;
-    if (addr < 0x40000000u && !emu->machine_watch && !emu->watch_enabled && !emu->profile_active && emu->device_type != CORTEX_EMU_DEVICE_RP2350) {
+    if (addr < 0x40000000u && !emu->machine_watch && !emu->watch_enabled && !emu->profile_active &&
+        emu->device_type != CORTEX_EMU_DEVICE_RP2350) {
         uint32_t off = addr - emu->sram_base;
         if (off < emu->sram_size && 2u <= emu->sram_size - off) {
             stm32c0_account_sram_contention(emu);
@@ -2457,7 +2459,8 @@ void cortex_emu_write16(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
 
 void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu_mpu_reject_data(emu, addr, 4, 1)) return;
-    if (addr < 0x40000000u && !emu->machine_watch && !emu->watch_enabled && !emu->profile_active && emu->device_type != CORTEX_EMU_DEVICE_RP2350) {
+    if (addr < 0x40000000u && !emu->machine_watch && !emu->watch_enabled && !emu->profile_active &&
+        emu->device_type != CORTEX_EMU_DEVICE_RP2350) {
         uint32_t off = addr - emu->sram_base;
         if (off < emu->sram_size && 4u <= emu->sram_size - off) {
             stm32c0_account_sram_contention(emu);
