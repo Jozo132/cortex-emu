@@ -170,3 +170,34 @@ uint32_t emu_esp32_get_rom_missing(const emu_machine_t *m) {
     const esp32_device_t *hw = esp32_hw_const(m);
     return hw ? hw->rom_missing : 0u;
 }
+
+emu_result_t emu_esp32_pcnt_pulse(emu_machine_t *m, uint32_t unit, int32_t delta) {
+    esp32_device_t *hw = esp32_hw(m);
+    if (!hw || unit >= 8u) return EMU_INVALID;
+    int32_t next = (int32_t)hw->pcnt_cnt[unit] + delta;
+    int16_t hi = (int16_t)(hw->pcnt_limit[unit] & 0xFFFFu);
+    int16_t lo = (int16_t)((hw->pcnt_limit[unit] >> 16) & 0xFFFFu);
+    if (hi > 0 && next >= hi) {
+        hw->pcnt_status[unit] |= (1u << 5);
+        next = 0;
+    } else if (lo < 0 && next <= lo) {
+        hw->pcnt_status[unit] |= (1u << 4);
+        next = 0;
+    } else if (next == 0) {
+        hw->pcnt_status[unit] |= (1u << 6);
+    }
+    hw->pcnt_cnt[unit] = (int16_t)next;
+    return EMU_OK;
+}
+
+emu_result_t emu_esp32_wifi_push_rx(emu_machine_t *m, const void *data, uint32_t len) {
+    esp32_device_t *hw = esp32_hw(m);
+    if (!hw || !hw->wifi.attached) return EMU_INVALID;
+    return esp_wifi_push_pkt(hw->wifi.rx_pkt, hw->wifi.rx_len, &hw->wifi.rx_head, &hw->wifi.rx_count, data, len) ? EMU_OK : EMU_BUSY;
+}
+
+int32_t emu_esp32_wifi_pop_tx(emu_machine_t *m, void *out, uint32_t max_len) {
+    esp32_device_t *hw = esp32_hw(m);
+    if (!hw || !hw->wifi.attached) return -1;
+    return esp_wifi_pop_pkt(hw->wifi.tx_pkt, hw->wifi.tx_len, &hw->wifi.tx_tail, &hw->wifi.tx_count, out, max_len);
+}

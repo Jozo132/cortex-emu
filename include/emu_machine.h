@@ -355,6 +355,8 @@ emu_result_t emu_esp8266_uart_push_rx(emu_machine_t *, uint32_t uart_idx, uint8_
 int32_t emu_esp8266_uart_pop_tx(emu_machine_t *, uint32_t uart_idx);
 emu_result_t emu_esp8266_set_adc_mv(emu_machine_t *, uint32_t mv);
 emu_result_t emu_esp8266_wifi_attach(emu_machine_t *, int attached);
+emu_result_t emu_esp8266_wifi_push_rx(emu_machine_t *, const void *data, uint32_t len);
+int32_t emu_esp8266_wifi_pop_tx(emu_machine_t *, void *out, uint32_t max_len);
 uint32_t emu_esp8266_get_rom_missing(const emu_machine_t *);
 /* Production original ESP32 machine setup (Single or Dual-Core Xtensa LX6, 80/160/240 MHz). */
 emu_machine_t *emu_esp32_create(uint32_t core_count, uint32_t flash_size, uint32_t psram_size, uint32_t cpu_hz);
@@ -366,6 +368,9 @@ emu_result_t emu_esp32_uart_push_rx(emu_machine_t *, uint32_t uart_idx, uint8_t 
 int32_t emu_esp32_uart_pop_tx(emu_machine_t *, uint32_t uart_idx);
 emu_result_t emu_esp32_set_adc_mv(emu_machine_t *, uint32_t channel, uint32_t mv);
 emu_result_t emu_esp32_wireless_attach(emu_machine_t *, int wifi_attached, int bt_attached);
+emu_result_t emu_esp32_pcnt_pulse(emu_machine_t *, uint32_t unit, int32_t delta);
+emu_result_t emu_esp32_wifi_push_rx(emu_machine_t *, const void *data, uint32_t len);
+int32_t emu_esp32_wifi_pop_tx(emu_machine_t *, void *out, uint32_t max_len);
 uint32_t emu_esp32_get_rom_missing(const emu_machine_t *);
 uint32_t emu_machine_register_count(const emu_machine_t *, uint32_t core);
 emu_result_t emu_machine_register_info(const emu_machine_t *, uint32_t core, uint32_t reg, emu_register_info_t *);

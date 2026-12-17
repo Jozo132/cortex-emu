@@ -20,13 +20,14 @@
     { "name": "DPORT & Dual-Core APP_CPU Control", "status": "implemented", "notes": "APP_CPU reset/clock/stall/boot vector, per-core Interrupt Matrix, CPU_INTR_FROM_CPU_0..3 IPIs" },
     { "name": "Flash MMU (PRO/APP)", "status": "implemented", "notes": "256-entry 64 KiB page tables with invalid-entry fault detection" },
     { "name": "AES-128 & SHA-256", "status": "implemented", "notes": "Reuses shared FIPS-197 AES-128 and FIPS-180-4 SHA-256 in src/esp_common.h" },
-    { "name": "RSA Accelerator", "status": "unimplemented", "notes": "Explicitly returns EMU_FAULT on 0x3FF02000; no silent stub" },
+    { "name": "RSA Accelerator", "status": "implemented", "notes": "Big-integer MODEXP / MODMULT / MULT up to 4096-bit via shared src/esp_common.h" },
     { "name": "UART0/1/2", "status": "implemented", "notes": "TX/RX FIFOs, status, Interrupt Matrix routing, host push/pop hooks" },
     { "name": "GPIO (40 pins) & IO_MUX", "status": "implemented", "notes": "Lo/Hi output/enable/input/status registers, edge/level interrupts" },
     { "name": "TIMG0/TIMG1", "status": "implemented", "notes": "54-bit counters, prescalers, alarms, auto-reload, IRQ routing, MWDT registers" },
-    { "name": "SPI0..3 / I2C0..1 / I2S0..1 / LEDC / MCPWM0..1 / RMT / PCNT / TWAI / SDMMC / EMAC", "status": "partial", "notes": "Register interfaces modeled; full external bus protocol engines not yet implemented" },
+    { "name": "LEDC / MCPWM0..1 / RMT / PCNT / I2C0..1", "status": "implemented", "notes": "Functional PWM counters/duty, MCPWM dead-time + fault trip, RMT 8x64 RAM + TX completion, PCNT 8-unit signed counter + limits, I2C TX/RX FIFO + loopback" },
+    { "name": "SPI0..3 / I2S0..1 / TWAI / SDMMC / EMAC", "status": "partial", "notes": "Register interfaces modeled; full external bus/PHY protocol engines remain partial" },
     { "name": "ADC/DAC (SENS) & RNG & EFUSE & RTC_CNTL", "status": "implemented", "notes": "Host-injected ADC mV, DAC outputs, deterministic PRNG, eFuse MAC, RTC state" },
-    { "name": "Wi-Fi & Bluetooth", "status": "virtual_interface_not_rf", "notes": "Virtual attach/status interface (0x80000000 when detached); no RF/PHY simulation" },
+    { "name": "Wi-Fi & Bluetooth", "status": "virtual_interface_not_rf", "notes": "Deterministic virtual packet TX/RX exchange (0x80000000 when detached); no RF/PHY simulation" },
     { "name": "USB Serial/JTAG", "status": "absent", "notes": "Not present on original ESP32 silicon; unmapped accesses fault with EMU_FAULT" }
   ]
 }

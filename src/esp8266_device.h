@@ -64,12 +64,13 @@ typedef struct {
     uint32_t frc2_count, frc2_alarm, frc2_ctrl, frc2_div_acc;
 
     /* WDT, RTC, ADC, I2S/SLC, Wi-Fi (Wi-Fi only, no BT on ESP8266) */
-    uint32_t wdt_ctl, wdt_op, wdt_op_nd;
+    uint32_t wdt_ctl, wdt_op, wdt_op_nd, wdt_cnt, wdt_expired;
     uint32_t rtc_ctrl, rtc_gpio_out, rtc_gpio_en;
     uint32_t adc_mv;
     uint32_t slc_conf0, slc_int_raw, slc_int_ena;
     uint32_t i2s_conf;
     esp_wifi_bt_t wifi;
+    uint8_t wifi_buf[ESP_WIFI_MAX_PKT];
 } esp8266_device_t;
 
 extern const emu_device_ops_t esp8266_device_ops;

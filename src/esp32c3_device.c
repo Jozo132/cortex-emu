@@ -772,7 +772,60 @@ static emu_result_t esp_access_periph(esp32c3_device_t *hw, emu_access_t op, uin
             hw->hmac_msg[(reg - 0x080u) >> 2] = wv;
         return EMU_OK;
     }
-    /* RSA (0x6003C000) and Digital Signature (0x6003D000) are explicitly unimplemented: fall through to EMU_FAULT */
+    /* RSA (0x6003C000) — real big-integer MODEXP / MODMULT / MULT (up to 3072-bit / 96 words) */
+    if (block == 0x6003C000u) {
+        if (op == EMU_READ) {
+            uint32_t v = 0u;
+            if (reg < 0x180u)
+                v = hw->rsa_m[reg >> 2];
+            else if (reg >= 0x200u && reg < 0x380u)
+                v = hw->rsa_z[(reg - 0x200u) >> 2];
+            else if (reg >= 0x400u && reg < 0x580u)
+                v = hw->rsa_y[(reg - 0x400u) >> 2];
+            else if (reg >= 0x600u && reg < 0x780u)
+                v = hw->rsa_x[(reg - 0x600u) >> 2];
+            else if (reg == 0x800u)
+                v = hw->rsa_m_prime;
+            else if (reg == 0x804u)
+                v = hw->rsa_mode;
+            else if (reg == 0x808u || reg == 0x818u)
+                v = 1u; /* QUERY_CLEAN = 1, QUERY_IDLE = 1 */
+            else if (reg == 0x82Cu)
+                v = hw->rsa_int_ena;
+            *value = esp_pack_read(v, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg < 0x180u)
+            hw->rsa_m[reg >> 2] = wv;
+        else if (reg >= 0x200u && reg < 0x380u)
+            hw->rsa_z[(reg - 0x200u) >> 2] = wv;
+        else if (reg >= 0x400u && reg < 0x580u)
+            hw->rsa_y[(reg - 0x400u) >> 2] = wv;
+        else if (reg >= 0x600u && reg < 0x780u)
+            hw->rsa_x[(reg - 0x600u) >> 2] = wv;
+        else if (reg == 0x800u)
+            hw->rsa_m_prime = wv;
+        else if (reg == 0x804u)
+            hw->rsa_mode = wv & 0x7Fu;
+        else if (reg == 0x80Cu && (wv & 1u)) { /* SET_START_MODEXP: Z = X^Y mod M */
+            uint32_t words = hw->rsa_mode + 1u;
+            if (words > 96u) words = 96u;
+            esp_rsa_modexp(hw->rsa_z, hw->rsa_x, hw->rsa_y, hw->rsa_m, words);
+        } else if (reg == 0x810u && (wv & 1u)) { /* SET_START_MODMULT: Z = X*Y mod M */
+            uint32_t words = hw->rsa_mode + 1u;
+            if (words > 96u) words = 96u;
+            esp_rsa_modmult(hw->rsa_z, hw->rsa_x, hw->rsa_y, hw->rsa_m, words);
+        } else if (reg == 0x814u && (wv & 1u)) { /* SET_START_MULT: Z = X*Y */
+            uint32_t words = (hw->rsa_mode + 1u) >> 1;
+            if (words == 0u) words = 1u;
+            if (words > 48u) words = 48u;
+            esp_rsa_mult(hw->rsa_z, hw->rsa_x, hw->rsa_y, words);
+        } else if (reg == 0x82Cu)
+            hw->rsa_int_ena = wv & 1u;
+        return EMU_OK;
+    }
+    /* Digital Signature (0x6003D000) is explicitly unimplemented: fall through to EMU_FAULT */
 
     /* GDMA (0x6003F000) — 3 channels */
     if (block == 0x6003F000u) {

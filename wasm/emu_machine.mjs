@@ -349,6 +349,20 @@ export class EmuMachine {
     esp8266UartPopTx(idx) { return this.exports.emu_esp8266_uart_pop_tx(this.handle, idx); }
     esp8266SetAdcMv(mv) { return this.exports.emu_esp8266_set_adc_mv(this.handle, mv); }
     esp8266WifiAttach(attached) { return this.exports.emu_esp8266_wifi_attach(this.handle, Number(Boolean(attached))); }
+    /** @param {Uint8Array} pkt */
+    esp8266WifiPushRx(pkt) {
+        const ptr = this.exports.cortex_emu_image_scratch(Math.max(1, pkt.length));
+        if (!ptr) throw Error("Wi-Fi staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, pkt.length).set(pkt);
+        return this.exports.emu_esp8266_wifi_push_rx(this.handle, ptr, pkt.length);
+    }
+    esp8266WifiPopTx(maxLen = 256) {
+        const ptr = this.exports.cortex_emu_image_scratch(maxLen);
+        if (!ptr) throw Error("Wi-Fi staging allocation failed");
+        const n = this.exports.emu_esp8266_wifi_pop_tx(this.handle, ptr, maxLen);
+        if (n < 0) return null;
+        return new Uint8Array(this.exports.memory.buffer.slice(ptr, ptr + n));
+    }
     /** @param {Uint8Array} bytes */
     loadEsp32Rom(bytes) {
         const ptr = this.exports.cortex_emu_image_scratch(bytes.length);
@@ -372,6 +386,21 @@ export class EmuMachine {
     esp32UartPopTx(idx) { return this.exports.emu_esp32_uart_pop_tx(this.handle, idx); }
     esp32SetAdcMv(ch, mv) { return this.exports.emu_esp32_set_adc_mv(this.handle, ch, mv); }
     esp32WirelessAttach(wifi, bt) { return this.exports.emu_esp32_wireless_attach(this.handle, Number(Boolean(wifi)), Number(Boolean(bt))); }
+    esp32PcntPulse(unit, delta) { return this.exports.emu_esp32_pcnt_pulse(this.handle, unit, delta); }
+    /** @param {Uint8Array} pkt */
+    esp32WifiPushRx(pkt) {
+        const ptr = this.exports.cortex_emu_image_scratch(Math.max(1, pkt.length));
+        if (!ptr) throw Error("Wi-Fi staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, pkt.length).set(pkt);
+        return this.exports.emu_esp32_wifi_push_rx(this.handle, ptr, pkt.length);
+    }
+    esp32WifiPopTx(maxLen = 256) {
+        const ptr = this.exports.cortex_emu_image_scratch(maxLen);
+        if (!ptr) throw Error("Wi-Fi staging allocation failed");
+        const n = this.exports.emu_esp32_wifi_pop_tx(this.handle, ptr, maxLen);
+        if (n < 0) return null;
+        return new Uint8Array(this.exports.memory.buffer.slice(ptr, ptr + n));
+    }
 }
 
 /** Architecture-independent dynamic WCET profiler over an EmuMachine WASM instance. */

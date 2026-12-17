@@ -202,8 +202,65 @@ static emu_result_t esp32_access_periph(esp32_device_t *hw, emu_access_t op, uin
         return EMU_OK;
     }
 
-    /* RSA (0x3FF02000): honestly unimplemented -> explicit EMU_FAULT */
-    if (block == 0x3FF02000u) return EMU_FAULT;
+    /* RSA (0x3FF02000) — real big-integer MODEXP / MULT / MODMULT (up to 4096-bit / 128 words) */
+    if (block == 0x3FF02000u) {
+        if (op == EMU_READ) {
+            uint32_t v = 0u;
+            if (reg < 0x200u)
+                v = hw->rsa_m[reg >> 2];
+            else if (reg >= 0x200u && reg < 0x400u)
+                v = hw->rsa_z[(reg - 0x200u) >> 2];
+            else if (reg >= 0x400u && reg < 0x600u)
+                v = hw->rsa_y[(reg - 0x400u) >> 2];
+            else if (reg >= 0x600u && reg < 0x800u)
+                v = hw->rsa_x[(reg - 0x600u) >> 2];
+            else if (reg == 0x800u)
+                v = hw->rsa_m_prime;
+            else if (reg == 0x804u)
+                v = hw->rsa_modexp_mode;
+            else if (reg == 0x80Cu)
+                v = hw->rsa_mult_mode;
+            else if (reg == 0x818u)
+                v = 1u; /* RSA_CLEAN = 1 */
+            else if (reg == 0x81Cu)
+                v = hw->rsa_int_raw;
+            *value = esp32_pack(v, addr, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg < 0x200u)
+            hw->rsa_m[reg >> 2] = wv;
+        else if (reg >= 0x200u && reg < 0x400u)
+            hw->rsa_z[(reg - 0x200u) >> 2] = wv;
+        else if (reg >= 0x400u && reg < 0x600u)
+            hw->rsa_y[(reg - 0x400u) >> 2] = wv;
+        else if (reg >= 0x600u && reg < 0x800u)
+            hw->rsa_x[(reg - 0x600u) >> 2] = wv;
+        else if (reg == 0x800u)
+            hw->rsa_m_prime = wv;
+        else if (reg == 0x804u)
+            hw->rsa_modexp_mode = wv & 0x7u;   /* 0..7 => (mode+1)*16 words (512..4096 bits) */
+        else if (reg == 0x808u && (wv & 1u)) { /* MODEXP_START: Z = X^Y mod M */
+            uint32_t words = (hw->rsa_modexp_mode + 1u) * 16u;
+            if (words > 128u) words = 128u;
+            esp_rsa_modexp(hw->rsa_z, hw->rsa_x, hw->rsa_y, hw->rsa_m, words);
+            hw->rsa_int_raw = 1u;
+        } else if (reg == 0x80Cu)
+            hw->rsa_mult_mode = wv & 0xFu;
+        else if (reg == 0x810u && (wv & 1u)) { /* MULT_START: mode 0..3 = mult, 8..11 = modmult */
+            uint32_t words = ((hw->rsa_mult_mode & 3u) + 1u) * 16u;
+            if (hw->rsa_mult_mode & 8u) {
+                if (words > 128u) words = 128u;
+                esp_rsa_modmult(hw->rsa_z, hw->rsa_x, hw->rsa_y, hw->rsa_m, words);
+            } else {
+                if (words > 64u) words = 64u;
+                esp_rsa_mult(hw->rsa_z, hw->rsa_x, hw->rsa_y, words);
+            }
+            hw->rsa_int_raw = 1u;
+        } else if (reg == 0x814u && (wv & 1u))
+            hw->rsa_int_raw = 0u;
+        return EMU_OK;
+    }
 
     /* SHA (0x3FF03000) via esp_common */
     if (block == 0x3FF03000u) {
@@ -428,8 +485,20 @@ static emu_result_t esp32_access_periph(esp32_device_t *hw, emu_access_t op, uin
         return EMU_OK;
     }
 
-    /* LEDC (0x3FF59000), MCPWM0/1 (0x3FF5E000/0x3FF6C000), RMT (0x3FF56000), PCNT (0x3FF57000) */
+    /* LEDC (0x3FF59000) — functional 4-timer PWM generator + 16 channels */
     if (block == 0x3FF59000u) {
+        if (reg >= 0x140u && reg < 0x160u) {
+            unsigned t = ((reg - 0x140u) >> 3) & 3u;
+            if (op == EMU_READ)
+                *value = esp32_pack((reg & 4u) ? hw->ledc_timer_cnt[t] : hw->ledc_timer_conf[t], addr, width);
+            else if (!(reg & 4u))
+                hw->ledc_timer_conf[t] = (uint32_t)*value;
+            return EMU_OK;
+        }
+        if (reg == 0x190u) {
+            if (op == EMU_READ) *value = esp32_pack(hw->ledc_out_mask, addr, width);
+            return EMU_OK;
+        }
         unsigned ch = (reg >> 4) & 15u;
         if (op == EMU_READ)
             *value = esp32_pack((reg & 0xCu) == 0x4u ? hw->ledc_ch_duty[ch] : hw->ledc_ch_conf[ch], addr, width);
@@ -439,39 +508,130 @@ static emu_result_t esp32_access_periph(esp32_device_t *hw, emu_access_t op, uin
             hw->ledc_ch_conf[ch] = (uint32_t)*value;
         return EMU_OK;
     }
+    /* MCPWM0/1 (0x3FF5E000 / 0x3FF6C000) — functional timer, compare, dead-time & fault trip */
     if (block == 0x3FF5E000u || block == 0x3FF6C000u) {
         unsigned m = (block == 0x3FF6C000u) ? 1u : 0u;
         unsigned i = (reg >> 2) & 7u;
-        if (op == EMU_READ)
-            *value = esp32_pack(hw->mcpwm_cfg[m][i], addr, width);
-        else
-            hw->mcpwm_cfg[m][i] = (uint32_t)*value;
+        if (op == EMU_READ) {
+            uint32_t v = (reg == 0x20u)   ? hw->mcpwm_cnt[m]
+                         : (reg == 0x24u) ? hw->mcpwm_out_mask[m]
+                         : (reg == 0x28u) ? hw->mcpwm_fault[m]
+                                          : hw->mcpwm_cfg[m][i];
+            *value = esp32_pack(v, addr, width);
+        } else {
+            uint32_t wv = (uint32_t)*value;
+            if (reg == 0x28u) {
+                hw->mcpwm_fault[m] = wv;
+                if (wv & 1u) hw->mcpwm_out_mask[m] = 0u;
+            } else
+                hw->mcpwm_cfg[m][i] = wv;
+        }
         return EMU_OK;
     }
+    /* RMT (0x3FF56000) — functional 8-channel 64-word RAM + TX completion */
     if (block == 0x3FF56000u) {
+        if (reg >= 0x800u && reg < 0x1000u) {
+            unsigned widx = (reg - 0x800u) >> 2;
+            unsigned ch = (widx >> 6) & 7u;
+            unsigned slot = widx & 63u;
+            if (op == EMU_READ)
+                *value = esp32_pack(hw->rmt_mem[ch][slot], addr, width);
+            else
+                hw->rmt_mem[ch][slot] = (uint32_t)*value;
+            return EMU_OK;
+        }
+        if (reg == 0x0A0u) {
+            if (op == EMU_READ) *value = esp32_pack(hw->rmt_int_raw, addr, width);
+            return EMU_OK;
+        }
+        if (reg == 0x0A8u) {
+            if (op == EMU_READ)
+                *value = esp32_pack(hw->rmt_int_ena, addr, width);
+            else
+                hw->rmt_int_ena = (uint32_t)*value;
+            return EMU_OK;
+        }
+        if (reg == 0x0ACu) {
+            if (op == EMU_WRITE) hw->rmt_int_raw &= ~(uint32_t)*value;
+            return EMU_OK;
+        }
         unsigned i = (reg >> 2) & 7u;
         if (op == EMU_READ)
             *value = esp32_pack(hw->rmt_ch_conf[i], addr, width);
-        else
-            hw->rmt_ch_conf[i] = (uint32_t)*value;
+        else {
+            uint32_t wv = (uint32_t)*value;
+            hw->rmt_ch_conf[i] = wv & ~1u;
+            if (wv & 1u) hw->rmt_int_raw |= (1u << (i * 3u)); /* TX_END_INT_RAW */
+        }
         return EMU_OK;
     }
+    /* PCNT (0x3FF57000) — functional 8-unit signed 16-bit pulse counter with limits */
     if (block == 0x3FF57000u) {
-        unsigned i = (reg >> 2) & 7u;
+        if (reg >= 0x60u && reg < 0x80u) {
+            unsigned u = (reg - 0x60u) >> 2;
+            if (op == EMU_READ) *value = esp32_pack((uint16_t)hw->pcnt_cnt[u], addr, width);
+            return EMU_OK;
+        }
+        if (reg >= 0x80u && reg < 0xA0u) {
+            unsigned u = (reg - 0x80u) >> 2;
+            if (op == EMU_READ) *value = esp32_pack(hw->pcnt_status[u], addr, width);
+            return EMU_OK;
+        }
+        if (reg == 0xB0u && op == EMU_WRITE) { /* PCNT_CTRL: clear/pause bits */
+            uint32_t wv = (uint32_t)*value;
+            for (unsigned u = 0u; u < 8u; ++u) {
+                if (wv & (1u << (u * 2u))) {
+                    hw->pcnt_cnt[u] = 0;
+                    hw->pcnt_status[u] = 0u;
+                }
+            }
+            return EMU_OK;
+        }
+        unsigned u = (reg >> 2) & 7u;
         if (op == EMU_READ)
-            *value = esp32_pack(reg >= 0x60u ? hw->pcnt_cnt[i] : hw->pcnt_conf[i], addr, width);
+            *value = esp32_pack(reg >= 0x20u ? hw->pcnt_limit[u] : hw->pcnt_conf[u], addr, width);
+        else if (reg >= 0x20u)
+            hw->pcnt_limit[u] = (uint32_t)*value;
         else
-            hw->pcnt_conf[i] = (uint32_t)*value;
+            hw->pcnt_conf[u] = (uint32_t)*value;
         return EMU_OK;
     }
 
-    /* I2C0/1 (0x3FF53000/0x3FF67000), I2S0/1 (0x3FF4F000/0x3FF6D000), TWAI (0x3FF6B000), SDMMC (0x3FF68000), EMAC (0x3FF69000) */
+    /* I2C0/1 (0x3FF53000/0x3FF67000) — functional TX/RX FIFO + command completion */
     if (block == 0x3FF53000u || block == 0x3FF67000u) {
         unsigned i = (block == 0x3FF67000u) ? 1u : 0u;
-        if (op == EMU_READ)
-            *value = esp32_pack(reg == 0x08u ? hw->i2c_sr[i] : hw->i2c_ctr[i], addr, width);
-        else
-            hw->i2c_ctr[i] = (uint32_t)*value;
+        if (op == EMU_READ) {
+            uint32_t v = 0u;
+            if (reg == 0x04u)
+                v = hw->i2c_ctr[i];
+            else if (reg == 0x08u)
+                v = hw->i2c_sr[i] | ((hw->i2c_rx[i].count & 0x3Fu) << 8) | ((hw->i2c_tx[i].count & 0x3Fu) << 18);
+            else if (reg == 0x1Cu) {
+                int32_t b = esp_fifo_pop(&hw->i2c_rx[i]);
+                v = b >= 0 ? (uint32_t)b : 0u;
+            } else if (reg == 0x20u)
+                v = hw->i2c_int_raw[i];
+            else if (reg == 0x28u)
+                v = hw->i2c_int_ena[i];
+            *value = esp32_pack(v, addr, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x04u) {
+            hw->i2c_ctr[i] = wv & ~(1u << 5);
+            if (wv & (1u << 5)) { /* TRANS_START: complete transfer & loopback if enabled */
+                if (wv & (1u << 4)) {
+                    int32_t b;
+                    while ((b = esp_fifo_pop(&hw->i2c_tx[i])) >= 0) esp_fifo_push(&hw->i2c_rx[i], (uint8_t)b);
+                }
+                hw->i2c_int_raw[i] |= (1u << 3) | (1u << 7); /* END_DETECT | TRANS_COMPLETE */
+            }
+        } else if (reg == 0x1Cu)
+            esp_fifo_push(&hw->i2c_tx[i], (uint8_t)(wv & 0xFFu));
+        else if (reg == 0x24u)
+            hw->i2c_int_raw[i] &= ~wv;
+        else if (reg == 0x28u)
+            hw->i2c_int_ena[i] = wv;
         return EMU_OK;
     }
     if (block == 0x3FF4F000u || block == 0x3FF6D000u) {
@@ -511,10 +671,35 @@ static emu_result_t esp32_access_periph(esp32_device_t *hw, emu_access_t op, uin
     }
     if (block == 0x3FF73000u || block == 0x3FF71000u) {
         esp_wifi_bt_t *w = (block == 0x3FF73000u) ? &hw->wifi : &hw->bt;
-        if (op == EMU_READ)
-            *value = esp32_pack(reg == 0x00u ? w->ctrl : (w->attached ? 1u : 0x80000000u), addr, width);
-        else if (reg == 0x00u)
-            w->ctrl = (uint32_t)*value;
+        if (reg >= 0x100u && reg < 0x200u) {
+            uint32_t off = reg - 0x100u + (addr & 3u);
+            if (off + width > ESP_WIFI_MAX_PKT) return EMU_FAULT;
+            if (op == EMU_READ) {
+                uint64_t v = 0u;
+                for (unsigned i = 0u; i < width; ++i) v |= (uint64_t)hw->wifi_buf[off + i] << (8u * i);
+                *value = v;
+            } else {
+                for (unsigned i = 0u; i < width; ++i) hw->wifi_buf[off + i] = (uint8_t)(*value >> (8u * i));
+            }
+            return EMU_OK;
+        }
+        if (op == EMU_READ) {
+            uint32_t st = w->attached ? (1u | (w->tx_count ? 2u : 0u) | (w->rx_count ? 4u : 0u)) : 0x80000000u;
+            uint32_t v = (reg == 0x00u) ? w->ctrl : (reg == 0x04u) ? st : (reg == 0x08u) ? (w->rx_count ? w->rx_len[w->rx_tail] : 0u) : 0u;
+            *value = esp32_pack(v, addr, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x00u) {
+            w->ctrl = wv;
+            if (w->attached && (wv & 1u)) { /* TX submit: bits [15:8] = len */
+                uint32_t len = (wv >> 8) & 0xFFu;
+                if (len == 0u) len = 1u;
+                esp_wifi_push_pkt(w->tx_pkt, w->tx_len, &w->tx_head, &w->tx_count, hw->wifi_buf, len);
+            } else if (w->attached && (wv & 2u)) { /* RX pop into wifi_buf */
+                esp_wifi_pop_pkt(w->rx_pkt, w->rx_len, &w->rx_tail, &w->rx_count, hw->wifi_buf, ESP_WIFI_MAX_PKT);
+            }
+        }
         return EMU_OK;
     }
     if (block == 0x3FF75000u && reg == 0x144u) {
@@ -621,6 +806,40 @@ static void esp32_advance_bus(void *ctx, const emu_bus_t *bus, uint64_t elapsed_
                 if (hw->timg[g].t0_config & (1u << 29))
                     hw->timg[g].t0_cnt = ((uint64_t)hw->timg[g].t0_loadhi << 32) | hw->timg[g].t0_loadlo;
                 esp32_route_irq(hw, g ? ESP32_SRC_TIMG1_T0 : ESP32_SRC_TIMG0_T0, (hw->timg[g].int_raw & hw->timg[g].int_ena) != 0u);
+            }
+        }
+    }
+    /* LEDC timed PWM counters & channel duty comparison */
+    uint32_t ledc_out = 0u;
+    for (unsigned t = 0u; t < 4u; ++t) {
+        uint32_t bits = hw->ledc_timer_conf[t] & 0x1Fu;
+        if (bits > 0u && bits <= 20u) {
+            uint32_t period = 1u << bits;
+            hw->ledc_timer_cnt[t] = (hw->ledc_timer_cnt[t] + (uint32_t)elapsed_ticks) % period;
+        }
+    }
+    for (unsigned ch = 0u; ch < 16u; ++ch) {
+        if (hw->ledc_ch_conf[ch] & (1u << 2)) {
+            unsigned t = hw->ledc_ch_conf[ch] & 3u;
+            uint32_t duty = hw->ledc_ch_duty[ch] >> 4;
+            if (hw->ledc_timer_cnt[t] < duty) ledc_out |= (1u << ch);
+        }
+    }
+    hw->ledc_out_mask = ledc_out;
+    /* MCPWM0/1 timer, compare, dead-time & fault trip */
+    for (unsigned m = 0u; m < 2u; ++m) {
+        uint32_t period = hw->mcpwm_cfg[m][1] & 0xFFFFu;
+        uint32_t cmp = hw->mcpwm_cfg[m][2] & 0xFFFFu;
+        uint32_t dt = hw->mcpwm_cfg[m][3] & 0xFFu;
+        if ((hw->mcpwm_cfg[m][0] & 1u) && period > 0u) {
+            hw->mcpwm_cnt[m] = (hw->mcpwm_cnt[m] + (uint32_t)elapsed_ticks) % period;
+            if (hw->mcpwm_fault[m] & 1u) {
+                hw->mcpwm_out_mask[m] = 0u;
+            } else {
+                uint32_t cnt = hw->mcpwm_cnt[m];
+                uint32_t out_a = (cnt >= dt && cnt < cmp) ? 1u : 0u;
+                uint32_t out_b = (cnt >= cmp + dt && cnt < period) ? 2u : 0u;
+                hw->mcpwm_out_mask[m] = out_a | out_b;
             }
         }
     }

@@ -43,7 +43,7 @@
     { "id": "WIFI_MAC",        "base": "0x60033000", "size": "0x1000", "sources": [0],  "status": "partial", "notes": "Reusable virtual packet TX/RX interface; explicit err_no_radio when unattached; RF PHY out of scope" },
     { "id": "AES",             "base": "0x6003A000", "size": "0x1000", "sources": [],   "status": "implemented", "notes": "FIPS-197 AES-128 ECB hardware accelerator" },
     { "id": "SHA",             "base": "0x6003B000", "size": "0x1000", "sources": [],   "status": "implemented", "notes": "FIPS 180-4 SHA-256 hardware accelerator" },
-    { "id": "RSA",             "base": "0x6003C000", "size": "0x1000", "sources": [],   "status": "unimplemented", "notes": "Explicit EMU_FAULT on access; big-integer modular exponentiation open" },
+    { "id": "RSA",             "base": "0x6003C000", "size": "0x1000", "sources": [],   "status": "implemented",   "notes": "Big-integer MODEXP / MODMULT / MULT up to 3072-bit via shared src/esp_common.h" },
     { "id": "DS",              "base": "0x6003D000", "size": "0x1000", "sources": [],   "status": "unimplemented", "notes": "Explicit EMU_FAULT on access; digital signature peripheral open" },
     { "id": "HMAC",            "base": "0x6003E000", "size": "0x1000", "sources": [],   "status": "implemented", "notes": "FIPS 198-1 HMAC-SHA256 hardware accelerator using eFuse key" },
     { "id": "GDMA",            "base": "0x6003F000", "size": "0x1000", "sources": [44, 45, 46], "status": "implemented" },

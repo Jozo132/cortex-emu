@@ -59,10 +59,73 @@ async function run() {
 
         // PSRAM disabled -> explicit EMU_FAULT
         assert.throws(() => m.read(0, 0x3f800000, 4), /Memory read failed/);
-        // Unimplemented RSA accelerator (0x3FF02000) -> explicit EMU_FAULT
-        assert.throws(() => m.read(0, 0x3ff02000, 4), /Memory read failed/);
         // Absent USB Serial/JTAG / unmapped peripheral -> explicit EMU_FAULT
         assert.throws(() => m.read(0, 0x3ff7f000, 4), /Memory read failed/);
+
+        // Real RSA-512 MODEXP on ESP32 (0x3FF02000): 65^17 mod 3233 = 2790, 2790^2753 mod 3233 = 65
+        m.write(0, 0x3ff02804, 4, 0n); // mode=0 -> 16 words (512-bit)
+        m.write(0, 0x3ff02000, 4, 3233n); // M[0]
+        m.write(0, 0x3ff02600, 4, 65n);   // X[0]
+        m.write(0, 0x3ff02400, 4, 17n);   // Y[0]
+        m.write(0, 0x3ff02808, 4, 1n);    // MODEXP_START
+        assert.strictEqual(m.read(0, 0x3ff02200, 4), 2790n);
+        assert.strictEqual(m.read(0, 0x3ff0281c, 4), 1n);
+        m.write(0, 0x3ff02600, 4, 2790n);
+        m.write(0, 0x3ff02400, 4, 2753n);
+        m.write(0, 0x3ff02808, 4, 1n);
+        assert.strictEqual(m.read(0, 0x3ff02200, 4), 65n);
+
+        // Functional LEDC, MCPWM (dead-time + fault trip), RMT, PCNT, I2C loopback
+        m.write(0, 0x3ff59140, 4, 4n);      // LEDC timer0 4-bit period (16)
+        m.write(0, 0x3ff59004, 4, 8n << 4n); // LEDC ch0 duty=8 (50%)
+        m.write(0, 0x3ff59000, 4, 4n);      // LEDC ch0 SIG_OUT_EN, timer0
+        m.write(0, 0x3ff5e004, 4, 20n);     // MCPWM0 period=20
+        m.write(0, 0x3ff5e008, 4, 10n);     // MCPWM0 cmp=10
+        m.write(0, 0x3ff5e00c, 4, 2n);      // MCPWM0 dead-time=2
+        m.write(0, 0x3ff5e000, 4, 1n);      // MCPWM0 enable
+        m.write(0, 0x40080000, 4, 0xf03df03dn); // NOP.N x6
+        m.write(0, 0x40080004, 4, 0xf03df03dn);
+        m.write(0, 0x40080008, 4, 0xf03df03dn);
+        m.resetCpu(0, 0x40080000);
+        for (let i = 0; i < 4; i++) m.step();
+        assert.strictEqual(m.read(0, 0x3ff59190, 4) & 1n, 1n); // LEDC ch0 high during first half
+        assert.strictEqual(m.read(0, 0x3ff5e024, 4) & 1n, 1n); // MCPWM0 out_a high after dead-time
+        m.write(0, 0x3ff5e028, 4, 1n);      // MCPWM0 fault trip
+        m.step();
+        assert.strictEqual(m.read(0, 0x3ff5e024, 4), 0n);      // Fault forces outputs low
+
+        // RMT TX completion & RAM
+        m.write(0, 0x3ff56800, 4, 0x80100020n);
+        assert.strictEqual(m.read(0, 0x3ff56800, 4), 0x80100020n);
+        m.write(0, 0x3ff56000, 4, 1n); // ch0 TX_START
+        assert.strictEqual(m.read(0, 0x3ff560a0, 4) & 1n, 1n);
+
+        // PCNT pulse counting & high-limit wrap
+        m.write(0, 0x3ff57020, 4, 5n); // unit 0 high limit = 5
+        m.esp32PcntPulse(0, 3);
+        assert.strictEqual(m.read(0, 0x3ff57060, 4), 3n);
+        m.esp32PcntPulse(0, 2); // hits high limit 5 -> wraps to 0 & sets status bit 5
+        assert.strictEqual(m.read(0, 0x3ff57060, 4), 0n);
+        assert.strictEqual((m.read(0, 0x3ff57080, 4) >> 5n) & 1n, 1n);
+
+        // I2C0 FIFO loopback transfer
+        m.write(0, 0x3ff5301c, 4, 0x5an);
+        m.write(0, 0x3ff53004, 4, (1n << 5n) | (1n << 4n)); // TRANS_START + loopback
+        assert.strictEqual(m.read(0, 0x3ff5301c, 4), 0x5an);
+        assert.strictEqual((m.read(0, 0x3ff53020, 4) >> 3n) & 1n, 1n);
+
+        // Deterministic virtual Wi-Fi packet exchange: ESP32 TX -> ESP8266 RX
+        const m8266 = EmuMachine.createEsp8266(ex, 1024 * 1024, 80000000);
+        m.esp32WirelessAttach(true, true);
+        m8266.esp8266WifiAttach(true);
+        m.write(0, 0x3ff73100, 4, 0x34333231n); // "1234"
+        m.write(0, 0x3ff73000, 4, (4n << 8n) | 1n); // TX 4 bytes
+        const pkt = m.esp32WifiPopTx(64);
+        assert.ok(pkt && pkt.length === 4 && pkt[0] === 0x31 && pkt[3] === 0x34);
+        assert.strictEqual(m8266.esp8266WifiPushRx(pkt), 0);
+        m8266.write(0, 0x3ff20000, 4, 2n); // RX pop into wifi_buf
+        assert.strictEqual(m8266.read(0, 0x3ff20100, 4), 0x34333231n);
+        m8266.destroy();
         m.destroy();
     }
 

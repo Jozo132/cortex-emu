@@ -70,9 +70,11 @@ typedef struct {
     uint32_t mmu_pro[ESP32_MMU_ENTRIES];
     uint32_t mmu_app[ESP32_MMU_ENTRIES];
 
-    /* Crypto (AES & SHA via esp_common; RSA intentionally returns EMU_FAULT) */
+    /* Crypto (AES, SHA, RSA up to 4096-bit / 128 words via esp_common) */
     uint32_t aes_mode, aes_key[8], aes_text[4];
     uint32_t sha_text[32], sha_hash[16], sha_busy;
+    uint32_t rsa_m[128], rsa_z[128], rsa_y[128], rsa_x[128];
+    uint32_t rsa_m_prime, rsa_modexp_mode, rsa_mult_mode, rsa_int_raw;
 
     /* UART0..2 */
     esp_fifo_t uart_tx[3], uart_rx[3];
@@ -96,11 +98,14 @@ typedef struct {
     } timg[2];
 
     /* LEDC, MCPWM0/1, RMT, PCNT, I2C0/1, I2S0/1, TWAI, SDMMC, EMAC, SENS(ADC/DAC), RTC_CNTL, EFUSE, RNG, Wi-Fi/BT */
-    uint32_t ledc_ch_conf[16], ledc_ch_duty[16];
-    uint32_t mcpwm_cfg[2][8];
-    uint32_t rmt_ch_conf[8];
-    uint32_t pcnt_conf[8], pcnt_cnt[8];
-    uint32_t i2c_ctr[2], i2c_sr[2];
+    uint32_t ledc_ch_conf[16], ledc_ch_duty[16], ledc_timer_conf[4], ledc_timer_cnt[4], ledc_out_mask;
+    uint32_t mcpwm_cfg[2][8], mcpwm_cnt[2], mcpwm_out_mask[2], mcpwm_fault[2];
+    uint32_t rmt_ch_conf[8], rmt_int_raw, rmt_int_ena;
+    uint32_t rmt_mem[8][64];
+    uint32_t pcnt_conf[8], pcnt_limit[8], pcnt_status[8];
+    int16_t pcnt_cnt[8];
+    uint32_t i2c_ctr[2], i2c_sr[2], i2c_int_raw[2], i2c_int_ena[2];
+    esp_fifo_t i2c_tx[2], i2c_rx[2];
     uint32_t i2s_conf[2];
     uint32_t twai_mode, twai_status;
     uint32_t sdmmc_ctrl, emac_ctrl;
@@ -109,6 +114,7 @@ typedef struct {
     uint32_t efuse_blk0[8];
     uint32_t rng_state;
     esp_wifi_bt_t wifi, bt;
+    uint8_t wifi_buf[ESP_WIFI_MAX_PKT];
 } esp32_device_t;
 
 extern const emu_device_ops_t esp32_device_ops;

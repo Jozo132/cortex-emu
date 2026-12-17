@@ -147,3 +147,15 @@ uint32_t emu_esp8266_get_rom_missing(const emu_machine_t *m) {
     const esp8266_device_t *hw = esp8266_hw_const(m);
     return hw ? hw->rom_missing : 0u;
 }
+
+emu_result_t emu_esp8266_wifi_push_rx(emu_machine_t *m, const void *data, uint32_t len) {
+    esp8266_device_t *hw = esp8266_hw(m);
+    if (!hw || !hw->wifi.attached) return EMU_INVALID;
+    return esp_wifi_push_pkt(hw->wifi.rx_pkt, hw->wifi.rx_len, &hw->wifi.rx_head, &hw->wifi.rx_count, data, len) ? EMU_OK : EMU_BUSY;
+}
+
+int32_t emu_esp8266_wifi_pop_tx(emu_machine_t *m, void *out, uint32_t max_len) {
+    esp8266_device_t *hw = esp8266_hw(m);
+    if (!hw || !hw->wifi.attached) return -1;
+    return esp_wifi_pop_pkt(hw->wifi.tx_pkt, hw->wifi.tx_len, &hw->wifi.tx_tail, &hw->wifi.tx_count, out, max_len);
+}

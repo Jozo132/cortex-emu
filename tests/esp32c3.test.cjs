@@ -111,11 +111,20 @@ test('ESP32-C3: memory aliases (IRAM/DRAM/MMU), explicit missing ROM fault, unma
         assert.equal(m.read(0, 0x42000000, 4), 0xdeadbeefn);
         m.write(0, 0x600c5000, 4, 0n); // Restore identity map
 
-        // 4. Unmapped peripheral & unimplemented RSA/DS crypto blocks return EMU_FAULT (-3)
+        // 4. Unmapped peripheral & unimplemented DS crypto block return EMU_FAULT (-3); RSA (0x6003C000) is functional
         assert.throws(() => m.read(0, 0x60050000, 4), /Memory read failed: -3/);
         assert.equal(m.write(0, 0x60050000, 4, 1n), -3);
-        assert.throws(() => m.read(0, 0x6003c804, 4), /Memory read failed: -3/); // RSA explicitly unimplemented
-        assert.equal(m.write(0, 0x6003c800, 4, 1n), -3);
+        // Real RSA MODEXP on ESP32-C3: 65^17 mod 3233 = 2790, then 2790^2753 mod 3233 = 65
+        m.write(0, 0x6003c804, 4, 0n); // mode = 0 (1 word)
+        m.write(0, 0x6003c000, 4, 3233n); // M
+        m.write(0, 0x6003c600, 4, 65n);   // X
+        m.write(0, 0x6003c400, 4, 17n);   // Y
+        m.write(0, 0x6003c80c, 4, 1n);    // SET_START_MODEXP
+        assert.equal(m.read(0, 0x6003c200, 4), 2790n);
+        m.write(0, 0x6003c600, 4, 2790n);
+        m.write(0, 0x6003c400, 4, 2753n);
+        m.write(0, 0x6003c80c, 4, 1n);
+        assert.equal(m.read(0, 0x6003c200, 4), 65n);
         assert.throws(() => m.read(0, 0x6003d000, 4), /Memory read failed: -3/); // DS explicitly unimplemented
         assert.equal(m.write(0, 0x6003d000, 4, 1n), -3);
 

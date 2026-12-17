@@ -90,12 +90,38 @@ static emu_result_t esp8266_access_periph(esp8266_device_t *hw, emu_access_t op,
     /* Wi-Fi virtual interface (0x3FF20000..0x3FF20FFF, Wi-Fi only — no BT on ESP8266) */
     if (addr >= 0x3FF20000u && addr < 0x3FF21000u) {
         uint32_t reg = (addr - 0x3FF20000u) & ~3u;
+        if (reg >= 0x100u && reg < 0x200u) {
+            uint32_t off = reg - 0x100u + (addr & 3u);
+            if (off + width > ESP_WIFI_MAX_PKT) return EMU_FAULT;
+            if (op == EMU_READ) {
+                uint64_t v = 0u;
+                for (unsigned i = 0u; i < width; ++i) v |= (uint64_t)hw->wifi_buf[off + i] << (8u * i);
+                *value = v;
+            } else {
+                for (unsigned i = 0u; i < width; ++i) hw->wifi_buf[off + i] = (uint8_t)(*value >> (8u * i));
+            }
+            return EMU_OK;
+        }
         if (op == EMU_READ) {
-            uint32_t v = (reg == 0x00u) ? hw->wifi.ctrl : (reg == 0x04u) ? (hw->wifi.attached ? 1u : 0x80000000u) : 0u;
+            uint32_t st = hw->wifi.attached ? (1u | (hw->wifi.tx_count ? 2u : 0u) | (hw->wifi.rx_count ? 4u : 0u)) : 0x80000000u;
+            uint32_t v = (reg == 0x00u)   ? hw->wifi.ctrl
+                         : (reg == 0x04u) ? st
+                         : (reg == 0x08u) ? (hw->wifi.rx_count ? hw->wifi.rx_len[hw->wifi.rx_tail] : 0u)
+                                          : 0u;
             *value = esp8266_pack(v, addr, width);
             return EMU_OK;
         }
-        if (reg == 0x00u) hw->wifi.ctrl = (uint32_t)*value;
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x00u) {
+            hw->wifi.ctrl = wv;
+            if (hw->wifi.attached && (wv & 1u)) {
+                uint32_t len = (wv >> 8) & 0xFFu;
+                if (len == 0u) len = 1u;
+                esp_wifi_push_pkt(hw->wifi.tx_pkt, hw->wifi.tx_len, &hw->wifi.tx_head, &hw->wifi.tx_count, hw->wifi_buf, len);
+            } else if (hw->wifi.attached && (wv & 2u)) {
+                esp_wifi_pop_pkt(hw->wifi.rx_pkt, hw->wifi.rx_len, &hw->wifi.rx_tail, &hw->wifi.rx_count, hw->wifi_buf, ESP_WIFI_MAX_PKT);
+            }
+        }
         return EMU_OK;
     }
 
@@ -274,11 +300,22 @@ static emu_result_t esp8266_access_periph(esp8266_device_t *hw, emu_access_t op,
     }
     if (block == 0x60000900u) {
         if (op == EMU_READ)
-            *value = esp8266_pack(reg == 0x00u ? hw->wdt_ctl : reg == 0x04u ? hw->wdt_op : hw->wdt_op_nd, addr, width);
-        else if (reg == 0x00u)
+            *value = esp8266_pack(reg == 0x00u   ? hw->wdt_ctl
+                                  : reg == 0x04u ? hw->wdt_op
+                                  : reg == 0x14u ? hw->wdt_expired
+                                                 : hw->wdt_op_nd,
+                                  addr, width);
+        else if (reg == 0x00u) {
             hw->wdt_ctl = (uint32_t)*value;
-        else if (reg == 0x04u)
+            if (hw->wdt_ctl & 1u) hw->wdt_cnt = hw->wdt_op ? hw->wdt_op : 1000u;
+        } else if (reg == 0x04u) {
             hw->wdt_op = (uint32_t)*value;
+            hw->wdt_cnt = hw->wdt_op;
+        } else if (reg == 0x14u && ((uint32_t)*value == 0x73u)) { /* WDT feed */
+            hw->wdt_cnt = hw->wdt_op ? hw->wdt_op : 1000u;
+            hw->wdt_expired = 0u;
+            esp8266_irq(hw, ESP8266_IRQ_WDT, 0);
+        }
         return EMU_OK;
     }
     if (block == 0x60000B00u) {
@@ -340,6 +377,15 @@ static void esp8266_advance_bus(void *ctx, const emu_bus_t *bus, uint64_t elapse
     if (!hw || !elapsed_ticks) return;
 
     /* FRC1 (23-bit down counter) */
+    if (hw->wdt_ctl & 1u) {
+        if (elapsed_ticks >= hw->wdt_cnt) {
+            hw->wdt_cnt = 0u;
+            hw->wdt_expired = 1u;
+            esp8266_irq(hw, ESP8266_IRQ_WDT, 1);
+        } else {
+            hw->wdt_cnt -= (uint32_t)elapsed_ticks;
+        }
+    }
     if (hw->frc1_ctrl & (1u << 7)) {
         uint32_t div = ((hw->frc1_ctrl >> 2) & 3u) == 1u ? 16u : ((hw->frc1_ctrl >> 2) & 3u) == 2u ? 256u : 1u;
         uint64_t tot = (uint64_t)hw->frc1_div_acc + elapsed_ticks;

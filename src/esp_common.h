@@ -192,4 +192,139 @@ static inline void esp_hmac_sha256_finish(const uint32_t inner_h[8], const uint3
     esp_sha256_compress(out_h, outer_blk);
 }
 
+/* Reusable virtual Wi-Fi / BT packet queue helpers (deterministic host/device packet exchange). */
+static inline int esp_wifi_push_pkt(uint8_t pkts[ESP_WIFI_QUEUE_DEPTH][ESP_WIFI_MAX_PKT], uint16_t lens[ESP_WIFI_QUEUE_DEPTH],
+                                    uint32_t *head, uint32_t *count, const void *data, uint32_t len) {
+    if (!data || len == 0u || len > ESP_WIFI_MAX_PKT || *count >= ESP_WIFI_QUEUE_DEPTH) return 0;
+    memcpy(pkts[*head], data, len);
+    lens[*head] = (uint16_t)len;
+    *head = (*head + 1u) % ESP_WIFI_QUEUE_DEPTH;
+    (*count)++;
+    return 1;
+}
+
+static inline int32_t esp_wifi_pop_pkt(uint8_t pkts[ESP_WIFI_QUEUE_DEPTH][ESP_WIFI_MAX_PKT], uint16_t lens[ESP_WIFI_QUEUE_DEPTH],
+                                       uint32_t *tail, uint32_t *count, void *out, uint32_t max_len) {
+    if (!out || *count == 0u) return -1;
+    uint32_t len = lens[*tail];
+    if (len > max_len) len = max_len;
+    memcpy(out, pkts[*tail], len);
+    *tail = (*tail + 1u) % ESP_WIFI_QUEUE_DEPTH;
+    (*count)--;
+    return (int32_t)len;
+}
+
+/* Exact big-integer RSA accelerator primitives (little-endian 32-bit limbs, up to 128 words = 4096 bits).
+   Shared by ESP32 (0x3FF02000) and ESP32-C3 (0x6003C000) RSA hardware blocks. */
+#define ESP_RSA_MAX_WORDS 128u
+
+static inline int esp_bn_cmp(const uint32_t *a, const uint32_t *b, uint32_t n) {
+    for (uint32_t i = n; i-- > 0u;) {
+        if (a[i] != b[i]) return a[i] > b[i] ? 1 : -1;
+    }
+    return 0;
+}
+
+static inline void esp_bn_sub_inplace(uint32_t *a, const uint32_t *b, uint32_t n) {
+    uint64_t borrow = 0u;
+    for (uint32_t i = 0u; i < n; ++i) {
+        uint64_t ai = a[i];
+        uint64_t bi = (uint64_t)b[i] + borrow;
+        a[i] = (uint32_t)(ai - bi);
+        borrow = ai < bi ? 1u : 0u;
+    }
+}
+
+/* Compute out = (a * b) mod m (all n-word little-endian integers, n <= ESP_RSA_MAX_WORDS). */
+static inline void esp_rsa_modmult(uint32_t *out, const uint32_t *a, const uint32_t *b, const uint32_t *m, uint32_t n) {
+    if (n == 0u || n > ESP_RSA_MAX_WORDS) return;
+    int m_zero = 1;
+    for (uint32_t i = 0u; i < n; ++i) {
+        if (m[i]) {
+            m_zero = 0;
+            break;
+        }
+    }
+    if (m_zero) {
+        memset(out, 0, n * sizeof(uint32_t));
+        return;
+    }
+    uint32_t prod[ESP_RSA_MAX_WORDS * 2u];
+    memset(prod, 0, 2u * n * sizeof(uint32_t));
+    for (uint32_t i = 0u; i < n; ++i) {
+        uint64_t carry = 0u;
+        for (uint32_t j = 0u; j < n; ++j) {
+            uint64_t cur = (uint64_t)prod[i + j] + (uint64_t)a[i] * (uint64_t)b[j] + carry;
+            prod[i + j] = (uint32_t)cur;
+            carry = cur >> 32;
+        }
+        prod[i + n] = (uint32_t)carry;
+    }
+    /* Bitwise shift-and-subtract reduction mod m (exact for all n <= 128) */
+    uint32_t rem[ESP_RSA_MAX_WORDS + 1u];
+    memset(rem, 0, (n + 1u) * sizeof(uint32_t));
+    for (uint32_t bit = 2u * n * 32u; bit-- > 0u;) {
+        uint32_t carry = (prod[bit >> 5] >> (bit & 31u)) & 1u;
+        for (uint32_t i = 0u; i <= n; ++i) {
+            uint32_t next = rem[i] >> 31;
+            rem[i] = (rem[i] << 1) | carry;
+            carry = next;
+        }
+        if (rem[n] || esp_bn_cmp(rem, m, n) >= 0) {
+            uint64_t borrow = 0u;
+            for (uint32_t i = 0u; i < n; ++i) {
+                uint64_t ai = rem[i];
+                uint64_t bi = (uint64_t)m[i] + borrow;
+                rem[i] = (uint32_t)(ai - bi);
+                borrow = ai < bi ? 1u : 0u;
+            }
+            rem[n] -= (uint32_t)borrow;
+        }
+    }
+    memcpy(out, rem, n * sizeof(uint32_t));
+}
+
+/* Compute out = (base ^ exp) mod m (all n-word little-endian integers, n <= ESP_RSA_MAX_WORDS). */
+static inline void esp_rsa_modexp(uint32_t *out, const uint32_t *base, const uint32_t *exp, const uint32_t *m, uint32_t n) {
+    if (n == 0u || n > ESP_RSA_MAX_WORDS) return;
+    uint32_t acc[ESP_RSA_MAX_WORDS], cur[ESP_RSA_MAX_WORDS], tmp[ESP_RSA_MAX_WORDS];
+    memset(acc, 0, n * sizeof(uint32_t));
+    acc[0] = 1u;
+    if (esp_bn_cmp(acc, m, n) >= 0) esp_bn_sub_inplace(acc, m, n);
+    /* Reduce base mod m via modmult(base, 1, m) */
+    uint32_t one[ESP_RSA_MAX_WORDS];
+    memset(one, 0, n * sizeof(uint32_t));
+    one[0] = 1u;
+    esp_rsa_modmult(cur, base, one, m, n);
+    /* Find highest set bit of exp */
+    uint32_t top = n * 32u;
+    while (top > 0u && !((exp[(top - 1u) >> 5] >> ((top - 1u) & 31u)) & 1u)) top--;
+    for (uint32_t b = 0u; b < top; ++b) {
+        if ((exp[b >> 5] >> (b & 31u)) & 1u) {
+            esp_rsa_modmult(tmp, acc, cur, m, n);
+            memcpy(acc, tmp, n * sizeof(uint32_t));
+        }
+        if (b + 1u < top) {
+            esp_rsa_modmult(tmp, cur, cur, m, n);
+            memcpy(cur, tmp, n * sizeof(uint32_t));
+        }
+    }
+    memcpy(out, acc, n * sizeof(uint32_t));
+}
+
+/* Compute 2n-word product out = a * b (n <= ESP_RSA_MAX_WORDS / 2). */
+static inline void esp_rsa_mult(uint32_t *out, const uint32_t *a, const uint32_t *b, uint32_t n) {
+    if (n == 0u || n * 2u > ESP_RSA_MAX_WORDS) return;
+    memset(out, 0, 2u * n * sizeof(uint32_t));
+    for (uint32_t i = 0u; i < n; ++i) {
+        uint64_t carry = 0u;
+        for (uint32_t j = 0u; j < n; ++j) {
+            uint64_t cur = (uint64_t)out[i + j] + (uint64_t)a[i] * (uint64_t)b[j] + carry;
+            out[i + j] = (uint32_t)cur;
+            carry = cur >> 32;
+        }
+        out[i + n] = (uint32_t)carry;
+    }
+}
+
 #endif
