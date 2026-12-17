@@ -821,9 +821,13 @@ static int rv_csr_read_write(emu_riscv_cpu_t *cpu, uint32_t csr, uint32_t funct3
             if (!rv_is_qingke(cpu)) return 0;
             cur = cpu->mstatus & (RV_MSTATUS_MIE | RV_MSTATUS_MPIE);
             break;
-        case RV_CSR_QK_INTSYSCR:
-            if (!rv_is_qingke(cpu)) return 0;
-            cur = cpu->qk_intsyscr;
+        case 0x804u: /* QingKe INTSYSCR or ESP32-C3 MCPU_GPIO_IN */
+            if (rv_is_qingke(cpu))
+                cur = cpu->qk_intsyscr;
+            else if (rv_is_esp32c3(cpu))
+                cur = cpu->esp_gpio_in;
+            else
+                return 0;
             break;
         case RV_CSR_QK_CORECFGR:
             if (!rv_is_qingke(cpu)) return 0;
@@ -844,10 +848,6 @@ static int rv_csr_read_write(emu_riscv_cpu_t *cpu, uint32_t csr, uint32_t funct3
         case RV_CSR_ESP_MCPU_GPIO_OEN:
             if (!rv_is_esp32c3(cpu)) return 0;
             cur = cpu->esp_gpio_oen;
-            break;
-        case RV_CSR_ESP_MCPU_GPIO_IN:
-            if (!rv_is_esp32c3(cpu)) return 0;
-            cur = cpu->esp_gpio_in;
             break;
         case RV_CSR_ESP_MCPU_GPIO_OUT:
             if (!rv_is_esp32c3(cpu)) return 0;
@@ -928,16 +928,9 @@ static int rv_csr_read_write(emu_riscv_cpu_t *cpu, uint32_t csr, uint32_t funct3
         case RV_CSR_MENVCFGH: break;
         case RV_CSR_MIE: cpu->mie = next & (RV_MIE_MSIE | RV_MIE_MTIE | RV_MIE_MEIE); break;
         case RV_CSR_MTVEC:
-            if (rv_is_qingke(cpu)) cpu->mtvec = next;
-        elseESP_MPCER:
-            cpu->esp_mpcer = next;
-            break;
-        case RV_CSR_ESP_MPCMR: cpu->esp_mpcmr = next & 3u; break;
-        case RV_CSR_ESP_MPCCR: cpu->esp_mpccr = next; break;
-        case RV_CSR_ESP_MCPU_GPIO_OEN: cpu->esp_gpio_oen = next & 0xFFu; break;
-        case RV_CSR_ESP_MCPU_GPIO_IN: break;
-        case RV_CSR_ESP_MCPU_GPIO_OUT: cpu->esp_gpio_out = next & 0xFFu; break;
-        case RV_CSR_
+            if (rv_is_qingke(cpu))
+                cpu->mtvec = next;
+            else
                 cpu->mtvec = (next & ~3u) | ((next & 3u) == 1u ? 1u : 0u);
             break;
         case RV_CSR_MCOUNTEREN: cpu->mcounteren = next & 0x7u; break;
@@ -962,9 +955,16 @@ static int rv_csr_read_write(emu_riscv_cpu_t *cpu, uint32_t csr, uint32_t funct3
         case RV_CSR_QK_GINTENR:
             cpu->mstatus = (cpu->mstatus & ~(RV_MSTATUS_MIE | RV_MSTATUS_MPIE)) | (next & (RV_MSTATUS_MIE | RV_MSTATUS_MPIE));
             break;
-        case RV_CSR_QK_INTSYSCR: cpu->qk_intsyscr = next & 0x3Fu; break;
+        case 0x804u: /* QingKe INTSYSCR or ESP32-C3 MCPU_GPIO_IN (RO) */
+            if (rv_is_qingke(cpu)) cpu->qk_intsyscr = next & 0x3Fu;
+            break;
         case RV_CSR_QK_CORECFGR: cpu->qk_corecfgr = next; break;
         case RV_CSR_QK_CGCR: cpu->qk_cgcr = next; break;
+        case RV_CSR_ESP_MPCER: cpu->esp_mpcer = next; break;
+        case RV_CSR_ESP_MPCMR: cpu->esp_mpcmr = next & 3u; break;
+        case RV_CSR_ESP_MPCCR: cpu->esp_mpccr = next; break;
+        case RV_CSR_ESP_MCPU_GPIO_OEN: cpu->esp_gpio_oen = next & 0xFFu; break;
+        case RV_CSR_ESP_MCPU_GPIO_OUT: cpu->esp_gpio_out = next & 0xFFu; break;
         case RV_CSR_H3_PMPCFGM0: cpu->h3_pmpcfgm0 = next & ((1u << cpu->num_pmp) - 1u); break;
         case RV_CSR_H3_MEICONTEXT:
             cpu->h3_meicontext = next & 0x1F1F9FFFu;
@@ -1685,16 +1685,11 @@ emu_result_t riscv_cpu_init(emu_riscv_cpu_t *cpu, const emu_cpu_config_t *cfg, c
         cpu->num_pmp = (features & EMU_RISCV_FEATURE_PMP) ? 8u : 0u;
         cpu->num_ext_irqs = (features & EMU_RISCV_FEATURE_XH3IRQ) ? RV_H3_RP2350_IRQS : 0u;
         cpu->mvendorid = RV_H3_MVENDORID;
-        cpu->marchid = RV_H3(cfg->model == EMU_RISCV_MODEL_QINGKE_V4) ? RV_QK_V4F_IRQS : RV_QK_MAX_IRQS;
-        cpu->qk_max_hpe_depth = (cfg->model == EMU_RISCV_MODEL_QINGKE_V4) ? 3u : 2u;
-        cpu->qk_num_vtf = 4u;
-        cpu->qk_prio_bits = 4u;
-    } else if (cfg->model == EMU_RISCV_MODEL_ESP32C3) {
-        cpu->num_pmp = (features & EMU_RISCV_FEATURE_PMP) ? 16u : 0u;
-        cpu->num_ext_irqs = 31u;
-        cpu->mvendorid = 0u;
-        cpu->marchid = 0u;
-        cpu->mimpid = 0 cpu->num_ext_irqs = RV_QK_V2A_IRQS;
+        cpu->marchid = RV_H3_MARCHID;
+        cpu->mimpid = RV_H3_MIMPID;
+    } else if (cfg->model == EMU_RISCV_MODEL_QINGKE_V2A) {
+        cpu->num_pmp = 0u;
+        cpu->num_ext_irqs = RV_QK_V2A_IRQS;
         cpu->qk_max_hpe_depth = RV_QK_V2A_HPE_DEPTH;
         cpu->qk_num_vtf = RV_QK_V2A_VTF_COUNT;
         cpu->qk_prio_bits = 2u;
@@ -1703,10 +1698,16 @@ emu_result_t riscv_cpu_init(emu_riscv_cpu_t *cpu, const emu_cpu_config_t *cfg, c
         cpu->mimpid = 0u;
     } else if (cfg->model == EMU_RISCV_MODEL_QINGKE_V3 || cfg->model == EMU_RISCV_MODEL_QINGKE_V4) {
         cpu->num_pmp = (features & EMU_RISCV_FEATURE_PMP) ? 4u : 0u;
-        cpu->num_ext_irqs = RV_QK_MAX_IRQS;
+        cpu->num_ext_irqs = (cfg->model == EMU_RISCV_MODEL_QINGKE_V4) ? RV_QK_V4F_IRQS : RV_QK_MAX_IRQS;
         cpu->qk_max_hpe_depth = (cfg->model == EMU_RISCV_MODEL_QINGKE_V4) ? 3u : 2u;
         cpu->qk_num_vtf = 4u;
         cpu->qk_prio_bits = 4u;
+    } else if (cfg->model == EMU_RISCV_MODEL_ESP32C3) {
+        cpu->num_pmp = (features & EMU_RISCV_FEATURE_PMP) ? 16u : 0u;
+        cpu->num_ext_irqs = 31u;
+        cpu->mvendorid = 0u;
+        cpu->marchid = 0u;
+        cpu->mimpid = 0u;
     } else {
         cpu->num_pmp = (features & EMU_RISCV_FEATURE_PMP) ? RV_MAX_PMP : 0u;
         cpu->num_ext_irqs = (features & EMU_RISCV_FEATURE_XH3IRQ)        ? RV_H3_MAX_IRQS
@@ -1777,7 +1778,25 @@ emu_result_t riscv_cpu_reset(emu_riscv_cpu_t *cpu, uint64_t entry) {
     cpu->qk_cgcr = 0u;
     memset(cpu->qk_pfic_ienr, 0, sizeof(cpu->qk_pfic_ienr));
     memset(cpu->qk_pfic_ipr, 0, sizeof(cpu->qk_pfic_ipr));
-    memsetsp_irq_enable = 0u;
+    memset(cpu->qk_pfic_iactr, 0, sizeof(cpu->qk_pfic_iactr));
+    memset(cpu->qk_pfic_iprior, 0, sizeof(cpu->qk_pfic_iprior));
+    if (rv_is_qingke(cpu)) cpu->qk_pfic_ienr[0] = (1u << 2) | (1u << 3);
+    cpu->qk_pfic_ithresdr = 0u;
+    cpu->qk_pfic_vtfidr = 0u;
+    memset(cpu->qk_pfic_vtfaddr, 0, sizeof(cpu->qk_pfic_vtfaddr));
+    cpu->qk_pfic_sctlr = 0u;
+    cpu->qk_hpe_depth = 0u;
+    cpu->qk_nest_depth = 0u;
+    memset(cpu->qk_active_irq, 0, sizeof(cpu->qk_active_irq));
+    memset(cpu->qk_active_prio, 0, sizeof(cpu->qk_active_prio));
+    memset(cpu->qk_active_hpe, 0, sizeof(cpu->qk_active_hpe));
+    memset(cpu->qk_hpe_stack, 0, sizeof(cpu->qk_hpe_stack));
+    cpu->qk_event_flag = 0u;
+    cpu->qk_flash_ws = 0u;
+    cpu->qk_sysreset_req = 0u;
+    cpu->qk_sdi_dmdata0 = 0u;
+    cpu->qk_sdi_dmdata1 = 0u;
+    cpu->esp_irq_enable = 0u;
     cpu->esp_irq_pending = 0u;
     memset(cpu->esp_irq_prio, 0, sizeof(cpu->esp_irq_prio));
     cpu->esp_irq_thresh = 0u;
@@ -1806,25 +1825,6 @@ emu_result_t riscv_cpu_interrupt(emu_riscv_cpu_t *cpu, uint32_t source, int asse
         if (asserted && cpu->run_state == EMU_SLEEPING && (cpu->esp_irq_enable & (1u << source))) cpu->run_state = EMU_RUNNING;
         return EMU_OK;
     }
-    memset(cpu->qk_active_irq, 0, sizeof(cpu->qk_active_irq));
-    memset(cpu->qk_active_prio, 0, sizeof(cpu->qk_active_prio));
-    memset(cpu->qk_active_hpe, 0, sizeof(cpu->qk_active_hpe));
-    memset(cpu->qk_hpe_stack, 0, sizeof(cpu->qk_hpe_stack));
-    cpu->qk_event_flag = 0u;
-    cpu->qk_flash_ws = 0u;
-    cpu->qk_sysreset_req = 0u;
-    cpu->qk_sdi_dmdata0 = 0u;
-    cpu->qk_sdi_dmdata1 = 0u;
-    cpu->ext_irq_line = 0u;
-    cpu->h3_event_flag = 0u;
-    cpu->lr_valid = 0u;
-    cpu->lr_addr = 0u;
-    cpu->last_load_rd = 0u;
-    return EMU_OK;
-}
-
-emu_result_t riscv_cpu_interrupt(emu_riscv_cpu_t *cpu, uint32_t source, int asserted) {
-    if (!cpu) return EMU_INVALID;
     if (rv_is_qingke(cpu)) {
         if (source >= cpu->num_ext_irqs) return EMU_INVALID;
         unsigned w = source >> 5, b = source & 31u;
