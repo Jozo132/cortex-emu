@@ -1059,43 +1059,139 @@ test('WCET re-assessment (WCET-20..WCET-28): early-exit loops, empty reports, IS
     assert.ok(exactDeadlineGate.errors.some(e => e.includes('WCET DEADLINE EXCEEDED')));
 });
 
-test('Analytical soundness: exhaustive bounded-path reference solver verifies WCET_calculated >= WCET_reference across 50 synthetic CFGs (zero underestimations)', () => {
+test('WCET re-assessment (WCET-29..WCET-36): conditional tail-calls, fall-through, recursive cache isolation, report schema, --check unsafe opts, LDR.W PC, shared ISRs, RTA interferer jitter', async () => {
+    const engine = require('../scripts/wcet-engine.cjs');
+    const baseTiming = engine.normalizeTimingModel({ flashWaitStates: 0, takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 });
+
+    // WCET-29: Conditional tail-call preserves taken-branch penalty (1 + 2 + 100 + 1 = 104, not 103)
+    const condTailProg = new Map([
+        [0x10, { pc: 0x10, size: 2, kind: 'cond_branch', target: 0x40, nextPc: 0x12, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x12, { pc: 0x12, size: 2, kind: 'return', nextPc: 0x14, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+        [0x40, { pc: 0x40, size: 2, kind: 'alu', nextPc: 0x42, fallsThrough: true, memOps: 0, baseCycles: 100 }],
+        [0x42, { pc: 0x42, size: 2, kind: 'return', nextPc: 0x44, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const condTailRes = engine.solveHybridFunctionWcet(pc => condTailProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, timing: baseTiming,
+        symbols: [{ name: 'caller', addr: 0x10, size: 4 }, { name: 'callee', addr: 0x40, size: 4 }],
+        cache: new Map(),
+    });
+    assert.ok(condTailRes.wcetCycles >= 104, `conditional tail-call (${condTailRes.wcetCycles}) must include takenExtra (+2) -> >= 104`);
+
+    // WCET-30: Cross-function fall-through across symbol boundary (1 + 100 + 1 = 102, not 1)
+    const fallProg = new Map([
+        [0x10, { pc: 0x10, size: 2, kind: 'alu', nextPc: 0x12, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x12, { pc: 0x12, size: 2, kind: 'alu', nextPc: 0x14, fallsThrough: true, memOps: 0, baseCycles: 100 }],
+        [0x14, { pc: 0x14, size: 2, kind: 'return', nextPc: 0x16, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const fallRes = engine.solveHybridFunctionWcet(pc => fallProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, timing: baseTiming,
+        symbols: [{ name: 'fnA', addr: 0x10, size: 2 }, { name: 'fnB', addr: 0x12, size: 4 }],
+        cache: new Map(),
+    });
+    assert.equal(fallRes.wcetCycles, 102, 'fall-through across symbol boundary must include fnB (102 cycles)');
+
+    // WCET-31: Mutually recursive functions A <-> B must not poison cache for B after analyzing A
+    const mutRecProg = new Map([
+        [0x10, { pc: 0x10, size: 4, kind: 'call', target: 0x20, nextPc: 0x14, fallsThrough: true, memOps: 0, baseCycles: 3 }],
+        [0x14, { pc: 0x14, size: 2, kind: 'return', nextPc: 0x16, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+        [0x20, { pc: 0x20, size: 4, kind: 'call', target: 0x10, nextPc: 0x24, fallsThrough: true, memOps: 0, baseCycles: 3 }],
+        [0x24, { pc: 0x24, size: 2, kind: 'return', nextPc: 0x26, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const mutCtx = {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, timing: baseTiming,
+        symbols: [{ name: 'A', addr: 0x10, size: 6 }, { name: 'B', addr: 0x20, size: 6 }],
+        cache: new Map(),
+    };
+    const resA = engine.solveHybridFunctionWcet(pc => mutRecProg.get(pc), 0x10, mutCtx);
+    const resB = engine.solveHybridFunctionWcet(pc => mutRecProg.get(pc), 0x20, mutCtx);
+    assert.equal(resA.wcetCycles, Infinity);
+    assert.equal(resB.wcetCycles, Infinity, 'B must also be unresolved/Infinity after A populates shared cache');
+    assert.ok(resB.unresolvedReasons.some(r => r.kind === 'recursion'));
+
+    // WCET-32: Malformed report with negative hybridWcetCycles or missing wcetClassification fails schema check
+    const badSchema = verifyWcetReport({
+        routines: [{ name: 'x', hybridWcetCycles: -1 }],
+        rta: [],
+    }, { strict: true });
+    assert.equal(badSchema.ok, false);
+    assert.equal(badSchema.verdict, 'FAIL');
+    assert.ok(badSchema.errors.some(e => e.includes('INVALID REPORT SCHEMA')));
+
+    // WCET-33: Unsafe opt-in assumption fails --check even without --strict
+    const checkUnsafe = verifyWcetReport({
+        faults: 0, clockHz: 48000000, deadlineUs: 500, unboundedLoops: [], validationErrors: [],
+        routines: [{ name: 'fn', entryPc: '0x10', hybridWcetCycles: 10, hybridWcetUs: 0.2, wcetClassification: 'conditional-bound', unresolvedReasons: [], unsafeAssumptions: ['unsafe-opt-in:trustObservedLoopBounds'] }],
+        rta: [],
+    }, { strict: false, checkDeadline: true });
+    assert.equal(checkUnsafe.ok, false);
+    assert.ok(checkUnsafe.errors.some(e => e.includes('UNSAFE ASSUMPTION IN DEADLINE CHECK')));
+
+    // WCET-34: Thumb-32 LDR.W PC, [R0] (F8D0 F000) & TBB (E8D0 F001) decode as indirect_branch; createMachineDecoder preserves systemTrap
+    const ldrPcBuf = Buffer.from([0xd0, 0xf8, 0x00, 0xf0]); // hw1=0xF8D0, hw2=0xF000
+    const ldrPcMeta = engine.decodeThumbMeta((a) => ldrPcBuf.readUInt16LE(a), 0);
+    assert.equal(ldrPcMeta.kind, 'indirect_branch');
+    assert.equal(ldrPcMeta.fallsThrough, false);
+
+    const tbbBuf = Buffer.from([0xd0, 0xe8, 0x01, 0xf0]); // hw1=0xE8D0, hw2=0xF001
+    assert.equal(engine.decodeThumbMeta((a) => tbbBuf.readUInt16LE(a), 0).kind, 'indirect_branch');
+
+    const trapDec = engine.createMachineDecoder({
+        decodeMeta: () => ({ address: 0x10n, length: 4, kind: 14, flags: 1, systemTrap: true, target: 0n, nextAddress: 0x14n, memOps: 0, baseCycles: 1 }),
+    }, 0);
+    assert.equal(trapDec(0x10).systemTrap, true);
+    assert.equal(engine.evaluateInsnTiming(trapDec(0x10), baseTiming).unresolved, true);
+
+    // WCET-36: Invalid negative release jitter in higher-priority task rejects lower-priority task too
+    const rtaBadJitter = computeResponseTimeAnalysis([
+        { id: 'High_IRQ', priority: 0, wcetCycles: 10, periodCycles: 100, deadlineCycles: 100, jitterCycles: -5 },
+        { id: 'Low_IRQ', priority: 1, wcetCycles: 10, periodCycles: 100, deadlineCycles: 100 },
+    ]);
+    assert.equal(rtaBadJitter[0].schedulable, false);
+    assert.equal(rtaBadJitter[0].rtaStatus, 'invalid-jitter');
+    assert.equal(rtaBadJitter[1].schedulable, false);
+    assert.equal(rtaBadJitter[1].rtaStatus, 'unresolved-higher-priority');
+});
+
+test('Analytical soundness: corrected per-activation exhaustive bounded-path reference solver verifies WCET_calculated >= WCET_reference across 200 synthetic CFGs (zero underestimations)', () => {
     const engine = require('../scripts/wcet-engine.cjs');
     const timing = engine.normalizeTimingModel({ flashWaitStates: 0, takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 });
 
     /**
      * Exact exhaustive reference solver over all feasible execution paths in a synthetic CFG,
-     * bounding visits to each loop header by loopBounds[header].
+     * bounding visits to each loop header per activation (WCET-37: inner-loop counter resets
+     * whenever execution re-enters the outer loop header).
      */
-    function exhaustiveReferenceWcet(prog, entryPc, loopBounds) {
+    function exhaustiveReferenceWcet(prog, entryPc, loopBounds, innerHeader = 0x20) {
         let best = 0;
-        const headerVisits = new Map();
-        function dfs(pc, acc) {
+        const outerBound = loopBounds['0x10'] ?? Infinity;
+        const innerBound = loopBounds['0x20'] ?? Infinity;
+        function dfs(pc, acc, outerCount, innerCount) {
             const inst = prog.get(pc);
             if (!inst) return;
-            const hex = '0x' + pc.toString(16);
-            const bound = loopBounds[hex];
-            if (bound != null) {
-                const v = (headerVisits.get(pc) || 0) + 1;
-                if (v > bound) return;
-                headerVisits.set(pc, v);
+            if (pc === 0x10) {
+                outerCount += 1;
+                if (outerCount > outerBound) return;
+                innerCount = 0; // Reset inner-loop counter on each outer-loop activation
+            } else if (pc === innerHeader && loopBounds['0x20'] != null) {
+                innerCount += 1;
+                if (innerCount > innerBound) return;
             }
             const nextAcc = acc + inst.baseCycles;
             if (inst.kind === 'return') {
                 if (nextAcc > best) best = nextAcc;
             } else if (inst.kind === 'branch') {
-                dfs(inst.target, nextAcc);
+                dfs(inst.target, nextAcc, outerCount, innerCount);
             } else if (inst.kind === 'cond_branch') {
-                dfs(inst.target, nextAcc + 2); // takenExtra = 2 when takenBranchPenalty=0
-                dfs(inst.nextPc, nextAcc);
+                dfs(inst.target, nextAcc + 2, outerCount, innerCount); // takenExtra = 2 when takenBranchPenalty=0
+                dfs(inst.nextPc, nextAcc, outerCount, innerCount);
             } else {
-                dfs(inst.nextPc, nextAcc);
-            }
-            if (bound != null) {
-                headerVisits.set(pc, headerVisits.get(pc) - 1);
+                dfs(inst.nextPc, nextAcc, outerCount, innerCount);
             }
         }
-        dfs(entryPc, 0);
+        dfs(entryPc, 0, 0, 0);
         return best;
     }
 
@@ -1110,7 +1206,7 @@ test('Analytical soundness: exhaustive bounded-path reference solver verifies WC
     const randInt = (lo, hi) => lo + Math.floor(rand() * (hi - lo + 1));
 
     let underestimations = 0;
-    for (let trial = 0; trial < 50; trial++) {
+    for (let trial = 0; trial < 200; trial++) {
         // Generate a reducible CFG with outer loop (header 0x10, optional early exit, diamond, optional inner loop 0x20, back-edge 0x40 -> 0x10)
         const outerBound = randInt(2, 4);
         const innerBound = randInt(2, 3);

@@ -472,8 +472,17 @@ function decodeThumbMeta(readMem, pc) {
     if ((hw & 0xff00) === 0xfb00) {
         return { pc, size, kind: 'mul_div', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
     }
+    if ((hw & 0xfff0) === 0xe8d0 && (hw2 & 0xffe0) === 0xf000) {
+        // TBB / TBH table branch -> indirect control flow
+        return { pc, size, kind: 'indirect_branch', nextPc, fallsThrough: false, memOps: 1, baseCycles: 3 };
+    }
     if ((hw & 0xfe00) === 0xf800 || (hw & 0xfe00) === 0xe800 || (hw & 0xff00) === 0xed00) {
         const isLoad = (hw & 0x0010) !== 0;
+        const rt = (hw2 >> 12) & 0xf;
+        if (isLoad && (hw & 0xfe00) === 0xf800 && rt === 15) {
+            // LDR.W PC, [...] changes control flow (indirect branch)
+            return { pc, size, kind: 'indirect_branch', nextPc, fallsThrough: false, memOps: 1, baseCycles: 3 };
+        }
         return { pc, size, kind: isLoad ? 'load' : 'store', nextPc, fallsThrough: true, memOps: 1, baseCycles: 2 };
     }
     // Known 32-bit Thumb data-processing (modified imm, plain imm, shifted reg, reg) & barriers/MRS/MSR & VFP
@@ -779,6 +788,7 @@ function createMachineDecoder(machine, core = 0) {
             size: m.length,
             kind,
             flags: m.flags,
+            systemTrap: Boolean(m.systemTrap),
             target: Number(m.target),
             nextPc: Number(m.nextAddress),
             fallsThrough: Boolean(m.flags & INSN_FLAG.FALLS_THROUGH),
@@ -1001,6 +1011,7 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
         let pc = start;
         let cycles = 0;
         const calls = [];
+        const callSites = [];
         const indirectCalls = [];
         const indirectBranches = [];
         const dynamicOnlyIndirectBranches = [];
@@ -1014,7 +1025,10 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                 blockUnknownInsns.push(pc);
             }
             cycles += inst.cycles;
-            if (inst.kind === 'call') calls.push(inst.target);
+            if (inst.kind === 'call') {
+                calls.push(inst.target);
+                callSites.push({ target: inst.target, extra: 0 });
+            }
             if (inst.kind === 'indirect_call') indirectCalls.push(pc);
             lastInst = inst;
             if (
@@ -1035,6 +1049,7 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                 } else if (!inFunc(lastInst.target) && inCode(lastInst.target)) {
                     calls.push(lastInst.target);
                     tailCalls.push(lastInst.target);
+                    callSites.push({ target: lastInst.target, extra: 0 });
                 } else if (!inCode(lastInst.target)) {
                     outOfRangeTargets.push({ srcPc: lastInst.pc, target: lastInst.target, kind: 'out-of-range-branch' });
                 }
@@ -1044,10 +1059,19 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                 } else if (!inFunc(lastInst.target) && inCode(lastInst.target)) {
                     calls.push(lastInst.target);
                     tailCalls.push(lastInst.target);
+                    callSites.push({ target: lastInst.target, extra: lastInst.takenExtra });
                 } else if (!inCode(lastInst.target)) {
                     outOfRangeTargets.push({ srcPc: lastInst.pc, target: lastInst.target, kind: 'out-of-range-branch' });
                 }
-                if (insns.has(lastInst.nextPc)) rawEdges.push({ branchPc: lastInst.pc, target: lastInst.nextPc, extra: 0 });
+                if (insns.has(lastInst.nextPc)) {
+                    rawEdges.push({ branchPc: lastInst.pc, target: lastInst.nextPc, extra: 0 });
+                } else if (inCode(lastInst.nextPc)) {
+                    calls.push(lastInst.nextPc);
+                    tailCalls.push(lastInst.nextPc);
+                    callSites.push({ target: lastInst.nextPc, extra: 0 });
+                } else {
+                    outOfRangeTargets.push({ srcPc: lastInst.pc, target: lastInst.nextPc, kind: 'out-of-range-fallthrough' });
+                }
             } else if (lastInst.kind === 'indirect_branch') {
                 const annotated = resolveAnnotatedIndirectTargets(indirectTargets, lastInst.pc, range, symbols, dynamicEdges);
                 if (annotated) {
@@ -1057,6 +1081,7 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                             else if (!inFunc(dst) && inCode(dst)) {
                                 calls.push(dst);
                                 tailCalls.push(dst);
+                                callSites.push({ target: dst, extra: 0 });
                             } else if (!inCode(dst)) {
                                 outOfRangeTargets.push({ srcPc: lastInst.pc, target: dst, kind: 'out-of-range-indirect-branch' });
                             }
@@ -1071,6 +1096,7 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                             else if (!inFunc(edge.dstPcNum) && inCode(edge.dstPcNum)) {
                                 calls.push(edge.dstPcNum);
                                 tailCalls.push(edge.dstPcNum);
+                                callSites.push({ target: edge.dstPcNum, extra: 0 });
                             } else if (!inCode(edge.dstPcNum)) {
                                 outOfRangeTargets.push({ srcPc: lastInst.pc, target: edge.dstPcNum, kind: 'out-of-range-indirect-branch' });
                             }
@@ -1079,12 +1105,21 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                     if (matched === 0) indirectBranches.push(lastInst.pc);
                     else dynamicOnlyIndirectBranches.push(lastInst.pc);
                 }
-            } else if (lastInst.fallsThrough && insns.has(lastInst.nextPc)) {
-                rawEdges.push({ branchPc: lastInst.pc, target: lastInst.nextPc, extra: 0 });
+            } else if (lastInst.fallsThrough) {
+                if (insns.has(lastInst.nextPc)) {
+                    rawEdges.push({ branchPc: lastInst.pc, target: lastInst.nextPc, extra: 0 });
+                } else if (inCode(lastInst.nextPc)) {
+                    // Cross-function fall-through across symbol boundary (WCET-30)
+                    calls.push(lastInst.nextPc);
+                    tailCalls.push(lastInst.nextPc);
+                    callSites.push({ target: lastInst.nextPc, extra: 0 });
+                } else {
+                    outOfRangeTargets.push({ srcPc: lastInst.pc, target: lastInst.nextPc, kind: 'out-of-range-fallthrough' });
+                }
             }
         }
         blocks.set(start, {
-            start, cycles, calls, indirectCalls, indirectBranches, dynamicOnlyIndirectBranches,
+            start, cycles, calls, callSites, indirectCalls, indirectBranches, dynamicOnlyIndirectBranches,
             outOfRangeTargets, tailCalls, unknownInsns: blockUnknownInsns, rawEdges, succs: [], backEdges: [],
         });
     }
@@ -1249,8 +1284,9 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
             blocksAnalyzed: 0,
         };
     }
-    const cacheKey = `${entryPc}:${activeExc}:${curDepth}`;
-    if (curDepth === 0 && ctx.cache.has(cacheKey)) return ctx.cache.get(cacheKey);
+    const isTopLevel = callStack.size === 0;
+    const cacheKey = `${entryPc}:${activeExc}`;
+    if (isTopLevel && ctx.cache.has(cacheKey)) return ctx.cache.get(cacheKey);
     if (callStack.has(entryPc)) {
         if (maxRecDepth != null && curDepth < maxRecDepth) {
             /* Bounded recursion: unroll up to annotated maxRecDepth */
@@ -1465,7 +1501,9 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
             });
             cost = Infinity;
         }
-        for (const callee of blk.calls) {
+        const callSites = blk.callSites || blk.calls.map(target => ({ target, extra: 0 }));
+        for (const site of callSites) {
+            const callee = site.target;
             if (callee < ctx.range.start || callee >= ctx.range.end) {
                 unresolvedReasons.push({
                     kind: 'out-of-range-call',
@@ -1477,7 +1515,7 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
             }
             if (calleeBelongsToOtherIsr(callee)) continue;
             const sub = solveHybridFunctionWcet(decodeInsn, callee, ctx, callStack, callDepth);
-            cost = safeAdd(cost, sub.wcetCycles);
+            cost = safeAdd(cost, safeAdd(site.extra || 0, sub.wcetCycles));
             for (const u of sub.unboundedLoops) unboundedLoops.push(u);
             for (const r of sub.unresolvedReasons) unresolvedReasons.push(r);
             for (const a of sub.assumptions) assumptions.add(a);
@@ -1722,7 +1760,7 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
         blocksAnalyzed: cfg.blocks.size,
         cfgTruncated: cfg.truncated,
     };
-    if (curDepth === 0) ctx.cache.set(cacheKey, result);
+    if (isTopLevel) ctx.cache.set(cacheKey, result);
     return result;
 }
 
