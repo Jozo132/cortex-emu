@@ -163,10 +163,10 @@ typedef struct {
     esp_fifo_t usb_tx, usb_rx;
     uint32_t usb_ep1_conf, usb_int_raw, usb_int_ena;
 
-    /* Crypto: AES-128, SHA-256, RSA, HMAC, DS, RNG */
+    /* Crypto: AES-128, SHA-256, HMAC-SHA256, RNG */
     uint32_t aes_key[8], aes_text_in[4], aes_text_out[4], aes_mode, aes_state;
     uint32_t sha_mode, sha_h[8], sha_m[16];
-    uint32_t rsa_clean, hmac_state, ds_state;
+    uint32_t hmac_purpose, hmac_key_id, hmac_inner_h[8], hmac_msg[16], hmac_res[8];
     uint32_t rng_state;
 
     /* Reusable Wi-Fi / BLE virtual interface */

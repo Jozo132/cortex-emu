@@ -95,7 +95,6 @@ void esp32c3_device_reset(esp32c3_device_t *hw, uint32_t reset_cause) {
     memset(hw->timg, 0, sizeof(hw->timg));
     hw->twai_mode = 1u; /* Reset mode */
     hw->twai_sr = 0x3Cu;
-    hw->rsa_clean = 1u;
     hw->wifi.status = hw->wifi.attached ? 1u : 0x80000000u;
     hw->bt.status = hw->bt.attached ? 1u : 0x80000000u;
 }
@@ -741,14 +740,39 @@ static emu_result_t esp_access_periph(esp32c3_device_t *hw, emu_access_t op, uin
         return EMU_OK;
     }
 
-    /* RSA (0x6003C000), DS (0x6003D000), HMAC (0x6003E000) */
-    if (block == 0x6003C000u || block == 0x6003D000u || block == 0x6003E000u) {
+    /* HMAC (0x6003E000) — real FIPS 198-1 HMAC-SHA256 using efuse_rd_sys[0..7] key */
+    if (block == 0x6003E000u) {
         if (op == EMU_READ) {
-            *value = esp_pack_read((block == 0x6003C000u && reg == 0x804u) ? hw->rsa_clean : 0u, off, width);
+            uint32_t v = 0u;
+            if (reg == 0x060u)
+                v = 0u; /* QUERY_ERROR = 0 */
+            else if (reg == 0x064u)
+                v = 0u; /* QUERY_BUSY = 0 */
+            else if (reg >= 0x080u && reg < 0x0C0u)
+                v = hw->hmac_msg[(reg - 0x080u) >> 2];
+            else if (reg >= 0x0C0u && reg < 0x0E0u)
+                v = hw->hmac_res[(reg - 0x0C0u) >> 2];
+            *value = esp_pack_read(v, off, width);
             return EMU_OK;
         }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x044u)
+            hw->hmac_purpose = wv & 0xFu;
+        else if (reg == 0x048u)
+            hw->hmac_key_id = wv & 7u;
+        else if (reg == 0x04Cu && (wv & 1u))
+            esp_hmac_sha256_init(hw->hmac_inner_h, hw->efuse_rd_sys);
+        else if (reg == 0x050u && (wv & 1u))
+            esp_sha256_compress(hw->hmac_inner_h, hw->hmac_msg);
+        else if (reg == 0x058u && (wv & 1u))
+            esp_hmac_sha256_finish(hw->hmac_inner_h, hw->efuse_rd_sys, hw->hmac_res);
+        else if (reg == 0x05Cu && (wv & 1u))
+            memset(hw->hmac_res, 0, sizeof(hw->hmac_res));
+        else if (reg >= 0x080u && reg < 0x0C0u)
+            hw->hmac_msg[(reg - 0x080u) >> 2] = wv;
         return EMU_OK;
     }
+    /* RSA (0x6003C000) and Digital Signature (0x6003D000) are explicitly unimplemented: fall through to EMU_FAULT */
 
     /* GDMA (0x6003F000) — 3 channels */
     if (block == 0x6003F000u) {

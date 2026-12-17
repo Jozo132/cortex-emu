@@ -576,11 +576,320 @@ function computeResponseTimeAnalysis(tasks) {
     return out;
 }
 
+const { pathToFileURL } = require('node:url');
+
+const RISCV_MCUS = {
+    'rp2350-rv': {
+        id: 'rp2350-rv',
+        architecture: 'riscv32',
+        memory: { flashBase: '0x10000000', flashSize: 4 * 1024 * 1024, sramBase: '0x20000000', sramSize: 520 * 1024, resetClockHz: 150000000, irqCount: 52 },
+        codeRange: { start: 0x10000000, end: 0x10400000 },
+        mtvecReg: 36,
+        vectorKind: 'direct',
+    },
+    ch32v003: {
+        id: 'ch32v003',
+        architecture: 'riscv32',
+        memory: { flashBase: '0x00000000', flashSize: 16384, sramBase: '0x20000000', sramSize: 2048, resetClockHz: 48000000, irqCount: 39 },
+        codeRange: { start: 0x00000000, end: 0x08004000 },
+        mtvecReg: 20,
+        vectorKind: 'qingke',
+        vtfCount: 2,
+    },
+    esp32c3: {
+        id: 'esp32c3',
+        architecture: 'riscv32',
+        memory: { flashBase: '0x42000000', flashSize: 4 * 1024 * 1024, sramBase: '0x3FC80000', sramSize: 384 * 1024, resetClockHz: 160000000, irqCount: 31 },
+        codeRange: { start: 0x4037c000, end: 0x42400000 },
+        mtvecReg: 36,
+        vectorKind: 'esp32c3',
+    },
+    ch32v307: {
+        id: 'ch32v307',
+        architecture: 'riscv32',
+        memory: { flashBase: '0x00000000', flashSize: 256 * 1024, sramBase: '0x20000000', sramSize: 64 * 1024, resetClockHz: 144000000, irqCount: 104 },
+        codeRange: { start: 0x00000000, end: 0x08040000 },
+        mtvecReg: 36,
+        vectorKind: 'qingke',
+        vtfCount: 4,
+    },
+};
+RISCV_MCUS.ch32v307vct6 = RISCV_MCUS.ch32v307;
+
 function loadMcuDescriptor(mcuId) {
+    if (RISCV_MCUS[mcuId]) return RISCV_MCUS[mcuId];
     const matrix = JSON.parse(fs.readFileSync(MATRIX_PATH, 'utf8'));
     const entry = matrix.mcus.find(m => m.id === mcuId);
-    if (!entry) throw new Error(`Unknown MCU id "${mcuId}". Available: ${matrix.mcus.map(m => m.id).join(', ')}`);
+    if (!entry) {
+        const all = [...matrix.mcus.map(m => m.id), ...Object.keys(RISCV_MCUS)];
+        throw new Error(`Unknown MCU id "${mcuId}". Available: ${all.join(', ')}`);
+    }
     return entry;
+}
+
+async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
+    const { EmuMachine, EmuWcetProfiler } = await import(pathToFileURL(path.join(ROOT, 'wasm', 'emu_machine.mjs')).href);
+    const maxCycles = options.cycles ?? 200000;
+    const clockHz = options.clockHz || mcu.memory.resetClockHz;
+    const deadlineUs = options.deadlineUs || 0;
+    const timing = getTimingModel(mcu.id, options.timingModel || null);
+
+    let m;
+    if (mcu.id === 'rp2350-rv') m = EmuMachine.createRp2350Rv(ex);
+    else if (mcu.id === 'ch32v003') m = EmuMachine.createCh32v003(ex, 0, 0);
+    else if (mcu.id === 'esp32c3') m = EmuMachine.createEsp32c3(ex, 4 * 1024 * 1024);
+    else m = EmuMachine.createCh32v307(ex, 0, 0);
+
+    const prof = new EmuWcetProfiler(ex);
+    try {
+        const elf = parseElf32(firmwareBytes);
+        let symbols = elf ? elf.symbols : [];
+        if (options.symbolsElf || options.symbolsElfPath) {
+            const symBytes = Buffer.isBuffer(options.symbolsElf) ? options.symbolsElf : fs.readFileSync(options.symbolsElfPath);
+            const symElf = parseElf32(symBytes);
+            if (symElf && symElf.symbols.length > 0) symbols = symElf.symbols;
+        }
+        let entry = Number.parseInt(mcu.memory.flashBase, 16) >>> 0;
+        if (elf) {
+            const info = m.loadElf(new Uint8Array(firmwareBytes), 2);
+            entry = Number(info.entry) >>> 0;
+        } else if (mcu.id === 'esp32c3' && firmwareBytes.length >= 24 && firmwareBytes[0] === 0xe9) {
+            const info = m.loadEspImage(new Uint8Array(firmwareBytes), 2);
+            entry = Number(info.entry) >>> 0;
+        } else if (mcu.id === 'ch32v003') {
+            m.loadCh32Flash(0, new Uint8Array(firmwareBytes));
+        } else if (mcu.id === 'ch32v307') {
+            m.loadCh32v307Flash(0, new Uint8Array(firmwareBytes));
+        } else if (mcu.id === 'esp32c3') {
+            m.loadEsp32c3Flash(0, new Uint8Array(firmwareBytes));
+        } else {
+            throw new Error(`Unsupported raw binary format for ${mcu.id}; provide an ELF32 or ESP image`);
+        }
+
+        m.resetCpu(0, entry);
+        prof.attach(m);
+
+        let totalFaults = 0;
+        const targetTime = BigInt(maxCycles);
+        while (m.time() < targetTime) {
+            const ev = m.step();
+            if (ev.outcome === 4) totalFaults++; // EMU_EXCEPTION
+        }
+        const totalCyclesExecuted = Number(m.time());
+
+        const readMem = (addr, width) => {
+            try { return Number(m.read(0, addr >>> 0, width)); } catch { return 0; }
+        };
+        const mtvec = Number(m.readRegister(0, mcu.mtvecReg)) >>> 0;
+        const isValidCode = (a) => a >= mcu.codeRange.start && a < mcu.codeRange.end;
+        let vectors = [];
+        if (mcu.vectorKind === 'qingke') {
+            const vtfIdr = readMem(0xe000e060, 4);
+            const vtfAddrs = [];
+            for (let k = 0; k < (mcu.vtfCount || 2); k++) vtfAddrs.push(readMem(0xe000e080 + k * 4, 4));
+            vectors = engine.discoverQingkeVectors(readMem, mtvec, {
+                irqCount: mcu.memory.irqCount,
+                vtfIdr,
+                vtfAddrs,
+                isValidCodeAddr: isValidCode,
+            });
+        } else if (mcu.vectorKind === 'esp32c3') {
+            const enabledMask = readMem(0x600c2104, 4);
+            vectors = engine.discoverEsp32c3Vectors(readMem, mtvec, { enabledMask, isValidCodeAddr: isValidCode });
+        }
+
+        const decodeInsn = engine.createMachineDecoder(m, 0);
+        const loopBounds = options.loopBounds || {};
+        const validationErrors = engine.validateAnnotations({
+            timing,
+            loopBounds,
+            recursionBounds: options.recursionBounds || null,
+            indirectTargets: options.indirectTargets || null,
+            loopSafetyFactor: options.loopSafetyFactor ?? 1.0,
+            maxInsns: options.maxInsns ?? 2048,
+            clockHz,
+        });
+
+        const profRoutines = prof.routines();
+        const profLoops = prof.loops();
+        const profEdges = prof.edges();
+        const dynamicEdges = profEdges.map(e => ({ srcPcNum: e.srcPc >>> 0, dstPcNum: e.dstPc >>> 0, count: e.count }));
+        const measuredLoops = new Map();
+        for (const l of profLoops) {
+            measuredLoops.set(`${l.branchPc >>> 0}:${l.targetPc >>> 0}`, {
+                branchPc: l.branchPc >>> 0,
+                targetPc: l.targetPc >>> 0,
+                executions: l.executions,
+                minIters: l.minIters,
+                maxIters: l.maxIters,
+                totalIters: l.totalIters,
+            });
+        }
+
+        const routineEntries = new Map();
+        for (const r of profRoutines) {
+            const key = `${r.entryPc >>> 0}:${r.exception}`;
+            routineEntries.set(key, {
+                entryPcNum: r.entryPc >>> 0,
+                excNum: r.exception,
+                calls: r.calls,
+                bcetCycles: r.bcetCycles,
+                wcetCycles: r.wcetCycles,
+                maxSelfCycles: r.maxSelfCycles,
+                totalCycles: r.totalCycles,
+            });
+        }
+        const requestedEntryPoints = [];
+        const missingEntryPoints = [];
+        for (const req of options.entryPoints || []) {
+            requestedEntryPoints.push(String(req));
+            let addr = null;
+            if (typeof req === 'number') addr = req >>> 0;
+            else if (typeof req === 'string' && /^0x[0-9a-f]+$/i.test(req)) addr = Number.parseInt(req, 16) >>> 0;
+            else {
+                const sym = symbols.find(s => s.name === req);
+                if (sym) addr = sym.addr >>> 0;
+            }
+            if (addr == null) {
+                missingEntryPoints.push(String(req));
+                continue;
+            }
+            const key = `${addr}:0`;
+            if (!routineEntries.has(key)) {
+                routineEntries.set(key, { entryPcNum: addr, excNum: 0, calls: 0, bcetCycles: 0, wcetCycles: 0, maxSelfCycles: 0, totalCycles: 0 });
+            }
+        }
+        if (routineEntries.size === 0) {
+            routineEntries.set(`${entry}:0`, { entryPcNum: entry, excNum: 0, calls: 0, bcetCycles: 0, wcetCycles: 0, maxSelfCycles: 0, totalCycles: 0 });
+        }
+
+        const cfgByEntry = new Map();
+        const hybridCtx = {
+            range: mcu.codeRange,
+            dynamicEdges,
+            measuredLoops,
+            calleeIsrs: new Map(),
+            activeExc: 0,
+            loopBounds,
+            recursionBounds: options.recursionBounds || null,
+            indirectTargets: options.indirectTargets || null,
+            loopSafetyFactor: options.loopSafetyFactor ?? 1.0,
+            maxInsns: options.maxInsns ?? 2048,
+            trustObservedLoopBounds: Boolean(options.trustObservedLoopBounds),
+            trustDynamicIndirectTargets: Boolean(options.trustDynamicIndirectTargets),
+            allowObservedIsrSpecialization: Boolean(options.allowObservedIsrSpecialization),
+            timing,
+            symbols,
+            cache: new Map(),
+            cfgByEntry,
+        };
+
+        const routines = [];
+        const unboundedMap = new Map();
+        const entryPcs = new Set();
+        for (const r of routineEntries.values()) {
+            entryPcs.add(r.entryPcNum);
+            hybridCtx.activeExc = r.excNum;
+            const hybrid = engine.solveHybridFunctionWcet(decodeInsn, r.entryPcNum, hybridCtx);
+            const isrOverhead = r.excNum > 0 ? (timing.irqEntryCycles + timing.irqExitCycles) : 0;
+            const rawStatic = Number.isFinite(hybrid.wcetCycles) ? (hybrid.wcetCycles + isrOverhead) : null;
+            const hybridCycles = rawStatic != null ? Math.max(r.wcetCycles, rawStatic) : null;
+            for (const u of hybrid.unboundedLoops) unboundedMap.set(`${u.branchPc}:${u.headerPc}`, u);
+            const classification = engine.classifyWcetBound({
+                calibration: timing.calibration,
+                unboundedLoops: hybrid.unboundedLoops,
+                unresolvedReasons: hybrid.unresolvedReasons,
+                assumptions: hybrid.assumptions,
+                isConditional: hybrid.isConditional,
+            });
+            const maxUs = Number(((r.wcetCycles / clockHz) * 1e6).toFixed(3));
+            const hybridUs = hybridCycles != null ? Number(((hybridCycles / clockHz) * 1e6).toFixed(3)) : null;
+            routines.push({
+                name: engine.resolveSymbol(symbols, r.entryPcNum),
+                entryPc: '0x' + r.entryPcNum.toString(16),
+                exception: r.excNum,
+                isIsr: r.excNum > 0,
+                calls: r.calls,
+                bcetCycles: r.bcetCycles,
+                wcetCycles: r.wcetCycles,
+                measuredWcetCycles: r.wcetCycles,
+                staticEstimateCycles: rawStatic,
+                hybridWcetCycles: hybridCycles,
+                maxSelfCycles: r.maxSelfCycles,
+                avgCycles: r.calls > 0 ? Number((r.totalCycles / r.calls).toFixed(1)) : 0,
+                wcetUs: maxUs,
+                hybridWcetUs: hybridUs,
+                deadlinePct: (deadlineUs > 0 && hybridUs != null) ? Number(((hybridUs / deadlineUs) * 100).toFixed(2)) : null,
+                wcetClassification: classification,
+                assumptions: hybrid.assumptions,
+                unsafeAssumptions: hybrid.unsafeAssumptions || [],
+                unresolvedReasons: hybrid.unresolvedReasons,
+            });
+        }
+        routines.sort((a, b) => (b.hybridWcetCycles ?? Infinity) - (a.hybridWcetCycles ?? Infinity));
+
+        const callGraph = engine.buildCallGraph(entryPcs, cfgByEntry, dynamicEdges, hybridCtx.range, symbols);
+        const summary = {
+            calibrated: routines.filter(r => r.wcetClassification === 'calibrated-bound').length,
+            estimated: routines.filter(r => r.wcetClassification === 'estimated-bound').length,
+            conditional: routines.filter(r => r.wcetClassification === 'conditional-bound').length,
+            unresolved: routines.filter(r => r.wcetClassification === 'unresolved').length,
+        };
+        const loops = [...measuredLoops.values()].map(l => ({
+            enclosing: engine.resolveSymbol(symbols, l.targetPc),
+            headerPc: '0x' + l.targetPc.toString(16),
+            branchPc: '0x' + l.branchPc.toString(16),
+            executions: l.executions,
+            minIters: l.minIters,
+            maxIters: l.maxIters,
+            totalIters: l.totalIters,
+            boundSource: (loopBounds['0x' + l.targetPc.toString(16)] != null || loopBounds['0x' + l.branchPc.toString(16)] != null)
+                ? 'annotated'
+                : 'measured',
+        })).sort((a, b) => b.maxIters - a.maxIters);
+
+        const analyzedIsrContexts = new Set(routines.filter(r => r.isIsr).map(r => `${r.exception}:${Number.parseInt(r.entryPc, 16) >>> 0}`));
+        const disabledVectors = new Set(Array.isArray(options.disabledVectors) ? options.disabledVectors.map(Number) : []);
+        const unexercisedVectors = vectors
+            .filter(v => !disabledVectors.has(v.exception) && !analyzedIsrContexts.has(`${v.exception}:${v.addr >>> 0}`))
+            .map(v => ({ exception: v.exception, addr: '0x' + (v.addr >>> 0).toString(16), name: engine.resolveSymbol(symbols, v.addr >>> 0), source: v.source }));
+
+        return {
+            mcu: mcu.id,
+            architecture: 'riscv32',
+            clockHz,
+            timingModel: timing,
+            cyclesExecuted: totalCyclesExecuted,
+            deadlineUs,
+            faults: totalFaults,
+            activeVtor: '0x' + mtvec.toString(16),
+            vectorsDetected: vectors.length,
+            routines,
+            loops,
+            unboundedLoops: [...unboundedMap.values()],
+            indirectEdges: dynamicEdges.map(e => ({
+                from: engine.resolveSymbol(symbols, e.srcPcNum),
+                srcPc: '0x' + e.srcPcNum.toString(16),
+                to: engine.resolveSymbol(symbols, e.dstPcNum),
+                dstPc: '0x' + e.dstPcNum.toString(16),
+                count: e.count,
+            })),
+            callGraph,
+            summary,
+            rta: [],
+            validationErrors,
+            coverage: {
+                detectedVectors: vectors.length,
+                analyzedRoutines: routines.length,
+                unexercisedVectors,
+                requestedEntryPoints,
+                missingEntryPoints,
+            },
+        };
+    } finally {
+        prof.destroy();
+        m.destroy();
+    }
 }
 
 async function analyzeFirmware(options) {
@@ -594,6 +903,9 @@ async function analyzeFirmware(options) {
     const wasmBytes = fs.readFileSync(wasmPath);
     const { instance } = await WebAssembly.instantiate(wasmBytes, { env: { cortex_emu_custom_v1: () => 0 } });
     const ex = instance.exports;
+    if (mcu.architecture === 'riscv32') {
+        return analyzeRiscvFirmware(options, mcu, firmwareBytes, ex);
+    }
     ex.initialize();
 
     const handle = ex.cortex_emu_create();

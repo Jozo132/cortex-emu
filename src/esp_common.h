@@ -170,4 +170,26 @@ static inline void esp_aes128_encrypt_block(const uint8_t key[16], const uint8_t
     memcpy(out, s, 16u);
 }
 
+/* FIPS 198-1 HMAC-SHA256 helpers (256-bit key in 8 big-endian words, reused by ESP32-C3 and ESP32-S3). */
+static inline void esp_hmac_sha256_init(uint32_t inner_h[8], const uint32_t key_words[8]) {
+    uint32_t ipad[16];
+    for (unsigned i = 0u; i < 8u; ++i) ipad[i] = key_words[i] ^ 0x36363636u;
+    for (unsigned i = 8u; i < 16u; ++i) ipad[i] = 0x36363636u;
+    esp_sha256_init(inner_h);
+    esp_sha256_compress(inner_h, ipad);
+}
+
+static inline void esp_hmac_sha256_finish(const uint32_t inner_h[8], const uint32_t key_words[8], uint32_t out_h[8]) {
+    uint32_t opad[16], outer_blk[16];
+    for (unsigned i = 0u; i < 8u; ++i) opad[i] = key_words[i] ^ 0x5C5C5C5Cu;
+    for (unsigned i = 8u; i < 16u; ++i) opad[i] = 0x5C5C5C5Cu;
+    esp_sha256_init(out_h);
+    esp_sha256_compress(out_h, opad);
+    for (unsigned i = 0u; i < 8u; ++i) outer_blk[i] = inner_h[i];
+    outer_blk[8] = 0x80000000u;
+    for (unsigned i = 9u; i < 15u; ++i) outer_blk[i] = 0u;
+    outer_blk[15] = 768u; /* (64-byte opad + 32-byte inner digest) * 8 bits */
+    esp_sha256_compress(out_h, outer_blk);
+}
+
 #endif

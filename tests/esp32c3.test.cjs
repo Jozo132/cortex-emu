@@ -11,7 +11,7 @@ const { pathToFileURL } = require('node:url');
 const ROOT = path.resolve(__dirname, '..');
 const WASM_PATH = path.join(ROOT, 'wasm', 'dist', 'cortex_emu.wasm');
 const { createMachineDecoder, discoverEsp32c3Vectors, solveHybridFunctionWcet } = require('../scripts/wcet-engine.cjs');
-const { getTimingModel, verifyWcetReport } = require('../scripts/wcet.cjs');
+const { getTimingModel, verifyWcetReport, analyzeFirmware } = require('../scripts/wcet.cjs');
 
 let cachedExports = null;
 let cachedModule = null;
@@ -111,9 +111,29 @@ test('ESP32-C3: memory aliases (IRAM/DRAM/MMU), explicit missing ROM fault, unma
         assert.equal(m.read(0, 0x42000000, 4), 0xdeadbeefn);
         m.write(0, 0x600c5000, 4, 0n); // Restore identity map
 
-        // 4. Unmapped peripheral address returns EMU_FAULT (-3)
+        // 4. Unmapped peripheral & unimplemented RSA/DS crypto blocks return EMU_FAULT (-3)
         assert.throws(() => m.read(0, 0x60050000, 4), /Memory read failed: -3/);
         assert.equal(m.write(0, 0x60050000, 4, 1n), -3);
+        assert.throws(() => m.read(0, 0x6003c804, 4), /Memory read failed: -3/); // RSA explicitly unimplemented
+        assert.equal(m.write(0, 0x6003c800, 4, 1n), -3);
+        assert.throws(() => m.read(0, 0x6003d000, 4), /Memory read failed: -3/); // DS explicitly unimplemented
+        assert.equal(m.write(0, 0x6003d000, 4, 1n), -3);
+
+        // 4b. Real FIPS 198-1 HMAC-SHA256 (RFC 4231 Test Case 1: key = 20x 0x0b, data = "Hi There")
+        const keyWords = [0x0b0b0b0bn, 0x0b0b0b0bn, 0x0b0b0b0bn, 0x0b0b0b0bn, 0x0b0b0b0bn, 0n, 0n, 0n];
+        for (let i = 0; i < 8; i++) m.write(0, 0x6000885c + i * 4, 4, keyWords[i]);
+        m.write(0, 0x6003e04c, 4, 1n); // SET_PARA_FINISH -> init inner SHA-256(K ^ ipad)
+        // Padded message block for "Hi There" (8 bytes, total inner length = 64 + 8 = 72 bytes = 576 bits)
+        m.write(0, 0x6003e080, 4, 0x48692054n); // "Hi T"
+        m.write(0, 0x6003e084, 4, 0x68657265n); // "here"
+        m.write(0, 0x6003e088, 4, 0x80000000n);
+        for (let i = 3; i < 15; i++) m.write(0, 0x6003e080 + i * 4, 4, 0n);
+        m.write(0, 0x6003e0bc, 4, 576n);
+        m.write(0, 0x6003e050, 4, 1n); // SET_MESSAGE_ONE
+        m.write(0, 0x6003e058, 4, 1n); // SET_MESSAGE_END -> outer SHA-256
+        // RFC 4231 TC1 expected HMAC-SHA256: b0344c61 d8db3853 5ca8afce af0bf12b 881dc200 c9833da7 26e9376c 2e32cff7
+        assert.equal(m.read(0, 0x6003e0c0, 4), 0xb0344c61n, 'HMAC-SHA256 word 0 matches RFC 4231 TC1');
+        assert.equal(m.read(0, 0x6003e0dc, 4), 0x2e32cff7n, 'HMAC-SHA256 word 7 matches RFC 4231 TC1');
 
         // 5. Disabled A/F extensions fail closed in decodeMeta
         m.write(0, 0x40380100, 4, 0x1005252fn); // lr.w a0, (a0) -> A disabled on ESP32-C3
@@ -329,6 +349,18 @@ test('ESP32-C3: ESP application image loader, WFI wakeup, PMP enforcement, and s
         assert.equal(info.architecture, 2);
         assert.equal(info.entry, 0x40380000n);
         m.resetCpu(0, Number(info.entry));
+
+        // End-to-end architecture-neutral WCET CLI analyzeFirmware() on ESP32-C3 ESP image
+        const report = await analyzeFirmware({
+            mcu: 'esp32c3',
+            firmware: Buffer.from(espImg),
+            cycles: 100,
+            entryPoints: [0x40380000],
+        });
+        assert.equal(report.mcu, 'esp32c3');
+        assert.equal(report.architecture, 'riscv32');
+        assert.ok(report.routines.length >= 1);
+        assert.equal(verifyWcetReport(report, { strict: false, requireCalibratedTiming: true }).ok, false);
         m.writeRegister(0, 1, 0x40380008n); // ra
         for (let i = 0; i < 3; i++) m.step();
         assert.equal(m.readRegister(0, 10), 42n, 'ESP32-C3 executed ESP-IDF binary image from IRAM');
