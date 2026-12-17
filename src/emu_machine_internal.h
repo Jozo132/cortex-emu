@@ -39,6 +39,7 @@ struct emu_machine {
     const emu_device_ops_t *timed_ops;
     void *timed_context;
     int multiple_timed;
+    emu_bus_timing_t bus_timing;
 };
 static inline void emu_machine_flush_devices(emu_machine_t *m) {
     if (m->time <= m->device_time) return;

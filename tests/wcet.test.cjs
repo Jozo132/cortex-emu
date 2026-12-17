@@ -481,3 +481,190 @@ test('Shared multi-ISR dispatcher specializes callback WCET per ISR context for 
     const lightRta = report.rta.find(t => t.id.includes('LightTick_IRQ'));
     assert.ok(lightRta && lightRta.schedulable, 'LightTick_IRQ is schedulable after context-sensitive callback specialization');
 });
+
+test('Architecture-independent static CFG, call graph, and loop analysis work for RISC-V (RV32I+C) and Xtensa (2/3-byte)', () => {
+    const engine = require('../scripts/wcet-engine.cjs');
+
+    // ── RISC-V RV32I + RV32C mixed 2-byte / 4-byte image ──
+    // 0x0000 (main):
+    //   0x0000: JAL ra, +0x10 (callee at 0x0010) -> imm=0x10 -> 0x010000EF (4B)
+    //   0x0004: C.JR ra (return: q=2, funct3=4, rs1=1, rs2=0, bit12=0 -> 0x8082) (2B)
+    // 0x0010 (callee):
+    //   0x0010: LW a1, 0(a0) -> 0x00052583 (4B, load)
+    //   0x0014: C.BNEZ a0, -4 (branch back to 0x0010: imm=-4 -> bit8=1,bit7:6=3,bit5=1,bit4:3=3,bit2:1=2 -> 0xFD75) (2B)
+    //   0x0016: JALR x0, 0(ra) -> 0x00008067 (4B, return)
+    // 0x0020 (trap_handler):
+    //   0x0020: MRET -> 0x30200073 (4B, exception_return)
+    const rvBuf = Buffer.alloc(64, 0);
+    rvBuf.writeUInt32LE(0x010000ef, 0x00);
+    rvBuf.writeUInt16LE(0x8082, 0x04);
+    rvBuf.writeUInt32LE(0x00052583, 0x10);
+    rvBuf.writeUInt16LE(0xfd75, 0x14);
+    rvBuf.writeUInt32LE(0x00008067, 0x16);
+    rvBuf.writeUInt32LE(0x30200073, 0x20);
+
+    const readRv = (addr, width) => (width === 1 ? rvBuf[addr] : rvBuf.readUInt16LE(addr));
+    const rvDecode = (pc) => engine.decodeRiscv32Meta(readRv, pc);
+    const rvBaseTiming = engine.normalizeTimingModel({
+        calibration: 'datasheet-estimated',
+        takenBranchPenalty: 1,
+        callPenalty: 1,
+    });
+
+    const mretMeta = rvDecode(0x20);
+    assert.equal(mretMeta.kind, 'exception_return');
+    assert.equal(mretMeta.size, 4);
+
+    const rvCfgByEntry = new Map();
+    const rvCtx = {
+        range: { start: 0, end: 64 },
+        dynamicEdges: [],
+        measuredLoops: new Map(),
+        calleeIsrs: new Map(),
+        activeExc: 0,
+        loopBounds: { '0x10': 10 },
+        loopSafetyFactor: 1.0,
+        timing: rvBaseTiming,
+        symbols: [
+            { name: 'rv_main', addr: 0x00, size: 6 },
+            { name: 'rv_callee', addr: 0x10, size: 10 },
+        ],
+        cache: new Map(),
+        cfgByEntry: rvCfgByEntry,
+    };
+
+    const rvRes = engine.solveHybridFunctionWcet(rvDecode, 0x00, rvCtx);
+    assert.equal(rvRes.unboundedLoops.length, 0);
+    assert.ok(rvRes.wcetCycles > 20, `RV32 mixed 2/4-byte WCET computed (${rvRes.wcetCycles})`);
+
+    const rvCg = engine.buildCallGraph([0x00, 0x10], rvCfgByEntry, [], rvCtx.range, rvCtx.symbols);
+    assert.equal(rvCg.edges.length, 1);
+    assert.equal(rvCg.edges[0].callerPc, '0x0');
+    assert.equal(rvCg.edges[0].calleePc, '0x10');
+    assert.equal(rvCg.recursiveFunctions.length, 0);
+
+    // ── Processor-specific timing separation (DMA + multicore + cache + memory latency) ──
+    const rvContendedTiming = engine.normalizeTimingModel(rvBaseTiming, {
+        calibration: 'user-model',
+        dmaContentionPerMemAccess: 2,
+        multicoreContentionPerMemAccess: 3,
+        dcacheMissPenalty: 10,
+        dcacheMissProbability: 0.2,
+        icacheMissPenalty: 8,
+        icacheMissProbability: 0.1,
+        memoryRegions: [{ start: 0, end: 64, fetchWaitStates: 1 }],
+    });
+    const rvContendedCtx = { ...rvCtx, timing: rvContendedTiming, cache: new Map() };
+    const rvContendedRes = engine.solveHybridFunctionWcet(rvDecode, 0x00, rvContendedCtx);
+    assert.ok(
+        rvContendedRes.wcetCycles > rvRes.wcetCycles + 50,
+        `DMA/multicore/cache/region latency must increase WCET (${rvRes.wcetCycles} -> ${rvContendedRes.wcetCycles})`
+    );
+    assert.ok(rvContendedRes.assumptions.includes('contention:dma-modeled'));
+    assert.ok(rvContendedRes.assumptions.includes('contention:multicore-modeled'));
+    assert.ok(rvContendedRes.assumptions.includes('cache:probabilistic-miss-rate'));
+
+    // ── Xtensa mixed 2-byte narrow (.n) + 3-byte standard image ──
+    // 0x0000: CALL0 +0x10 -> offset = (0x10 - 0x00 - 4) >> 2 = 3 -> (3 << 6) | 5 = 0x0000C5 (3B)
+    // 0x0003: RET.N -> 0xF00D (2B)
+    // 0x0010: L32I.N (op0=0x8 -> 0x0008, 2B)
+    // 0x0012: RET.N -> 0xF00D (2B)
+    const xtBuf = Buffer.alloc(64, 0);
+    xtBuf[0] = 0xc5; xtBuf[1] = 0x00; xtBuf[2] = 0x00;
+    xtBuf.writeUInt16LE(0xf00d, 3);
+    xtBuf.writeUInt16LE(0x0008, 0x10);
+    xtBuf.writeUInt16LE(0xf00d, 0x12);
+
+    const readXt = (addr, width) => (width === 1 ? xtBuf[addr] : xtBuf.readUInt16LE(addr));
+    const xtDecode = (pc) => engine.decodeXtensaMeta(readXt, pc);
+    assert.equal(xtDecode(0x00).size, 3);
+    assert.equal(xtDecode(0x00).kind, 'call');
+    assert.equal(xtDecode(0x00).target, 0x10);
+    assert.equal(xtDecode(0x03).size, 2);
+    assert.equal(xtDecode(0x03).kind, 'return');
+
+    const xtCtx = {
+        range: { start: 0, end: 64 },
+        dynamicEdges: [],
+        measuredLoops: new Map(),
+        calleeIsrs: new Map(),
+        activeExc: 0,
+        loopBounds: {},
+        loopSafetyFactor: 1.0,
+        timing: rvBaseTiming,
+        symbols: [
+            { name: 'xt_main', addr: 0x00, size: 5 },
+            { name: 'xt_leaf', addr: 0x10, size: 4 },
+        ],
+        cache: new Map(),
+        cfgByEntry: new Map(),
+    };
+    const xtRes = engine.solveHybridFunctionWcet(xtDecode, 0x00, xtCtx);
+    assert.equal(xtRes.unboundedLoops.length, 0);
+    assert.ok(xtRes.wcetCycles >= 6, `Xtensa 2/3-byte WCET computed (${xtRes.wcetCycles})`);
+});
+
+test('Explicit WCET provenance distinguishes calibrated, estimated, conditional, and unresolved bounds (including recursion & indirect calls)', () => {
+    const engine = require('../scripts/wcet-engine.cjs');
+
+    // Synthetic decoder with:
+    //   0x10: recursive_fn -> calls 0x10 (recursion!)
+    //   0x20: indirect_fn  -> indirect_call (no dynamic targets!)
+    //   0x30: clean_fn     -> alu + return
+    const prog = new Map([
+        [0x10, { pc: 0x10, size: 4, kind: 'call', target: 0x10, nextPc: 0x14, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x14, { pc: 0x14, size: 2, kind: 'return', nextPc: 0x16, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+        [0x20, { pc: 0x20, size: 4, kind: 'indirect_call', nextPc: 0x24, fallsThrough: true, memOps: 0, baseCycles: 2 }],
+        [0x24, { pc: 0x24, size: 2, kind: 'return', nextPc: 0x26, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+        [0x30, { pc: 0x30, size: 2, kind: 'alu', nextPc: 0x32, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x32, { pc: 0x32, size: 2, kind: 'return', nextPc: 0x34, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const decode = (pc) => prog.get(pc);
+    const symbols = [
+        { name: 'recursive_fn', addr: 0x10, size: 6 },
+        { name: 'indirect_fn', addr: 0x20, size: 6 },
+        { name: 'clean_fn', addr: 0x30, size: 4 },
+    ];
+    const makeCtx = (calibration, extra = {}) => ({
+        range: { start: 0, end: 0x100 },
+        dynamicEdges: [],
+        measuredLoops: new Map(),
+        calleeIsrs: new Map(),
+        activeExc: 0,
+        loopBounds: {},
+        loopSafetyFactor: 1.0,
+        timing: engine.normalizeTimingModel({ calibration, ...extra }),
+        symbols,
+        cache: new Map(),
+        cfgByEntry: new Map(),
+    });
+
+    // 1. Recursive function -> unresolved
+    const recCtx = makeCtx('silicon-calibrated');
+    const recRes = engine.solveHybridFunctionWcet(decode, 0x10, recCtx);
+    assert.equal(engine.classifyWcetBound({ calibration: 'silicon-calibrated', ...recRes }), 'unresolved');
+    assert.ok(recRes.unresolvedReasons.some(r => r.kind === 'recursion'));
+    const recCg = engine.buildCallGraph([0x10], recCtx.cfgByEntry, [], recCtx.range, symbols);
+    assert.deepEqual(recCg.recursiveFunctions, ['0x10']);
+
+    // 2. Unresolved indirect call -> unresolved
+    const indCtx = makeCtx('silicon-calibrated');
+    const indRes = engine.solveHybridFunctionWcet(decode, 0x20, indCtx);
+    assert.equal(engine.classifyWcetBound({ calibration: 'silicon-calibrated', ...indRes }), 'unresolved');
+    assert.ok(indRes.unresolvedReasons.some(r => r.kind === 'unresolved-indirect-call'));
+
+    // 3. Clean function with silicon-calibrated model -> calibrated-bound
+    const calCtx = makeCtx('silicon-calibrated');
+    const calRes = engine.solveHybridFunctionWcet(decode, 0x30, calCtx);
+    assert.equal(engine.classifyWcetBound({ calibration: 'silicon-calibrated', ...calRes }), 'calibrated-bound');
+
+    // 4. Clean function with datasheet-estimated model -> estimated-bound
+    const estCtx = makeCtx('datasheet-estimated');
+    const estRes = engine.solveHybridFunctionWcet(decode, 0x30, estCtx);
+    assert.equal(engine.classifyWcetBound({ calibration: 'datasheet-estimated', ...estRes }), 'estimated-bound');
+
+    // 5. Clean function with probabilistic cache / DMA contention -> conditional-bound
+    const condCtx = makeCtx('silicon-calibrated', { dmaContentionPerMemAccess: 2 });
+    const condRes = engine.solveHybridFunctionWcet(decode, 0x30, condCtx);
+    assert.equal(engine.classifyWcetBound({ calibration: 'silicon-calibrated', ...condRes }), 'conditional-bound');
+});

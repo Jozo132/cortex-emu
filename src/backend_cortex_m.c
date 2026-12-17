@@ -70,11 +70,218 @@ static emu_result_t reset(void *ptr, uint64_t entry) {
     cortex_emu_set_reg(s->emu, 15, (uint32_t)entry);
     return EMU_OK;
 }
+static unsigned popcount16(uint32_t v) {
+    unsigned c = 0;
+    v &= 0xFFFFu;
+    while (v) {
+        c += v & 1u;
+        v >>= 1;
+    }
+    return c;
+}
+static int32_t sign_extend(uint32_t val, unsigned bits) {
+    uint32_t mask = UINT32_C(1) << (bits - 1u);
+    val &= (mask << 1) - 1u;
+    return (int32_t)((val ^ mask) - mask);
+}
+static emu_result_t decode_meta(const void *ptr, const emu_bus_t *bus, uint64_t address, emu_insn_meta_t *out) {
+    const cortex_backend_t *s = ptr;
+    if (!bus || !bus->access || !out || address > UINT32_MAX || (address & 1u)) return EMU_INVALID;
+    uint32_t core = s ? s->core : 0u;
+    uint64_t raw1 = 0;
+    emu_result_t r = bus->access(bus->context, core, EMU_FETCH, address, 2u, &raw1);
+    if (r != EMU_OK) return r;
+    uint32_t hw = (uint32_t)raw1 & 0xFFFFu;
+    int is32 = (hw >> 11) >= 0x1Du;
+    uint32_t pc = (uint32_t)address;
+    uint32_t size = is32 ? 4u : 2u;
+    uint32_t next_pc = pc + size;
+    memset(out, 0, sizeof(*out));
+    out->address = pc;
+    out->length = size;
+    out->next_address = next_pc;
+    out->kind = EMU_INSN_ALU;
+    out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+    out->base_cycles = 1u;
+
+    if (!is32) {
+        if ((hw & 0xF800u) == 0xE000u) {
+            out->kind = EMU_INSN_BRANCH;
+            out->target = (uint32_t)((int64_t)pc + 4 + ((int64_t)sign_extend(hw & 0x7FFu, 11u) << 1));
+            out->flags = EMU_INSN_FLAG_HAS_TARGET;
+            out->base_cycles = 3u;
+            return EMU_OK;
+        }
+        if ((hw & 0xF000u) == 0xD000u && ((hw >> 8) & 0xFu) < 14u) {
+            out->kind = EMU_INSN_COND_BRANCH;
+            out->target = (uint32_t)((int64_t)pc + 4 + ((int64_t)sign_extend(hw & 0xFFu, 8u) << 1));
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_HAS_TARGET | EMU_INSN_FLAG_CONDITIONAL;
+            out->base_cycles = 1u;
+            return EMU_OK;
+        }
+        if ((hw & 0xF500u) == 0xB100u) {
+            uint32_t imm = (((hw >> 9) & 1u) << 6) | (((hw >> 3) & 0x1Fu) << 1);
+            out->kind = EMU_INSN_COND_BRANCH;
+            out->target = pc + 4u + imm;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_HAS_TARGET | EMU_INSN_FLAG_CONDITIONAL;
+            out->base_cycles = 1u;
+            return EMU_OK;
+        }
+        if ((hw & 0xFF87u) == 0x4700u) {
+            uint32_t rm = (hw >> 3) & 0xFu;
+            out->kind = rm == 14u ? EMU_INSN_RETURN : EMU_INSN_INDIRECT_BRANCH;
+            out->flags = EMU_INSN_FLAG_INDIRECT;
+            out->base_cycles = 3u;
+            return EMU_OK;
+        }
+        if ((hw & 0xFF87u) == 0x4780u) {
+            out->kind = EMU_INSN_INDIRECT_CALL;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_INDIRECT;
+            out->base_cycles = 3u;
+            return EMU_OK;
+        }
+        if ((hw & 0xFE00u) == 0xBC00u) {
+            unsigned n = popcount16(hw & 0x1FFu);
+            int is_ret = (hw & 0x0100u) != 0u;
+            out->kind = is_ret ? EMU_INSN_RETURN : EMU_INSN_LOAD_MULTI;
+            out->flags = EMU_INSN_FLAG_MEMORY | (is_ret ? 0u : EMU_INSN_FLAG_FALLS_THROUGH);
+            out->mem_ops = (uint16_t)(n ? n : 1u);
+            out->base_cycles = (uint16_t)(1u + n + (is_ret ? 2u : 0u));
+            return EMU_OK;
+        }
+        if ((hw & 0xFE00u) == 0xB400u) {
+            unsigned n = popcount16(hw & 0x1FFu);
+            out->kind = EMU_INSN_STORE_MULTI;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+            out->mem_ops = (uint16_t)(n ? n : 1u);
+            out->base_cycles = (uint16_t)(1u + n);
+            return EMU_OK;
+        }
+        if ((hw & 0xF000u) == 0xC000u) {
+            unsigned n = popcount16(hw & 0xFFu);
+            if (!n) n = 1u;
+            out->kind = (hw & 0x0800u) ? EMU_INSN_LOAD_MULTI : EMU_INSN_STORE_MULTI;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+            out->mem_ops = (uint16_t)n;
+            out->base_cycles = (uint16_t)(1u + n);
+            return EMU_OK;
+        }
+        if ((hw & 0xFF00u) == 0xDF00u || (hw & 0xFF00u) == 0xBF00u || (hw & 0xFFE8u) == 0xB660u) {
+            out->kind = EMU_INSN_SYSTEM;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH | ((hw & 0xFF00u) == 0xDF00u ? EMU_INSN_FLAG_PRIVILEGED : 0u);
+            out->base_cycles = 1u;
+            return EMU_OK;
+        }
+        if ((hw & 0xFFC0u) == 0x4340u) {
+            out->kind = EMU_INSN_MUL_DIV;
+            out->base_cycles = 1u;
+            return EMU_OK;
+        }
+        uint32_t top4 = hw >> 12;
+        if (top4 == 5u || top4 == 6u || top4 == 7u || top4 == 8u || top4 == 9u || (hw & 0xF800u) == 0x4800u) {
+            int is_load = (hw & 0xF800u) == 0x4800u || (top4 == 5u && ((hw >> 9) & 7u) >= 3u) ||
+                          ((top4 >= 6u && top4 <= 9u) && ((hw >> 11) & 1u) != 0u);
+            out->kind = is_load ? EMU_INSN_LOAD : EMU_INSN_STORE;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+            out->mem_ops = 1u;
+            out->base_cycles = 2u;
+            return EMU_OK;
+        }
+        return EMU_OK;
+    }
+
+    uint64_t raw2 = 0;
+    r = bus->access(bus->context, core, EMU_FETCH, address + 2u, 2u, &raw2);
+    if (r != EMU_OK) return r;
+    uint32_t hw2 = (uint32_t)raw2 & 0xFFFFu;
+
+    if ((hw & 0xF800u) == 0xF000u && (hw2 & 0xD000u) == 0xD000u) {
+        uint32_t sv = (hw >> 10) & 1u, j1 = (hw2 >> 13) & 1u, j2 = (hw2 >> 11) & 1u;
+        uint32_t i1 = (~(j1 ^ sv)) & 1u, i2 = (~(j2 ^ sv)) & 1u;
+        uint32_t imm = (sv << 24) | (i1 << 23) | (i2 << 22) | ((hw & 0x3FFu) << 12) | ((hw2 & 0x7FFu) << 1);
+        out->kind = EMU_INSN_CALL;
+        out->target = (uint32_t)((int64_t)pc + 4 + sign_extend(imm, 25u));
+        out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_HAS_TARGET;
+        out->base_cycles = 4u;
+        return EMU_OK;
+    }
+    if ((hw & 0xF800u) == 0xF000u && (hw2 & 0xD000u) == 0x9000u) {
+        uint32_t sv = (hw >> 10) & 1u, j1 = (hw2 >> 13) & 1u, j2 = (hw2 >> 11) & 1u;
+        uint32_t i1 = (~(j1 ^ sv)) & 1u, i2 = (~(j2 ^ sv)) & 1u;
+        uint32_t imm = (sv << 24) | (i1 << 23) | (i2 << 22) | ((hw & 0x3FFu) << 12) | ((hw2 & 0x7FFu) << 1);
+        out->kind = EMU_INSN_BRANCH;
+        out->target = (uint32_t)((int64_t)pc + 4 + sign_extend(imm, 25u));
+        out->flags = EMU_INSN_FLAG_HAS_TARGET;
+        out->base_cycles = 3u;
+        return EMU_OK;
+    }
+    if ((hw & 0xF800u) == 0xF000u && (hw2 & 0xD000u) == 0x8000u && ((hw >> 6) & 0xFu) < 14u) {
+        uint32_t sv = (hw >> 10) & 1u, j1 = (hw2 >> 13) & 1u, j2 = (hw2 >> 11) & 1u;
+        uint32_t imm = (sv << 20) | (j2 << 19) | (j1 << 18) | ((hw & 0x3Fu) << 12) | ((hw2 & 0x7FFu) << 1);
+        out->kind = EMU_INSN_COND_BRANCH;
+        out->target = (uint32_t)((int64_t)pc + 4 + sign_extend(imm, 21u));
+        out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_HAS_TARGET | EMU_INSN_FLAG_CONDITIONAL;
+        out->base_cycles = 1u;
+        return EMU_OK;
+    }
+    if ((hw & 0xFFD0u) == 0xE890u) {
+        unsigned n = popcount16(hw2);
+        if (!n) n = 1u;
+        int is_ret = (hw2 & 0x8000u) != 0u;
+        out->kind = is_ret ? EMU_INSN_RETURN : EMU_INSN_LOAD_MULTI;
+        out->flags = EMU_INSN_FLAG_MEMORY | (is_ret ? 0u : EMU_INSN_FLAG_FALLS_THROUGH);
+        out->mem_ops = (uint16_t)n;
+        out->base_cycles = (uint16_t)(1u + n + (is_ret ? 2u : 0u));
+        return EMU_OK;
+    }
+    if ((hw & 0xFFD0u) == 0xE900u || (hw & 0xFFD0u) == 0xE880u) {
+        unsigned n = popcount16(hw2);
+        if (!n) n = 1u;
+        out->kind = EMU_INSN_STORE_MULTI;
+        out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+        out->mem_ops = (uint16_t)n;
+        out->base_cycles = (uint16_t)(1u + n);
+        return EMU_OK;
+    }
+    if (((hw & 0xFFF0u) == 0xFB90u || (hw & 0xFFF0u) == 0xFBB0u) && (hw2 & 0xF0F0u) == 0xF0F0u) {
+        out->kind = EMU_INSN_MUL_DIV;
+        out->base_cycles = 12u;
+        return EMU_OK;
+    }
+    if ((hw & 0xFF00u) == 0xFB00u) {
+        out->kind = EMU_INSN_MUL_DIV;
+        out->base_cycles = 2u;
+        return EMU_OK;
+    }
+    if ((hw & 0xFF00u) == 0xEE00u) {
+        out->kind = EMU_INSN_FPU;
+        out->base_cycles = 2u;
+        return EMU_OK;
+    }
+    if ((hw & 0xFE00u) == 0xF800u || (hw & 0xFE00u) == 0xE800u || (hw & 0xFF00u) == 0xED00u) {
+        int is_load = ((hw & 0xFF00u) == 0xED00u) ? ((hw & 0x0010u) != 0u) : ((hw & 0x0010u) != 0u);
+        out->kind = is_load ? EMU_INSN_LOAD : EMU_INSN_STORE;
+        out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+        out->mem_ops = 1u;
+        out->base_cycles = 2u;
+        return EMU_OK;
+    }
+    if ((hw & 0xFFF0u) == 0xF3B0u || (hw & 0xFFE0u) == 0xF380u || (hw & 0xFFF0u) == 0xF3E0u) {
+        out->kind = EMU_INSN_SYSTEM;
+        out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_PRIVILEGED;
+        out->base_cycles = 2u;
+        return EMU_OK;
+    }
+    return EMU_OK;
+}
 static emu_result_t step(void *ptr, emu_execution_event_t *event) {
     cortex_backend_t *s = ptr;
     cortex_emu_t *e = s->emu;
     uint32_t pc = cortex_emu_get_reg(e, 15);
     uint32_t exc = e->exception_entry_count, faults = e->hard_fault_count;
+    int32_t prev_active_exc = e->active_exception;
+    emu_insn_meta_t meta;
+    int has_meta = (decode_meta(s, s->bus, pc, &meta) == EMU_OK);
     event->address = pc;
     event->outcome = EMU_IDLE;
     for (unsigned i = 0; i < 4; ++i) {
@@ -89,6 +296,16 @@ static emu_result_t step(void *ptr, emu_execution_event_t *event) {
     if (!cycles) return cortex_emu_is_halted(e) ? EMU_FAULT : EMU_BUSY;
     event->next_address = cortex_emu_get_reg(e, 15);
     event->cycles = cycles;
+    if (has_meta) {
+        if (!event->length && e->exception_entry_count == exc) event->length = meta.length;
+        event->insn_class = meta.kind;
+        event->mem_ops = meta.mem_ops;
+        event->flags = (uint16_t)meta.flags;
+    }
+    event->exception = e->active_exception > 0 ? (uint32_t)e->active_exception : 0u;
+    if (prev_active_exc > 0 && e->active_exception != prev_active_exc && e->exception_entry_count == exc) {
+        event->insn_class = EMU_INSN_EXCEPTION_RETURN;
+    }
     if (e->hard_fault_count != faults || cortex_emu_is_halted(e) || e->lockup) {
         event->outcome = EMU_TRAP;
         event->fault = cortex_emu_get_fault_code(e);
@@ -256,7 +473,8 @@ static void watch_enable(void *ptr, int enabled) { ((cortex_backend_t *)ptr)->em
 const emu_cpu_backend_t *emu_cortex_m_backend(void) {
     static const emu_cpu_backend_t backend = {EMU_BACKEND_ABI,
                                               EMU_ARCH_CORTEX_M,
-                                              EMU_CAP_REGISTERS | EMU_CAP_INTERRUPT | EMU_CAP_TRACE | EMU_CAP_SNAPSHOT | EMU_CAP_BUS_WATCH,
+                                              EMU_CAP_REGISTERS | EMU_CAP_INTERRUPT | EMU_CAP_TRACE | EMU_CAP_SNAPSHOT | EMU_CAP_BUS_WATCH |
+                                                  EMU_CAP_INSN_META,
                                               create,
                                               destroy,
                                               reset,
@@ -270,6 +488,8 @@ const emu_cpu_backend_t *emu_cortex_m_backend(void) {
                                               write_reg,
                                               save,
                                               restore,
-                                              watch_enable};
+                                              watch_enable,
+                                              NULL,
+                                              decode_meta};
     return &backend;
 }

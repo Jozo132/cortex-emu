@@ -203,6 +203,23 @@ emu_result_t emu_machine_step(emu_machine_t *m, emu_execution_event_t *event) {
     memset(event, 0, sizeof(*event));
     emu_result_t r = c->backend->step(c->state, event);
     if (r != EMU_OK) return r;
+    if (event->mem_ops) {
+        uint64_t extra = (uint64_t)event->mem_ops * m->bus_timing.dma_contention_cycles;
+        if (m->count > 1 && m->bus_timing.multicore_contention_cycles) {
+            uint32_t active_cores = 0;
+            for (uint32_t i = 0; i < m->count; ++i)
+                if (m->cpu[i].schedule.enabled) ++active_cores;
+            if (active_cores > 1) extra += (uint64_t)event->mem_ops * m->bus_timing.multicore_contention_cycles;
+        }
+        if (m->bus_timing.sram_wait_states) extra += (uint64_t)event->mem_ops * m->bus_timing.sram_wait_states;
+        if (extra > UINT64_MAX - event->cycles) return EMU_FAULT;
+        event->cycles += extra;
+    }
+    if (m->bus_timing.flash_wait_states && event->length) {
+        uint64_t fetch_extra = m->bus_timing.flash_wait_states;
+        if (fetch_extra > UINT64_MAX - event->cycles) return EMU_FAULT;
+        event->cycles += fetch_extra;
+    }
     if (!event->cycles || event->cycles > (UINT64_MAX - c->schedule.deadline) / c->scale || event->cycles > UINT64_MAX - c->cycles)
         return EMU_FAULT;
     event->core = id;
@@ -248,6 +265,18 @@ void emu_machine_set_trace(emu_machine_t *m, emu_trace_fn fn, void *ctx) {
         m->trace = fn;
         m->trace_context = ctx;
     }
+}
+emu_result_t emu_machine_decode_meta(const emu_machine_t *m, uint32_t core, uint64_t address, emu_insn_meta_t *out) {
+    if (!m || !out || core >= m->count) return EMU_INVALID;
+    const cpu_t *c = &m->cpu[core];
+    if (!c->backend->decode_meta) return EMU_UNSUPPORTED;
+    memset(out, 0, sizeof(*out));
+    return c->backend->decode_meta(c->state, &m->bus, address, out);
+}
+emu_result_t emu_machine_set_bus_timing(emu_machine_t *m, const emu_bus_timing_t *timing) {
+    if (!m || !timing) return EMU_INVALID;
+    m->bus_timing = *timing;
+    return EMU_OK;
 }
 
 emu_result_t emu_machine_breakpoint(emu_machine_t *m, uint32_t core, uint64_t address, int enabled) {
@@ -427,7 +456,12 @@ emu_result_t emu_machine_register_write(emu_machine_t *m, uint32_t core, uint32_
     return c->backend->register_write ? c->backend->register_write(c->state, reg, value) : EMU_UNSUPPORTED;
 }
 
-void *emu_machine_scratch_create(void) { return calloc(1, sizeof(emu_execution_event_t)); }
+void *emu_machine_scratch_create(void) {
+    size_t sz = sizeof(emu_execution_event_t);
+    if (sizeof(emu_insn_meta_t) > sz) sz = sizeof(emu_insn_meta_t);
+    if (sizeof(emu_bus_timing_t) > sz) sz = sizeof(emu_bus_timing_t);
+    return calloc(1, sz);
+}
 void emu_machine_scratch_destroy(void *p) { free(p); }
 
 typedef struct {

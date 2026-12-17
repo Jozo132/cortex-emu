@@ -22,10 +22,57 @@ extern "C" {
 #define EMU_CAP_INTERRUPT 4u
 #define EMU_CAP_TRACE 8u
 #define EMU_CAP_BUS_WATCH 16u
+#define EMU_CAP_INSN_META 32u
 
 typedef enum { EMU_OK = 0, EMU_INVALID = -1, EMU_UNSUPPORTED = -2, EMU_FAULT = -3, EMU_NOMEM = -4, EMU_BUSY = -5 } emu_result_t;
 typedef enum { EMU_RUNNING, EMU_SLEEPING, EMU_HALTED, EMU_FAULTED } emu_state_t;
 typedef enum { EMU_INSN, EMU_INTERRUPT, EMU_IDLE, EMU_TRAP, EMU_EXCEPTION } emu_outcome_t;
+
+/* Architecture-independent instruction semantic and control-flow classes. */
+typedef enum {
+    EMU_INSN_ALU = 0,
+    EMU_INSN_MUL_DIV = 1,
+    EMU_INSN_FPU = 2,
+    EMU_INSN_LOAD = 3,
+    EMU_INSN_STORE = 4,
+    EMU_INSN_LOAD_MULTI = 5,
+    EMU_INSN_STORE_MULTI = 6,
+    EMU_INSN_BRANCH = 7,
+    EMU_INSN_COND_BRANCH = 8,
+    EMU_INSN_INDIRECT_BRANCH = 9,
+    EMU_INSN_CALL = 10,
+    EMU_INSN_INDIRECT_CALL = 11,
+    EMU_INSN_RETURN = 12,
+    EMU_INSN_EXCEPTION_RETURN = 13,
+    EMU_INSN_SYSTEM = 14,
+    EMU_INSN_CLASS_COUNT = 15
+} emu_insn_class_t;
+
+#define EMU_INSN_FLAG_FALLS_THROUGH 1u
+#define EMU_INSN_FLAG_HAS_TARGET 2u
+#define EMU_INSN_FLAG_CONDITIONAL 4u
+#define EMU_INSN_FLAG_MEMORY 8u
+#define EMU_INSN_FLAG_INDIRECT 16u
+#define EMU_INSN_FLAG_PRIVILEGED 32u
+
+typedef struct {
+    uint64_t address;
+    uint64_t target;
+    uint64_t next_address;
+    uint32_t length;
+    uint32_t kind;  /* emu_insn_class_t */
+    uint32_t flags; /* EMU_INSN_FLAG_* */
+    uint16_t mem_ops;
+    uint16_t base_cycles;
+} emu_insn_meta_t;
+
+typedef struct {
+    uint32_t flash_wait_states;
+    uint32_t sram_wait_states;
+    uint32_t mmio_wait_states;
+    uint32_t dma_contention_cycles;
+    uint32_t multicore_contention_cycles;
+} emu_bus_timing_t;
 
 typedef struct {
     uint32_t architecture, model, features, clock_hz;
@@ -37,6 +84,10 @@ typedef struct {
     uint64_t address, next_address, cycles;
     emu_outcome_t outcome;
     uint32_t fault;
+    uint32_t insn_class; /* emu_insn_class_t */
+    uint32_t exception;  /* active exception/IRQ id, 0 in thread/normal mode */
+    uint16_t mem_ops;    /* memory transfers performed by this instruction */
+    uint16_t flags;      /* EMU_INSN_FLAG_* */
 } emu_execution_event_t;
 typedef struct {
     const char *name;
@@ -79,6 +130,8 @@ typedef struct {
     void (*watch_enable)(void *, int);
     /* Notify a backend about writes by other bus masters, including DMA. */
     void (*memory_written)(void *, uint64_t address, unsigned width);
+    /* Optional static instruction and control-flow metadata decoder. */
+    emu_result_t (*decode_meta)(const void *, const emu_bus_t *, uint64_t address, emu_insn_meta_t *);
 } emu_cpu_backend_t;
 
 /* Built-in adapter for the existing Thumb Cortex-M implementation. */
@@ -152,6 +205,8 @@ uint32_t emu_machine_cpu_count(const emu_machine_t *);
 const emu_cpu_backend_t *emu_machine_backend(const emu_machine_t *, uint32_t);
 void *emu_machine_cpu_state(emu_machine_t *, uint32_t);
 void emu_machine_set_trace(emu_machine_t *, emu_trace_fn, void *);
+emu_result_t emu_machine_decode_meta(const emu_machine_t *, uint32_t core, uint64_t address, emu_insn_meta_t *);
+emu_result_t emu_machine_set_bus_timing(emu_machine_t *, const emu_bus_timing_t *);
 #ifdef __cplusplus
 }
 #endif

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "emu_machine.h"
+#include "emu_wcet.h"
 #include "../src/rp2350_device.h"
 #include "cortex_emu.h"
 #undef NDEBUG
@@ -7,10 +8,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Test-only instruction set. Opcodes 1 and 2 have different lengths. */
+/* Test-only instruction set. Opcodes have variable lengths (1 or 2 bytes). */
 typedef struct {
     const emu_bus_t *bus;
-    uint64_t pc, accumulator;
+    uint64_t pc, lr, accumulator;
     uint32_t core, irq;
     emu_state_t state;
 } toy_t;
@@ -31,9 +32,59 @@ static void toy_destroy(void *p) { free(p); }
 static emu_result_t toy_reset(void *p, uint64_t entry) {
     toy_t *s = p;
     s->pc = entry;
+    s->lr = 0;
     s->accumulator = 0;
     s->irq = 0;
     s->state = EMU_RUNNING;
+    return EMU_OK;
+}
+static emu_result_t toy_decode_meta(const void *p, const emu_bus_t *bus, uint64_t addr, emu_insn_meta_t *out) {
+    const toy_t *s = p;
+    uint64_t op = 0, arg = 0;
+    if (bus->access(bus->context, s ? s->core : 0u, EMU_FETCH, addr, 1, &op) != EMU_OK) return EMU_FAULT;
+    memset(out, 0, sizeof(*out));
+    out->address = addr;
+    if (op == 1) {
+        out->length = 1;
+        out->kind = EMU_INSN_ALU;
+        out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+        out->base_cycles = 1;
+    } else if (op == 2) {
+        out->length = 2;
+        out->kind = EMU_INSN_STORE;
+        out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+        out->mem_ops = 1;
+        out->base_cycles = 2;
+    } else if (op == 3) {
+        out->length = 1;
+        out->kind = EMU_INSN_STORE;
+        out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+        out->mem_ops = 1;
+        out->base_cycles = 1;
+    } else if (op == 4) {
+        if (bus->access(bus->context, s ? s->core : 0u, EMU_FETCH, addr + 1, 1, &arg) != EMU_OK) return EMU_FAULT;
+        out->length = 2;
+        out->kind = EMU_INSN_CALL;
+        out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_HAS_TARGET;
+        out->target = (addr & ~UINT64_C(0xFF)) | arg;
+        out->base_cycles = 2;
+    } else if (op == 5) {
+        out->length = 1;
+        out->kind = EMU_INSN_RETURN;
+        out->base_cycles = 1;
+    } else if (op == 6) {
+        if (bus->access(bus->context, s ? s->core : 0u, EMU_FETCH, addr + 1, 1, &arg) != EMU_OK) return EMU_FAULT;
+        out->length = 2;
+        out->kind = EMU_INSN_COND_BRANCH;
+        out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_HAS_TARGET | EMU_INSN_FLAG_CONDITIONAL;
+        out->target = (addr & ~UINT64_C(0xFF)) | arg;
+        out->base_cycles = 1;
+    } else {
+        out->length = 1;
+        out->kind = EMU_INSN_SYSTEM;
+        out->base_cycles = 1;
+    }
+    out->next_address = addr + out->length;
     return EMU_OK;
 }
 static emu_result_t toy_step(void *p, emu_execution_event_t *e) {
@@ -44,6 +95,7 @@ static emu_result_t toy_step(void *p, emu_execution_event_t *e) {
     if (s->irq) {
         s->irq = 0;
         e->outcome = EMU_INTERRUPT;
+        e->exception = 1;
         e->next_address = s->pc;
         return EMU_OK;
     }
@@ -52,6 +104,7 @@ static emu_result_t toy_step(void *p, emu_execution_event_t *e) {
         ++s->accumulator;
         ++s->pc;
         e->length = 1;
+        e->insn_class = EMU_INSN_ALU;
     } else if (op == 2) {
         if (s->bus->access(s->bus->context, s->core, EMU_FETCH, s->pc + 1, 1, &value) != EMU_OK) return EMU_FAULT;
         uint64_t addr = value;
@@ -60,11 +113,32 @@ static emu_result_t toy_step(void *p, emu_execution_event_t *e) {
         s->pc += 2;
         e->length = 2;
         e->cycles = 2;
+        e->insn_class = EMU_INSN_STORE;
+        e->mem_ops = 1;
     } else if (op == 3) {
         value = s->accumulator;
         if (s->bus->access(s->bus->context, s->core, EMU_WRITE, 0xd0000054u, 4, &value) != EMU_OK) return EMU_FAULT;
         ++s->pc;
         e->length = 1;
+        e->insn_class = EMU_INSN_STORE;
+        e->mem_ops = 1;
+    } else if (op == 4) {
+        if (s->bus->access(s->bus->context, s->core, EMU_FETCH, s->pc + 1, 1, &value) != EMU_OK) return EMU_FAULT;
+        s->lr = s->pc + 2;
+        s->pc = (s->pc & ~UINT64_C(0xFF)) | value;
+        e->length = 2;
+        e->cycles = 2;
+        e->insn_class = EMU_INSN_CALL;
+    } else if (op == 5) {
+        s->pc = s->lr;
+        e->length = 1;
+        e->insn_class = EMU_INSN_RETURN;
+    } else if (op == 6) {
+        if (s->bus->access(s->bus->context, s->core, EMU_FETCH, s->pc + 1, 1, &value) != EMU_OK) return EMU_FAULT;
+        if (s->accumulator > 0) --s->accumulator;
+        s->pc = s->accumulator ? ((s->pc & ~UINT64_C(0xFF)) | value) : (s->pc + 2);
+        e->length = 2;
+        e->insn_class = EMU_INSN_COND_BRANCH;
     } else {
         s->state = EMU_FAULTED;
         e->outcome = EMU_TRAP;
@@ -126,9 +200,13 @@ static emu_result_t toy_restore(void *p, const void *buf, size_t size) {
     s->state = snap.state;
     return EMU_OK;
 }
-static const emu_cpu_backend_t toy = {EMU_BACKEND_ABI, EMU_ARCH_TEST, 31,       toy_create,  toy_destroy, toy_reset,
-                                      toy_step,        toy_state,     toy_pc,   toy_irq,     toy_count,   toy_info,
-                                      toy_read,        toy_write,     toy_save, toy_restore, NULL};
+static const emu_cpu_backend_t toy = {EMU_BACKEND_ABI, EMU_ARCH_TEST, 31 | EMU_CAP_INSN_META,
+                                      toy_create,      toy_destroy,   toy_reset,
+                                      toy_step,        toy_state,     toy_pc,
+                                      toy_irq,         toy_count,     toy_info,
+                                      toy_read,        toy_write,     toy_save,
+                                      toy_restore,     NULL,          NULL,
+                                      toy_decode_meta};
 static uint64_t elapsed;
 static void device_reset(void *p) {
     *(uint64_t *)p = 0;
@@ -362,5 +440,117 @@ int main(void) {
     assert(emu_machine_access(m, 0, EMU_READ, 0x20000000u, 4, &v) == EMU_OK && v == 0xabcdef12);
     emu_machine_destroy(m);
     free(rp);
+
+    /* Milestone 2: Architecture-independent metadata, dynamic WCET profiler, and bus contention */
+    m = emu_machine_create(12);
+    assert(m);
+    assert(emu_machine_map_ram(m, 0x00000000u, 256, 1) == EMU_OK);
+    assert(emu_machine_map_ram(m, 0x08000000u, 256, 1) == EMU_OK);
+    assert(emu_machine_map_ram(m, 0x20000000u, 256, 1) == EMU_OK);
+    assert(emu_machine_map_ram(m, 0x30000000u, 256, 1) == EMU_OK);
+
+    /* Core 0: Cortex-M calling worker(0x08000020) that loops 3 times */
+    v = 0x20000100u;
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0x08000000u, 4, &v) == EMU_OK);
+    v = 0x08000009u;
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0x08000004u, 4, &v) == EMU_OK);
+    /* 0x08: MOVS R0, #3 (2003); 0x0A: BL 0x20 (F000 F809 -> 0x0A+4+0x12=0x20); 0x0E: B . (E7FE) */
+    v = 0xF0002003u;
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0x08000008u, 4, &v) == EMU_OK);
+    v = 0xE7FEF809u;
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0x0800000Cu, 4, &v) == EMU_OK);
+    /* 0x20: SUBS R0, #1 (3801); BNE 0x20 (D1FD); BX LR (4770) */
+    v = 0xD1FD3801u;
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0x08000020u, 4, &v) == EMU_OK);
+    v = 0x00004770u;
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0x08000024u, 2, &v) == EMU_OK);
+
+    /* Core 1: Synthetic toy backend calling 0x30000020 (which loops 4 times) */
+    /* 0x30000000: op 4, 0x20 (CALL 0x30000020); op 2, 0x40 (STORE); op 1 (ALU)... */
+    uint8_t toy_prog[] = {4, 0x20, 2, 0x40, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+    for (size_t i = 0; i < sizeof(toy_prog); ++i) {
+        v = toy_prog[i];
+        assert(emu_machine_access(m, 1, EMU_WRITE, 0x30000000u + i, 1, &v) == EMU_OK);
+    }
+    /* 0x30000020: op 6, 0x20 (DEC_BNZ 0x30000020); op 5 (RET) */
+    uint8_t toy_fn[] = {6, 0x20, 5};
+    for (size_t i = 0; i < sizeof(toy_fn); ++i) {
+        v = toy_fn[i];
+        assert(emu_machine_access(m, 1, EMU_WRITE, 0x30000020u + i, 1, &v) == EMU_OK);
+    }
+
+    emu_cpu_config_t cm_cfg = {EMU_ARCH_CORTEX_M, CORTEX_EMU_CORE_M0PLUS, 0, 12, 0x08000000u, 0x20000000u, 256, 256};
+    uint32_t cm_id = 99, toy_id = 99;
+    assert(emu_machine_add_cpu(m, emu_cortex_m_backend(), &cm_cfg, 0x08000008u, &cm_id) == EMU_OK && cm_id == 0);
+    c = (emu_cpu_config_t){EMU_ARCH_TEST, 0, 0, 12, 0, 0, 0, 0};
+    assert(emu_machine_add_cpu(m, &toy, &c, 0x30000000u, &toy_id) == EMU_OK && toy_id == 1);
+    assert(emu_machine_register_write(m, toy_id, 0, 4) == EMU_OK);
+
+    /* Verify decode_meta on both Cortex-M and synthetic backends */
+    emu_insn_meta_t meta;
+    assert(emu_machine_decode_meta(m, cm_id, 0x0800000Au, &meta) == EMU_OK);
+    assert(meta.kind == EMU_INSN_CALL && meta.length == 4 && meta.target == 0x08000020u);
+    assert(emu_machine_decode_meta(m, cm_id, 0x08000022u, &meta) == EMU_OK);
+    assert(meta.kind == EMU_INSN_COND_BRANCH && meta.length == 2 && meta.target == 0x08000020u);
+    assert(emu_machine_decode_meta(m, cm_id, 0x08000024u, &meta) == EMU_OK);
+    assert(meta.kind == EMU_INSN_RETURN && meta.length == 2);
+
+    assert(emu_machine_decode_meta(m, toy_id, 0x30000000u, &meta) == EMU_OK);
+    assert(meta.kind == EMU_INSN_CALL && meta.length == 2 && meta.target == 0x30000020u);
+    assert(emu_machine_decode_meta(m, toy_id, 0x30000020u, &meta) == EMU_OK);
+    assert(meta.kind == EMU_INSN_COND_BRANCH && meta.length == 2 && meta.target == 0x30000020u);
+    assert(emu_machine_decode_meta(m, toy_id, 0x30000022u, &meta) == EMU_OK);
+    assert(meta.kind == EMU_INSN_RETURN && meta.length == 1);
+
+    /* Attach architecture-independent WCET profiler and run mixed dual-core machine */
+    emu_wcet_profiler_t *prof = emu_wcet_create();
+    assert(prof);
+    emu_wcet_attach(m, prof);
+    for (int i = 0; i < 40; ++i) {
+        if (emu_machine_step(m, &event) != EMU_OK) break;
+    }
+
+    assert(emu_wcet_routine_count(prof) >= 2);
+    int found_cm_fn = 0, found_toy_fn = 0;
+    for (uint32_t i = 0; i < emu_wcet_routine_count(prof); ++i) {
+        emu_wcet_routine_t rinfo;
+        assert(emu_wcet_routine_info(prof, i, &rinfo) == EMU_OK);
+        if (rinfo.core == 0 && rinfo.entry_pc == 0x08000020u && rinfo.calls == 1 && rinfo.max_cycles > 0) found_cm_fn = 1;
+        if (rinfo.core == 1 && rinfo.entry_pc == 0x30000020u && rinfo.calls == 1 && rinfo.max_cycles > 0) found_toy_fn = 1;
+    }
+    assert(found_cm_fn && found_toy_fn);
+
+    int found_cm_loop = 0;
+    for (uint32_t i = 0; i < emu_wcet_loop_count(prof); ++i) {
+        emu_wcet_loop_t linfo;
+        assert(emu_wcet_loop_info(prof, i, &linfo) == EMU_OK);
+        if (linfo.core == 0 && linfo.target_pc == 0x08000020u && linfo.max_iters == 3) found_cm_loop = 1;
+    }
+    assert(found_cm_loop);
+
+    emu_wcet_core_stats_t cs0, cs1;
+    assert(emu_wcet_core_stats(prof, 0, &cs0) == EMU_OK && cs0.instructions > 0 && cs0.classes[EMU_INSN_CALL].count == 1);
+    assert(emu_wcet_core_stats(prof, 1, &cs1) == EMU_OK && cs1.instructions > 0 && cs1.classes[EMU_INSN_CALL].count == 1 &&
+           cs1.mem_ops >= 1);
+
+    /* Verify bus timing (DMA + multicore contention + wait states) adds deterministic cycles */
+    assert(emu_machine_reset(m) == EMU_OK);
+    assert(emu_machine_register_write(m, toy_id, 0, 1) == EMU_OK);
+    emu_bus_timing_t bt = {.flash_wait_states = 1, .sram_wait_states = 1, .dma_contention_cycles = 2, .multicore_contention_cycles = 3};
+    assert(emu_machine_set_bus_timing(m, &bt) == EMU_OK);
+    /* Step core 1 through CALL (2 cyc + 1 flash WS), DEC_BNZ (1+1), RET (1+1), STORE (2 + 1 flash + 1 sram + 2 dma + 3 mc = 9) */
+    int saw_contended_store = 0;
+    for (int i = 0; i < 20; ++i) {
+        if (emu_machine_step(m, &event) != EMU_OK) break;
+        if (event.core == 1 && event.insn_class == EMU_INSN_STORE && event.mem_ops == 1) {
+            assert(event.cycles == 9);
+            saw_contended_store = 1;
+        }
+    }
+    assert(saw_contended_store);
+
+    emu_wcet_attach(m, NULL);
+    emu_wcet_destroy(prof);
+    emu_machine_destroy(m);
     return 0;
 }
