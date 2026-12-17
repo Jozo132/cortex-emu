@@ -116,3 +116,7 @@ this checkpoint.
   - WCH single-wire debug (SDI) wire-level timing is out of scope for the
     functional emulator; architectural `DMDATA0`/`DMDATA1` and debug CSRs are
     exposed for host printf/semihosting and debugger integration.
+  - Independent RISC-V ISA differential conformance against Sail, Spike, or
+    QEMU and full unmodified upstream vendor SDK (WCH EVT / ch32fun / Arduino
+    CH32 / FreeRTOS / Zephyr) binary matrices remain open until those external
+    reference tools and toolchains are provisioned in CI.

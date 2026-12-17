@@ -1070,10 +1070,10 @@ function verifyWcetReport(report, { strict = false, checkDeadline = false, check
             errors.push(`UNSAFE ASSUMPTION IN ${modeLabel}: ${r.name} (${r.entryPc}) [${ua}]`);
         }
     };
+    if (requireCalibratedTiming && (!report.timingModel || report.timingModel.calibration !== 'silicon-calibrated')) {
+        errors.push(`UNCALIBRATED TIMING MODEL: calibration=${report.timingModel?.calibration || 'unknown'}`);
+    }
     if (strict) {
-        if (requireCalibratedTiming && (!report.timingModel || report.timingModel.calibration !== 'silicon-calibrated')) {
-            errors.push(`UNCALIBRATED TIMING MODEL: calibration=${report.timingModel?.calibration || 'unknown'}`);
-        }
         if (!allowUnexercisedVectors && report.coverage && Array.isArray(report.coverage.unexercisedVectors)) {
             for (const v of report.coverage.unexercisedVectors) {
                 errors.push(`UNEXERCISED INTERRUPT VECTOR: ${v.name} (EXC ${v.exception}, ${v.addr})`);

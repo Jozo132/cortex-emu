@@ -270,6 +270,7 @@ emu_result_t emu_ch32v003_i2c_set_slave_response(emu_machine_t *, uint8_t addr7,
 int32_t emu_ch32v003_i2c_pop_tx(emu_machine_t *);
 uint32_t emu_ch32v003_get_reset_count(const emu_machine_t *);
 uint32_t emu_ch32v003_get_boot_rom_missing(const emu_machine_t *);
+uint32_t emu_ch32v003_get_tim1_outputs(const emu_machine_t *);
 uint32_t emu_machine_register_count(const emu_machine_t *, uint32_t core);
 emu_result_t emu_machine_register_info(const emu_machine_t *, uint32_t core, uint32_t reg, emu_register_info_t *);
 emu_result_t emu_machine_register_read(const emu_machine_t *, uint32_t core, uint32_t reg, uint64_t *);

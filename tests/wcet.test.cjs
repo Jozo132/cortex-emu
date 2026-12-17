@@ -1057,6 +1057,16 @@ test('WCET re-assessment (WCET-20..WCET-28): early-exit loops, empty reports, IS
     assert.equal(exactDeadlineGate.ok, false);
     assert.equal(exactDeadlineGate.verdict, 'FAIL');
     assert.ok(exactDeadlineGate.errors.some(e => e.includes('WCET DEADLINE EXCEEDED')));
+
+    // requireCalibratedTiming must be enforced even when strict=false!
+    const calOnlyGate = verifyWcetReport({
+        faults: 0, clockHz: 48000000, deadlineUs: 500, unboundedLoops: [], validationErrors: [],
+        timingModel: { calibration: 'datasheet-estimated' },
+        routines: [{ name: 'fn', entryPc: '0x10', hybridWcetCycles: 10, hybridWcetUs: 0.2, wcetClassification: 'estimated-bound', unresolvedReasons: [], unsafeAssumptions: [] }],
+        rta: [],
+    }, { strict: false, requireCalibratedTiming: true });
+    assert.equal(calOnlyGate.ok, false);
+    assert.ok(calOnlyGate.errors.some(e => e.includes('UNCALIBRATED TIMING MODEL')));
 });
 
 test('WCET re-assessment (WCET-29..WCET-36): conditional tail-calls, fall-through, recursive cache isolation, report schema, --check unsafe opts, LDR.W PC, shared ISRs, RTA interferer jitter', async () => {

@@ -470,38 +470,70 @@ static void ch32_adc_complete_conversion(ch32v003_device_t *hw) {
 
 /* ── TIM1 / TIM2 ──────────────────────────────────────────────────────── */
 
-static void ch32_tim_update_outputs(ch32v003_tim_t *t, int is_tim1) {
+/* Exact STM32/CH32V003 TIM1_BDTR.DTG[7:0] dead-time duration in timer input clock ticks:
+   T_dts = T_ck_int * {1, 2, 4} from CTLR1.CKD[9:8].
+   0xxxxxxx: DTG[6:0] * T_dts                 (0..127)
+   10xxxxxx: (64 + DTG[5:0]) * 2 * T_dts      (128..254, step 2)
+   110xxxxx: (32 + DTG[4:0]) * 8 * T_dts      (256..504, step 8)
+   111xxxxx: (32 + DTG[4:0]) * 16 * T_dts     (512..1008, step 16) */
+static uint32_t ch32_tim1_deadtime_ticks(const ch32v003_tim_t *t) {
+    uint32_t ckd = (t->ctlr1 >> 8) & 3u;
+    uint32_t t_dts = (ckd == 1u) ? 2u : (ckd == 2u) ? 4u : 1u;
+    uint32_t dtg = t->bdtr & 0xFFu;
+    if ((dtg & 0x80u) == 0u) return dtg * t_dts;
+    if ((dtg & 0xC0u) == 0x80u) return (64u + (dtg & 0x3Fu)) * 2u * t_dts;
+    if ((dtg & 0xE0u) == 0xC0u) return (32u + (dtg & 0x1Fu)) * 8u * t_dts;
+    return (32u + (dtg & 0x1Fu)) * 16u * t_dts;
+}
+
+static void ch32_tim_update_outputs(ch32v003_tim_t *t, int is_tim1, uint32_t dt_advance) {
     uint32_t out = 0u;
     int moe = !is_tim1 || ((t->bdtr & (1u << 15)) != 0u);
+    uint32_t dt_ticks = is_tim1 ? ch32_tim1_deadtime_ticks(t) : 0u;
+
     for (unsigned ch = 0u; ch < 4u; ++ch) {
         uint32_t ccmr = (ch < 2u) ? t->chctlr1 : t->chctlr2;
         uint32_t shift = (ch & 1u) * 8u;
         uint32_t ccs = (ccmr >> shift) & 3u;
         if (ccs != 0u) continue; /* Input capture mode */
         uint32_t ocm = (ccmr >> (shift + 4u)) & 7u;
-        int active = 0;
+        int ocref = 0;
         if (ocm == 6u) /* PWM1 */
-            active = (t->cnt < t->ccr[ch]);
+            ocref = (t->cnt < t->ccr[ch]);
         else if (ocm == 7u) /* PWM2 */
-            active = (t->cnt >= t->ccr[ch]);
+            ocref = (t->cnt >= t->ccr[ch]);
         else if (ocm == 5u)
-            active = 1;
+            ocref = 1;
+
         uint32_t cce = (t->ccer >> (ch * 4u)) & 1u;
         uint32_t ccp = (t->ccer >> (ch * 4u + 1u)) & 1u;
-        if (moe && cce) {
-            if (active ^ (int)ccp) out |= (1u << ch);
-        }
+        uint32_t ccne = (is_tim1 && ch < 3u) ? ((t->ccer >> (ch * 4u + 2u)) & 1u) : 0u;
+        uint32_t ccnp = (is_tim1 && ch < 3u) ? ((t->ccer >> (ch * 4u + 3u)) & 1u) : 0u;
+
+        int ch_active = ocref;
+        int chn_active = !ocref;
+
         if (is_tim1 && ch < 3u) {
-            uint32_t ccne = (t->ccer >> (ch * 4u + 2u)) & 1u;
-            uint32_t ccnp = (t->ccer >> (ch * 4u + 3u)) & 1u;
-            if (moe && ccne) {
-                int comp_active = !active;
-                /* Dead-time guard when BDTR.DTG > 0 and CNT is within dead-time window of CCR */
-                uint32_t dtg = t->bdtr & 0xFFu;
-                if (dtg > 0u && t->cnt >= t->ccr[ch] && t->cnt < t->ccr[ch] + (dtg & 0x7Fu)) comp_active = 0;
-                if (comp_active ^ (int)ccnp) out |= (1u << (4u + ch));
+            if (!t->ocref_init[ch]) {
+                t->prev_ocref[ch] = (uint8_t)ocref;
+                t->ocref_init[ch] = 1u;
+                t->dt_rem[ch] = 0u;
+            } else if ((uint8_t)ocref != t->prev_ocref[ch]) {
+                /* Transition on OCxREF: turn off previous output immediately and hold off turn-on for DT ticks */
+                t->prev_ocref[ch] = (uint8_t)ocref;
+                t->dt_rem[ch] = (cce && ccne) ? dt_ticks : 0u;
+            } else if (t->dt_rem[ch] > 0u && dt_advance > 0u) {
+                t->dt_rem[ch] = (dt_advance >= t->dt_rem[ch]) ? 0u : (t->dt_rem[ch] - dt_advance);
+            }
+            if (t->dt_rem[ch] > 0u) {
+                /* Dead-time guard active on BOTH rising (0->1) and falling (1->0) transitions: zero shoot-through */
+                ch_active = 0;
+                chn_active = 0;
             }
         }
+
+        if (moe && cce && (ch_active ^ (int)ccp)) out |= (1u << ch);
+        if (is_tim1 && ch < 3u && moe && ccne && (chn_active ^ (int)ccnp)) out |= (1u << (4u + ch));
     }
     t->out_levels = out;
 }
@@ -547,7 +579,10 @@ static void ch32_tim_tick(ch32v003_device_t *hw, unsigned idx, uint64_t ticks) {
     uint64_t total = (uint64_t)t->psc_acc + ticks;
     uint64_t steps = total / psc_div;
     t->psc_acc = (uint32_t)(total % psc_div);
-    if (steps == 0u) return;
+    if (steps == 0u) {
+        if (idx == 0u) ch32_tim_update_outputs(t, 1, (uint32_t)ticks);
+        return;
+    }
 
     uint32_t arr = t->atrlr & 0xFFFFu;
     uint32_t cms = (t->ctlr1 >> 5) & 3u;
@@ -627,8 +662,9 @@ static void ch32_tim_tick(ch32v003_device_t *hw, unsigned idx, uint64_t ticks) {
                 }
             }
         }
+        if (idx == 0u) ch32_tim_update_outputs(t, 1, psc_div);
     }
-    ch32_tim_update_outputs(t, idx == 0u);
+    if (idx != 0u) ch32_tim_update_outputs(t, 0, 0u);
     ch32_tim_update_irqs(hw, idx);
 }
 
@@ -787,7 +823,7 @@ static emu_result_t ch32_access_system_info(ch32v003_device_t *hw, emu_access_t 
         case 0x1FFFF7E8u: v = hw->uid[0]; break;
         case 0x1FFFF7ECu: v = hw->uid[1]; break;
         case 0x1FFFF7F0u: v = hw->uid[2]; break;
-        default: v = 0xFFFFFFFFu; break;
+        default: return EMU_FAULT;
     }
     *value = ch32_pack_read(v, addr, width);
     return EMU_OK;
@@ -871,7 +907,7 @@ static emu_result_t ch32_access_tim(ch32v003_device_t *hw, unsigned idx, emu_acc
         case 0x4Cu: t->dmaadr = wv & 0xFFFFu; break;
         default: break;
     }
-    ch32_tim_update_outputs(t, idx == 0u);
+    ch32_tim_update_outputs(t, idx == 0u, 0u);
     ch32_tim_update_irqs(hw, idx);
     return EMU_OK;
 }
@@ -1532,9 +1568,8 @@ static emu_result_t ch32_access_periph(ch32v003_device_t *hw, emu_access_t op, u
         return EMU_OK;
     }
 
-    /* Unmapped peripheral address in 0x40000000..0x4003FFFF */
-    if (op == EMU_READ) *value = 0u;
-    return EMU_OK;
+    /* Unmapped peripheral address in 0x40000000..0x4003FFFF: fault explicitly (no silent stubs). */
+    return EMU_FAULT;
 }
 
 static emu_result_t ch32_access_core_private(ch32v003_device_t *hw, emu_access_t op, uint32_t addr, unsigned width, uint64_t *value) {

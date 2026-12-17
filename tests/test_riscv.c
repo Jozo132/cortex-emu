@@ -363,9 +363,16 @@ static void test_qingke_v2a_and_ch32v003(void) {
     assert(rreg(m, 0u, 11u) == 0xABu);   /* a1 from c.lbusp */
     assert(rreg(m, 0u, 13u) == 0xCAFEu); /* a3 from c.lhusp */
 
-    /* 5th instruction: addi x16, x0, 1 must trap with ILLEGAL_INSN (cause 2) */
+    /* 5th instruction: addi x16, x0, 1 must trap with ILLEGAL_INSN (cause 2) and decode_meta must fail closed */
+    assert(emu_machine_decode_meta(m, 0u, 0x00000008u, &meta) == EMU_OK);
+    assert(meta.kind == EMU_INSN_CLASS_COUNT && meta.base_cycles == 0u);
     assert(emu_machine_step(m, &ev) == EMU_OK);
     assert(ev.outcome == EMU_EXCEPTION && ev.fault == 2u);
+
+    /* Unmapped CH32V003 peripheral address must return EMU_FAULT (no silent 0 reads or accepted writes) */
+    uint64_t unmapped = 0x1234u;
+    assert(emu_machine_access(m, 0u, EMU_READ, 0x40001800u, 4u, &unmapped) == EMU_FAULT);
+    assert(emu_machine_access(m, 0u, EMU_WRITE, 0x40001800u, 4u, &unmapped) == EMU_FAULT);
     emu_machine_destroy(m);
 
     /* Missing boot ROM must fault explicitly rather than stubbing */

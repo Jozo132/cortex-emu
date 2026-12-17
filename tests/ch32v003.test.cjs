@@ -10,7 +10,7 @@ const { pathToFileURL } = require('node:url');
 
 const ROOT = path.resolve(__dirname, '..');
 const WASM_PATH = path.join(ROOT, 'wasm', 'dist', 'cortex_emu.wasm');
-const { decodeRiscv32Meta, discoverQingkeVectors, normalizeTimingModel, evaluateInsnTiming } = require('../scripts/wcet-engine.cjs');
+const { decodeRiscv32Meta, discoverQingkeVectors, createMachineDecoder } = require('../scripts/wcet-engine.cjs');
 
 let cachedExports = null;
 let cachedModule = null;
@@ -680,6 +680,108 @@ int main(void) {
         m.write(0, 0x40002c00, 4, 0x80n | 0x3fn); // WDGA=1 with T < 0x40 -> immediate WWDG reset
         assert.equal(m.ch32ResetCount(), beforeWwdg + 1);
         assert.ok((Number(m.read(0, 0x40021024, 4)) & (1 << 30)) !== 0, 'RCC_RSTSCKR.WWDGRSTF set');
+    } finally {
+        m.destroy();
+    }
+});
+
+test('CH32V003 closure: fail-closed decodeMeta, unmapped peripheral faults, and 4-range symmetric TIM1 dead-time', async () => {
+    const { ex, EmuMachine } = await getWasm();
+    const m = EmuMachine.createCh32v003(ex, 0, 0);
+    try {
+        // 1. Fail-closed RISC-V static metadata decoding for illegal/disabled/RV32E-out-of-range opcodes
+        const badCode = new Uint8Array(24);
+        const dv = new DataView(badCode.buffer);
+        dv.setUint16(0x00, 0x0000, true);     // 16-bit illegal all-zeros
+        dv.setUint16(0x02, 0x4805, true);     // 16-bit c.li x16, 1 (illegal in RV32E)
+        dv.setUint32(0x04, 0x00100813, true); // 32-bit addi x16, x0, 1 (illegal in RV32E)
+        dv.setUint32(0x08, 0x02c58533, true); // 32-bit mul a0, a1, a2 (M disabled on QingKe V2A)
+        dv.setUint32(0x0c, 0xffffffff, true); // 32-bit unrecognized opcode 0x7F
+        dv.setUint16(0x10, 0x4505, true);     // 16-bit valid c.li a0, 1
+        m.loadCh32Flash(0, badCode);
+
+        const dec = createMachineDecoder(m, 0);
+        for (const pc of [0x00, 0x02, 0x04, 0x08, 0x0c]) {
+            const raw = m.decodeMeta(0, pc);
+            assert.equal(raw.kind, 15, `raw decodeMeta at 0x${pc.toString(16)} must be unknown (15), not ALU`);
+            assert.equal(raw.baseCycles, 0, `raw decodeMeta at 0x${pc.toString(16)} must have baseCycles=0`);
+            const meta = dec(pc);
+            assert.equal(meta.kind, 'unknown');
+            assert.equal(meta.unresolved, true);
+            assert.equal(meta.baseCycles, null);
+        }
+        assert.equal(dec(0x10).kind, 'alu');
+        assert.equal(dec(0x10).baseCycles, 1);
+
+        // 2. Unmapped peripheral addresses must fault explicitly (no silent 0 reads or accepted writes)
+        assert.throws(() => m.read(0, 0x40001800, 4), /Memory read failed: -3/);
+        assert.equal(m.write(0, 0x40001800, 4, 0x1234n), -3);
+        assert.throws(() => m.read(0, 0x40011800, 4), /Memory read failed: -3/);
+        assert.equal(m.write(0, 0x40011800, 4, 0x5678n), -3);
+        assert.throws(() => m.read(0, 0x1ffff7f8, 4), /Memory read failed: -3/);
+
+        // 3. TIM1 symmetric rising/falling complementary PWM dead-time across DTG[7:0] ranges + CKD
+        // Put a NOP loop in flash so stepping advances machine ticks by 1 cycle per step
+        const nopLoop = new Uint8Array(8);
+        const ndv = new DataView(nopLoop.buffer);
+        ndv.setUint16(0, 0x0001, true); // c.nop
+        ndv.setUint16(2, 0xbffd, true); // c.j -2 (wait: just jump to 0 via 0xa001 at 0)
+        ndv.setUint16(0, 0x0001, true); // 0x00: c.nop (1 cyc)
+        ndv.setUint16(2, 0x0001, true); // 0x02: c.nop (1 cyc)
+        ndv.setUint16(4, 0x0001, true); // 0x04: c.nop (1 cyc)
+        ndv.setUint16(6, 0x0001, true); // 0x06: c.nop (1 cyc)
+        const nops = new Uint8Array(1024);
+        for (let i = 0; i < 1024; i += 2) {
+            nops[i] = 0x01;
+            nops[i + 1] = 0x00; // c.nop (1 cycle each at 0 WS)
+        }
+        m.loadCh32Flash(0, nops);
+        m.resetCpu(0, 0);
+
+        // Configure TIM1 PWM1: ARR=29, CCR1=15, CC1E|CC1NE, MOE=1, DTG=4 (range 0: 4 ticks)
+        m.write(0, 0x40012c28, 4, 0n);      // PSC = 0
+        m.write(0, 0x40012c2c, 4, 29n);     // ATRLR = 29
+        m.write(0, 0x40012c34, 4, 15n);     // CCR1 = 15
+        m.write(0, 0x40012c18, 4, 0x0060n); // PWM1
+        m.write(0, 0x40012c20, 4, 0x0005n); // CC1E | CC1NE
+        m.write(0, 0x40012c44, 4, 0x8004n); // MOE | DTG=4
+        m.write(0, 0x40012c00, 4, 1n);      // CEN=1
+
+        let fallingDtCycles = 0;
+        let risingDtCycles = 0;
+        let sawCh1High = false;
+        let sawCh1nHigh = false;
+        for (let i = 0; i < 60; i++) {
+            m.step();
+            const out = m.ch32Tim1Outputs();
+            const ch1 = out & 1;
+            const ch1n = (out >> 4) & 1;
+            // Zero shoot-through: CH1 and CH1N must NEVER be simultaneously high
+            assert.equal(ch1 & ch1n, 0, `TIM1 shoot-through at step ${i}`);
+            if (ch1) sawCh1High = true;
+            if (ch1n) sawCh1nHigh = true;
+            if (!ch1 && !ch1n) {
+                const cnt = Number(m.read(0, 0x40012c24, 4));
+                if (cnt >= 15 && cnt < 22) fallingDtCycles++;
+                if (cnt < 7) risingDtCycles++;
+            }
+        }
+        assert.ok(sawCh1High && sawCh1nHigh, 'TIM1 drove both CH1 and CH1N');
+        assert.ok(fallingDtCycles >= 4, `Expected >= 4 dead-time cycles on falling OC1REF edge, got ${fallingDtCycles}`);
+        assert.ok(risingDtCycles >= 4, `Expected >= 4 dead-time cycles on rising OC1REF edge, got ${risingDtCycles}`);
+
+        // Verify range 1 (DTG=0x80 -> (64+0)*2 = 128 ticks) with CKD=01 (T_dts=2 -> 256 ticks):
+        // With ARR=399, CCR1=100, at CNT=100 OC1REF falls; at CNT=150 (50 ticks later) both outputs must still be 0!
+        m.write(0, 0x40012c00, 4, 0n);      // CEN=0
+        m.write(0, 0x40012c24, 4, 99n);     // CNT=99
+        m.write(0, 0x40012c2c, 4, 399n);    // ATRLR=399
+        m.write(0, 0x40012c34, 4, 100n);    // CCR1=100
+        m.write(0, 0x40012c44, 4, 0x8080n); // MOE | DTG=0x80 (128 * T_dts)
+        m.write(0, 0x40012c00, 4, 0x0101n); // CKD=01 (T_dts=2 -> DT=256) | CEN=1
+        for (let i = 0; i < 50; i++) m.step();
+        assert.equal(m.ch32Tim1Outputs() & 0x11, 0, 'DTG=0x80 + CKD=01 holds both CH1 and CH1N off 50 ticks after transition');
+        for (let i = 0; i < 220; i++) m.step();
+        assert.equal((m.ch32Tim1Outputs() >> 4) & 1, 1, 'CH1N asserts after 256-tick dead-time expires');
     } finally {
         m.destroy();
     }

@@ -87,6 +87,9 @@ typedef struct {
     uint32_t dir_down;
     uint32_t out_levels;  /* bit 0..3 = CH1..4, bit 4..6 = CH1N..3N */
     uint32_t prev_enc_ab; /* previous quadrature encoder A/B state */
+    uint8_t prev_ocref[4];
+    uint8_t ocref_init[4];
+    uint32_t dt_rem[3]; /* remaining TIM1 complementary dead-time ticks per channel */
 } ch32v003_tim_t;
 
 typedef struct {

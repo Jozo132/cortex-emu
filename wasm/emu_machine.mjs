@@ -224,6 +224,7 @@ export class EmuMachine {
     i2cPopTx() { return this.exports.emu_ch32v003_i2c_pop_tx(this.handle); }
     ch32ResetCount() { return this.exports.emu_ch32v003_get_reset_count(this.handle) >>> 0; }
     ch32BootRomMissing() { return Boolean(this.exports.emu_ch32v003_get_boot_rom_missing(this.handle)); }
+    ch32Tim1Outputs() { return this.exports.emu_ch32v003_get_tim1_outputs(this.handle) >>> 0; }
 }
 
 /** Architecture-independent dynamic WCET profiler over an EmuMachine WASM instance. */

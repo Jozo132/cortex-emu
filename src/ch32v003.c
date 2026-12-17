@@ -210,3 +210,8 @@ uint32_t emu_ch32v003_get_boot_rom_missing(const emu_machine_t *m) {
     const ch32v003_device_t *hw = ch32v003_hw_const(m);
     return hw ? hw->boot_rom_missing : 0u;
 }
+
+uint32_t emu_ch32v003_get_tim1_outputs(const emu_machine_t *m) {
+    const ch32v003_device_t *hw = ch32v003_hw_const(m);
+    return hw ? hw->tim[0].out_levels : 0u;
+}

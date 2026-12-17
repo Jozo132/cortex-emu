@@ -778,7 +778,23 @@ function getArchDecoder(archId) {
  */
 function createMachineDecoder(machine, core = 0) {
     return function decodeFromMachine(pc) {
-        const m = machine.decodeMeta(core, pc);
+        let m;
+        try {
+            m = machine.decodeMeta(core, pc);
+        } catch {
+            return {
+                pc: Number(pc),
+                size: 0,
+                kind: 'unknown',
+                unresolved: true,
+                flags: 0,
+                target: 0,
+                nextPc: Number(pc),
+                fallsThrough: false,
+                memOps: 0,
+                baseCycles: null,
+            };
+        }
         const kind = Object.prototype.hasOwnProperty.call(INSN_CLASS_NAMES, m.kind) ? INSN_CLASS_NAMES[m.kind] : null;
         if (!kind || !Number.isFinite(m.baseCycles) || m.baseCycles <= 0 || !m.length) {
             return {

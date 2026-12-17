@@ -989,56 +989,108 @@ static uint32_t rv_div_cycles(const emu_riscv_cpu_t *cpu, uint32_t dividend, uin
 
 /* ── Authoritative static instruction metadata decoder ────────────────── */
 
-static void rv_classify_16(uint32_t pc, uint32_t hw, uint32_t features, int hazard3, emu_insn_meta_t *out) {
+static int rv_classify_16(uint32_t pc, uint32_t hw, uint32_t features, int hazard3, emu_insn_meta_t *out) {
     uint32_t q = hw & 3u;
     uint32_t funct3 = (hw >> 13) & 7u;
+    uint32_t num_gprs = (features & EMU_RISCV_FEATURE_E) ? 16u : 32u;
+
     out->address = pc;
+    out->target = 0u;
     out->length = 2u;
     out->next_address = pc + 2u;
-    out->kind = EMU_INSN_ALU;
-    out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+    out->kind = EMU_INSN_CLASS_COUNT; /* Fail-closed: unknown until matched */
+    out->flags = 0u;
     out->mem_ops = 0u;
-    out->base_cycles = 1u;
+    out->base_cycles = 0u;
+
+    if (hw == 0u || !(features & EMU_RISCV_FEATURE_C)) return 0;
 
     if (q == 0u) {
+        if (funct3 == 0u) { /* C.ADDI4SPN */
+            uint32_t nzuimm = (((hw >> 6) & 1u) << 2) | (((hw >> 5) & 1u) << 3) | (((hw >> 11) & 3u) << 4) | (((hw >> 7) & 0xFu) << 6);
+            if (!nzuimm) return 0;
+            out->kind = EMU_INSN_ALU;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+            out->base_cycles = 1u;
+            return 1;
+        }
         if (funct3 == 1u && (features & EMU_RISCV_FEATURE_XW)) { /* XW: C.LBU */
             out->kind = EMU_INSN_LOAD;
             out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
             out->mem_ops = 1u;
-        } else if (funct3 == 2u || funct3 == 3u) { /* C.LW / C.FLW */
+            out->base_cycles = 1u;
+            return 1;
+        }
+        if (funct3 == 2u || (funct3 == 3u && (features & EMU_RISCV_FEATURE_F))) { /* C.LW / C.FLW */
             out->kind = EMU_INSN_LOAD;
             out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
             out->mem_ops = 1u;
-        } else if (funct3 == 5u && (features & EMU_RISCV_FEATURE_XW)) { /* XW: C.SB */
+            out->base_cycles = 1u;
+            return 1;
+        }
+        if (funct3 == 5u && (features & EMU_RISCV_FEATURE_XW)) { /* XW: C.SB */
             out->kind = EMU_INSN_STORE;
             out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
             out->mem_ops = 1u;
-        } else if (funct3 == 6u || funct3 == 7u) { /* C.SW / C.FSW */
+            out->base_cycles = 1u;
+            return 1;
+        }
+        if (funct3 == 6u || (funct3 == 7u && (features & EMU_RISCV_FEATURE_F))) { /* C.SW / C.FSW */
             out->kind = EMU_INSN_STORE;
             out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
             out->mem_ops = 1u;
-        } else if (funct3 == 4u && (features & EMU_RISCV_FEATURE_XW) && ((hw >> 11) & 3u) == 0u) {
-            /* XW: C.LBUSP / C.LHUSP / C.SBSP / C.SHSP */
+            out->base_cycles = 1u;
+            return 1;
+        }
+        if (funct3 == 4u && (features & EMU_RISCV_FEATURE_XW)) {
+            if (((hw >> 11) & 3u) != 0u) return 0;
             uint32_t sub = (hw >> 5) & 3u;
             out->kind = (sub < 2u) ? EMU_INSN_LOAD : EMU_INSN_STORE;
             out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
             out->mem_ops = 1u;
-        } else if (funct3 == 4u && (features & EMU_RISCV_FEATURE_ZCB)) { /* Zcb C.LBU/C.LHU/C.LH/C.SB/C.SH */
+            out->base_cycles = 1u;
+            return 1;
+        }
+        if (funct3 == 4u && (features & EMU_RISCV_FEATURE_ZCB)) { /* Zcb C.LBU/C.LHU/C.LH/C.SB/C.SH */
             uint32_t sub = (hw >> 10) & 7u;
             if (sub <= 1u) {
                 out->kind = EMU_INSN_LOAD;
                 out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
                 out->mem_ops = 1u;
-            } else if (sub == 2u || sub == 3u) {
+                out->base_cycles = 1u;
+                return 1;
+            }
+            if (sub == 2u || (sub == 3u && !(hw & (1u << 6)))) {
                 out->kind = EMU_INSN_STORE;
                 out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
                 out->mem_ops = 1u;
+                out->base_cycles = 1u;
+                return 1;
             }
         }
-        return;
+        return 0;
     }
 
     if (q == 1u) {
+        uint32_t rd = (hw >> 7) & 0x1Fu;
+        if (funct3 == 0u || funct3 == 2u) { /* C.NOP / C.ADDI / C.LI */
+            if (rd >= num_gprs) return 0;
+            out->kind = EMU_INSN_ALU;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+            out->base_cycles = 1u;
+            return 1;
+        }
+        if (funct3 == 3u) { /* C.ADDI16SP / C.LUI */
+            if (rd >= num_gprs) return 0;
+            uint32_t nzimm = (rd == 2u) ? ((((hw >> 12) & 1u) << 9) | (((hw >> 3) & 3u) << 7) | (((hw >> 5) & 1u) << 6) |
+                                           (((hw >> 2) & 1u) << 5) | (((hw >> 6) & 1u) << 4))
+                                        : ((((hw >> 12) & 1u) << 17) | (((hw >> 2) & 0x1Fu) << 12));
+            if (!nzimm) return 0;
+            out->kind = EMU_INSN_ALU;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+            out->base_cycles = 1u;
+            return 1;
+        }
         if (funct3 == 1u || funct3 == 5u) { /* C.JAL / C.J */
             uint32_t imm = (((hw >> 12) & 1u) << 11) | (((hw >> 8) & 1u) << 10) | (((hw >> 9) & 3u) << 8) | (((hw >> 6) & 1u) << 7) |
                            (((hw >> 7) & 1u) << 6) | (((hw >> 2) & 1u) << 5) | (((hw >> 11) & 1u) << 4) | (((hw >> 3) & 7u) << 1);
@@ -1047,7 +1099,7 @@ static void rv_classify_16(uint32_t pc, uint32_t hw, uint32_t features, int haza
             out->kind = is_call ? EMU_INSN_CALL : EMU_INSN_BRANCH;
             out->flags = EMU_INSN_FLAG_HAS_TARGET | (is_call ? EMU_INSN_FLAG_FALLS_THROUGH : 0u);
             out->base_cycles = hazard3 ? 2u : 1u;
-            return;
+            return 1;
         }
         if (funct3 == 6u || funct3 == 7u) { /* C.BEQZ / C.BNEZ */
             uint32_t imm = (((hw >> 12) & 1u) << 8) | (((hw >> 5) & 3u) << 6) | (((hw >> 2) & 1u) << 5) | (((hw >> 10) & 3u) << 3) |
@@ -1056,107 +1108,208 @@ static void rv_classify_16(uint32_t pc, uint32_t hw, uint32_t features, int haza
             out->kind = EMU_INSN_COND_BRANCH;
             out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_HAS_TARGET | EMU_INSN_FLAG_CONDITIONAL;
             out->base_cycles = 1u;
-            return;
+            return 1;
         }
-        if (funct3 == 4u && ((hw >> 10) & 3u) == 3u && ((hw >> 12) & 1u) == 1u && ((hw >> 5) & 3u) == 2u &&
-            (features & EMU_RISCV_FEATURE_ZCB)) { /* C.MUL */
-            out->kind = EMU_INSN_MUL_DIV;
-            out->base_cycles = 1u;
-            return;
+        if (funct3 == 4u) {
+            uint32_t op = (hw >> 10) & 3u;
+            if (op == 0u || op == 1u) { /* C.SRLI / C.SRAI */
+                if ((hw >> 12) & 1u) return 0;
+                out->kind = EMU_INSN_ALU;
+                out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+                out->base_cycles = 1u;
+                return 1;
+            }
+            if (op == 2u) { /* C.ANDI */
+                out->kind = EMU_INSN_ALU;
+                out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+                out->base_cycles = 1u;
+                return 1;
+            }
+            uint32_t bit12 = (hw >> 12) & 1u;
+            uint32_t f2 = (hw >> 5) & 3u;
+            if (!bit12) { /* C.SUB / C.XOR / C.OR / C.AND */
+                out->kind = EMU_INSN_ALU;
+                out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+                out->base_cycles = 1u;
+                return 1;
+            }
+            if (!(features & EMU_RISCV_FEATURE_ZCB)) return 0;
+            if (f2 == 2u && (features & EMU_RISCV_FEATURE_M)) { /* C.MUL */
+                out->kind = EMU_INSN_MUL_DIV;
+                out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+                out->base_cycles = 1u;
+                return 1;
+            }
+            if (f2 == 3u) {
+                uint32_t sub = (hw >> 2) & 7u;
+                if (sub <= 3u || sub == 5u) { /* C.ZEXT.B/SEXT.B/ZEXT.H/SEXT.H/NOT */
+                    out->kind = EMU_INSN_ALU;
+                    out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+                    out->base_cycles = 1u;
+                    return 1;
+                }
+            }
         }
-        return;
+        return 0;
     }
 
-    /* q == 2 */
-    if (funct3 == 1u && (features & EMU_RISCV_FEATURE_XW)) { /* XW: C.LHU */
-        out->kind = EMU_INSN_LOAD;
-        out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
-        out->mem_ops = 1u;
-        return;
-    }
-    if (funct3 == 2u || funct3 == 3u) { /* C.LWSP / C.FLWSP */
-        out->kind = EMU_INSN_LOAD;
-        out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
-        out->mem_ops = 1u;
-        return;
-    }
-    if (funct3 == 5u && (features & EMU_RISCV_FEATURE_XW)) { /* XW: C.SH */
-        out->kind = EMU_INSN_STORE;
-        out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
-        out->mem_ops = 1u;
-        return;
-    }
-    if (funct3 == 6u || funct3 == 7u) { /* C.SWSP / C.FSWSP */
-        out->kind = EMU_INSN_STORE;
-        out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
-        out->mem_ops = 1u;
-        return;
-    }
-    if (funct3 == 4u && ((hw >> 2) & 0x1Fu) == 0u) {
-        uint32_t rs1 = (hw >> 7) & 0x1Fu;
-        uint32_t bit12 = (hw >> 12) & 1u;
-        if (rs1 == 0u && bit12 == 1u) { /* C.EBREAK */
-            out->kind = EMU_INSN_SYSTEM;
-            out->flags = EMU_INSN_FLAG_PRIVILEGED;
-            return;
+    if (q == 2u) {
+        uint32_t rd = (hw >> 7) & 0x1Fu;
+        uint32_t rs2 = (hw >> 2) & 0x1Fu;
+        if (funct3 == 0u) { /* C.SLLI */
+            if (rd >= num_gprs || ((hw >> 12) & 1u)) return 0;
+            out->kind = EMU_INSN_ALU;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+            out->base_cycles = 1u;
+            return 1;
         }
-        if (rs1 != 0u) {
-            if (!bit12) { /* C.JR */
-                out->kind = (rs1 == 1u || rs1 == 5u) ? EMU_INSN_RETURN : EMU_INSN_INDIRECT_BRANCH;
-                out->flags = EMU_INSN_FLAG_INDIRECT;
-            } else { /* C.JALR */
-                out->kind = EMU_INSN_INDIRECT_CALL;
-                out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_INDIRECT;
+        if (funct3 == 1u && (features & EMU_RISCV_FEATURE_XW)) { /* XW: C.LHU */
+            out->kind = EMU_INSN_LOAD;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+            out->mem_ops = 1u;
+            out->base_cycles = 1u;
+            return 1;
+        }
+        if (funct3 == 2u) { /* C.LWSP */
+            if (rd == 0u || rd >= num_gprs) return 0;
+            out->kind = EMU_INSN_LOAD;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+            out->mem_ops = 1u;
+            out->base_cycles = 1u;
+            return 1;
+        }
+        if (funct3 == 3u && (features & EMU_RISCV_FEATURE_F)) { /* C.FLWSP */
+            out->kind = EMU_INSN_LOAD;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+            out->mem_ops = 1u;
+            out->base_cycles = 1u;
+            return 1;
+        }
+        if (funct3 == 4u) {
+            uint32_t bit12 = (hw >> 12) & 1u;
+            if (rs2 == 0u) {
+                if (rd == 0u) {
+                    if (!bit12) return 0; /* Reserved */
+                    /* C.EBREAK */
+                    out->kind = EMU_INSN_SYSTEM;
+                    out->flags = EMU_INSN_FLAG_PRIVILEGED;
+                    out->base_cycles = 1u;
+                    return 1;
+                }
+                if (rd >= num_gprs) return 0;
+                if (!bit12) { /* C.JR */
+                    out->kind = (rd == 1u || rd == 5u) ? EMU_INSN_RETURN : EMU_INSN_INDIRECT_BRANCH;
+                    out->flags = EMU_INSN_FLAG_INDIRECT;
+                } else { /* C.JALR */
+                    out->kind = EMU_INSN_INDIRECT_CALL;
+                    out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_INDIRECT;
+                }
+                out->base_cycles = hazard3 ? 2u : 1u;
+                return 1;
             }
-            out->base_cycles = hazard3 ? 2u : 1u;
-            return;
+            if (rd >= num_gprs || rs2 >= num_gprs) return 0;
+            /* C.MV / C.ADD */
+            out->kind = EMU_INSN_ALU;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+            out->base_cycles = 1u;
+            return 1;
         }
-    }
-    /* Zcmp: CM.PUSH (0xB8..), CM.POP (0xBA..), CM.POPRETZ (0xBC..), CM.POPRET (0xBE..) */
-    if ((features & EMU_RISCV_FEATURE_ZCMP) && (hw & 0xF803u) == 0xB802u) {
-        uint32_t sub = (hw >> 8) & 7u;
-        uint32_t rlist = (hw >> 4) & 0xFu;
-        uint8_t regs[13];
-        uint32_t adj = 0;
-        unsigned n = zcmp_decode_rlist(rlist, (hw >> 2) & 3u, regs, &adj);
-        if (n > 0u) {
-            if (sub == 0u) { /* CM.PUSH */
-                out->kind = EMU_INSN_STORE_MULTI;
+        if (funct3 == 5u) {
+            if (features & EMU_RISCV_FEATURE_XW) { /* XW: C.SH */
+                out->kind = EMU_INSN_STORE;
                 out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
-                out->mem_ops = (uint16_t)n;
-                out->base_cycles = (uint16_t)n;
-            } else if (sub == 2u) { /* CM.POP */
-                out->kind = EMU_INSN_LOAD_MULTI;
-                out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
-                out->mem_ops = (uint16_t)n;
-                out->base_cycles = (uint16_t)n;
-            } else if (sub == 4u || sub == 6u) { /* CM.POPRETZ / CM.POPRET */
-                out->kind = EMU_INSN_RETURN;
-                out->flags = EMU_INSN_FLAG_MEMORY | EMU_INSN_FLAG_INDIRECT;
-                out->mem_ops = (uint16_t)n;
-                out->base_cycles = (uint16_t)(n + (hazard3 ? 2u : 1u));
+                out->mem_ops = 1u;
+                out->base_cycles = 1u;
+                return 1;
             }
+            if (!(features & EMU_RISCV_FEATURE_ZCMP)) return 0;
+            if ((hw & 0xFC63u) == 0xAC22u || (hw & 0xFC63u) == 0xAC62u) { /* CM.MVSA01 / CM.MVA01S */
+                if ((hw & 0xFC63u) == 0xAC22u && (((hw >> 7) & 7u) == ((hw >> 2) & 7u))) return 0;
+                out->kind = EMU_INSN_ALU;
+                out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+                out->base_cycles = hazard3 ? 2u : 1u;
+                return 1;
+            }
+            if ((hw & 0xF803u) == 0xB802u) {
+                uint32_t sub = (hw >> 8) & 7u;
+                uint32_t rlist = (hw >> 4) & 0xFu;
+                uint8_t regs[13];
+                uint32_t adj = 0;
+                unsigned n = zcmp_decode_rlist(rlist, (hw >> 2) & 3u, regs, &adj);
+                if (n > 0u) {
+                    if (sub == 0u) { /* CM.PUSH */
+                        out->kind = EMU_INSN_STORE_MULTI;
+                        out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+                        out->mem_ops = (uint16_t)n;
+                        out->base_cycles = (uint16_t)n;
+                        return 1;
+                    }
+                    if (sub == 2u) { /* CM.POP */
+                        out->kind = EMU_INSN_LOAD_MULTI;
+                        out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+                        out->mem_ops = (uint16_t)n;
+                        out->base_cycles = (uint16_t)n;
+                        return 1;
+                    }
+                    if (sub == 4u || sub == 6u) { /* CM.POPRETZ / CM.POPRET */
+                        out->kind = EMU_INSN_RETURN;
+                        out->flags = EMU_INSN_FLAG_MEMORY | EMU_INSN_FLAG_INDIRECT;
+                        out->mem_ops = (uint16_t)n;
+                        out->base_cycles = (uint16_t)(n + (hazard3 ? 2u : 1u));
+                        return 1;
+                    }
+                }
+            }
+            return 0;
+        }
+        if (funct3 == 6u) { /* C.SWSP */
+            if (rs2 >= num_gprs) return 0;
+            out->kind = EMU_INSN_STORE;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+            out->mem_ops = 1u;
+            out->base_cycles = 1u;
+            return 1;
+        }
+        if (funct3 == 7u && (features & EMU_RISCV_FEATURE_F)) { /* C.FSWSP */
+            out->kind = EMU_INSN_STORE;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+            out->mem_ops = 1u;
+            out->base_cycles = 1u;
+            return 1;
         }
     }
+    return 0;
 }
 
-static void rv_classify_32(uint32_t pc, uint32_t insn, int hazard3, emu_insn_meta_t *out) {
+static int rv_classify_32(uint32_t pc, uint32_t insn, uint32_t features, int hazard3, emu_insn_meta_t *out) {
     uint32_t opcode = insn & 0x7Fu;
     uint32_t rd = (insn >> 7) & 0x1Fu;
     uint32_t funct3 = (insn >> 12) & 7u;
     uint32_t rs1 = (insn >> 15) & 0x1Fu;
+    uint32_t rs2 = (insn >> 20) & 0x1Fu;
     uint32_t funct7 = (insn >> 25) & 0x7Fu;
+    uint32_t num_gprs = (features & EMU_RISCV_FEATURE_E) ? 16u : 32u;
 
     out->address = pc;
+    out->target = 0u;
     out->length = 4u;
     out->next_address = pc + 4u;
-    out->kind = EMU_INSN_ALU;
-    out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+    out->kind = EMU_INSN_CLASS_COUNT; /* Fail-closed: unknown until matched */
+    out->flags = 0u;
     out->mem_ops = 0u;
-    out->base_cycles = 1u;
+    out->base_cycles = 0u;
 
     switch (opcode) {
+        case 0x37u: /* LUI */
+        case 0x17u: /* AUIPC */
+            if (rd >= num_gprs) return 0;
+            out->kind = EMU_INSN_ALU;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+            out->base_cycles = 1u;
+            return 1;
+
         case 0x6Fu: { /* JAL */
+            if (rd >= num_gprs) return 0;
             uint32_t imm =
                 (((insn >> 31) & 1u) << 20) | (((insn >> 12) & 0xFFu) << 12) | (((insn >> 20) & 1u) << 11) | (((insn >> 21) & 0x3FFu) << 1);
             out->target = (uint32_t)((int32_t)pc + sign_ext(imm, 21u));
@@ -1164,9 +1317,10 @@ static void rv_classify_32(uint32_t pc, uint32_t insn, int hazard3, emu_insn_met
             out->kind = is_call ? EMU_INSN_CALL : EMU_INSN_BRANCH;
             out->flags = EMU_INSN_FLAG_HAS_TARGET | (is_call ? EMU_INSN_FLAG_FALLS_THROUGH : 0u);
             out->base_cycles = hazard3 ? 2u : 1u;
-            break;
+            return 1;
         }
         case 0x67u: { /* JALR */
+            if (funct3 != 0u || rd >= num_gprs || rs1 >= num_gprs) return 0;
             if (rd == 0u && (rs1 == 1u || rs1 == 5u)) {
                 out->kind = EMU_INSN_RETURN;
                 out->flags = EMU_INSN_FLAG_INDIRECT;
@@ -1178,63 +1332,168 @@ static void rv_classify_32(uint32_t pc, uint32_t insn, int hazard3, emu_insn_met
                 out->flags = EMU_INSN_FLAG_INDIRECT;
             }
             out->base_cycles = hazard3 ? 2u : 1u;
-            break;
+            return 1;
         }
         case 0x63u: { /* BRANCH */
+            if (funct3 == 2u || funct3 == 3u || rs1 >= num_gprs || rs2 >= num_gprs) return 0;
             uint32_t imm =
                 (((insn >> 31) & 1u) << 12) | (((insn >> 7) & 1u) << 11) | (((insn >> 25) & 0x3Fu) << 5) | (((insn >> 8) & 0xFu) << 1);
             out->target = (uint32_t)((int32_t)pc + sign_ext(imm, 13u));
             out->kind = EMU_INSN_COND_BRANCH;
             out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_HAS_TARGET | EMU_INSN_FLAG_CONDITIONAL;
             out->base_cycles = 1u;
-            break;
+            return 1;
         }
-        case 0x03u:
-        case 0x07u: /* LOAD / FLW */
+        case 0x03u: /* LOAD */
+            if (funct3 == 3u || funct3 >= 6u || rd >= num_gprs || rs1 >= num_gprs) return 0;
             out->kind = EMU_INSN_LOAD;
             out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
             out->mem_ops = 1u;
-            break;
-        case 0x23u:
-        case 0x27u: /* STORE / FSW */
+            out->base_cycles = 1u;
+            return 1;
+
+        case 0x07u: /* FLW */
+            if (!(features & EMU_RISCV_FEATURE_F) || funct3 != 2u || rs1 >= num_gprs) return 0;
+            out->kind = EMU_INSN_LOAD;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+            out->mem_ops = 1u;
+            out->base_cycles = 1u;
+            return 1;
+
+        case 0x23u: /* STORE */
+            if (funct3 > 2u || rs1 >= num_gprs || rs2 >= num_gprs) return 0;
             out->kind = EMU_INSN_STORE;
             out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
             out->mem_ops = 1u;
-            break;
+            out->base_cycles = 1u;
+            return 1;
+
+        case 0x27u: /* FSW */
+            if (!(features & EMU_RISCV_FEATURE_F) || funct3 != 2u || rs1 >= num_gprs) return 0;
+            out->kind = EMU_INSN_STORE;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
+            out->mem_ops = 1u;
+            out->base_cycles = 1u;
+            return 1;
+
+        case 0x13u: { /* OP-IMM + Zbb/Zbs/Zbkb immediate ops */
+            if (rd >= num_gprs || rs1 >= num_gprs) return 0;
+            int valid = 0;
+            if (funct3 == 0u || funct3 == 2u || funct3 == 3u || funct3 == 4u || funct3 == 6u || funct3 == 7u) {
+                valid = 1;
+            } else if (funct3 == 1u) {
+                valid = (funct7 == 0x00u) ||
+                        ((funct7 == 0x14u || funct7 == 0x24u || funct7 == 0x34u) && (features & EMU_RISCV_FEATURE_ZBS)) ||
+                        (funct7 == 0x30u && (features & EMU_RISCV_FEATURE_ZBB) && (rs2 <= 2u || rs2 == 4u || rs2 == 5u)) ||
+                        (funct7 == 0x04u && rs2 == 0x0Fu && (features & EMU_RISCV_FEATURE_ZBKB));
+            } else if (funct3 == 5u) {
+                uint32_t imm12 = insn >> 20;
+                valid = (funct7 == 0x00u || funct7 == 0x20u) ||
+                        (funct7 == 0x30u && (features & (EMU_RISCV_FEATURE_ZBB | EMU_RISCV_FEATURE_ZBKB))) ||
+                        (funct7 == 0x24u && (features & EMU_RISCV_FEATURE_ZBS)) ||
+                        (imm12 == 0x287u && (features & EMU_RISCV_FEATURE_ZBB)) ||
+                        (imm12 == 0x698u && (features & (EMU_RISCV_FEATURE_ZBB | EMU_RISCV_FEATURE_ZBKB))) ||
+                        (imm12 == 0x687u && (features & EMU_RISCV_FEATURE_ZBKB)) ||
+                        (funct7 == 0x04u && rs2 == 0x0Fu && (features & EMU_RISCV_FEATURE_ZBKB));
+            }
+            if (!valid) return 0;
+            out->kind = EMU_INSN_ALU;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+            out->base_cycles = 1u;
+            return 1;
+        }
+        case 0x33u: { /* OP + M + Zba/Zbb/Zbs/Zbkb */
+            if (rd >= num_gprs || rs1 >= num_gprs || rs2 >= num_gprs) return 0;
+            if (funct7 == 0x01u) {
+                if (!(features & EMU_RISCV_FEATURE_M)) return 0;
+                out->kind = EMU_INSN_MUL_DIV;
+                out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+                out->base_cycles = (funct3 >= 4u) ? (hazard3 ? 18u : 1u) : 1u;
+                return 1;
+            }
+            int valid =
+                (funct7 == 0x00u) ||
+                (funct7 == 0x20u &&
+                 (funct3 == 0u || funct3 == 5u ||
+                  ((funct3 == 4u || funct3 == 6u || funct3 == 7u) && (features & (EMU_RISCV_FEATURE_ZBB | EMU_RISCV_FEATURE_ZBKB))))) ||
+                (funct7 == 0x10u && (features & EMU_RISCV_FEATURE_ZBA) && (funct3 == 2u || funct3 == 4u || funct3 == 6u)) ||
+                (funct7 == 0x05u && (features & EMU_RISCV_FEATURE_ZBB) && funct3 >= 4u) ||
+                (funct7 == 0x30u && (features & (EMU_RISCV_FEATURE_ZBB | EMU_RISCV_FEATURE_ZBKB)) && (funct3 == 1u || funct3 == 5u)) ||
+                (funct7 == 0x04u && ((funct3 == 4u && rs2 == 0u && (features & EMU_RISCV_FEATURE_ZBB)) ||
+                                     ((funct3 == 4u || funct3 == 7u) && (features & EMU_RISCV_FEATURE_ZBKB)))) ||
+                ((funct7 == 0x14u || funct7 == 0x24u || funct7 == 0x34u) && funct3 == 1u && (features & EMU_RISCV_FEATURE_ZBS)) ||
+                (funct7 == 0x24u && funct3 == 5u && (features & EMU_RISCV_FEATURE_ZBS));
+            if (!valid) return 0;
+            out->kind = EMU_INSN_ALU;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+            out->base_cycles = 1u;
+            return 1;
+        }
+        case 0x0Fu: /* FENCE / FENCE.I */
+            if (funct3 == 0u || (funct3 == 1u && (features & EMU_RISCV_FEATURE_ZIFENCEI))) {
+                out->kind = EMU_INSN_ALU;
+                out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+                out->base_cycles = 1u;
+                return 1;
+            }
+            return 0;
+
         case 0x2Fu: { /* AMO / LR / SC */
+            if (!(features & EMU_RISCV_FEATURE_A) || funct3 != 2u || rd >= num_gprs || rs1 >= num_gprs || rs2 >= num_gprs) return 0;
             uint32_t f5 = funct7 >> 2;
+            if (f5 != 0x00u && f5 != 0x01u && f5 != 0x02u && f5 != 0x03u && f5 != 0x04u && f5 != 0x08u && f5 != 0x0Cu && f5 != 0x10u &&
+                f5 != 0x14u && f5 != 0x18u && f5 != 0x1Cu)
+                return 0;
+            if (f5 == 0x02u && rs2 != 0u) return 0;
             out->kind = (f5 == 0x03u) ? EMU_INSN_STORE : EMU_INSN_LOAD;
             out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_MEMORY;
             out->mem_ops = (f5 == 0x02u || f5 == 0x03u) ? 1u : 2u;
             out->base_cycles = out->mem_ops;
-            break;
+            return 1;
         }
-        case 0x33u:
-            if (funct7 == 0x01u) {
-                out->kind = EMU_INSN_MUL_DIV;
-                out->base_cycles = (funct3 >= 4u) ? (hazard3 ? 18u : 1u) : 1u;
-            }
-            break;
+        case 0x0Bu: /* Hazard3 Xh3bextm custom-0 */
+            if (!(features & EMU_RISCV_FEATURE_XH3BEXTM) || (insn & 0xE2000000u) != 0u || (funct3 != 0u && funct3 != 4u)) return 0;
+            if (rd >= num_gprs || rs1 >= num_gprs || (funct3 == 0u && rs2 >= num_gprs)) return 0;
+            out->kind = EMU_INSN_ALU;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+            out->base_cycles = 1u;
+            return 1;
+
         case 0x43u:
         case 0x47u:
         case 0x4Bu:
         case 0x4Fu:
         case 0x53u:
+            if (!(features & EMU_RISCV_FEATURE_F)) return 0;
             out->kind = EMU_INSN_FPU;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
             out->base_cycles = 2u;
-            break;
+            return 1;
+
         case 0x73u:
-            if (funct3 == 0u && insn == 0x30200073u) { /* MRET */
-                out->kind = EMU_INSN_EXCEPTION_RETURN;
-                out->flags = EMU_INSN_FLAG_PRIVILEGED;
-                out->base_cycles = hazard3 ? 2u : 1u;
-            } else {
-                out->kind = EMU_INSN_SYSTEM;
-                out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_PRIVILEGED;
-                out->base_cycles = 1u;
+            if (funct3 == 0u) {
+                if (insn == 0x30200073u) { /* MRET */
+                    out->kind = EMU_INSN_EXCEPTION_RETURN;
+                    out->flags = EMU_INSN_FLAG_PRIVILEGED;
+                    out->base_cycles = hazard3 ? 2u : 1u;
+                    return 1;
+                }
+                if (insn == 0x00000073u || insn == 0x00100073u || insn == 0x10500073u) { /* ECALL / EBREAK / WFI */
+                    out->kind = EMU_INSN_SYSTEM;
+                    out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_PRIVILEGED;
+                    out->base_cycles = 1u;
+                    return 1;
+                }
+                return 0;
             }
-            break;
-        default: break;
+            if (funct3 == 4u || !(features & EMU_RISCV_FEATURE_ZICSR)) return 0;
+            if (rd >= num_gprs || (funct3 < 5u && rs1 >= num_gprs)) return 0;
+            out->kind = EMU_INSN_SYSTEM;
+            out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_PRIVILEGED;
+            out->base_cycles = 1u;
+            return 1;
+
+        default: return 0;
     }
 }
 
@@ -1256,7 +1515,7 @@ emu_result_t riscv_decode_meta(const emu_riscv_cpu_t *cpu, const emu_bus_t *bus,
     r = bus->access(bus->context, core, EMU_FETCH, address + 2u, 2u, &raw2);
     if (r != EMU_OK) return r;
     uint32_t insn = hw | (((uint32_t)raw2 & 0xFFFFu) << 16);
-    rv_classify_32((uint32_t)address, insn, hazard3, out);
+    rv_classify_32((uint32_t)address, insn, features, hazard3, out);
     return EMU_OK;
 }
 
@@ -2081,7 +2340,7 @@ static void rv_exec_32(emu_riscv_cpu_t *cpu, uint32_t pc, uint32_t insn, emu_exe
     int qkv2 = rv_is_qingke_v2a(cpu);
     emu_insn_meta_t meta;
     memset(&meta, 0, sizeof(meta));
-    rv_classify_32(pc, insn, hazard3, &meta);
+    rv_classify_32(pc, insn, cpu->config.features, hazard3, &meta);
 
     switch (opcode) {
         case 0x37u: /* LUI */
