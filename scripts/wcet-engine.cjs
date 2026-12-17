@@ -53,6 +53,7 @@ const INSN_FLAG = Object.freeze({
     MEMORY: 8,
     INDIRECT: 16,
     PRIVILEGED: 32,
+    HW_LOOP: 64,
 });
 
 function popcount16(v) {
@@ -732,6 +733,16 @@ function decodeXtensaMeta(readMem, pc) {
             }
         }
     }
+    // LOOP / LOOPNEZ / LOOPGTZ (op0=6, n=3, m=1, r=8/9/10 -> LBEG=nextPc, LEND=pc+imm8+4)
+    if (op0 === 6 && ((b0 >>> 4) & 0x0f) === 7) {
+        const r = (insn >>> 12) & 0x0f;
+        if (r === 8 || r === 9 || r === 10) {
+            const imm8 = (insn >>> 16) & 0xff;
+            const target = (pc + imm8 + 4) >>> 0;
+            const flags = INSN_FLAG.FALLS_THROUGH | INSN_FLAG.HAS_TARGET | INSN_FLAG.HW_LOOP | (r !== 8 ? INSN_FLAG.CONDITIONAL : 0);
+            return { pc, size, kind: 'alu', hwLoop: true, flags, target, nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+        }
+    }
     // Conditional branches (op0=7, or op0=6 with n!=0)
     if (op0 === 7 || (op0 === 6 && ((b0 >>> 4) & 3) !== 0)) {
         const imm = op0 === 7 ? signExtend((insn >>> 16) & 0xff, 8) : signExtend((insn >>> 12) & 0xfff, 12);
@@ -815,6 +826,7 @@ function createMachineDecoder(machine, core = 0) {
             size: m.length,
             kind,
             flags: m.flags,
+            hwLoop: Boolean(m.flags & INSN_FLAG.HW_LOOP),
             systemTrap: Boolean(m.systemTrap),
             target: Number(m.target),
             nextPc: Number(m.nextAddress),
@@ -953,6 +965,7 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
     const worklist = [entryPc];
     const unknownInsns = [];
     const invalidIndirectBranches = [];
+    const hwLoopLatches = new Map(); /* LEND -> Set<LBEG> for Xtensa LOOP/LOOPNEZ/LOOPGTZ */
     let truncated = false;
     const inFunc = (addr) => addr >= funcRange.start && addr < funcRange.end;
     const inCode = (addr) => addr >= range.start && addr < range.end;
@@ -984,6 +997,19 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
             insns.set(pc, inst);
             if (inst.kind === 'unknown' || inst.unresolved) {
                 unknownInsns.push({ pc, kind: inst.unresolvedKind || 'unknown-instruction' });
+            }
+            if ((inst.hwLoop || (inst.flags & INSN_FLAG.HW_LOOP)) && inst.target > inst.nextPc) {
+                if (!hwLoopLatches.has(inst.target)) hwLoopLatches.set(inst.target, new Set());
+                hwLoopLatches.get(inst.target).add(inst.nextPc);
+                if (inFunc(inst.nextPc)) {
+                    leaders.add(inst.nextPc);
+                    worklist.push(inst.nextPc);
+                }
+                if (inFunc(inst.target)) {
+                    leaders.add(inst.target);
+                    worklist.push(inst.target);
+                }
+                break;
             }
             if (inst.kind === 'branch') {
                 if (inFunc(inst.target)) {
@@ -1063,14 +1089,37 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                 inst.kind === 'cond_branch' ||
                 inst.kind === 'return' ||
                 inst.kind === 'exception_return' ||
-                inst.kind === 'indirect_branch'
+                inst.kind === 'indirect_branch' ||
+                inst.hwLoop ||
+                (inst.flags & INSN_FLAG.HW_LOOP)
             ) break;
             pc = inst.nextPc;
         }
         const rawEdges = [];
         const outOfRangeTargets = [];
         if (lastInst) {
-            if (lastInst.kind === 'branch') {
+            if (lastInst.hwLoop || (lastInst.flags & INSN_FLAG.HW_LOOP)) {
+                if (insns.has(lastInst.nextPc)) {
+                    rawEdges.push({ branchPc: lastInst.pc, target: lastInst.nextPc, extra: 0 });
+                } else if (inCode(lastInst.nextPc)) {
+                    calls.push(lastInst.nextPc);
+                    tailCalls.push(lastInst.nextPc);
+                    callSites.push({ target: lastInst.nextPc, extra: 0 });
+                } else {
+                    outOfRangeTargets.push({ srcPc: lastInst.pc, target: lastInst.nextPc, kind: 'out-of-range-fallthrough' });
+                }
+                if ((lastInst.flags & INSN_FLAG.CONDITIONAL) && lastInst.target > lastInst.nextPc) {
+                    if (insns.has(lastInst.target)) {
+                        rawEdges.push({ branchPc: lastInst.pc, target: lastInst.target, extra: 0 });
+                    } else if (!inFunc(lastInst.target) && inCode(lastInst.target)) {
+                        calls.push(lastInst.target);
+                        tailCalls.push(lastInst.target);
+                        callSites.push({ target: lastInst.target, extra: 0 });
+                    } else if (!inCode(lastInst.target)) {
+                        outOfRangeTargets.push({ srcPc: lastInst.pc, target: lastInst.target, kind: 'out-of-range-branch' });
+                    }
+                }
+            } else if (lastInst.kind === 'branch') {
                 if (insns.has(lastInst.target)) {
                     rawEdges.push({ branchPc: lastInst.pc, target: lastInst.target, extra: 0 });
                 } else if (!inFunc(lastInst.target) && inCode(lastInst.target)) {
@@ -1142,6 +1191,14 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                     callSites.push({ target: lastInst.nextPc, extra: 0 });
                 } else {
                     outOfRangeTargets.push({ srcPc: lastInst.pc, target: lastInst.nextPc, kind: 'out-of-range-fallthrough' });
+                }
+                // Reconstruct implicit Xtensa hardware loop back-edges (LEND -> LBEG)
+                if (hwLoopLatches.has(lastInst.nextPc)) {
+                    for (const lbeg of hwLoopLatches.get(lastInst.nextPc)) {
+                        if (lbeg <= lastInst.pc && insns.has(lbeg)) {
+                            rawEdges.push({ branchPc: lastInst.pc, target: lbeg, extra: 0 });
+                        }
+                    }
                 }
             }
         }

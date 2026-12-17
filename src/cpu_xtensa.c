@@ -659,7 +659,8 @@ static int xt_classify(uint32_t pc, uint32_t insn, uint32_t len, uint32_t featur
                     if (!(features & EMU_XTENSA_FEATURE_LOOP)) return 0;
                     out->target = pc + ((insn >> 16) & 0xFFu) + 4u;
                     out->kind = EMU_INSN_ALU;
-                    out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_HAS_TARGET;
+                    out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_HAS_TARGET | EMU_INSN_FLAG_HW_LOOP |
+                                 (r != 8u ? EMU_INSN_FLAG_CONDITIONAL : 0u);
                     out->base_cycles = 1u;
                     return 1;
                 }

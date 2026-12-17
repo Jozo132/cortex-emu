@@ -168,6 +168,110 @@ async function run() {
         assert.strictEqual(wcet.verifyWcetReport(report, { strict: false, requireCalibratedTiming: true }).ok, false);
     }
 
+    // 4. Critical WCET regression: Xtensa hardware loop (LOOP) back-edge reconstruction & non-underestimation
+    {
+        const m = EmuMachine.createEsp32(ex, 1, 4 * 1024 * 1024, 0, 240000000);
+        // Function at 0x40080000:
+        // +0: MOVI a2, 0 (3B)
+        // +3: MOVI a3, 5 (3B)
+        // +6: LOOP a3, +5 (3B) -> LBEG = 0x40080009, LEND = 0x40080006 + 5 + 4 = 0x4008000f
+        // +9: ADD a2, a2, a3 (3B)
+        // +12: ADDI a3, a3, -1 (3B)  [last insn before LEND=0x4008000f]
+        // +15: RET.N (2B: 0xF00D)
+        const code = [];
+        emit24(code, xtRri8(2, 2, 0, 0xa, 0));
+        emit24(code, xtRri8(2, 3, 0, 0xa, 5));
+        emit24(code, xtRri8(6, 7, 3, 8, 5));     // LOOP a3, +5
+        emit24(code, xtRrr(0, 3, 2, 2, 0, 8));   // ADD a2, a2, a3
+        emit24(code, xtRri8(2, 3, 3, 0xc, 0xff)); // ADDI a3, a3, -1
+        code.push(0x0d, 0xf0);                    // RET.N
+        for (let i = 0; i < code.length; i++) m.write(0, 0x40080000 + i, 1, BigInt(code[i]));
+
+        // Verify backend decodeMeta flags LOOP with INSN_FLAG.HW_LOOP (64) and target = LEND
+        const loopMeta = m.decodeMeta(0, 0x40080006);
+        assert.strictEqual(Boolean(loopMeta.flags & engine.INSN_FLAG.HW_LOOP), true);
+        assert.strictEqual(Number(loopMeta.target) >>> 0, 0x4008000f);
+
+        // Verify static CFG reconstructs implicit back-edge 0x4008000c -> 0x40080009
+        const dec = engine.createMachineDecoder(m, 0);
+        const timing = engine.normalizeTimingModel({ calibration: 'datasheet-estimated' });
+        const cfg = engine.buildStaticCfg(dec, 0x40080000, { start: 0x40080000, end: 0x40080100 }, [], timing);
+        assert.ok(cfg.loopsByHeader.has(0x40080009), 'Hardware loop header LBEG must be detected in static CFG');
+
+        // Without loopBounds: MUST be unresolved (never underestimated as 1 iteration!)
+        const img = buildEspImage(0x40080000, 0x40080000, code);
+        const repUnbounded = await wcet.analyzeFirmware({ mcu: 'esp32', firmware: img, cycles: 50, wasmPath: WASM_PATH });
+        const fnUnbounded = repUnbounded.routines.find(r => r.entryPc === '0x40080000');
+        assert.ok(fnUnbounded);
+        assert.strictEqual(fnUnbounded.wcetClassification, 'unresolved');
+
+        // With explicit loopBounds: WCET must scale strictly with iteration count
+        const rep10 = await wcet.analyzeFirmware({ mcu: 'esp32', firmware: img, cycles: 50, loopBounds: { '0x40080009': 10 }, wasmPath: WASM_PATH });
+        const rep20 = await wcet.analyzeFirmware({ mcu: 'esp32', firmware: img, cycles: 50, loopBounds: { '0x40080009': 20 }, wasmPath: WASM_PATH });
+        const w10 = rep10.routines.find(r => r.entryPc === '0x40080000').staticEstimateCycles;
+        const w20 = rep20.routines.find(r => r.entryPc === '0x40080000').staticEstimateCycles;
+        assert.ok(w10 > 0 && w20 > w10, `Hardware loop WCET must scale with loopBounds (10->${w10}, 20->${w20})`);
+        m.destroy();
+    }
+
+    // 5. High WCET regression: Dual-core ESP32 (PRO_CPU + APP_CPU) calling same routine without collision + per-core VECBASE
+    {
+        // Build a single IRAM segment at 0x40080000 containing:
+        //   0x40080000 (PRO_CPU entry): release APP_CPU @ 0x40080060, CALL0 0x40080080, J .
+        //   0x40080060 (APP_CPU entry): CALL0 0x40080080, J .
+        //   0x40080080 (shared helper): ADDI a2, a2, 1; RET.N
+        const seg = Buffer.alloc(0xa0, 0);
+        const put = (off, bytes) => { for (let i = 0; i < bytes.length; i++) seg[off + i] = bytes[i]; };
+        const xtCall0 = (pc, target) => {
+            const off18 = (((target - (pc & ~3) - 4) >> 2) & 0x3ffff) >>> 0;
+            return 5 | (off18 << 6);
+        };
+        const pro = [];
+        // Load DPORT_APPCPU_CTRL_D (0x3FF00038) via L32R from literal pool at 0x40080040..0x40080054
+        // Simpler: PRO_CPU calls shared helper at 0x40080080 after releasing APP_CPU via literal pool:
+        // 0x40080000: L32R a4, 0x40080040 (addr 0x3FF0002C); L32R a5, 0x40080044 (0x40080060)
+        // Use L32R: offset = (litAddr - ((pc+3)&~3)) >> 2 (negative 16-bit -> place literal pool BEFORE or use positive? L32R is negative only!)
+        // Place literal pool at 0x40080000..0x40080010, PRO_CPU entry at 0x40080010!
+        seg.writeUInt32LE(0x3ff0002c, 0x00); // DPORT_APPCPU_CTRL_A
+        seg.writeUInt32LE(0x40080060, 0x04); // APP_CPU boot vector
+        const l32r = (pc, t, litAddr) => {
+            const base = (pc + 3) & ~3;
+            const imm16 = (((litAddr - base) >> 2) & 0xffff) >>> 0;
+            return 1 | ((t & 0xf) << 4) | (imm16 << 8);
+        };
+        let pc = 0x40080010;
+        const emitAt = (arr, insn) => { emit24(arr, insn); pc += 3; };
+        emitAt(pro, l32r(pc, 4, 0x40080000));      // a4 = 0x3FF0002C (CTRL_A)
+        emitAt(pro, l32r(pc, 5, 0x40080004));      // a5 = 0x40080060 (boot vec)
+        emitAt(pro, xtRri8(2, 6, 0, 0xa, 1));      // a6 = 1
+        emitAt(pro, xtRri8(2, 7, 0, 0xa, 0));      // a7 = 0
+        emitAt(pro, xtRri8(2, 5, 4, 6, 3));        // S32I a5, a4, 12 (CTRL_D = 0x40080060)
+        emitAt(pro, xtRri8(2, 6, 4, 6, 1));        // S32I a6, a4, 4  (CTRL_B = 1 clk en)
+        emitAt(pro, xtRri8(2, 7, 4, 6, 2));        // S32I a7, a4, 8  (CTRL_C = 0 unstall)
+        emitAt(pro, xtRri8(2, 7, 4, 6, 0));        // S32I a7, a4, 0  (CTRL_A = 0 release reset)
+        emitAt(pro, xtCall0(pc, 0x40080080));      // CALL0 shared helper
+        emitAt(pro, 6 | (0x3ffff << 6));           // J .
+        put(0x10, pro);
+
+        const app = [];
+        emit24(app, xtCall0(0x40080060, 0x40080080)); // CALL0 shared helper (same address!)
+        emit24(app, 6 | (0x3ffff << 6));              // J .
+        put(0x60, app);
+
+        const helper = [];
+        emit24(helper, xtRri8(2, 2, 2, 0xc, 1));   // ADDI a2, a2, 1
+        helper.push(0x0d, 0xf0);                   // RET.N
+        put(0x80, helper);
+
+        const img = buildEspImage(0x40080010, 0x40080000, seg);
+        const rep = await wcet.analyzeFirmware({ mcu: 'esp32', firmware: img, cycles: 300, wasmPath: WASM_PATH });
+        const helperCore0 = rep.routines.find(r => r.entryPc === '0x40080080' && r.core === 0);
+        const helperCore1 = rep.routines.find(r => r.entryPc === '0x40080080' && r.core === 1);
+        assert.ok(helperCore0 && helperCore0.calls >= 1, 'Core 0 routine entry must be preserved');
+        assert.ok(helperCore1 && helperCore1.calls >= 1, 'Core 1 routine entry must be preserved without colliding with core 0');
+        assert.ok(rep.activeVtors && rep.activeVtors[0] && rep.activeVtors[1], 'Per-core VECBASE must be discovered');
+    }
+
     console.log('PASS esp32.test.cjs');
 }
 

@@ -6,7 +6,7 @@ const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 
-const supportedCores = new Set(['cortex-m0', 'cortex-m0plus', 'cortex-m3', 'cortex-m4', 'cortex-m7', 'cortex-m33', 'cortex-m55', 'cortex-m85', 'hazard3', 'qingke-v2a', 'qingke-v2', 'qingke-v4f', 'qingke-v4', 'esp32-c3', 'esp32c3']);
+const supportedCores = new Set(['cortex-m0', 'cortex-m0plus', 'cortex-m3', 'cortex-m4', 'cortex-m7', 'cortex-m33', 'cortex-m55', 'cortex-m85', 'hazard3', 'qingke-v2a', 'qingke-v2', 'qingke-v4f', 'qingke-v4', 'esp32-c3', 'esp32c3', 'lx106', 'lx6', 'xtensa-lx106', 'xtensa-lx6', 'esp8266', 'esp32']);
 const compilerTargets = { 'cortex-m0': 'armv6m', 'cortex-m0plus': 'armv6m', 'cortex-m3': 'armv7-m',
     'cortex-m4': 'armv7e-m', 'cortex-m7': 'armv7e-m', 'cortex-m33': 'armv8m-mainline',
     'cortex-m55': 'armv8m-mainline', 'cortex-m85': 'armv8m-mainline', 'hazard3': 'riscv32',
@@ -35,6 +35,7 @@ function describeBoard(manifest) {
     const cpu = metadata.cpu || null;
     const cortexM = typeof cpu === 'string' && /^cortex-m\d/i.test(cpu);
     const riscv = typeof cpu === 'string' && /^(hazard3|qingke-v\d|rv32)/i.test(cpu) || /^riscv32/i.test(metadata.architecture || '');
+    const xtensa = typeof cpu === 'string' && /^(lx106|lx6|lx7|xtensa|esp8266|esp32$)/i.test(cpu) || /^xtensa/i.test(metadata.architecture || '');
     const armTarget = /^armv[678]/i.test(metadata.architecture || '');
     return {
         board: manifest.name,
@@ -44,8 +45,8 @@ function describeBoard(manifest) {
         compilerTarget: metadata.build?.target || null,
         compilerCpu: metadata.build?.targetOptions?.mcpu || null,
         fpu: metadata.fpu || null,
-        classification: cortexM ? 'cortex-m' : riscv ? 'riscv32' : armTarget ? 'arm-core-unknown' : 'non-cortex-m-or-unknown',
-        genericCpu: (cortexM || riscv) && supportedCores.has(cpu) ? 'available-partial' : 'unsupported-or-unknown',
+        classification: cortexM ? 'cortex-m' : riscv ? 'riscv32' : xtensa ? 'xtensa' : armTarget ? 'arm-core-unknown' : 'non-cortex-m-or-unknown',
+        genericCpu: (cortexM || riscv || xtensa) && supportedCores.has(cpu) ? 'available-partial' : 'unsupported-or-unknown',
         build: 'not-run',
         execution: 'not-run',
         devicePeripherals: 'not-assessed',
@@ -67,9 +68,10 @@ function describeCatalogueCore(vendor, name, family, core) {
     const cpu = core.type_full || null;
     const isCortexM = cpu && /^cortex-m\d/i.test(cpu);
     const isRiscv = cpu && /^(hazard3|qingke-v\d|rv32)/i.test(cpu);
+    const isXtensa = cpu && /^(lx106|lx6|lx7|xtensa|esp8266|esp32$)/i.test(cpu);
     return {
         vendor, device: name, family, coreName: core.name || null, cpu,
-        classification: isCortexM ? 'cortex-m' : isRiscv ? 'riscv32' : 'unknown-or-non-cortex-m',
+        classification: isCortexM ? 'cortex-m' : isRiscv ? 'riscv32' : isXtensa ? 'xtensa' : 'unknown-or-non-cortex-m',
         genericCpu: supportedCores.has(cpu) ? 'available-partial' : 'unsupported-or-unknown',
         build: 'not-run', execution: 'not-run', devicePeripherals: 'not-assessed',
         siliconAgreement: 'not-tested', timingCalibration: 'not-assessed'

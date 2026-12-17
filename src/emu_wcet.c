@@ -239,8 +239,10 @@ void emu_wcet_on_event(emu_wcet_profiler_t *p, const emu_execution_event_t *even
         return;
     }
 
-    /* Loop back-edge tracking */
-    if (event->next_address <= event->address && event->next_address != event->address) {
+    /* Loop back-edge tracking (include 1-insn hardware loops while excluding idle self-branches) */
+    int is_hw_self_loop = (event->next_address == event->address && event->insn_class != EMU_INSN_BRANCH &&
+                           event->insn_class != EMU_INSN_COND_BRANCH && event->insn_class != EMU_INSN_INDIRECT_BRANCH);
+    if (event->next_address < event->address || is_hw_self_loop) {
         for (uint32_t i = 0; i < p->loop_count; ++i) {
             wcet_loop_slot_t *slot = &p->loops[i];
             if (slot->pub.core == core && slot->pub.branch_pc == event->address && slot->pub.target_pc == event->next_address) {

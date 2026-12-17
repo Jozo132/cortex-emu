@@ -753,30 +753,48 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
         }
         const totalCyclesExecuted = Number(m.time());
 
-        const readMem = (addr, width) => {
-            try { return Number(m.read(0, addr >>> 0, width)); } catch { return 0; }
+        const readMemForCore = (coreId) => (addr, width) => {
+            try { return Number(m.read(coreId, addr >>> 0, width)); } catch { return 0; }
         };
-        const mtvec = Number(m.readRegister(0, mcu.mtvecReg)) >>> 0;
         const isValidCode = (a) => a >= mcu.codeRange.start && a < mcu.codeRange.end;
-        let vectors = [];
-        if (mcu.vectorKind === 'qingke') {
-            const vtfIdr = readMem(0xe000e060, 4);
-            const vtfAddrs = [];
-            for (let k = 0; k < (mcu.vtfCount || 2); k++) vtfAddrs.push(readMem(0xe000e080 + k * 4, 4));
-            vectors = engine.discoverQingkeVectors(readMem, mtvec, {
-                irqCount: mcu.memory.irqCount,
-                vtfIdr,
-                vtfAddrs,
-                isValidCodeAddr: isValidCode,
-            });
-        } else if (mcu.vectorKind === 'esp32c3') {
-            const enabledMask = readMem(0x600c2104, 4);
-            vectors = engine.discoverEsp32c3Vectors(readMem, mtvec, { enabledMask, isValidCodeAddr: isValidCode });
-        } else if (mcu.vectorKind === 'xtensa-lx106' || mcu.vectorKind === 'xtensa-lx6') {
-            vectors = engine.discoverXtensaVectors(mtvec, { isLx6: mcu.vectorKind === 'xtensa-lx6', isValidCodeAddr: isValidCode });
+        const maxProbeCores = (mcu.id === 'esp32' || mcu.id === 'rp2350-rv') ? 2 : 1;
+        const activeVtors = {};
+        const vectors = [];
+        for (let c = 0; c < maxProbeCores; c++) {
+            let vtor;
+            try {
+                vtor = Number(m.readRegister(c, mcu.mtvecReg)) >>> 0;
+            } catch {
+                break;
+            }
+            activeVtors[c] = '0x' + vtor.toString(16);
+            const readMem = readMemForCore(c);
+            let coreVectors = [];
+            if (mcu.vectorKind === 'qingke') {
+                const vtfIdr = readMem(0xe000e060, 4);
+                const vtfAddrs = [];
+                for (let k = 0; k < (mcu.vtfCount || 2); k++) vtfAddrs.push(readMem(0xe000e080 + k * 4, 4));
+                coreVectors = engine.discoverQingkeVectors(readMem, vtor, {
+                    irqCount: mcu.memory.irqCount,
+                    vtfIdr,
+                    vtfAddrs,
+                    isValidCodeAddr: isValidCode,
+                });
+            } else if (mcu.vectorKind === 'esp32c3') {
+                const enabledMask = readMem(0x600c2104, 4);
+                coreVectors = engine.discoverEsp32c3Vectors(readMem, vtor, { enabledMask, isValidCodeAddr: isValidCode });
+            } else if (mcu.vectorKind === 'xtensa-lx106' || mcu.vectorKind === 'xtensa-lx6') {
+                coreVectors = engine.discoverXtensaVectors(vtor, { isLx6: mcu.vectorKind === 'xtensa-lx6', isValidCodeAddr: isValidCode });
+            }
+            for (const v of coreVectors) vectors.push({ ...v, core: c });
         }
+        const mtvec = Number(m.readRegister(0, mcu.mtvecReg)) >>> 0;
 
-        const decodeInsn = engine.createMachineDecoder(m, 0);
+        const decodersByCore = new Map();
+        const getDecoderForCore = (coreId) => {
+            if (!decodersByCore.has(coreId)) decodersByCore.set(coreId, engine.createMachineDecoder(m, coreId));
+            return decodersByCore.get(coreId);
+        };
         const loopBounds = options.loopBounds || {};
         const validationErrors = engine.validateAnnotations({
             timing,
@@ -791,23 +809,31 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
         const profRoutines = prof.routines();
         const profLoops = prof.loops();
         const profEdges = prof.edges();
-        const dynamicEdges = profEdges.map(e => ({ srcPcNum: e.srcPc >>> 0, dstPcNum: e.dstPc >>> 0, count: e.count }));
-        const measuredLoops = new Map();
+        const dynamicEdges = profEdges.map(e => ({ core: e.core ?? 0, srcPcNum: e.srcPc >>> 0, dstPcNum: e.dstPc >>> 0, count: e.count }));
+        const measuredLoopsByCore = new Map();
+        const measuredLoopsAll = [];
         for (const l of profLoops) {
-            measuredLoops.set(`${l.branchPc >>> 0}:${l.targetPc >>> 0}`, {
+            const coreId = l.core ?? 0;
+            const rec = {
+                core: coreId,
                 branchPc: l.branchPc >>> 0,
                 targetPc: l.targetPc >>> 0,
                 executions: l.executions,
                 minIters: l.minIters,
                 maxIters: l.maxIters,
                 totalIters: l.totalIters,
-            });
+            };
+            if (!measuredLoopsByCore.has(coreId)) measuredLoopsByCore.set(coreId, new Map());
+            measuredLoopsByCore.get(coreId).set(`${rec.branchPc}:${rec.targetPc}`, rec);
+            measuredLoopsAll.push(rec);
         }
 
         const routineEntries = new Map();
         for (const r of profRoutines) {
-            const key = `${r.entryPc >>> 0}:${r.exception}`;
+            const coreId = r.core ?? 0;
+            const key = `${coreId}:${r.entryPc >>> 0}:${r.exception}`;
             routineEntries.set(key, {
+                core: coreId,
                 entryPcNum: r.entryPc >>> 0,
                 excNum: r.exception,
                 calls: r.calls,
@@ -832,47 +858,49 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
                 missingEntryPoints.push(String(req));
                 continue;
             }
-            const key = `${addr}:0`;
+            const key = `0:${addr}:0`;
             if (!routineEntries.has(key)) {
-                routineEntries.set(key, { entryPcNum: addr, excNum: 0, calls: 0, bcetCycles: 0, wcetCycles: 0, maxSelfCycles: 0, totalCycles: 0 });
+                routineEntries.set(key, { core: 0, entryPcNum: addr, excNum: 0, calls: 0, bcetCycles: 0, wcetCycles: 0, maxSelfCycles: 0, totalCycles: 0 });
             }
         }
         if (routineEntries.size === 0) {
-            routineEntries.set(`${entry}:0`, { entryPcNum: entry, excNum: 0, calls: 0, bcetCycles: 0, wcetCycles: 0, maxSelfCycles: 0, totalCycles: 0 });
+            routineEntries.set(`0:${entry}:0`, { core: 0, entryPcNum: entry, excNum: 0, calls: 0, bcetCycles: 0, wcetCycles: 0, maxSelfCycles: 0, totalCycles: 0 });
         }
 
         const cfgByEntry = new Map();
-        const hybridCtx = {
-            range: mcu.codeRange,
-            dynamicEdges,
-            measuredLoops,
-            calleeIsrs: new Map(),
-            activeExc: 0,
-            loopBounds,
-            recursionBounds: options.recursionBounds || null,
-            indirectTargets: options.indirectTargets || null,
-            loopSafetyFactor: options.loopSafetyFactor ?? 1.0,
-            maxInsns: options.maxInsns ?? 2048,
-            trustObservedLoopBounds: Boolean(options.trustObservedLoopBounds),
-            trustDynamicIndirectTargets: Boolean(options.trustDynamicIndirectTargets),
-            allowObservedIsrSpecialization: Boolean(options.allowObservedIsrSpecialization),
-            timing,
-            symbols,
-            cache: new Map(),
-            cfgByEntry,
-        };
-
+        const cacheByCore = new Map();
         const routines = [];
         const unboundedMap = new Map();
         const entryPcs = new Set();
         for (const r of routineEntries.values()) {
+            const coreId = r.core ?? 0;
             entryPcs.add(r.entryPcNum);
-            hybridCtx.activeExc = r.excNum;
-            const hybrid = engine.solveHybridFunctionWcet(decodeInsn, r.entryPcNum, hybridCtx);
+            if (!cacheByCore.has(coreId)) cacheByCore.set(coreId, new Map());
+            const coreDynamicEdges = dynamicEdges.filter(e => e.core === coreId);
+            const hybridCtx = {
+                range: mcu.codeRange,
+                dynamicEdges: coreDynamicEdges,
+                measuredLoops: measuredLoopsByCore.get(coreId) || new Map(),
+                calleeIsrs: new Map(),
+                activeExc: r.excNum,
+                loopBounds,
+                recursionBounds: options.recursionBounds || null,
+                indirectTargets: options.indirectTargets || null,
+                loopSafetyFactor: options.loopSafetyFactor ?? 1.0,
+                maxInsns: options.maxInsns ?? 2048,
+                trustObservedLoopBounds: Boolean(options.trustObservedLoopBounds),
+                trustDynamicIndirectTargets: Boolean(options.trustDynamicIndirectTargets),
+                allowObservedIsrSpecialization: Boolean(options.allowObservedIsrSpecialization),
+                timing,
+                symbols,
+                cache: cacheByCore.get(coreId),
+                cfgByEntry,
+            };
+            const hybrid = engine.solveHybridFunctionWcet(getDecoderForCore(coreId), r.entryPcNum, hybridCtx);
             const isrOverhead = r.excNum > 0 ? (timing.irqEntryCycles + timing.irqExitCycles) : 0;
             const rawStatic = Number.isFinite(hybrid.wcetCycles) ? (hybrid.wcetCycles + isrOverhead) : null;
             const hybridCycles = rawStatic != null ? Math.max(r.wcetCycles, rawStatic) : null;
-            for (const u of hybrid.unboundedLoops) unboundedMap.set(`${u.branchPc}:${u.headerPc}`, u);
+            for (const u of hybrid.unboundedLoops) unboundedMap.set(`${coreId}:${u.branchPc}:${u.headerPc}`, { ...u, core: coreId });
             const classification = engine.classifyWcetBound({
                 calibration: timing.calibration,
                 unboundedLoops: hybrid.unboundedLoops,
@@ -883,6 +911,7 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
             const maxUs = Number(((r.wcetCycles / clockHz) * 1e6).toFixed(3));
             const hybridUs = hybridCycles != null ? Number(((hybridCycles / clockHz) * 1e6).toFixed(3)) : null;
             routines.push({
+                core: coreId,
                 name: engine.resolveSymbol(symbols, r.entryPcNum),
                 entryPc: '0x' + r.entryPcNum.toString(16),
                 exception: r.excNum,
@@ -906,14 +935,15 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
         }
         routines.sort((a, b) => (b.hybridWcetCycles ?? Infinity) - (a.hybridWcetCycles ?? Infinity));
 
-        const callGraph = engine.buildCallGraph(entryPcs, cfgByEntry, dynamicEdges, hybridCtx.range, symbols);
+        const callGraph = engine.buildCallGraph(entryPcs, cfgByEntry, dynamicEdges, mcu.codeRange, symbols);
         const summary = {
             calibrated: routines.filter(r => r.wcetClassification === 'calibrated-bound').length,
             estimated: routines.filter(r => r.wcetClassification === 'estimated-bound').length,
             conditional: routines.filter(r => r.wcetClassification === 'conditional-bound').length,
             unresolved: routines.filter(r => r.wcetClassification === 'unresolved').length,
         };
-        const loops = [...measuredLoops.values()].map(l => ({
+        const loops = measuredLoopsAll.map(l => ({
+            core: l.core,
             enclosing: engine.resolveSymbol(symbols, l.targetPc),
             headerPc: '0x' + l.targetPc.toString(16),
             branchPc: '0x' + l.branchPc.toString(16),
@@ -926,11 +956,11 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
                 : 'measured',
         })).sort((a, b) => b.maxIters - a.maxIters);
 
-        const analyzedIsrContexts = new Set(routines.filter(r => r.isIsr).map(r => `${r.exception}:${Number.parseInt(r.entryPc, 16) >>> 0}`));
+        const analyzedIsrContexts = new Set(routines.filter(r => r.isIsr).map(r => `${r.core}:${r.exception}:${Number.parseInt(r.entryPc, 16) >>> 0}`));
         const disabledVectors = new Set(Array.isArray(options.disabledVectors) ? options.disabledVectors.map(Number) : []);
         const unexercisedVectors = vectors
-            .filter(v => !disabledVectors.has(v.exception) && !analyzedIsrContexts.has(`${v.exception}:${v.addr >>> 0}`))
-            .map(v => ({ exception: v.exception, addr: '0x' + (v.addr >>> 0).toString(16), name: engine.resolveSymbol(symbols, v.addr >>> 0), source: v.source }));
+            .filter(v => !disabledVectors.has(v.exception) && !analyzedIsrContexts.has(`${v.core ?? 0}:${v.exception}:${v.addr >>> 0}`))
+            .map(v => ({ core: v.core ?? 0, exception: v.exception, addr: '0x' + (v.addr >>> 0).toString(16), name: engine.resolveSymbol(symbols, v.addr >>> 0), source: v.source }));
 
         return {
             mcu: mcu.id,
@@ -941,6 +971,7 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
             deadlineUs,
             faults: totalFaults,
             activeVtor: '0x' + mtvec.toString(16),
+            activeVtors,
             vectorsDetected: vectors.length,
             routines,
             loops,

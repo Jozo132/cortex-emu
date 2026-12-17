@@ -145,6 +145,7 @@ typedef enum {
 #define EMU_INSN_FLAG_MEMORY 8u
 #define EMU_INSN_FLAG_INDIRECT 16u
 #define EMU_INSN_FLAG_PRIVILEGED 32u
+#define EMU_INSN_FLAG_HW_LOOP 64u
 
 typedef struct {
     uint64_t address;
