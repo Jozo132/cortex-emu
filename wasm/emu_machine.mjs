@@ -35,6 +35,18 @@ export class EmuMachine {
         if (!handle) throw Error("CH32V307 machine allocation failed");
         return new EmuMachine(exports, 144000000, handle);
     }
+    /** @param {Record<string, Function>} exports @param {number} [flashSize] @param {number} [cpuHz] */
+    static createEsp8266(exports, flashSize = 1024 * 1024, cpuHz = 80000000) {
+        const handle = exports.emu_esp8266_create(flashSize, cpuHz);
+        if (!handle) throw Error("ESP8266 machine allocation failed");
+        return new EmuMachine(exports, cpuHz, handle);
+    }
+    /** @param {Record<string, Function>} exports @param {number} [cores] @param {number} [flashSize] @param {number} [psramSize] @param {number} [cpuHz] */
+    static createEsp32(exports, cores = 2, flashSize = 4 * 1024 * 1024, psramSize = 0, cpuHz = 240000000) {
+        const handle = exports.emu_esp32_create(cores, flashSize, psramSize, cpuHz);
+        if (!handle) throw Error("ESP32 machine allocation failed");
+        return new EmuMachine(exports, cpuHz, handle);
+    }
     destroy() {
         if (this.scratch) this.exports.emu_machine_scratch_destroy(this.scratch);
         this.scratch = 0;
@@ -54,6 +66,11 @@ export class EmuMachine {
      * @param {number} dataBase @param {number} dataSize @param {number} entry */
     addRiscv(model, features, hz, codeBase, codeSize, dataBase, dataSize, entry) {
         return this.exports.emu_machine_add_riscv(this.handle, model, features, hz, codeBase, codeSize, dataBase, dataSize, entry);
+    }
+    /** @param {number} model @param {number} features @param {number} hz @param {number} codeBase @param {number} codeSize
+     * @param {number} dataBase @param {number} dataSize @param {number} entry */
+    addXtensa(model, features, hz, codeBase, codeSize, dataBase, dataSize, entry) {
+        return this.exports.emu_machine_add_xtensa(this.handle, model, features, hz, codeBase, codeSize, dataBase, dataSize, entry);
     }
     view() { return new DataView(this.exports.memory.buffer); }
     /** @param {number} core @param {number} address @param {number} width @param {bigint} value */
@@ -309,6 +326,52 @@ export class EmuMachine {
     ch32v307UartPushRx(idx, byte) { return this.exports.emu_ch32v307_uart_push_rx(this.handle, idx, byte & 0xff); }
     ch32v307UartPopTx(idx) { return this.exports.emu_ch32v307_uart_pop_tx(this.handle, idx); }
     ch32v307GetDacOutput(ch) { return this.exports.emu_ch32v307_get_dac_output(this.handle, ch) >>> 0; }
+    /** @param {Uint8Array} bytes */
+    loadEsp8266Rom(bytes) {
+        const ptr = this.exports.cortex_emu_image_scratch(bytes.length);
+        if (!ptr) throw Error("ROM staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
+        const r = this.exports.emu_esp8266_load_rom(this.handle, ptr, bytes.length);
+        if (r) throw Error("ESP8266 ROM load failed: " + r);
+    }
+    /** @param {number} offset @param {Uint8Array} bytes */
+    loadEsp8266Flash(offset, bytes) {
+        const ptr = this.exports.cortex_emu_image_scratch(bytes.length);
+        if (!ptr) throw Error("Flash staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
+        const r = this.exports.emu_esp8266_load_flash(this.handle, offset, ptr, bytes.length);
+        if (r) throw Error("ESP8266 flash load failed: " + r);
+    }
+    esp8266RomMissing() { return Boolean(this.exports.emu_esp8266_get_rom_missing(this.handle)); }
+    esp8266SetGpioInput(mask, levels) { return this.exports.emu_esp8266_set_gpio_input(this.handle, mask, levels); }
+    esp8266GetGpioOutput() { return this.exports.emu_esp8266_get_gpio_output(this.handle) >>> 0; }
+    esp8266UartPushRx(idx, byte) { return this.exports.emu_esp8266_uart_push_rx(this.handle, idx, byte & 0xff); }
+    esp8266UartPopTx(idx) { return this.exports.emu_esp8266_uart_pop_tx(this.handle, idx); }
+    esp8266SetAdcMv(mv) { return this.exports.emu_esp8266_set_adc_mv(this.handle, mv); }
+    esp8266WifiAttach(attached) { return this.exports.emu_esp8266_wifi_attach(this.handle, Number(Boolean(attached))); }
+    /** @param {Uint8Array} bytes */
+    loadEsp32Rom(bytes) {
+        const ptr = this.exports.cortex_emu_image_scratch(bytes.length);
+        if (!ptr) throw Error("ROM staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
+        const r = this.exports.emu_esp32_load_rom(this.handle, ptr, bytes.length);
+        if (r) throw Error("ESP32 ROM load failed: " + r);
+    }
+    /** @param {number} offset @param {Uint8Array} bytes */
+    loadEsp32Flash(offset, bytes) {
+        const ptr = this.exports.cortex_emu_image_scratch(bytes.length);
+        if (!ptr) throw Error("Flash staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
+        const r = this.exports.emu_esp32_load_flash(this.handle, offset, ptr, bytes.length);
+        if (r) throw Error("ESP32 flash load failed: " + r);
+    }
+    esp32RomMissing() { return Boolean(this.exports.emu_esp32_get_rom_missing(this.handle)); }
+    esp32SetGpioInput(mask, levels) { return this.exports.emu_esp32_set_gpio_input(this.handle, BigInt(mask), BigInt(levels)); }
+    esp32GetGpioOutput() { return this.exports.emu_esp32_get_gpio_output(this.handle); }
+    esp32UartPushRx(idx, byte) { return this.exports.emu_esp32_uart_push_rx(this.handle, idx, byte & 0xff); }
+    esp32UartPopTx(idx) { return this.exports.emu_esp32_uart_pop_tx(this.handle, idx); }
+    esp32SetAdcMv(ch, mv) { return this.exports.emu_esp32_set_adc_mv(this.handle, ch, mv); }
+    esp32WirelessAttach(wifi, bt) { return this.exports.emu_esp32_wireless_attach(this.handle, Number(Boolean(wifi)), Number(Boolean(bt))); }
 }
 
 /** Architecture-independent dynamic WCET profiler over an EmuMachine WASM instance. */

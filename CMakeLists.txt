@@ -15,9 +15,15 @@ set(SOURCES
     src/esp32c3.c
     src/ch32v307_device.c
     src/ch32v307.c
+    src/esp8266_device.c
+    src/esp8266.c
+    src/esp32_device.c
+    src/esp32.c
     src/backend_cortex_m.c
     src/backend_riscv.c
     src/cpu_riscv.c
+    src/backend_xtensa.c
+    src/cpu_xtensa.c
     src/cortex_emu.c
     src/cpu_thumb16.c
     src/cpu_thumb32.c
