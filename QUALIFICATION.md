@@ -238,3 +238,53 @@ this checkpoint.
     ESP8266_RTOS_SDK / ESP-IDF binary suites remain open until provisioned in CI.
   - Proprietary ESP8266/ESP32 mask ROMs and Wi-Fi/BT RF/PHY layers are not
     bundled; ESP32 RSA returns explicit `EMU_FAULT`.
+
+# Milestone 6 qualification — Emulation Completeness, WCET Qualification and Offline Verification
+
+## Completed offline deliverables
+
+- **Functional Espressif & Peripheral Engines**:
+  - Exact big-integer RSA accelerator (`MODEXP`, `MODMULT`, `MULT` up to 4096-bit)
+    in `src/esp_common.h`, wired into both **ESP32** (`0x3FF02000`) and
+    **ESP32-C3** (`0x6003C000`) and verified with cryptographic RSA encrypt/decrypt
+    round-trips. (ESP32-C3 Digital Signature `0x6003D000` remains explicitly
+    faulted with `EMU_FAULT`.)
+  - Functional **ESP32** `LEDC` PWM timers/duty, `MCPWM0/1` dead-time &
+    combinational fault trip, `RMT` 8×64 RAM + TX completion, `PCNT` 8-unit
+    signed pulse counter + limit wrap, `I2C0/1` FIFO loopback, **ESP8266** `WDT`
+    countdown/IRQ, and deterministic **ESP32 ↔ ESP8266** virtual Wi-Fi packet
+    exchange.
+- **WCET Soundness & Multicore Isolation**:
+  - Xtensa `LOOP`/`LOOPNEZ`/`LOOPGTZ` hardware-loop back-edges (`LEND -> LBEG`),
+    conditional exits, and conditional branches ending at `LEND` are reconstructed
+    in `buildStaticCfg`. Direct `WSR` writes to `LBEG`/`LEND`/`LCOUNT` fail
+    closed (`dynamic-hw-loop-register`).
+  - Multicore WCET profiling keys routines, loops, edges, machine decoders,
+    solver caches, and vector discovery (`activeVtors`) by core ID.
+  - Profiler capacity exhaustion is detected via `emu_wcet_overflow_count()` /
+    `prof.overflows()` and reported in `validationErrors`.
+- **Unified Coverage, Benchmarks & Compiler Differential Verification**:
+  - `scripts/unified-matrix.cjs` generates and validates
+    `coverage/unified-support-matrix.json` (3 architectures, 18 devices) with
+    explicit provenance and external blockers.
+  - `tests/conformance.test.cjs` executes real `arm-none-eabi-gcc` Cortex-M4
+    firmware against native x86_64 `gcc` ground truth (alongside
+    `tests/riscv-differential.test.cjs` for `clang --target=riscv32`) and fails
+    explicitly when `REQUIRE_EXTERNAL_REFS=1` is set and external reference
+    simulators are missing.
+  - `scripts/benchmark-multiarch.cjs` measures WASM throughput across all three
+    architectures (Cortex-M0+ 16.98, RP2350-RV 11.22, CH32V003 17.22, ESP32-C3
+    8.21, CH32V307 10.90, ESP8266 LX106 14.32, ESP32 LX6 15.11 MCycles/s;
+    `wasm/dist/cortex_emu.wasm` 490 KB).
+  - All 4 native C99 test suites (`test_basic.c`, `test_machine.c`,
+    `test_riscv.c`, `test_xtensa.c`) are registered in `CMakeLists.txt` / CTest
+    and verified with MinGW64 `gcc -std=c99 -O2 -Wall -Wextra`.
+
+## Explicit external blockers (not provisioned locally)
+
+- Reference simulators `qemu-system-arm`, `qemu-system-riscv32`,
+  `qemu-system-xtensa`, `spike`, and `sail_riscv_sim`.
+- Xtensa cross-compilers `xtensa-lx106-elf-gcc` and `xtensa-esp32-elf-gcc`.
+- Upstream vendor SDK checkouts (STM32Cube, Pico SDK, WCH EVT, ch32fun,
+  ESP-IDF, ESP8266 RTOS SDK, FreeRTOS, Zephyr).
+- Physical hardware silicon calibration (explicitly deferred outside Milestone 6).

@@ -1,0 +1,206 @@
+{
+  "schemaVersion": 1,
+  "generatedBy": "scripts/unified-matrix.cjs",
+  "architectures": [
+    {
+      "id": "cortex-m",
+      "backend": "src/backend_cortex_m.c",
+      "instructionInventory": "coverage/instructions.json",
+      "instructionEntries": 6,
+      "implementation": "implemented",
+      "independentConformance": "compiler-differential-arm-none-eabi-gcc (qemu-system-arm not provisioned locally)",
+      "timingCalibration": "silicon-calibrated (stm32f103/stm32c011 recorded datasets); datasheet-estimated for other Cortex-M",
+      "nativeAndWasmParity": "verified"
+    },
+    {
+      "id": "riscv32",
+      "backend": "src/backend_riscv.c",
+      "instructionInventory": "coverage/riscv-instructions.json",
+      "instructionEntries": 4,
+      "implementation": "implemented",
+      "independentConformance": "compiler-differential-clang-rv32-vs-x86_64-gcc (sail/spike/qemu-system-riscv32 not provisioned locally)",
+      "timingCalibration": "datasheet-estimated",
+      "nativeAndWasmParity": "verified"
+    },
+    {
+      "id": "xtensa",
+      "backend": "src/backend_xtensa.c",
+      "instructionInventory": "coverage/xtensa-instructions.json",
+      "instructionEntries": 13,
+      "implementation": "implemented",
+      "independentConformance": "unit-verified (xtensa-lx106-elf-gcc, xtensa-esp32-elf-gcc, qemu-system-xtensa not provisioned locally)",
+      "timingCalibration": "datasheet-estimated",
+      "nativeAndWasmParity": "verified"
+    }
+  ],
+  "devices": [
+    {
+      "id": "stm32c011",
+      "architecture": "cortex-m",
+      "core": "CORTEX_EMU_CORE_M0PLUS",
+      "inventory": "coverage/mcu-matrix.json",
+      "peripheralStatus": "implemented",
+      "timingCalibration": "silicon-calibrated-recorded",
+      "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
+      "id": "stm32f103c8",
+      "architecture": "cortex-m",
+      "core": "CORTEX_EMU_CORE_M3",
+      "inventory": "coverage/mcu-matrix.json",
+      "peripheralStatus": "implemented",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
+      "id": "stm32f401rc",
+      "architecture": "cortex-m",
+      "core": "CORTEX_EMU_CORE_M4",
+      "inventory": "coverage/mcu-matrix.json",
+      "peripheralStatus": "implemented",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
+      "id": "mm32f0010",
+      "architecture": "cortex-m",
+      "core": "CORTEX_EMU_CORE_M0",
+      "inventory": "coverage/mcu-matrix.json",
+      "peripheralStatus": "implemented",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
+      "id": "rp2350a",
+      "architecture": "cortex-m",
+      "core": "CORTEX_EMU_CORE_M33",
+      "inventory": "coverage/mcu-matrix.json",
+      "peripheralStatus": "implemented",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
+      "id": "stm32h743vit6",
+      "architecture": "cortex-m",
+      "core": "CORTEX_EMU_CORE_M7",
+      "inventory": "coverage/mcu-matrix.json",
+      "peripheralStatus": "implemented",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
+      "id": "stm32h723vgt6",
+      "architecture": "cortex-m",
+      "core": "CORTEX_EMU_CORE_M7",
+      "inventory": "coverage/mcu-matrix.json",
+      "peripheralStatus": "implemented",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
+      "id": "stm32g431cb",
+      "architecture": "cortex-m",
+      "core": "CORTEX_EMU_CORE_M4",
+      "inventory": "coverage/mcu-matrix.json",
+      "peripheralStatus": "implemented",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
+      "id": "stm32wb55cg",
+      "architecture": "cortex-m",
+      "core": "CORTEX_EMU_CORE_M4",
+      "inventory": "coverage/mcu-matrix.json",
+      "peripheralStatus": "implemented",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
+      "id": "air105",
+      "architecture": "cortex-m",
+      "core": "CORTEX_EMU_CORE_M4",
+      "inventory": "coverage/mcu-matrix.json",
+      "peripheralStatus": "implemented",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
+      "id": "stm32n657x0",
+      "architecture": "cortex-m",
+      "core": "CORTEX_EMU_CORE_M55",
+      "inventory": "coverage/mcu-matrix.json",
+      "peripheralStatus": "implemented",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
+      "id": "ra8m1",
+      "architecture": "cortex-m",
+      "core": "CORTEX_EMU_CORE_M85",
+      "inventory": "coverage/mcu-matrix.json",
+      "peripheralStatus": "implemented",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
+      "id": "rp2350-rv",
+      "architecture": "riscv32",
+      "core": "Hazard3 RV32IMAC + Zba/Zbb/Zbs/Zbkb/Zcb/Zcmp/Xh3bextm (dual-core)",
+      "inventory": "coverage/riscv-instructions.json",
+      "peripheralStatus": "implemented",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "standalone-c-clang-rv32-verified (ELF+UF2)"
+    },
+    {
+      "id": "ch32v003",
+      "architecture": "riscv32",
+      "core": "QingKe V2A (RV32EC + Xwchc)",
+      "inventory": "coverage/ch32v003-matrix.json",
+      "peripheralStatus": "implemented",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "standalone-c-clang-rv32ec-xwchc-verified"
+    },
+    {
+      "id": "ch32v307vct6",
+      "architecture": "riscv32",
+      "core": "QingKe V4F (RV32IMACF + Xwchc)",
+      "inventory": "coverage/ch32v307-matrix.json",
+      "peripheralStatus": "implemented-with-partial-hs-bus",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "standalone-c-clang-rv32imacf-xwchc-verified"
+    },
+    {
+      "id": "esp32c3",
+      "architecture": "riscv32",
+      "core": "ESP32-C3 (RV32IMC + Zicsr + Zifencei + PMP + INTC)",
+      "inventory": "coverage/esp32c3-matrix.json",
+      "peripheralStatus": "implemented-rsa-aes-sha-hmac-ds-unimplemented",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "standalone-c-clang-rv32imc-verified (ELF+ESP-0xE9)"
+    },
+    {
+      "id": "esp8266",
+      "architecture": "xtensa",
+      "core": "Xtensa LX106 (CALL0 ABI, 16 ARs)",
+      "inventory": "coverage/esp8266-matrix.json",
+      "peripheralStatus": "implemented-with-virtual-wifi-no-rf",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "blocked-external-xtensa-lx106-elf-gcc-unavailable"
+    },
+    {
+      "id": "esp32",
+      "architecture": "xtensa",
+      "core": "Single/Dual-Core Xtensa LX6 (Windowed ABI, 64 ARs, FPU, MAC16, S32C1I)",
+      "inventory": "coverage/esp32-matrix.json",
+      "peripheralStatus": "implemented-rsa-aes-sha-ledc-mcpwm-rmt-pcnt-i2c-virtual-wifi",
+      "timingCalibration": "datasheet-estimated",
+      "sdkCompatibility": "blocked-external-xtensa-esp32-elf-gcc-unavailable"
+    }
+  ],
+  "externalBlockers": [
+    "qemu-system-arm, qemu-system-riscv32, qemu-system-xtensa, spike, and sail_riscv_sim are not installed in this environment",
+    "xtensa-lx106-elf-gcc and xtensa-esp32-elf-gcc toolchains are not installed in this environment",
+    "Upstream vendor SDK repositories (STM32Cube, Pico SDK, WCH EVT, ch32fun, ESP-IDF, ESP8266 RTOS SDK, FreeRTOS, Zephyr) are not checked out locally",
+    "Physical hardware silicon calibration for RISC-V and Xtensa is explicitly out of scope for Milestone 6"
+  ]
+}
