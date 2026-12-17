@@ -41,3 +41,30 @@ deadline selection with the generic machine, and the optimized path retains
 peripheral advancement and interrupt checks. Hardware arbitration, portable
 snapshot interchange and architecture-independent static WCET remain outside
 this checkpoint.
+
+# Milestone 3 qualification — RISC-V, Hazard3 and RP2350-RV
+
+## Coverage and evidence
+
+- **Instruction inventory**: `coverage/riscv-instructions.json` tracks RV32I, M,
+  A, F, C (Zca/Zcf), Zicsr, Zifencei, Zba, Zbb, Zbs, Zbkb, Zcb, Zcmp,
+  privileged M/U/PMP, and Hazard3 `Xh3bextm`, `Xh3irq`, `Xh3pmpm`, `Xh3power`.
+- **Native unit verification**: `tests/test_riscv.c` verifies configuration
+  rejection (Hazard3 + FPU, `F | ZCMP`, Zcb without C), RV32IMAC + Zba/Zbb/Zbs/
+  Zbkb/Zcb/Zcmp/Xh3bextm semantics, multicore LR/SC reservation invalidation,
+  RV32F SoftFloat arithmetic, Xh3irq priority preemption, cause-0 misaligned
+  traps, and snapshot restoration.
+- **WASM and LLVM cross-compiled verification**: `tests/riscv-rp2350.test.cjs`
+  compiles real C workloads with `clang --target=riscv32-unknown-elf`
+  (`-march=rv32imac_zicsr_zifencei_zba_zbb_zbs_zbkb_zcb_zcmp` and
+  `-march=rv32imafc_zicsr`) and `arm-none-eabi-gcc -mcpu=cortex-m33`, verifying:
+  - ELF and RP2350 RISC-V UF2 (`0xE48BFF5A`) loading and execution.
+  - Shared RP2350 hardware parity between Cortex-M33 and Hazard3 (compute,
+    GPIO, spinlocks, watchdog scratch, PIO0 + dual-channel DMA).
+  - Dual-core Hazard3 SIO FIFO, Doorbell, Timer0 alarm Xh3irq, and `mtime`
+    `MTIP` interrupts.
+  - WCET `decode_meta` side-effect freedom, dynamic `EmuWcetProfiler` routine/
+    loop capture, static/hybrid CFG bounds, and bus wait-state non-double-counting.
+- **Timing calibration status**: Hazard3 pipeline/divider/branch timing is
+  currently `datasheet-estimated` (offline-verified). Physical RP2350 Hazard3
+  silicon timing calibration remains pending authorized hardware probe runs.

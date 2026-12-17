@@ -107,3 +107,43 @@ interleave repeated runs against commit `55d5196`. The benchmark reports
 process CPU time, and its memory figures include CPU objects and shared
 storage. See the qualification report for measured results. Performance
 depends on the host and compiler.
+
+## RISC-V, Hazard3 and RP2350-RV backend
+
+The RISC-V backend (`emu_riscv_backend()`, implemented in `src/cpu_riscv.c` and
+`src/backend_riscv.c`) provides independent RV32 architectural state behind the
+standard `emu_cpu_backend_t` interface:
+
+- **Generic RV32 (`EMU_RISCV_MODEL_GENERIC`)**: configurable feature bitmask
+  supporting RV32I, M, A (LR/SC + AMO with bus-snooped reservation invalidation
+  via `memory_written`), F (IEEE-754 single-precision via SoftFloat), C (Zca +
+  Zcf), Zicsr, Zifencei, Zba, Zbb, Zbs, Zbkb, Zcb, Zcmp, U-mode and PMP.
+  Unsupported or conflicting extension combinations (such as `F | ZCMP` or
+  Zcb/Zcmp without C) are rejected at creation time; disabled extensions raise
+  architectural illegal-instruction traps (`mcause = 2`).
+- **Hazard3 (`EMU_RISCV_MODEL_HAZARD3`)**: configured to match the RP2350
+  Hazard3 silicon profile (`EMU_RISCV_HAZARD3_FEATURES`: RV32IMAC + Zicsr +
+  Zifencei + Zba/Zbb/Zbs/Zbkb + Zcb/Zcmp + U/PMP + Xh3bextm + Xh3irq + Xh3pmpm
+  + Xh3power; FPU explicitly rejected). Exposes RP2350 identification CSRs
+  (`mvendorid = 0x00000913`, `marchid = 0x0000001B`, `mimpid = 0x86FC4E3F`),
+  52-IRQ 16-priority `Xh3irq` windowed CSRs with priority-threshold nesting,
+  8 PMP regions with `pmpcfgm0`, and a 3-stage pipeline timing model.
+- **RP2350-RV (`src/rp2350_rv.c`)**: `emu_rp2350_rv_create()` maps 32 KB ROM,
+  XIP flash, 520 KB SRAM, and the shared `rp2350_device_t` / `rp2350_device_ops`
+  peripherals (`0x40000000` and `0xD0000000..0xD0000200` including SIO GPIO,
+  FIFOs, spinlocks, doorbells, `RISCV_SOFTIRQ`, and `mtime`/`mtimecmp`) with
+  two Hazard3 sockets. Firmware loads through `emu_machine_load_elf()`
+  (`EMU_ARCH_RISCV`) or `emu_machine_load_uf2()` (`0xE48BFF5A`), and is exposed
+  in WASM via `EmuMachine.createRp2350Rv()` in `wasm/emu_machine.mjs`.
+- **WCET and metadata**: `riscv_decode_meta()` is shared between execution
+  event classification and static `decode_meta`, and `src/emu_wcet.c` preserves
+  valid RISC-V exception cause `0` without aliasing normal routines.
+
+### Requirements for Milestone 4/5 devices
+
+- **ESP32-C3**: reuse `EMU_RISCV_MODEL_GENERIC` with RV32IMC + Zicsr + PMP,
+  add ESP32-C3 interrupt matrix / SYSTIMER / peripheral device model, and load
+  via `emu_machine_load_esp()`.
+- **CH32V307VCT6 (QingKe V4F)**: reuse `EMU_RISCV_MODEL_GENERIC` with
+  RV32IMAF + C + Zicsr + SoftFloat FPU, add QingKe PFIC (interrupt controller
+  and hardware prologue/epilogue) and WCH peripheral models.

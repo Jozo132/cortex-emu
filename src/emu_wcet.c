@@ -22,6 +22,7 @@ typedef struct {
     emu_wcet_core_stats_t stats;
     uint32_t stack_depth;
     uint32_t active_exception;
+    uint8_t in_exception;
     wcet_frame_t stack[EMU_WCET_CALL_STACK_MAX];
 } wcet_core_state_t;
 
@@ -56,7 +57,7 @@ static void record_routine(emu_wcet_profiler_t *p, uint32_t core, uint64_t entry
                            uint64_t self_cycles) {
     for (uint32_t i = 0; i < p->routine_count; ++i) {
         emu_wcet_routine_t *r = &p->routines[i];
-        if (r->core == core && r->entry_pc == entry_pc && r->exception_num == exc_num) {
+        if (r->core == core && r->entry_pc == entry_pc && r->exception_num == exc_num && r->is_isr == is_isr) {
             r->calls++;
             if (inclusive < r->min_cycles) r->min_cycles = inclusive;
             if (inclusive > r->max_cycles) r->max_cycles = inclusive;
@@ -157,7 +158,7 @@ void emu_wcet_on_event(emu_wcet_profiler_t *p, const emu_execution_event_t *even
         cs->stats.classes[event->insn_class].cycles += event->cycles;
     }
 
-    /* Interrupt or synchronous exception entry */
+    /* Interrupt or synchronous exception entry (preserving valid cause 0, e.g. RISC-V insn misaligned) */
     if (event->outcome == EMU_INTERRUPT || event->outcome == EMU_EXCEPTION) {
         if (event->outcome == EMU_INTERRUPT)
             cs->stats.interrupts++;
@@ -169,17 +170,26 @@ void emu_wcet_on_event(emu_wcet_profiler_t *p, const emu_execution_event_t *even
             frame->return_pc = event->address;
             frame->start_cycle = cycle_before;
             frame->child_cycles = 0u;
-            frame->exception_num = event->exception ? event->exception : 1u;
+            frame->exception_num = event->exception;
             frame->is_isr = 1u;
         }
-        cs->active_exception = event->exception ? event->exception : 1u;
+        cs->active_exception = event->exception;
+        cs->in_exception = 1u;
         return;
     }
 
     /* Exception return */
     if (event->insn_class == EMU_INSN_EXCEPTION_RETURN) {
         unwind_exception(p, core, cs);
-        cs->active_exception = event->exception;
+        cs->in_exception = 0u;
+        cs->active_exception = 0u;
+        for (int i = (int)cs->stack_depth - 1; i >= 0; --i) {
+            if (cs->stack[i].is_isr) {
+                cs->in_exception = 1u;
+                cs->active_exception = cs->stack[i].exception_num;
+                break;
+            }
+        }
         return;
     }
 
@@ -188,8 +198,10 @@ void emu_wcet_on_event(emu_wcet_profiler_t *p, const emu_execution_event_t *even
         if (event->insn_class == EMU_INSN_INDIRECT_CALL || (event->flags & EMU_INSN_FLAG_INDIRECT)) {
             record_edge(p, core, event->address, event->next_address, 1u);
         }
-        uint32_t exc = event->exception ? event->exception : cs->active_exception;
-        if (exc > 0u) record_isr_callee(p, core, exc, event->next_address);
+        if (cs->in_exception)
+            record_isr_callee(p, core, cs->active_exception, event->next_address);
+        else if (event->exception > 0u)
+            record_isr_callee(p, core, event->exception, event->next_address);
         if (cs->stack_depth < EMU_WCET_CALL_STACK_MAX) {
             wcet_frame_t *frame = &cs->stack[cs->stack_depth++];
             frame->entry_pc = event->next_address;

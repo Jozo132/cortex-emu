@@ -6,10 +6,10 @@ const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 
-const supportedCores = new Set(['cortex-m0', 'cortex-m0plus', 'cortex-m3', 'cortex-m4', 'cortex-m7', 'cortex-m33', 'cortex-m55', 'cortex-m85']);
+const supportedCores = new Set(['cortex-m0', 'cortex-m0plus', 'cortex-m3', 'cortex-m4', 'cortex-m7', 'cortex-m33', 'cortex-m55', 'cortex-m85', 'hazard3']);
 const compilerTargets = { 'cortex-m0': 'armv6m', 'cortex-m0plus': 'armv6m', 'cortex-m3': 'armv7-m',
     'cortex-m4': 'armv7e-m', 'cortex-m7': 'armv7e-m', 'cortex-m33': 'armv8m-mainline',
-    'cortex-m55': 'armv8m-mainline', 'cortex-m85': 'armv8m-mainline' };
+    'cortex-m55': 'armv8m-mainline', 'cortex-m85': 'armv8m-mainline', 'hazard3': 'riscv32' };
 const coreIds = { 'cortex-m0': 0, 'cortex-m0plus': 1, 'cortex-m3': 2, 'cortex-m4': 3, 'cortex-m33': 4, 'cortex-m7': 5, 'cortex-m55': 6, 'cortex-m85': 7 };
 const workload = `
 typedef unsigned int word;
@@ -32,6 +32,7 @@ function describeBoard(manifest) {
     const metadata = manifest.metadata || {};
     const cpu = metadata.cpu || null;
     const cortexM = typeof cpu === 'string' && /^cortex-m\d/i.test(cpu);
+    const riscv = typeof cpu === 'string' && /^(hazard3|rv32)/i.test(cpu) || /^riscv32/i.test(metadata.architecture || '');
     const armTarget = /^armv[678]/i.test(metadata.architecture || '');
     return {
         board: manifest.name,
@@ -41,8 +42,8 @@ function describeBoard(manifest) {
         compilerTarget: metadata.build?.target || null,
         compilerCpu: metadata.build?.targetOptions?.mcpu || null,
         fpu: metadata.fpu || null,
-        classification: cortexM ? 'cortex-m' : armTarget ? 'arm-core-unknown' : 'non-cortex-m-or-unknown',
-        genericCpu: cortexM && supportedCores.has(cpu) ? 'available-partial' : 'unsupported-or-unknown',
+        classification: cortexM ? 'cortex-m' : riscv ? 'riscv32' : armTarget ? 'arm-core-unknown' : 'non-cortex-m-or-unknown',
+        genericCpu: (cortexM || riscv) && supportedCores.has(cpu) ? 'available-partial' : 'unsupported-or-unknown',
         build: 'not-run',
         execution: 'not-run',
         devicePeripherals: 'not-assessed',
@@ -62,9 +63,11 @@ function readBoards(registry) {
 
 function describeCatalogueCore(vendor, name, family, core) {
     const cpu = core.type_full || null;
+    const isCortexM = cpu && /^cortex-m\d/i.test(cpu);
+    const isRiscv = cpu && /^(hazard3|rv32)/i.test(cpu);
     return {
         vendor, device: name, family, coreName: core.name || null, cpu,
-        classification: cpu && /^cortex-m\d/i.test(cpu) ? 'cortex-m' : 'unknown-or-non-cortex-m',
+        classification: isCortexM ? 'cortex-m' : isRiscv ? 'riscv32' : 'unknown-or-non-cortex-m',
         genericCpu: supportedCores.has(cpu) ? 'available-partial' : 'unsupported-or-unknown',
         build: 'not-run', execution: 'not-run', devicePeripherals: 'not-assessed',
         siliconAgreement: 'not-tested', timingCalibration: 'not-assessed'

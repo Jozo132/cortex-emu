@@ -336,6 +336,26 @@ function decodeRiscv32Meta(readMem, pc) {
             }
             return { pc, size, kind: 'system', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
         }
+        // Zcmp: CM.PUSH / CM.POP / CM.POPRETZ / CM.POPRET
+        if (q === 2 && (hw & 0xf803) === 0xb802) {
+            const sub = (hw >> 8) & 7;
+            const rlist = (hw >> 4) & 0xf;
+            if (rlist >= 4) {
+                const n = rlist === 15 ? 13 : (rlist - 3);
+                if (sub === 0) return { pc, size, kind: 'store_multi', nextPc, fallsThrough: true, memOps: n, baseCycles: n };
+                if (sub === 2) return { pc, size, kind: 'load_multi', nextPc, fallsThrough: true, memOps: n, baseCycles: n };
+                if (sub === 4 || sub === 6) return { pc, size, kind: 'return', nextPc, fallsThrough: false, memOps: n, baseCycles: n + 1 };
+            }
+        }
+        // Zcb loads/stores/mul
+        if (q === 0 && funct3 === 4) {
+            const sub = (hw >> 10) & 7;
+            if (sub <= 1) return { pc, size, kind: 'load', nextPc, fallsThrough: true, memOps: 1, baseCycles: 1 };
+            if (sub === 2 || sub === 3) return { pc, size, kind: 'store', nextPc, fallsThrough: true, memOps: 1, baseCycles: 1 };
+        }
+        if (q === 1 && funct3 === 4 && ((hw >> 10) & 3) === 3 && ((hw >> 12) & 1) === 1 && ((hw >> 5) & 3) === 2) {
+            return { pc, size, kind: 'mul_div', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+        }
         // Compressed loads/stores (q=0 funct3=2,3,6,7; q=2 funct3=2,3,6,7)
         if ((q === 0 || q === 2) && (funct3 === 2 || funct3 === 3 || funct3 === 6 || funct3 === 7)) {
             const isStore = funct3 >= 6;

@@ -21,4 +21,13 @@ test('Wicro targets preserve distinct support and evidence states', () => {
     const m4 = describeCatalogueCore('stm32', 'example', 'stm32f4', { name: 'cm4', type_full: 'cortex-m4' });
     assert.equal(m4.genericCpu, 'available-partial');
     assert.equal(m4.devicePeripherals, 'not-assessed');
+    const rp2350Rv = describeBoard({ name: 'rp2350-rv', kind: 'board', metadata: {
+        mcu: 'rp2350a', cpu: 'hazard3', architecture: 'riscv32', build: { target: 'riscv32' }
+    } });
+    assert.equal(rp2350Rv.classification, 'riscv32');
+    assert.equal(rp2350Rv.genericCpu, 'available-partial');
+    assert.equal(rp2350Rv.fpu, null);
+    const h3Core = describeCatalogueCore('raspberrypi', 'rp2350a', 'rp2350', { name: 'hazard3', type_full: 'hazard3' });
+    assert.equal(h3Core.classification, 'riscv32');
+    assert.equal(h3Core.genericCpu, 'available-partial');
 });
