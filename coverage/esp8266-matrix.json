@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "mcu": "esp8266",
+  "family": "Espressif ESP8266EX",
+  "core": "Xtensa LX106 (CALL0 ABI, 16 ARs)",
+  "clockHz": [80000000, 160000000],
+  "calibration": "datasheet-estimated",
+  "memoryMap": [
+    { "name": "DPORT", "base": "0x3FF00000", "size": 256, "status": "implemented" },
+    { "name": "WIFI_MAC", "base": "0x3FF20000", "size": 4096, "status": "virtual_interface_not_rf", "notes": "Wi-Fi only; explicit 0x80000000 status when unattached; no Bluetooth on ESP8266" },
+    { "name": "DRAM", "base": "0x3FFE8000", "size": 98304, "status": "implemented" },
+    { "name": "ROM", "base": "0x40000000", "size": 65536, "status": "implemented", "notes": "Explicit rom_missing fault when ROM image is not loaded" },
+    { "name": "IRAM", "base": "0x40100000", "size": 65536, "status": "implemented" },
+    { "name": "FLASH_XIP", "base": "0x40200000", "size": 1048576, "status": "implemented", "notes": "Configurable up to 4 MiB" },
+    { "name": "PERIPHERALS", "base": "0x60000000", "size": 8192, "status": "implemented", "notes": "Unmapped peripheral addresses return explicit EMU_FAULT" }
+  ],
+  "peripherals": [
+    { "name": "UART0/UART1", "status": "implemented", "notes": "TX/RX FIFOs, status, IRQ delivery, host push/pop hooks" },
+    { "name": "SPI0/SPI1 (HSPI)", "status": "partial", "notes": "Control and W0..W15 buffer register subset" },
+    { "name": "GPIO/IOMUX", "status": "implemented", "notes": "16 pins, set/clear/enable, edge/level interrupts, external pin hooks" },
+    { "name": "FRC1/FRC2 Timers", "status": "implemented", "notes": "23-bit down-counter with auto-reload (FRC1), 32-bit up-counter with alarm (FRC2), IRQs" },
+    { "name": "WDT", "status": "partial", "notes": "Control/feed register model" },
+    { "name": "RTC & RTC_MEM", "status": "implemented", "notes": "768-byte RTC memory, RTC GPIO, ADC readout (0..1000 mV)" },
+    { "name": "SLC/I2S", "status": "partial", "notes": "Configuration and interrupt status register subset" },
+    { "name": "Wi-Fi", "status": "virtual_interface_not_rf", "notes": "Virtual attach/status interface; no RF/PHY simulation" },
+    { "name": "Hardware PWM / I2C / Bluetooth", "status": "absent", "notes": "Not present in ESP8266EX silicon; unmapped accesses fault with EMU_FAULT" }
+  ]
+}

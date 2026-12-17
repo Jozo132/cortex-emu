@@ -2037,6 +2037,39 @@ function discoverEsp32c3Vectors(readMem, mtvec, { enabledMask = 0xfffffffe, isVa
     return vectors;
 }
 
+/**
+ * Discover Xtensa VECBASE-relative exception and interrupt vectors for LX106 (CALL0) or LX6 (Windowed).
+ */
+function discoverXtensaVectors(vecbase, { isLx6 = false, isValidCodeAddr = null } = {}) {
+    const base = (vecbase & ~0x3ff) >>> 0;
+    const valid = (addr) => (typeof isValidCodeAddr === 'function' ? Boolean(isValidCodeAddr(addr >>> 0)) : true);
+    const table = isLx6
+        ? [
+              [0x000, 'WindowOverflow4'], [0x040, 'WindowUnderflow4'],
+              [0x080, 'WindowOverflow8'], [0x0c0, 'WindowUnderflow8'],
+              [0x100, 'WindowOverflow12'], [0x140, 'WindowUnderflow12'],
+              [0x180, 'Level2Interrupt'], [0x1c0, 'Level3Interrupt'],
+              [0x200, 'Level4Interrupt'], [0x240, 'Level5Interrupt'],
+              [0x280, 'DebugException'], [0x2c0, 'NMIException'],
+              [0x300, 'KernelException'], [0x340, 'UserException'],
+              [0x3c0, 'DoubleException'],
+          ]
+        : [
+              [0x010, 'DebugException'], [0x020, 'NMIException'],
+              [0x030, 'KernelException'], [0x050, 'UserException'],
+              [0x070, 'DoubleException'],
+          ];
+    const vectors = [];
+    for (let i = 0; i < table.length; i++) {
+        const [off, name] = table[i];
+        const addr = (base + off) >>> 0;
+        if (valid(addr)) {
+            vectors.push({ exception: i, irq: i, name, slot: addr, addr, source: isLx6 ? 'xtensa-lx6-vecbase' : 'xtensa-lx106-vecbase' });
+        }
+    }
+    return vectors;
+}
+
 module.exports = {
     INSN_CLASS,
     INSN_CLASS_NAMES,
@@ -2052,6 +2085,7 @@ module.exports = {
     decodeXtensaMeta,
     discoverQingkeVectors,
     discoverEsp32c3Vectors,
+    discoverXtensaVectors,
     registerArchDecoder,
     getArchDecoder,
     createMachineDecoder,

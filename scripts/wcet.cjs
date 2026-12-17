@@ -157,6 +157,58 @@ const MCU_TIMING_MODELS = {
             { name: 'icache_flash', start: 0x42000000, end: 0x42800000, waitStates: 2 },
         ],
     },
+    esp8266: {
+        calibration: 'datasheet-estimated',
+        architecture: 'xtensa',
+        abi: 'call0',
+        processorModel: 'lx106',
+        pipelineStages: 5,
+        flashWaitStates: 2,
+        sramWaitStates: 0,
+        mmioWaitStates: 2,
+        takenBranchPenalty: 2,
+        callPenalty: 2,
+        returnPenalty: 2,
+        irqEntryCycles: 6,
+        irqExitCycles: 4,
+        busContentionPerMemAccess: 0,
+        dmaContentionPerMemAccess: 1,
+        cacheMissPenalty: 16,
+        cacheMissProbability: 0.05,
+        memoryRegions: [
+            { name: 'dram', start: 0x3ffe8000, end: 0x40000000, waitStates: 0 },
+            { name: 'rom', start: 0x40000000, end: 0x40010000, waitStates: 0 },
+            { name: 'iram', start: 0x40100000, end: 0x40110000, waitStates: 0 },
+            { name: 'icache_flash', start: 0x40200000, end: 0x40600000, waitStates: 2 },
+        ],
+    },
+    esp32: {
+        calibration: 'datasheet-estimated',
+        architecture: 'xtensa',
+        abi: 'windowed',
+        processorModel: 'lx6',
+        pipelineStages: 5,
+        flashWaitStates: 2,
+        sramWaitStates: 0,
+        mmioWaitStates: 2,
+        takenBranchPenalty: 2,
+        callPenalty: 2,
+        returnPenalty: 2,
+        irqEntryCycles: 8,
+        irqExitCycles: 6,
+        busContentionPerMemAccess: 0,
+        dmaContentionPerMemAccess: 1,
+        cacheMissPenalty: 14,
+        cacheMissProbability: 0.05,
+        memoryRegions: [
+            { name: 'dcache_flash', start: 0x3f400000, end: 0x3f800000, waitStates: 2 },
+            { name: 'psram', start: 0x3f800000, end: 0x3fc00000, waitStates: 3 },
+            { name: 'dram', start: 0x3ffae000, end: 0x40000000, waitStates: 0 },
+            { name: 'rom', start: 0x40000000, end: 0x40070000, waitStates: 0 },
+            { name: 'iram', start: 0x40070000, end: 0x400a0000, waitStates: 0 },
+            { name: 'icache_flash', start: 0x400d0000, end: 0x404d0000, waitStates: 2 },
+        ],
+    },
     ch32v307: {
         calibration: 'datasheet-estimated',
         architecture: 'riscv32',
@@ -613,8 +665,25 @@ const RISCV_MCUS = {
         vectorKind: 'qingke',
         vtfCount: 4,
     },
+    esp8266: {
+        id: 'esp8266',
+        architecture: 'xtensa',
+        memory: { flashBase: '0x40200000', flashSize: 1024 * 1024, sramBase: '0x3FFE8000', sramSize: 96 * 1024, resetClockHz: 80000000, irqCount: 15 },
+        codeRange: { start: 0x40100000, end: 0x40600000 },
+        mtvecReg: 19, /* VECBASE in Xtensa register table */
+        vectorKind: 'xtensa-lx106',
+    },
+    esp32: {
+        id: 'esp32',
+        architecture: 'xtensa',
+        memory: { flashBase: '0x400D0000', flashSize: 4 * 1024 * 1024, sramBase: '0x3FFAE000', sramSize: 328 * 1024, resetClockHz: 240000000, irqCount: 32 },
+        codeRange: { start: 0x40070000, end: 0x404d0000 },
+        mtvecReg: 19, /* VECBASE in Xtensa register table */
+        vectorKind: 'xtensa-lx6',
+    },
 };
 RISCV_MCUS.ch32v307vct6 = RISCV_MCUS.ch32v307;
+RISCV_MCUS.esp8266ex = RISCV_MCUS.esp8266;
 
 function loadMcuDescriptor(mcuId) {
     if (RISCV_MCUS[mcuId]) return RISCV_MCUS[mcuId];
@@ -638,11 +707,14 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
     if (mcu.id === 'rp2350-rv') m = EmuMachine.createRp2350Rv(ex);
     else if (mcu.id === 'ch32v003') m = EmuMachine.createCh32v003(ex, 0, 0);
     else if (mcu.id === 'esp32c3') m = EmuMachine.createEsp32c3(ex, 4 * 1024 * 1024);
+    else if (mcu.id === 'esp8266') m = EmuMachine.createEsp8266(ex, 1024 * 1024, clockHz === 160000000 ? 160000000 : 80000000);
+    else if (mcu.id === 'esp32') m = EmuMachine.createEsp32(ex, 2, 4 * 1024 * 1024, 0, clockHz);
     else m = EmuMachine.createCh32v307(ex, 0, 0);
 
     const prof = new EmuWcetProfiler(ex);
     try {
         const elf = parseElf32(firmwareBytes);
+        const archCode = mcu.architecture === 'xtensa' ? 3 : 2;
         let symbols = elf ? elf.symbols : [];
         if (options.symbolsElf || options.symbolsElfPath) {
             const symBytes = Buffer.isBuffer(options.symbolsElf) ? options.symbolsElf : fs.readFileSync(options.symbolsElfPath);
@@ -651,10 +723,10 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
         }
         let entry = Number.parseInt(mcu.memory.flashBase, 16) >>> 0;
         if (elf) {
-            const info = m.loadElf(new Uint8Array(firmwareBytes), 2);
+            const info = m.loadElf(new Uint8Array(firmwareBytes), archCode);
             entry = Number(info.entry) >>> 0;
-        } else if (mcu.id === 'esp32c3' && firmwareBytes.length >= 24 && firmwareBytes[0] === 0xe9) {
-            const info = m.loadEspImage(new Uint8Array(firmwareBytes), 2);
+        } else if ((mcu.id === 'esp32c3' || mcu.id === 'esp8266' || mcu.id === 'esp32') && firmwareBytes.length >= 24 && firmwareBytes[0] === 0xe9) {
+            const info = m.loadEspImage(new Uint8Array(firmwareBytes), archCode);
             entry = Number(info.entry) >>> 0;
         } else if (mcu.id === 'ch32v003') {
             m.loadCh32Flash(0, new Uint8Array(firmwareBytes));
@@ -662,6 +734,10 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
             m.loadCh32v307Flash(0, new Uint8Array(firmwareBytes));
         } else if (mcu.id === 'esp32c3') {
             m.loadEsp32c3Flash(0, new Uint8Array(firmwareBytes));
+        } else if (mcu.id === 'esp8266') {
+            m.loadEsp8266Flash(0, new Uint8Array(firmwareBytes));
+        } else if (mcu.id === 'esp32') {
+            m.loadEsp32Flash(0, new Uint8Array(firmwareBytes));
         } else {
             throw new Error(`Unsupported raw binary format for ${mcu.id}; provide an ELF32 or ESP image`);
         }
@@ -696,6 +772,8 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
         } else if (mcu.vectorKind === 'esp32c3') {
             const enabledMask = readMem(0x600c2104, 4);
             vectors = engine.discoverEsp32c3Vectors(readMem, mtvec, { enabledMask, isValidCodeAddr: isValidCode });
+        } else if (mcu.vectorKind === 'xtensa-lx106' || mcu.vectorKind === 'xtensa-lx6') {
+            vectors = engine.discoverXtensaVectors(mtvec, { isLx6: mcu.vectorKind === 'xtensa-lx6', isValidCodeAddr: isValidCode });
         }
 
         const decodeInsn = engine.createMachineDecoder(m, 0);
@@ -856,7 +934,7 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
 
         return {
             mcu: mcu.id,
-            architecture: 'riscv32',
+            architecture: mcu.architecture,
             clockHz,
             timingModel: timing,
             cyclesExecuted: totalCyclesExecuted,
@@ -903,7 +981,7 @@ async function analyzeFirmware(options) {
     const wasmBytes = fs.readFileSync(wasmPath);
     const { instance } = await WebAssembly.instantiate(wasmBytes, { env: { cortex_emu_custom_v1: () => 0 } });
     const ex = instance.exports;
-    if (mcu.architecture === 'riscv32') {
+    if (mcu.architecture === 'riscv32' || mcu.architecture === 'xtensa') {
         return analyzeRiscvFirmware(options, mcu, firmwareBytes, ex);
     }
     ex.initialize();

@@ -176,3 +176,65 @@ this checkpoint.
   - Independent Sail/Spike/QEMU differential conformance and unmodified
     upstream ESP-IDF / WCH EVT full-SDK suites remain open until those
     external toolchains/simulators are provisioned in CI.
+
+# Milestone 5 qualification — Xtensa Architecture, ESP8266 and ESP32
+
+## Architecture and coverage
+
+- **Configurable Xtensa Backend (`EMU_ARCH_XTENSA`, `src/xtensa_internal.h`, `src/cpu_xtensa.c`, `src/backend_xtensa.c`)**:
+  - Single feature-gated Xtensa backend (`emu_xtensa_backend()`) supporting
+    **LX106** (16 ARs, CALL0 ABI, 16-bit Density, MUL16/32, NSA, Timer, Debug)
+    and **LX6** (64 physical ARs, 16-reg Windowed ABI with `CALL4/8/12`,
+    `ENTRY`, `RETW`/`RETW.N`, `MOVSP`, `ROTW`, `RFWO`/`RFWU`,
+    WindowOverflow/Underflow exceptions, Hardware Loops `LOOP`/`LOOPNEZ`/`LOOPGTZ`,
+    `MUL32HIGH`, `DIV32`, `MAC16`, `MINMAX`, `SEXT`, `CLAMPS`, Boolean `BR`,
+    IEEE-754 SoftFloat single-precision FP, atomic `S32C1I`, high-priority
+    interrupts, and `VECBASE`), with model IDs ready for future LX7 (ESP32-S2/S3).
+  - Single authoritative classifier (`xt_classify` / `xt_classify_full`) drives
+    both execution and fail-closed `xtensa_decode_meta()` (`EMU_INSN_CLASS_COUNT`,
+    `base_cycles = 0` for unrecognized or feature-disabled encodings).
+- **ESP8266EX (`src/esp8266_device.h`, `src/esp8266_device.c`, `src/esp8266.c`)**:
+  - LX106 at 80/160 MHz, 64 KiB IRAM (`0x40100000`), 96 KiB DRAM (`0x3FFE8000`),
+    64 KiB internal ROM (`0x40000000`, explicit `rom_missing` fault when unloaded),
+    configurable Flash XIP (`0x40200000`, up to 4 MiB), `DPORT`, `UART0/1`,
+    `SPI0/1`, 16-pin `GPIO`/`IOMUX`, `FRC1`/`FRC2` timers + IRQs, `WDT`, `RTC` +
+    768B `RTC_MEM` + `ADC`, `SLC`/`I2S`, and Wi-Fi-only virtual interface
+    (`0x80000000` when detached). Absent silicon blocks (hardware PWM/I2C/BT) and
+    unmapped peripheral addresses return explicit `EMU_FAULT`.
+- **Original ESP32 (`src/esp32_device.h`, `src/esp32_device.c`, `src/esp32.c`)**:
+  - Single/Dual-Core LX6 (`PRO_CPU` core 0 + `APP_CPU` core 1) at 80/160/240 MHz
+    on the deterministic scheduler, with `DPORT_APPCPU_CTRL_A..D`, per-core
+    Interrupt Matrix, `CPU_INTR_FROM_CPU_0..3` IPIs, and `S32C1I` atomic CAS.
+  - 448 KiB ROM (`0x40000000`, explicit `rom_missing` fault), 328 KiB DRAM
+    (`0x3FFAE000`), 192 KiB IRAM (`0x40070000`), 8 KiB RTC FAST (`0x3FF80000` /
+    `0x400C0000`), 8 KiB RTC SLOW (`0x50000000`), 256-entry 64 KiB-page Flash
+    MMU for DCache (`0x3F400000`) & ICache (`0x400D0000`), and optional PSRAM
+    (`0x3F800000`, faults when disabled).
+  - Reuses shared `src/esp_common.h` FIPS-197 AES-128 and FIPS 180-4 SHA-256;
+    `UART0..2`, 40-pin `GPIO`/`IO_MUX`, `TIMG0/1` 54-bit timers + alarms,
+    `SENS` ADC/DAC, `RNG`, `EFUSE`, `RTC_CNTL`, register models for
+    `SPI0..3`/`I2C0..1`/`I2S0..1`/`LEDC`/`MCPWM0..1`/`RMT`/`PCNT`/`TWAI`/`SDMMC`/`EMAC`,
+    and virtual Wi-Fi/BT interfaces. Unimplemented `RSA` (`0x3FF02000`) and
+    absent `USB_SERIAL_JTAG` explicitly return `EMU_FAULT`.
+- **Inventories & WCET**: `coverage/xtensa-instructions.json`,
+  `coverage/esp8266-matrix.json`, `coverage/esp32-matrix.json`,
+  `discoverXtensaVectors` in `scripts/wcet-engine.cjs`, and `esp8266` / `esp32`
+  timing models + `analyzeFirmware()` dispatch in `scripts/wcet.cjs`.
+
+## Verification and limitations
+
+- **Native & WASM parity**: `tests/test_xtensa.c` (C99 native, LX106 CALL0/Density/feature-gating
+  + LX6 Windowed ABI/Hardware Loops/SoftFloat FP/Snapshots) and `tests/esp8266.test.cjs`
+  + `tests/esp32.test.cjs` (WASM ESP 0xE9 images, ROM-missing faults, dual-core
+  PRO_CPU/APP_CPU execution, Flash MMU, PSRAM, AES-128, peripherals, unmapped/RSA
+  faults, snapshots, and WCET `analyzeFirmware()` + `--require-calibrated` gate)
+  pass alongside full `npm test` (`wasm/dist/cortex_emu.wasm`: 479 KB).
+- **Remaining limitations**:
+  - ESP8266 LX106 and ESP32 LX6 timing models are classified `datasheet-estimated`
+    pending physical silicon probe calibration.
+  - External Xtensa toolchains and reference simulators (`xtensa-lx106-elf-gcc`,
+    `xtensa-esp32-elf-gcc`, `qemu-system-xtensa`) are not installed in this
+    environment; differential conformance against QEMU and unmodified upstream
+    ESP8266_RTOS_SDK / ESP-IDF binary suites remain open until provisioned in CI.
+  - Proprietary ESP8266/ESP32 mask ROMs and Wi-Fi/BT RF/PHY layers are not
+    bundled; ESP32 RSA returns explicit `EMU_FAULT`.

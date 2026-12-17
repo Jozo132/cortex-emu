@@ -111,11 +111,12 @@ test('WASM EmuMachine exposes decodeMeta, bus timing, and architecture-independe
             core: 0,
             clockHz: 48000000,
             codeRange: { start: 0x08000000, end: 0x08000100 },
+            loopBounds: { '0x8000020': 4 },
             timingModel: { calibration: 'silicon-calibrated', takenBranchPenalty: 1, callPenalty: 2 },
         });
         assert.equal(report.routines.length, 1);
-        assert.equal(report.routines[0].wcetClassification, 'calibrated-bound');
-        assert.equal(report.summary.calibrated, 1);
+        assert.equal(report.routines[0].wcetClassification, 'conditional-bound');
+        assert.equal(report.summary.conditional, 1);
         assert.equal(report.summary.unresolved, 0);
 
         // Verify bus timing contention applies in WASM

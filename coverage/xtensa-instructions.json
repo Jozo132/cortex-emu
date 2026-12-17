@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "architecture": "xtensa",
+  "variants": [
+    {
+      "id": "lx106",
+      "abi": "call0",
+      "arCount": 16,
+      "features": ["density", "mul16", "mul32", "nsa", "timer", "debug", "interrupt", "exception", "relocatable_vectors"]
+    },
+    {
+      "id": "lx6",
+      "abi": "windowed",
+      "arCount": 64,
+      "features": ["density", "windowed", "loop", "mul16", "mul32", "mul32high", "div32", "mac16", "nsa", "sext", "clamps", "minmax", "boolean", "fp", "s32c1i", "timer", "debug", "interrupt", "exception", "relocatable_vectors"]
+    }
+  ],
+  "instructionGroups": [
+    { "group": "Core ALU & Shifts", "lx106": "implemented", "lx6": "implemented", "notes": "ADD, SUB, ADDX2/4/8, SUBX2/4/8, AND, OR, XOR, NEG, ABS, ADDI, ADDMI, MOVI, SLLI, SRLI, SRAI, SLL, SRL, SRA, SRC, EXTUI, SSA8L/B, SSAI, SSR, SSL" },
+    { "group": "Core Load/Store & Literal", "lx106": "implemented", "lx6": "implemented", "notes": "L32R, L8UI, L16UI, L16SI, L32I, S8I, S16I, S32I" },
+    { "group": "Core Branches & CALL0", "lx106": "implemented", "lx6": "implemented", "notes": "BEQ/BNE/BLT/BGE/BLTU/BGEU, BANY/BNONE/BALL/BNALL, BBC/BBS/BBCI/BBSI, BEQZ/BNEZ/BLTZ/BGEZ, BEQI/BNEI/BLTI/BGEI, J, JX, CALL0, CALLX0, RET" },
+    { "group": "16-bit Density Option", "lx106": "implemented", "lx6": "implemented", "notes": "MOVI.N, ADD.N, ADDI.N, MOV.N, L32I.N, S32I.N, BEQZ.N, BNEZ.N, RET.N, RETW.N, NOP.N, ILL.N" },
+    { "group": "Windowed Register Option", "lx106": "unsupported_traps", "lx6": "implemented", "notes": "64 ARs, CALL4/8/12, CALLX4/8/12, ENTRY, RETW/RETW.N, MOVSP, ROTW, RFWO/RFWU, WindowOverflow/Underflow" },
+    { "group": "Zero-Overhead Loop Option", "lx106": "unsupported_traps", "lx6": "implemented", "notes": "LOOP, LOOPNEZ, LOOPGTZ, LBEG, LEND, LCOUNT" },
+    { "group": "MUL16 / MUL32 / MUL32HIGH / DIV32", "lx106": "partial", "lx6": "implemented", "notes": "LX106 implements MUL16U/S and MULL; LX6 adds MULUH/MULSH and QUOS/QUOU/REMS/REMU (traps on LX106)" },
+    { "group": "MAC16 DSP Option", "lx106": "unsupported_traps", "lx6": "implemented", "notes": "MUL/MULA/MULS halfword multiply-accumulate with ACCLO/ACCHI/MR0..3" },
+    { "group": "NSA / MINMAX / SEXT / CLAMPS", "lx106": "partial", "lx6": "implemented", "notes": "LX106 implements NSA/NSAU; LX6 adds MIN/MAX/MINU/MAXU, SEXT, CLAMPS" },
+    { "group": "Boolean Option", "lx106": "unsupported_traps", "lx6": "implemented", "notes": "BR register, ANDB/ANDBC/ORB/ORBC/XORB, ALL4/ANY4/ALL8/ANY8, BT/BF, MOVT/MOVF" },
+    { "group": "Single-Precision FP (SoftFloat)", "lx106": "unsupported_traps", "lx6": "implemented", "notes": "IEEE-754 SoftFloat ADD.S/SUB.S/MUL.S/MADD.S/MSUB.S/FLOAT.S/TRUNC.S/LSI/SSI/LSX/SSX/WFR/RFR/comparisons" },
+    { "group": "Atomic S32C1I", "lx106": "unsupported_traps", "lx6": "implemented", "notes": "Compare-and-swap via SCOMPARE1 for dual-core synchronization" },
+    { "group": "Special/User Registers & Exceptions", "lx106": "implemented", "lx6": "implemented", "notes": "RSR/WSR/XSR/RUR/WUR, RSIL, WAITI, RFE/RFI, CCOUNT/CCOMPARE0, multi-level interrupts, VECBASE" }
+  ],
+  "decodeMetaPolicy": "fail-closed (EMU_INSN_CLASS_COUNT, base_cycles=0 for unknown or feature-disabled encodings)"
+}
