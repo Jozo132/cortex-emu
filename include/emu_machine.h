@@ -65,6 +65,37 @@ extern "C" {
 #define EMU_RISCV_ESP32C3_FEATURES                                                                                                         \
     (EMU_RISCV_FEATURE_M | EMU_RISCV_FEATURE_C | EMU_RISCV_FEATURE_ZICSR | EMU_RISCV_FEATURE_ZIFENCEI | EMU_RISCV_FEATURE_PMP |            \
      EMU_RISCV_FEATURE_ESP_INTC)
+/* Xtensa processor models and architectural option flags. */
+#define EMU_XTENSA_MODEL_GENERIC 0u
+#define EMU_XTENSA_MODEL_LX106 1u
+#define EMU_XTENSA_MODEL_LX6 2u
+#define EMU_XTENSA_MODEL_LX7 3u
+#define EMU_XTENSA_FEATURE_DENSITY (1u << 0)
+#define EMU_XTENSA_FEATURE_WINDOWED (1u << 1)
+#define EMU_XTENSA_FEATURE_LOOP (1u << 2)
+#define EMU_XTENSA_FEATURE_MUL16 (1u << 3)
+#define EMU_XTENSA_FEATURE_MUL32 (1u << 4)
+#define EMU_XTENSA_FEATURE_MUL32HIGH (1u << 5)
+#define EMU_XTENSA_FEATURE_DIV32 (1u << 6)
+#define EMU_XTENSA_FEATURE_NSA (1u << 7)
+#define EMU_XTENSA_FEATURE_MINMAX (1u << 8)
+#define EMU_XTENSA_FEATURE_SEXT (1u << 9)
+#define EMU_XTENSA_FEATURE_CLAMPS (1u << 10)
+#define EMU_XTENSA_FEATURE_MAC16 (1u << 11)
+#define EMU_XTENSA_FEATURE_BOOLEAN (1u << 12)
+#define EMU_XTENSA_FEATURE_FP (1u << 13)
+#define EMU_XTENSA_FEATURE_S32C1I (1u << 14)
+#define EMU_XTENSA_FEATURE_DEBUG (1u << 15)
+#define EMU_XTENSA_FEATURE_THREADPTR (1u << 16)
+#define EMU_XTENSA_FEATURE_TIMER_INT (1u << 17)
+#define EMU_XTENSA_FEATURE_HIGHPRI_INT (1u << 18)
+#define EMU_XTENSA_FEATURE_ALL_MASK ((1u << 19) - 1u)
+/* Exact ESP8266 LX106 feature set: 16 ARs, CALL0, Density, MUL16/32, NSA, Timer, Debug. No Windowed/Loop/FP/MAC16/DIV32/S32C1I. */
+#define EMU_XTENSA_LX106_FEATURES                                                                                                          \
+    (EMU_XTENSA_FEATURE_DENSITY | EMU_XTENSA_FEATURE_MUL16 | EMU_XTENSA_FEATURE_MUL32 | EMU_XTENSA_FEATURE_NSA |                           \
+     EMU_XTENSA_FEATURE_DEBUG | EMU_XTENSA_FEATURE_TIMER_INT)
+/* Exact ESP32 LX6 feature set: 64 ARs, Windowed, Loop, MUL16/32/HIGH, DIV32, NSA, MINMAX, SEXT, CLAMPS, MAC16, Boolean, FP, S32C1I. */
+#define EMU_XTENSA_LX6_FEATURES EMU_XTENSA_FEATURE_ALL_MASK
 /* CH32V003 package variants. */
 #define EMU_CH32V003_PKG_F4P6 0u /* TSSOP20: 18 GPIOs (CHIPID 0x00300500) */
 #define EMU_CH32V003_PKG_F4U6 1u /* QFN20:   18 GPIOs (CHIPID 0x00310500) */
@@ -196,8 +227,10 @@ typedef struct {
 
 /* Built-in adapter for the existing Thumb Cortex-M implementation. */
 const emu_cpu_backend_t *emu_cortex_m_backend(void);
-/* Built-in RV32 / Hazard3 execution backend. */
+/* Built-in RV32 / Hazard3 / QingKe / ESP32-C3 execution backend. */
 const emu_cpu_backend_t *emu_riscv_backend(void);
+/* Built-in Xtensa LX106 / LX6 / LX7 execution backend. */
+const emu_cpu_backend_t *emu_xtensa_backend(void);
 
 typedef struct emu_machine emu_machine_t;
 typedef emu_result_t (*emu_mmio_fn)(void *, uint32_t, emu_access_t, uint64_t, unsigned, uint64_t *);
@@ -257,6 +290,8 @@ void emu_machine_scratch_destroy(void *);
 /* Scalar convenience entry points for WASM clients. */
 int32_t emu_machine_add_cortex_m(emu_machine_t *, uint32_t model, uint32_t hz, uint32_t code_base, uint32_t code_size, uint32_t data_base,
                                  uint32_t data_size, uint32_t entry);
+int32_t emu_machine_add_xtensa(emu_machine_t *, uint32_t model, uint32_t features, uint32_t hz, uint32_t code_base, uint32_t code_size,
+                               uint32_t data_base, uint32_t data_size, uint32_t entry);
 int32_t emu_machine_add_riscv(emu_machine_t *, uint32_t model, uint32_t features, uint32_t hz, uint32_t code_base, uint32_t code_size,
                               uint32_t data_base, uint32_t data_size, uint32_t entry);
 emu_result_t emu_machine_load_uf2(emu_machine_t *, const void *, size_t, uint32_t family_id, emu_image_info_t *);
@@ -309,6 +344,28 @@ emu_result_t emu_ch32v307_uart_push_rx(emu_machine_t *, uint32_t uart_idx, uint8
 int32_t emu_ch32v307_uart_pop_tx(emu_machine_t *, uint32_t uart_idx);
 uint32_t emu_ch32v307_get_dac_output(const emu_machine_t *, uint32_t channel);
 uint32_t emu_ch32v307_get_boot_rom_missing(const emu_machine_t *);
+/* Production ESP8266EX machine setup (Xtensa LX106, 80/160 MHz). */
+emu_machine_t *emu_esp8266_create(uint32_t flash_size, uint32_t cpu_hz);
+emu_result_t emu_esp8266_load_rom(emu_machine_t *, const void *, size_t);
+emu_result_t emu_esp8266_load_flash(emu_machine_t *, uint32_t offset, const void *, size_t);
+emu_result_t emu_esp8266_set_gpio_input(emu_machine_t *, uint32_t mask, uint32_t levels);
+uint32_t emu_esp8266_get_gpio_output(const emu_machine_t *);
+emu_result_t emu_esp8266_uart_push_rx(emu_machine_t *, uint32_t uart_idx, uint8_t byte);
+int32_t emu_esp8266_uart_pop_tx(emu_machine_t *, uint32_t uart_idx);
+emu_result_t emu_esp8266_set_adc_mv(emu_machine_t *, uint32_t mv);
+emu_result_t emu_esp8266_wifi_attach(emu_machine_t *, int attached);
+uint32_t emu_esp8266_get_rom_missing(const emu_machine_t *);
+/* Production original ESP32 machine setup (Single or Dual-Core Xtensa LX6, 80/160/240 MHz). */
+emu_machine_t *emu_esp32_create(uint32_t core_count, uint32_t flash_size, uint32_t psram_size, uint32_t cpu_hz);
+emu_result_t emu_esp32_load_rom(emu_machine_t *, const void *, size_t);
+emu_result_t emu_esp32_load_flash(emu_machine_t *, uint32_t offset, const void *, size_t);
+emu_result_t emu_esp32_set_gpio_input(emu_machine_t *, uint64_t mask, uint64_t levels);
+uint64_t emu_esp32_get_gpio_output(const emu_machine_t *);
+emu_result_t emu_esp32_uart_push_rx(emu_machine_t *, uint32_t uart_idx, uint8_t byte);
+int32_t emu_esp32_uart_pop_tx(emu_machine_t *, uint32_t uart_idx);
+emu_result_t emu_esp32_set_adc_mv(emu_machine_t *, uint32_t channel, uint32_t mv);
+emu_result_t emu_esp32_wireless_attach(emu_machine_t *, int wifi_attached, int bt_attached);
+uint32_t emu_esp32_get_rom_missing(const emu_machine_t *);
 uint32_t emu_machine_register_count(const emu_machine_t *, uint32_t core);
 emu_result_t emu_machine_register_info(const emu_machine_t *, uint32_t core, uint32_t reg, emu_register_info_t *);
 emu_result_t emu_machine_register_read(const emu_machine_t *, uint32_t core, uint32_t reg, uint64_t *);
