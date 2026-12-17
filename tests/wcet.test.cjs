@@ -476,16 +476,24 @@ test('Shared multi-ISR dispatcher specializes callback WCET per ISR context for 
         },
     };
 
-    // Without explicit isrCallees annotation, LightTick_IRQ conservatively includes heavy_work (WCET-12)
-    const conservative = await analyzeFirmware(baseOpts);
+    // Without abstract interpretation or explicit isrCallees, LightTick_IRQ conservatively includes heavy_work (WCET-12)
+    const conservative = await analyzeFirmware({ ...baseOpts, disableAbstractInterpretation: true });
     assert.equal(conservative.faults, 0);
     const lightCons = conservative.routines.find(r => r.name === 'LightTick_IRQ');
-    assert.ok(lightCons && lightCons.hybridWcetCycles > 300, 'default conservative analysis does not exclude statically reachable heavy_work');
+    assert.ok(lightCons && lightCons.hybridWcetCycles > 300, 'context-insensitive conservative analysis does not exclude statically reachable heavy_work');
 
-    // With explicit isrCallees annotation, LightTick_IRQ specializes cleanly and RTA verifies schedulability
+    // With default context-sensitive abstract interpretation (no isrCallees needed), LightTick_IRQ proves r0!=1 and specializes automatically
+    tickIdx = 0;
+    const autoSpec = await analyzeFirmware(baseOpts);
+    assert.equal(autoSpec.faults, 0);
+    const lightAuto = autoSpec.routines.find(r => r.name === 'LightTick_IRQ');
+    assert.ok(lightAuto && lightAuto.hybridWcetCycles < 120, `context-sensitive abstract interpretation specializes LightTick_IRQ automatically (${lightAuto?.hybridWcetCycles})`);
+
+    // With explicit isrCallees annotation (even with abstract interpretation disabled), LightTick_IRQ specializes cleanly and RTA verifies schedulability
     tickIdx = 0;
     const report = await analyzeFirmware({
         ...baseOpts,
+        disableAbstractInterpretation: true,
         isrCallees: { 38: ['shared_dispatch', 'shared_callback', 'light_tick'] },
     });
 
@@ -1302,4 +1310,186 @@ test('Milestone 6.3: Xtensa hardware-loop conditional-exit/cond-branch-at-LEND a
     });
     assert.equal(dynRes.wcetCycles, Infinity);
     assert.ok(dynRes.unresolvedReasons.some(r => r.kind === 'dynamic-hw-loop-register' || r.kind === 'unknown-instruction'));
+});
+
+test('Multi-region executable SRAM (.ramfunc) CFG solving and deduplicated unresolvedReasons across repeated callee calls', () => {
+    const engine = require('../scripts/wcet-engine.cjs');
+    const timing = engine.normalizeTimingModel({ flashWaitStates: 0, takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 });
+
+    // 1. Flash caller at 0x08000100 calling an executable SRAM (.ramfunc) routine at 0x20000040
+    const ramfuncProg = new Map([
+        [0x08000100, { pc: 0x08000100, size: 4, kind: 'call', target: 0x20000040, nextPc: 0x08000104, fallsThrough: true, memOps: 0, baseCycles: 3 }],
+        [0x08000104, { pc: 0x08000104, size: 2, kind: 'return', nextPc: 0x08000106, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+        [0x20000040, { pc: 0x20000040, size: 2, kind: 'alu', nextPc: 0x20000042, fallsThrough: true, memOps: 0, baseCycles: 10 }],
+        [0x20000042, { pc: 0x20000042, size: 2, kind: 'return', nextPc: 0x20000044, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const multiRange = {
+        start: 0x08000000,
+        end: 0x08008000,
+        ranges: [
+            { start: 0x08000000, end: 0x08008000 },
+            { start: 0x20000000, end: 0x20001800 },
+        ],
+    };
+    const symbols = [
+        { name: 'flash_caller', addr: 0x08000100, size: 6 },
+        { name: 'sram_ramfunc', addr: 0x20000040, size: 4 },
+    ];
+    const ramRes = engine.solveHybridFunctionWcet(pc => ramfuncProg.get(pc), 0x08000100, {
+        range: multiRange, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, timing, symbols, cache: new Map(),
+    });
+    assert.equal(ramRes.wcetCycles, 15, 'Flash caller + SRAM .ramfunc callee must resolve to 3 + 10 + 1 + 1 = 15 cycles');
+    assert.equal(ramRes.unresolvedReasons.length, 0);
+
+    // 2. Caller calling the same unresolved callee 3 times must deduplicate identical unresolvedReasons
+    const dupProg = new Map([
+        [0x10, { pc: 0x10, size: 4, kind: 'call', target: 0x40, nextPc: 0x14, fallsThrough: true, memOps: 0, baseCycles: 3 }],
+        [0x14, { pc: 0x14, size: 4, kind: 'call', target: 0x40, nextPc: 0x18, fallsThrough: true, memOps: 0, baseCycles: 3 }],
+        [0x18, { pc: 0x18, size: 4, kind: 'call', target: 0x40, nextPc: 0x1c, fallsThrough: true, memOps: 0, baseCycles: 3 }],
+        [0x1c, { pc: 0x1c, size: 2, kind: 'return', nextPc: 0x1e, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+        [0x40, { pc: 0x40, size: 2, kind: 'alu', nextPc: 0x42, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x42, { pc: 0x42, size: 2, kind: 'cond_branch', target: 0x40, nextPc: 0x44, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x44, { pc: 0x44, size: 2, kind: 'return', nextPc: 0x46, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const dupRes = engine.solveHybridFunctionWcet(pc => dupProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, timing,
+        symbols: [{ name: 'multi_caller', addr: 0x10, size: 0x10 }, { name: 'unbounded_callee', addr: 0x40, size: 8 }],
+        cache: new Map(),
+    });
+    assert.equal(dupRes.wcetCycles, Infinity);
+    assert.equal(dupRes.unresolvedReasons.length, 1, 'repeated calls to same unresolved callee must deduplicate to 1 root cause');
+    assert.equal(dupRes.unresolvedReasons[0].kind, 'unbounded-loop');
+});
+
+test('Annotated irreducible back-edges solve exactly while unannotated fail closed; multi-back-edge header bounds do not double-count', () => {
+    const engine = require('../scripts/wcet-engine.cjs');
+    const timing = engine.normalizeTimingModel({ flashWaitStates: 0, takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 });
+
+    // 1. Two-entry irreducible loop (like libgcc __udivsi3 / __divsi3):
+    //    0x10: cond_branch -> 0x14 (middle entry) or falls through to 0x12 (top entry)
+    //    0x12: alu (10 cyc) -> 0x14
+    //    0x14: alu (5 cyc) -> 0x16
+    //    0x16: cond_branch -> 0x12 (back-edge!) or falls through to 0x18
+    //    0x18: return (1 cyc)
+    const irrProg = new Map([
+        [0x10, { pc: 0x10, size: 2, kind: 'cond_branch', target: 0x14, nextPc: 0x12, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x12, { pc: 0x12, size: 2, kind: 'alu', nextPc: 0x14, fallsThrough: true, memOps: 0, baseCycles: 10 }],
+        [0x14, { pc: 0x14, size: 2, kind: 'alu', nextPc: 0x16, fallsThrough: true, memOps: 0, baseCycles: 5 }],
+        [0x16, { pc: 0x16, size: 2, kind: 'cond_branch', target: 0x12, nextPc: 0x18, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x18, { pc: 0x18, size: 2, kind: 'return', nextPc: 0x1a, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+
+    // Unannotated MUST still fail closed with irreducible-cfg-cycle
+    const unann = engine.solveHybridFunctionWcet(pc => irrProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, timing, symbols: [], cache: new Map(),
+    });
+    assert.equal(unann.wcetCycles, Infinity);
+    assert.ok(unann.unresolvedReasons.some(r => r.kind === 'irreducible-cfg-cycle'));
+
+    // Annotated with loopBounds['0x16'] = 3 (max 2 back-edge takes -> 3 passes of 0x12..0x16):
+    // Entry(1) + 3 * (10 + 5 + 1) + 2 * takenBranchExtra(2) + return(1) = 1 + 48 + 4 + 1 = 54 cycles
+    const ann = engine.solveHybridFunctionWcet(pc => irrProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: { '0x16': 3 }, loopSafetyFactor: 1.0, timing, symbols: [], cache: new Map(),
+    });
+    assert.equal(ann.wcetCycles, 54, `annotated irreducible loop must compute exact 54 cycles, got ${ann.wcetCycles}`);
+    assert.equal(ann.unresolvedReasons.length, 0);
+
+    // 2. Single header (0x20) with two mutually exclusive back-edges (0x24 -> 0x20 and 0x28 -> 0x20)
+    //    Header bound loopBounds['0x20'] = 4 means total executions of 0x20 <= 4 (3 back-edge takes max):
+    //    Branch A (0x20->0x22->0x24->0x20): 1 + 10 + 1 + taken(2) = 14 cyc/iter
+    //    Branch B (0x20->0x26->0x28->0x20): 1 + taken(2) + 4 + 1 + taken(2) = 10 cyc/iter
+    //    Exact bound: 3 * max(14, 10) + final pass (1 + 10 + 1 + 1) = 42 + 13 = 55 (NOT 3*14 + 3*10 + 13 = 85)
+    const multiBeProg = new Map([
+        [0x20, { pc: 0x20, size: 2, kind: 'cond_branch', target: 0x26, nextPc: 0x22, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x22, { pc: 0x22, size: 2, kind: 'alu', nextPc: 0x24, fallsThrough: true, memOps: 0, baseCycles: 10 }],
+        [0x24, { pc: 0x24, size: 2, kind: 'cond_branch', target: 0x20, nextPc: 0x2a, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x26, { pc: 0x26, size: 2, kind: 'alu', nextPc: 0x28, fallsThrough: true, memOps: 0, baseCycles: 4 }],
+        [0x28, { pc: 0x28, size: 2, kind: 'cond_branch', target: 0x20, nextPc: 0x2a, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x2a, { pc: 0x2a, size: 2, kind: 'return', nextPc: 0x2c, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const multiBeRes = engine.solveHybridFunctionWcet(pc => multiBeProg.get(pc), 0x20, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: { '0x20': 4 }, loopSafetyFactor: 1.0, timing, symbols: [], cache: new Map(),
+    });
+    assert.equal(multiBeRes.wcetCycles, 55, `header-keyed bound on 2-back-edge loop must not double-count (expected 55, got ${multiBeRes.wcetCycles})`);
+    assert.equal(multiBeRes.unresolvedReasons.length, 0);
+});
+
+test('Context-sensitive abstract interpretation prunes infeasible interprocedural branches and emits pathWitness', () => {
+    const engine = require('../scripts/wcet-engine.cjs');
+    const timing = engine.normalizeTimingModel({ flashWaitStates: 0, takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 });
+
+    // Build real Thumb-16 machine code in a small Flash buffer at 0x08000000:
+    //   0x08000000 caller_A (passes r0 = 0x20000100 where [0x20000100] = 0x40014800):
+    //     0x00: 0x4801  ldr r0, [pc, #4]  -> lit at 0x08 = 0x20000100
+    //     0x02: 0xF000 0xF80D  bl 0x08000020 (dispatcher)
+    //     0x06: 0x4770  bx lr
+    //     0x08: .word 0x20000100
+    //   0x08000020 dispatcher(r0):
+    //     0x20: 0x6802  ldr r2, [r0, #0]
+    //     0x22: 0x4B04  ldr r3, [pc, #16] -> lit at 0x34 = 0x40000400
+    //     0x24: 0x429A  cmp r2, r3
+    //     0x26: 0xD102  bne 0x2E          -> taken when [r0] != 0x40000400 (skips expensive_callee!)
+    //     0x28: 0xF000 0xF80A  bl 0x08000040 (expensive_callee)
+    //     0x2C: 0x46C0  nop
+    //     0x2E: 0x4770  bx lr
+    //     0x34: .word 0x40000400
+    //   0x08000040 expensive_callee:
+    //     0x40..0x4E: 7x nop + bx lr
+    const flash = Buffer.alloc(0x80, 0);
+    const w16 = (off, v) => flash.writeUInt16LE(v & 0xFFFF, off);
+    const w32 = (off, v) => flash.writeUInt32LE(v >>> 0, off);
+    // caller_A at 0x00
+    w16(0x00, 0x4801); // ldr r0, [pc, #4] -> 0x08
+    w16(0x02, 0xF000); w16(0x04, 0xF80D); // bl 0x20 (pc+4=0x06, disp=0x1A -> imm11=0x0D)
+    w16(0x06, 0x4770); // bx lr
+    w32(0x08, 0x20000100);
+    // caller_B at 0x10 (passes r0 = 0x20000200 where [0x20000200] = 0x40000400)
+    w16(0x10, 0x4801); // ldr r0, [pc, #4] -> 0x18
+    w16(0x12, 0xF000); w16(0x14, 0xF805); // bl 0x20 (pc+4=0x16, disp=0x0A -> imm11=0x05)
+    w16(0x16, 0x4770); // bx lr
+    w32(0x18, 0x20000200);
+    // dispatcher at 0x20
+    w16(0x20, 0x6802); // ldr r2, [r0, #0]
+    w16(0x22, 0x4B04); // ldr r3, [pc, #16] -> align4(0x26)+16 = 0x24+16 = 0x34
+    w16(0x24, 0x429A); // cmp r2, r3
+    w16(0x26, 0xD102); // bne 0x2E (pc+4=0x2A, +4 -> 0x2E)
+    w16(0x28, 0xF000); w16(0x2A, 0xF80A); // bl 0x40 (pc+4=0x2C, disp=0x14 -> imm11=0x0A)
+    w16(0x2C, 0x46C0); // nop
+    w16(0x2E, 0x4770); // bx lr
+    w32(0x34, 0x40000400);
+    // expensive_callee at 0x40
+    for (let o = 0x40; o < 0x5E; o += 2) w16(o, 0x46C0); // 15 nops
+    w16(0x5E, 0x4770); // bx lr
+
+    const base = 0x08000000;
+    const read16 = (a) => { const o = (a >>> 0) - base; return (o >= 0 && o + 1 < flash.length) ? flash.readUInt16LE(o) : 0; };
+    const decodeInsn = (pc) => engine.decodeThumbMeta(read16, pc);
+    const constMemory = new Map([[0x20000100, 0x40014800], [0x20000200, 0x40000400]]);
+    const symbols = [
+        { name: 'caller_A', addr: base + 0x00, size: 0x10 },
+        { name: 'caller_B', addr: base + 0x10, size: 0x10 },
+        { name: 'dispatcher', addr: base + 0x20, size: 0x18 },
+        { name: 'expensive_callee', addr: base + 0x40, size: 0x20 },
+    ];
+    const sharedCtx = {
+        range: { start: base, end: base + flash.length },
+        dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, timing, symbols, cache: new Map(),
+        absInt: { read16, flashStart: base, flashEnd: base + flash.length, constMemory },
+    };
+
+    const resA = engine.solveHybridFunctionWcet(decodeInsn, base + 0x00, sharedCtx);
+    const resB = engine.solveHybridFunctionWcet(decodeInsn, base + 0x10, sharedCtx);
+    assert.ok(Number.isFinite(resA.wcetCycles) && Number.isFinite(resB.wcetCycles));
+    assert.ok(resA.wcetCycles + 15 <= resB.wcetCycles,
+        `caller_A (${resA.wcetCycles} cyc) must automatically prune expensive_callee while caller_B (${resB.wcetCycles} cyc) includes it`);
+    assert.ok(resA.assumptions.some(a => a.startsWith('absint:pruned-infeasible-branch')),
+        'pruned infeasible branch must be recorded in assumptions for auditability');
+    assert.ok(Array.isArray(resB.pathWitness) && resB.pathWitness.length > 0,
+        'worst-case pathWitness must be emitted');
 });

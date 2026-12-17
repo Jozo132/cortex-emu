@@ -1,5 +1,7 @@
 'use strict';
 
+const absInt = require('./wcet-absint.cjs');
+
 /**
  * Architecture-independent static & hybrid WCET analysis engine.
  *
@@ -839,20 +841,32 @@ function createMachineDecoder(machine, core = 0) {
 
 /* ── Generic Static CFG, Dominators, Natural Loops & Call Graph ────────── */
 
+function findContainingRange(addr, range) {
+    if (!range) return null;
+    if (Array.isArray(range.ranges) && range.ranges.length > 0) {
+        for (const r of range.ranges) {
+            if (addr >= r.start && addr < r.end) return r;
+        }
+        return null;
+    }
+    return (addr >= range.start && addr < range.end) ? range : null;
+}
+
 function resolveFunctionBounds(symbols, entryPc, range) {
-    if (!Array.isArray(symbols) || symbols.length === 0) return range;
+    const activeRange = findContainingRange(entryPc, range) || range;
+    if (!Array.isArray(symbols) || symbols.length === 0) return activeRange;
     for (let i = 0; i < symbols.length; i++) {
         const sym = symbols[i];
         if (sym.addr <= entryPc && sym.size > 0 && entryPc < sym.addr + sym.size) {
-            return { start: Math.max(range.start, sym.addr), end: Math.min(range.end, sym.addr + sym.size) };
+            return { start: Math.max(activeRange.start, sym.addr), end: Math.min(activeRange.end, sym.addr + sym.size) };
         }
         if (sym.addr === entryPc && sym.size === 0) {
             const next = symbols[i + 1];
-            const end = next && next.addr > entryPc ? Math.min(range.end, next.addr) : range.end;
+            const end = next && next.addr > entryPc ? Math.min(activeRange.end, next.addr) : activeRange.end;
             return { start: entryPc, end };
         }
     }
-    return range;
+    return activeRange;
 }
 
 function resolveSymbol(symbols, addr) {
@@ -937,7 +951,7 @@ function resolveAnnotatedIndirectTargets(indirectTargets, srcPc, range, symbols,
             const sym = symbols.find(s => s.name === t);
             if (sym) addr = sym.addr;
         }
-        if (addr == null || addr < range.start || addr >= range.end) {
+        if (addr == null || !findContainingRange(addr, range)) {
             return { invalid: true, detail: `Annotated indirect target "${t}" at ${hex} is unresolvable or outside analyzed code range` };
         }
         targets.push(addr);
@@ -968,7 +982,7 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
     const hwLoopLatches = new Map(); /* LEND -> Set<LBEG> for Xtensa LOOP/LOOPNEZ/LOOPGTZ */
     let truncated = false;
     const inFunc = (addr) => addr >= funcRange.start && addr < funcRange.end;
-    const inCode = (addr) => addr >= range.start && addr < range.end;
+    const inCode = (addr) => findContainingRange(addr, range) != null;
 
     while (worklist.length > 0) {
         if (insns.size >= maxInsns) {
@@ -1070,6 +1084,8 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
         let cycles = 0;
         const calls = [];
         const callSites = [];
+        const insnPcs = [];
+        const callTargetByPc = new Map();
         const indirectCalls = [];
         const indirectBranches = [];
         const dynamicOnlyIndirectBranches = [];
@@ -1079,6 +1095,7 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
         while (insns.has(pc)) {
             if (pc !== start && leaders.has(pc)) break;
             const inst = insns.get(pc);
+            insnPcs.push(pc);
             if (inst.kind === 'unknown' || inst.unresolved) {
                 blockUnknownInsns.push(pc);
             }
@@ -1086,6 +1103,7 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
             if (inst.kind === 'call') {
                 calls.push(inst.target);
                 callSites.push({ target: inst.target, extra: 0 });
+                callTargetByPc.set(pc, inst.target);
             }
             if (inst.kind === 'indirect_call') indirectCalls.push(pc);
             lastInst = inst;
@@ -1216,7 +1234,7 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
             }
         }
         blocks.set(start, {
-            start, cycles, calls, callSites, indirectCalls, indirectBranches, dynamicOnlyIndirectBranches,
+            start, cycles, calls, callSites, insnPcs, callTargetByPc, indirectCalls, indirectBranches, dynamicOnlyIndirectBranches,
             outOfRangeTargets, tailCalls, unknownInsns: blockUnknownInsns, rawEdges, succs: [], backEdges: [],
         });
     }
@@ -1238,7 +1256,7 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                 if (!loopsByHeader.has(edge.target)) loopsByHeader.set(edge.target, []);
                 loopsByHeader.get(edge.target).push(be);
             } else {
-                blk.succs.push({ target: edge.target, extra: edge.extra });
+                blk.succs.push({ branchPc: edge.branchPc, target: edge.target, extra: edge.extra });
             }
         }
     }
@@ -1267,7 +1285,7 @@ function buildCallGraph(entryPcs, cfgByEntry, dynamicEdges, range, symbols = [])
         const caller = ensureNode(entryPc);
         for (const blk of cfg.blocks.values()) {
             for (const callee of blk.calls) {
-                if (callee >= range.start && callee < range.end) {
+                if (findContainingRange(callee, range)) {
                     ensureNode(callee);
                     caller.callees.add(callee);
                     edges.push({
@@ -1280,7 +1298,7 @@ function buildCallGraph(entryPcs, cfgByEntry, dynamicEdges, range, symbols = [])
             for (const srcPc of blk.indirectCalls) {
                 let found = 0;
                 for (const edge of dynamicEdges) {
-                    if (edge.srcPcNum === srcPc && edge.dstPcNum >= range.start && edge.dstPcNum < range.end) {
+                    if (edge.srcPcNum === srcPc && findContainingRange(edge.dstPcNum, range)) {
                         found++;
                         ensureNode(edge.dstPcNum);
                         caller.callees.add(edge.dstPcNum);
@@ -1364,7 +1382,7 @@ function classifyWcetBound({
     return 'estimated-bound';
 }
 
-function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set(), callDepth = new Map()) {
+function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set(), callDepth = new Map(), entryArgs = null) {
     const activeExc = ctx.activeExc || 0;
     const hexEntry = '0x' + entryPc.toString(16);
     const curDepth = callDepth.get(entryPc) || 0;
@@ -1382,7 +1400,8 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
         };
     }
     const isTopLevel = callStack.size === 0;
-    const cacheKey = `${entryPc}:${activeExc}`;
+    const argKey = entryArgs ? absInt.stateContextKey(entryArgs) : '';
+    const cacheKey = argKey ? `${entryPc}:${activeExc}:${argKey}` : `${entryPc}:${activeExc}`;
     if (isTopLevel && ctx.cache.has(cacheKey)) return ctx.cache.get(cacheKey);
     if (callStack.has(entryPc)) {
         if (maxRecDepth != null && curDepth < maxRecDepth) {
@@ -1415,11 +1434,78 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
     if (ctx.cfgByEntry) ctx.cfgByEntry.set(entryPc, cfg);
     const isSharedDispatcher = activeExc > 0 && ctx.calleeIsrs && (ctx.calleeIsrs.get(entryPc)?.size || 0) >= 2;
     const memo = new Map();
+    const bestNextBlock = new Map();
     const visiting = new Set();
     const unboundedLoops = [];
     const unresolvedReasons = [];
     const assumptions = new Set();
     let isConditional = false;
+
+    // Context-sensitive forward abstract interpretation over the function CFG
+    // (interval + constant propagation + infeasible-branch pruning).
+    const absCallArgs = new Map();   // blockAddr -> Map<calleePc, argRegs>
+    const absPrunedEdges = new Map(); // blockAddr -> Set<targetPc>
+    const absPrunedCount = { count: 0 };
+    if (ctx.absInt && typeof ctx.absInt.read16 === 'function' && cfg.blocks.has(entryPc)) {
+        const joinState = (a, b) => {
+            const regs = new Array(13);
+            for (let i = 0; i < 13; i++) regs[i] = absInt.joinVal(a.regs[i], b.regs[i]);
+            const mem = new Map();
+            for (const [k, va] of a.mem.entries()) {
+                if (b.mem.has(k)) mem.set(k, absInt.joinVal(va, b.mem.get(k)));
+            }
+            return { regs, mem, cmp: null };
+        };
+        const stateChanged = (prev, next) => {
+            for (let i = 0; i < 13; i++) {
+                if (prev.regs[i].lo !== next.regs[i].lo || prev.regs[i].hi !== next.regs[i].hi || prev.regs[i].top !== next.regs[i].top) return true;
+            }
+            if (prev.mem.size !== next.mem.size) return true;
+            for (const [k, v] of prev.mem.entries()) {
+                const nv = next.mem.get(k);
+                if (!nv || nv.lo !== v.lo || nv.hi !== v.hi || nv.top !== v.top) return true;
+            }
+            return false;
+        };
+
+        const inStates = new Map();
+        const visits = new Map();
+        const worklist = [entryPc];
+        inStates.set(entryPc, absInt.createInitialState(entryArgs));
+
+        while (worklist.length > 0) {
+            const bAddr = worklist.shift();
+            const vCount = (visits.get(bAddr) || 0) + 1;
+            if (vCount > 12) continue;
+            visits.set(bAddr, vCount);
+            const blk = cfg.blocks.get(bAddr);
+            if (!blk) continue;
+            const curSt = inStates.get(bAddr);
+            const res = absInt.analyzeBlockAbstract(blk, ctx.absInt.read16, curSt, ctx.absInt);
+            absCallArgs.set(bAddr, res.callArgsByTarget);
+            absPrunedEdges.set(bAddr, res.prunedTargets);
+
+            const allSuccs = [...blk.succs, ...blk.backEdges.map(be => ({ target: be.targetPc }))];
+            for (const s of allSuccs) {
+                if (res.prunedTargets.has(s.target)) continue;
+                const edgeSt = res.edgeStates.get(s.target) || res.outState;
+                if (!inStates.has(s.target)) {
+                    inStates.set(s.target, absInt.cloneState(edgeSt));
+                    worklist.push(s.target);
+                } else {
+                    const prev = inStates.get(s.target);
+                    const isLoopHdr = Boolean(cfg.loopsByHeader && cfg.loopsByHeader.has(s.target));
+                    const joined = (isLoopHdr && (visits.get(s.target) || 0) >= 2)
+                        ? absInt.createInitialState(null)
+                        : joinState(prev, edgeSt);
+                    if (stateChanged(prev, joined)) {
+                        inStates.set(s.target, joined);
+                        worklist.push(s.target);
+                    }
+                }
+            }
+        }
+    }
 
     if (ctx.timing.calibration) assumptions.add(`timing-model:${ctx.timing.calibration}`);
     const hasIcache = (ctx.timing.icacheMissPenalty != null ? ctx.timing.icacheMissPenalty : (ctx.timing.cacheMissPenalty || 0)) > 0;
@@ -1601,7 +1687,7 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
         const callSites = blk.callSites || blk.calls.map(target => ({ target, extra: 0 }));
         for (const site of callSites) {
             const callee = site.target;
-            if (callee < ctx.range.start || callee >= ctx.range.end) {
+            if (!findContainingRange(callee, ctx.range)) {
                 unresolvedReasons.push({
                     kind: 'out-of-range-call',
                     pc: '0x' + callee.toString(16),
@@ -1611,7 +1697,8 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
                 continue;
             }
             if (calleeBelongsToOtherIsr(callee)) continue;
-            const sub = solveHybridFunctionWcet(decodeInsn, callee, ctx, callStack, callDepth);
+            const calleeArgs = absCallArgs.get(blockAddr)?.get(callee) || null;
+            const sub = solveHybridFunctionWcet(decodeInsn, callee, ctx, callStack, callDepth, calleeArgs);
             cost = safeAdd(cost, safeAdd(site.extra || 0, sub.wcetCycles));
             for (const u of sub.unboundedLoops) unboundedLoops.push(u);
             for (const r of sub.unresolvedReasons) unresolvedReasons.push(r);
@@ -1649,7 +1736,7 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
             } else {
                 for (const edge of ctx.dynamicEdges) {
                     if (edge.srcPcNum === srcPc) {
-                        if (edge.dstPcNum < ctx.range.start || edge.dstPcNum >= ctx.range.end) {
+                        if (!findContainingRange(edge.dstPcNum, ctx.range)) {
                             unresolvedReasons.push({
                                 kind: 'out-of-range-indirect-target',
                                 pc: hexSrc,
@@ -1752,14 +1839,30 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
             let c = blockOwnAndCallCost(addr);
             // Include strictly inner nested loops attached to their header `addr`
             if (addr !== header && cfg.loopsByHeader && cfg.loopsByHeader.has(addr)) {
-                for (const innerBe of cfg.loopsByHeader.get(addr)) {
-                    if (!bodySet.has(innerBe.backNode)) continue;
-                    const innerIters = resolveBackEdgeIters(innerBe);
+                const innerBes = cfg.loopsByHeader.get(addr).filter(ib => bodySet.has(ib.backNode));
+                const hexInnerHeader = '0x' + addr.toString(16);
+                const hasInnerHeaderAnn = ctx.loopBounds && ctx.loopBounds[hexInnerHeader] != null;
+                if (hasInnerHeaderAnn && innerBes.length > 1) {
+                    const innerIters = resolveBackEdgeIters(innerBes[0]);
                     if (innerIters === Infinity) {
                         c = Infinity;
                     } else if (innerIters > 1) {
-                        const innerCost = computeLoopIterationCost(addr, innerBe.backNode, innerBe.body, innerBe.extra);
-                        c = safeAdd(c, safeMul(innerCost, innerIters - 1));
+                        let maxIterCost = 0;
+                        for (const innerBe of innerBes) {
+                            const ic = computeLoopIterationCost(addr, innerBe.backNode, innerBe.body, innerBe.extra);
+                            if (ic > maxIterCost) maxIterCost = ic;
+                        }
+                        c = safeAdd(c, safeMul(maxIterCost, innerIters - 1));
+                    }
+                } else {
+                    for (const innerBe of innerBes) {
+                        const innerIters = resolveBackEdgeIters(innerBe);
+                        if (innerIters === Infinity) {
+                            c = Infinity;
+                        } else if (innerIters > 1) {
+                            const innerCost = computeLoopIterationCost(addr, innerBe.backNode, innerBe.body, innerBe.extra);
+                            c = safeAdd(c, safeMul(innerCost, innerIters - 1));
+                        }
                     }
                 }
             }
@@ -1817,23 +1920,53 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
         // Attach natural loop repetition costs at the loop HEADER so all feasible
         // loop exits (including early exits from the header or intermediate blocks)
         // conservatively include all prior loop iterations (WCET-20).
+        // When a bound is annotated on the header PC itself and multiple back-edges
+        // target that header (e.g. if/else branches sharing one loop counter), total
+        // back-edge traversals are bounded by (iters - 1) * max(iterCost).
         if (cfg.loopsByHeader && cfg.loopsByHeader.has(blockAddr)) {
-            for (const be of cfg.loopsByHeader.get(blockAddr)) {
-                const iters = resolveBackEdgeIters(be);
+            const bes = cfg.loopsByHeader.get(blockAddr);
+            const hexHeader = '0x' + blockAddr.toString(16);
+            const hasHeaderAnn = ctx.loopBounds && ctx.loopBounds[hexHeader] != null;
+            if (hasHeaderAnn && bes.length > 1) {
+                const iters = resolveBackEdgeIters(bes[0]);
                 if (iters === Infinity) {
                     cost = Infinity;
                 } else if (iters > 1) {
-                    const iterCost = computeLoopIterationCost(blockAddr, be.backNode, be.body, be.extra);
-                    cost = safeAdd(cost, safeMul(iterCost, iters - 1));
+                    let maxIterCost = 0;
+                    for (const be of bes) {
+                        const ic = computeLoopIterationCost(blockAddr, be.backNode, be.body, be.extra);
+                        if (ic > maxIterCost) maxIterCost = ic;
+                    }
+                    cost = safeAdd(cost, safeMul(maxIterCost, iters - 1));
+                }
+            } else {
+                for (const be of bes) {
+                    const iters = resolveBackEdgeIters(be);
+                    if (iters === Infinity) {
+                        cost = Infinity;
+                    } else if (iters > 1) {
+                        const iterCost = computeLoopIterationCost(blockAddr, be.backNode, be.body, be.extra);
+                        cost = safeAdd(cost, safeMul(iterCost, iters - 1));
+                    }
                 }
             }
         }
-
+        const pruned = absPrunedEdges.get(blockAddr);
         let bestSucc = 0;
+        let bestSuccTarget = null;
         for (const s of blk.succs) {
+            if (pruned && pruned.has(s.target)) {
+                absPrunedCount.count++;
+                assumptions.add(`absint:pruned-infeasible-branch(0x${blockAddr.toString(16)}->0x${s.target.toString(16)})`);
+                continue;
+            }
             const val = safeAdd(s.extra, blockLongest(s.target));
-            if (val > bestSucc) bestSucc = val;
+            if (val > bestSucc) {
+                bestSucc = val;
+                bestSuccTarget = s.target;
+            }
         }
+        if (bestSuccTarget != null) bestNextBlock.set(blockAddr, bestSuccTarget);
 
         visiting.delete(blockAddr);
         const sum = safeAdd(cost, bestSucc);
@@ -1842,20 +1975,160 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
         return total;
     }
 
+    // Detect non-dominating back-edges explicitly bounded via loopBounds[branchPc]
+    // (e.g. libgcc Thumb-1 unrolled restoring division __udivsi3 / __divsi3).
+    // Unannotated irreducible cycles still fail closed with irreducible-cfg-cycle.
+    const irrEdges = [];
+    const irrEdgeIndex = new Map();
+    if (ctx.loopBounds && typeof ctx.loopBounds === 'object') {
+        for (const [start, blk] of cfg.blocks.entries()) {
+            for (const s of blk.succs) {
+                if (s.branchPc == null || s.target > s.branchPc) continue;
+                const hexBranch = '0x' + s.branchPc.toString(16);
+                if (ctx.loopBounds[hexBranch] != null) {
+                    const ann = Number(ctx.loopBounds[hexBranch]);
+                    if (Number.isFinite(ann) && ann >= 1) {
+                        const iters = Math.max(1, Math.ceil(ann * ctx.loopSafetyFactor));
+                        const maxTakes = iters - 1;
+                        if (maxTakes <= 64) {
+                            const key = `${start}:${s.branchPc}:${s.target}`;
+                            if (!irrEdgeIndex.has(key)) {
+                                irrEdgeIndex.set(key, irrEdges.length);
+                                irrEdges.push({ start, branchPc: s.branchPc, target: s.target, iters, maxTakes });
+                                assumptions.add(`irreducible-loop-annotated:${hexBranch}->0x${s.target.toString(16)}=${iters}`);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    function blockLongestBounded(blockAddr, rem, bMemo, bVisiting) {
+        const key = `${blockAddr}|${rem.join(',')}`;
+        if (bMemo.has(key)) return bMemo.get(key);
+        if (bVisiting.has(key)) {
+            unresolvedReasons.push({
+                kind: 'irreducible-cfg-cycle',
+                pc: '0x' + blockAddr.toString(16),
+                detail: `Irreducible control-flow cycle detected at 0x${blockAddr.toString(16)}; conservative bound cannot be computed`,
+            });
+            return Infinity;
+        }
+        const blk = cfg.blocks.get(blockAddr);
+        if (!blk) {
+            unresolvedReasons.push({
+                kind: 'missing-cfg-block',
+                pc: '0x' + blockAddr.toString(16),
+                detail: `Missing CFG block at 0x${blockAddr.toString(16)}`,
+            });
+            return Infinity;
+        }
+        bVisiting.add(key);
+
+        let cost = blockOwnAndCallCost(blockAddr);
+
+        if (cfg.loopsByHeader && cfg.loopsByHeader.has(blockAddr)) {
+            const bes = cfg.loopsByHeader.get(blockAddr);
+            const hexHeader = '0x' + blockAddr.toString(16);
+            const hasHeaderAnn = ctx.loopBounds && ctx.loopBounds[hexHeader] != null;
+            if (hasHeaderAnn && bes.length > 1) {
+                const iters = resolveBackEdgeIters(bes[0]);
+                if (iters === Infinity) {
+                    cost = Infinity;
+                } else if (iters > 1) {
+                    let maxIterCost = 0;
+                    for (const be of bes) {
+                        const ic = computeLoopIterationCost(blockAddr, be.backNode, be.body, be.extra);
+                        if (ic > maxIterCost) maxIterCost = ic;
+                    }
+                    cost = safeAdd(cost, safeMul(maxIterCost, iters - 1));
+                }
+            } else {
+                for (const be of bes) {
+                    const iters = resolveBackEdgeIters(be);
+                    if (iters === Infinity) {
+                        cost = Infinity;
+                    } else if (iters > 1) {
+                        const iterCost = computeLoopIterationCost(blockAddr, be.backNode, be.body, be.extra);
+                        cost = safeAdd(cost, safeMul(iterCost, iters - 1));
+                    }
+                }
+            }
+        }
+
+        const pruned = absPrunedEdges.get(blockAddr);
+        let bestSucc = 0;
+        for (const s of blk.succs) {
+            if (pruned && pruned.has(s.target)) {
+                absPrunedCount.count++;
+                assumptions.add(`absint:pruned-infeasible-branch(0x${blockAddr.toString(16)}->0x${s.target.toString(16)})`);
+                continue;
+            }
+            const eIdx = s.branchPc != null ? irrEdgeIndex.get(`${blockAddr}:${s.branchPc}:${s.target}`) : undefined;
+            if (eIdx !== undefined) {
+                if (rem[eIdx] > 0) {
+                    const nextRem = rem.slice();
+                    nextRem[eIdx] -= 1;
+                    const val = safeAdd(s.extra, blockLongestBounded(s.target, nextRem, bMemo, bVisiting));
+                    if (val > bestSucc) bestSucc = val;
+                }
+            } else {
+                const val = safeAdd(s.extra, blockLongestBounded(s.target, rem, bMemo, bVisiting));
+                if (val > bestSucc) bestSucc = val;
+            }
+        }
+
+        bVisiting.delete(key);
+        const sum = safeAdd(cost, bestSucc);
+        const total = Number.isFinite(sum) ? Math.ceil(sum) : Infinity;
+        bMemo.set(key, total);
+        return total;
+    }
+
     const hasFatalCfgError = cfg.truncated || timingErrors.length > 0 || (cfg.invalidIndirectBranches && cfg.invalidIndirectBranches.length > 0) || (cfg.unknownInsns && cfg.unknownInsns.length > 0);
-    const rawWcet = blockLongest(entryPc);
+    const rawWcet = irrEdges.length > 0
+        ? blockLongestBounded(entryPc, irrEdges.map(e => e.maxTakes), new Map(), new Set())
+        : blockLongest(entryPc);
     const wcetCycles = hasFatalCfgError ? Infinity : rawWcet;
     callDepth.set(entryPc, curDepth);
     if (curDepth === 0) callStack.delete(entryPc);
+    const dedupedUnresolved = [];
+    const seenUnresolved = new Set();
+    for (const u of unresolvedReasons) {
+        const key = `${u.kind}|${u.pc || ''}|${u.callee || ''}|${u.detail || ''}`;
+        if (!seenUnresolved.has(key)) {
+            seenUnresolved.add(key);
+            dedupedUnresolved.push(u);
+        }
+    }
+    const witnessBlocks = [];
+    if (Number.isFinite(wcetCycles) && irrEdges.length === 0) {
+        let cur = entryPc;
+        const seenW = new Set();
+        while (cur != null && !seenW.has(cur) && witnessBlocks.length < 256) {
+            seenW.add(cur);
+            const blk = cfg.blocks.get(cur);
+            if (!blk) break;
+            witnessBlocks.push({
+                pc: '0x' + cur.toString(16),
+                selfCycles: blk.cycles,
+                callees: (blk.calls || []).map(c => resolveSymbol(ctx.symbols, c)),
+            });
+            cur = bestNextBlock.get(cur);
+        }
+    }
     const result = {
         wcetCycles,
         unboundedLoops,
-        unresolvedReasons,
+        unresolvedReasons: dedupedUnresolved,
         assumptions: [...assumptions],
         unsafeAssumptions: [...unsafeAssumptions],
         isConditional,
         blocksAnalyzed: cfg.blocks.size,
         cfgTruncated: cfg.truncated,
+        prunedBranches: absPrunedCount.count,
+        pathWitness: witnessBlocks,
     };
     if (isTopLevel) ctx.cache.set(cacheKey, result);
     return result;
@@ -1937,7 +2210,7 @@ function analyzeMachineProfile({
             const sym = symbols.find(s => s.name === ep);
             if (sym) addr = sym.addr;
         }
-        if (addr == null || addr < codeRange.start || addr >= codeRange.end) {
+        if (addr == null || !findContainingRange(addr, codeRange)) {
             missingEntryPoints.push(String(ep));
         } else if (!analyzedSet.has(addr)) {
             analyzedSet.add(addr);
@@ -2159,6 +2432,7 @@ module.exports = {
     registerArchDecoder,
     getArchDecoder,
     createMachineDecoder,
+    findContainingRange,
     resolveFunctionBounds,
     resolveSymbol,
     computeDominators,

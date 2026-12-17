@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const engine = require('./wcet-engine.cjs');
+const absInt = require('./wcet-absint.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const DEFAULT_WASM = path.join(ROOT, 'wasm', 'dist', 'cortex_emu.wasm');
@@ -1286,8 +1287,41 @@ async function analyzeFirmware(options) {
         loopSafetyFactor,
         maxInsns: options.maxInsns ?? 2048,
     });
+    const execRanges = [
+        { start: flashBase, end: (flashBase + mcu.memory.flashSize) >>> 0 },
+    ];
+    if (mcu.memory.sramSize > 0) {
+        execRanges.push({ start: sramBase, end: (sramBase + mcu.memory.sramSize) >>> 0 });
+    }
+    const activeVectors = vectorTables.get(activeVtor) || bootVectors;
+    const mergedVectorMap = new Map();
+    for (const v of bootVectors) mergedVectorMap.set(v.exception, v);
+    for (const v of activeVectors) mergedVectorMap.set(v.exception, v);
+    const vectors = [...mergedVectorMap.values()];
+
+    const constMemory = options.disableAbstractInterpretation
+        ? new Map()
+        : absInt.buildConstMemoryMap(
+            read16,
+            options.constMemory || null,
+            sramBase,
+            mcu.memory.sramSize,
+            vectors.filter(v => v.exception >= 16).map(v => v.addr)
+        );
+    const absIntEnv = options.disableAbstractInterpretation
+        ? null
+        : {
+            read16,
+            flashStart: flashBase,
+            flashEnd: (flashBase + mcu.memory.flashSize) >>> 0,
+            constMemory,
+        };
     const hybridCtx = {
-        range: { start: flashBase, end: (flashBase + mcu.memory.flashSize) >>> 0 },
+        range: {
+            start: flashBase,
+            end: (flashBase + mcu.memory.flashSize) >>> 0,
+            ranges: execRanges,
+        },
         dynamicEdges,
         measuredLoops,
         calleeIsrs,
@@ -1301,17 +1335,12 @@ async function analyzeFirmware(options) {
         trustObservedLoopBounds: Boolean(options.trustObservedLoopBounds),
         trustDynamicIndirectTargets: Boolean(options.trustDynamicIndirectTargets),
         allowObservedIsrSpecialization: Boolean(options.allowObservedIsrSpecialization),
+        absInt: absIntEnv,
         timing,
         symbols,
         cache: new Map(),
         cfgByEntry,
     };
-
-    const activeVectors = vectorTables.get(activeVtor) || bootVectors;
-    const mergedVectorMap = new Map();
-    for (const v of bootVectors) mergedVectorMap.set(v.exception, v);
-    for (const v of activeVectors) mergedVectorMap.set(v.exception, v);
-    const vectors = [...mergedVectorMap.values()];
 
     const requestedEntryPoints = Array.isArray(options.entryPoints) ? [...options.entryPoints] : [];
     const missingEntryPoints = [];
@@ -1323,7 +1352,7 @@ async function analyzeFirmware(options) {
             const sym = symbols.find(s => s.name === ep);
             if (sym) addr = sym.addr;
         }
-        if (addr == null || addr < hybridCtx.range.start || addr >= hybridCtx.range.end) {
+        if (addr == null || !engine.findContainingRange(addr, hybridCtx.range)) {
             missingEntryPoints.push(String(ep));
         } else {
             const vecMatches = vectors.filter(v => v.addr === addr && v.exception >= 14);
