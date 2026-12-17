@@ -6,6 +6,7 @@ const {
     analyzeFirmware,
     parseElf32,
     computeResponseTimeAnalysis,
+        verifyWcetReport,
     formatWcetReport,
     getTimingModel,
 } = require('../scripts/wcet.cjs');
@@ -454,13 +455,14 @@ test('Shared multi-ISR dispatcher specializes callback WCET per ISR context for 
     });
 
     let tickIdx = 0;
-    const report = await analyzeFirmware({
+    const baseOpts = {
         firmware: image,
         symbolsElf: symElf,
         mcu: 'stm32c011',
         clockHz: 48000000,
         cycles: 4000,
         tickIntervalCycles: 500,
+        loopBounds: { '0x8000162': 80 },
         isrPeriods: { HeavyTimer_IRQ: 1000, LightTick_IRQ: 1000 },
         beforeRun(ex, handle) {
             ex.cortex_emu_write32(handle, 0xe000e100, (1 << 16) | (1 << 22));
@@ -472,6 +474,19 @@ test('Shared multi-ISR dispatcher specializes callback WCET per ISR context for 
             if (tickIdx === 1 || tickIdx === 4) ex.cortex_emu_trigger_irq(handle, 16);
             if (tickIdx === 2 || tickIdx === 5) ex.cortex_emu_trigger_irq(handle, 22);
         },
+    };
+
+    // Without explicit isrCallees annotation, LightTick_IRQ conservatively includes heavy_work (WCET-12)
+    const conservative = await analyzeFirmware(baseOpts);
+    assert.equal(conservative.faults, 0);
+    const lightCons = conservative.routines.find(r => r.name === 'LightTick_IRQ');
+    assert.ok(lightCons && lightCons.hybridWcetCycles > 300, 'default conservative analysis does not exclude statically reachable heavy_work');
+
+    // With explicit isrCallees annotation, LightTick_IRQ specializes cleanly and RTA verifies schedulability
+    tickIdx = 0;
+    const report = await analyzeFirmware({
+        ...baseOpts,
+        isrCallees: { 38: ['shared_dispatch', 'shared_callback', 'light_tick'] },
     });
 
     assert.equal(report.faults, 0);
@@ -479,10 +494,10 @@ test('Shared multi-ISR dispatcher specializes callback WCET per ISR context for 
     const light = report.routines.find(r => r.name === 'LightTick_IRQ');
     assert.ok(heavy && light, 'both ISRs profiled');
     assert.ok(heavy.hybridWcetCycles > 300, `HeavyTimer_IRQ includes heavy_work (${heavy.hybridWcetCycles})`);
-    assert.ok(light.hybridWcetCycles < 120, `LightTick_IRQ must not inherit heavy_work (${light.hybridWcetCycles})`);
+    assert.ok(light.hybridWcetCycles < 120, `LightTick_IRQ specializes with explicit isrCallees (${light.hybridWcetCycles})`);
 
     const lightRta = report.rta.find(t => t.id.includes('LightTick_IRQ'));
-    assert.ok(lightRta && lightRta.schedulable, 'LightTick_IRQ is schedulable after context-sensitive callback specialization');
+    assert.ok(lightRta && lightRta.schedulable && lightRta.rtaStatus === 'verified', 'LightTick_IRQ is schedulable after annotated callback specialization');
 });
 
 test('Architecture-independent static CFG, call graph, and loop analysis work for RISC-V (RV32I+C) and Xtensa (2/3-byte)', () => {
@@ -819,4 +834,113 @@ test('WCET soundness: conservative upper-bound guarantees across all 9 underesti
     assert.equal(unsafeRta[0].schedulable, false);
     assert.equal(unsafeRta[0].responseCycles, null);
     assert.equal(unsafeRta[0].rtaStatus, 'unresolved-isr-period');
+});
+
+test('WCET re-assessment (WCET-10..WCET-19): fail-closed gate, RTA edge cases, irreducible CFG, out-of-range targets, decoder & annotation validation', async () => {
+    const engine = require('../scripts/wcet-engine.cjs');
+    const baseTiming = engine.normalizeTimingModel({ flashWaitStates: 0, takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 });
+
+    // WCET-10: verifyWcetReport is fail-closed on null/unresolved WCET against deadline
+    const gateNull = verifyWcetReport({
+        faults: 0, deadlineUs: 500, unboundedLoops: [], validationErrors: [],
+        routines: [{ name: 'fn', entryPc: '0x10', hybridWcetCycles: null, hybridWcetUs: null, wcetClassification: 'unresolved', unresolvedReasons: [{ kind: 'unbounded-loop' }] }],
+        rta: [],
+    }, { strict: true, checkDeadline: true });
+    assert.equal(gateNull.ok, false);
+    assert.equal(gateNull.verdict, 'INCONCLUSIVE');
+
+    // WCET-11: RTA rejects finite WCET when wcetClassification === 'unresolved'
+    const rtaUnres = computeResponseTimeAnalysis([
+        { id: 'IRQ0', priority: 0, wcetCycles: 50, wcetClassification: 'unresolved', periodCycles: 1000, deadlineCycles: 1000 },
+    ]);
+    assert.equal(rtaUnres[0].schedulable, false);
+    assert.equal(rtaUnres[0].rtaStatus, 'unresolved-wcet');
+
+    // WCET-13: createMachineDecoder rejects unknown kind or missing/zero baseCycles (no 1-cycle fallback)
+    const badDec = engine.createMachineDecoder({
+        decodeMeta: () => ({ address: 0x10n, length: 4, kind: 999, flags: 0, target: 0n, nextAddress: 0x14n, memOps: 0, baseCycles: 0 }),
+    }, 0);
+    const badMeta = badDec(0x10);
+    assert.equal(badMeta.kind, 'unknown');
+    assert.equal(badMeta.unresolved, true);
+    assert.equal(badMeta.baseCycles, null);
+
+    // WCET-14: Irreducible CFG cycle (two-entry loop 0x20 <-> 0x30 from 0x10) returns Infinity, not 0
+    //   0x10: cond_branch -> 0x30, falls through -> 0x20
+    //   0x20: cond_branch -> 0x30, falls through -> 0x40 (exit)
+    //   0x30: branch -> 0x20
+    //   0x40: return
+    const irredProg = new Map([
+        [0x10, { pc: 0x10, size: 2, kind: 'cond_branch', target: 0x30, nextPc: 0x20, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x20, { pc: 0x20, size: 2, kind: 'cond_branch', target: 0x30, nextPc: 0x40, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x30, { pc: 0x30, size: 2, kind: 'branch', target: 0x20, nextPc: 0x32, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+        [0x40, { pc: 0x40, size: 2, kind: 'return', nextPc: 0x42, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const irredRes = engine.solveHybridFunctionWcet(pc => irredProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, timing: baseTiming, symbols: [], cache: new Map(),
+    });
+    assert.equal(irredRes.wcetCycles, Infinity, 'irreducible CFG cycle must return Infinity');
+    assert.ok(irredRes.unresolvedReasons.some(r => r.kind === 'irreducible-cfg-cycle'));
+
+    // WCET-15: Out-of-range direct call and invalid annotated indirect target return Infinity
+    const oorProg = new Map([
+        [0x10, { pc: 0x10, size: 4, kind: 'call', target: 0x20000000, nextPc: 0x14, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x14, { pc: 0x14, size: 2, kind: 'return', nextPc: 0x16, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const oorRes = engine.solveHybridFunctionWcet(pc => oorProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, timing: baseTiming, symbols: [], cache: new Map(),
+    });
+    assert.equal(oorRes.wcetCycles, Infinity);
+    assert.ok(oorRes.unresolvedReasons.some(r => r.kind === 'out-of-range-call'));
+
+    // WCET-16: Single-task RTA with WCET=200 > deadline=100 (period=1000) MUST return schedulable=false
+    const rtaSingle = computeResponseTimeAnalysis([
+        { id: 'Single_IRQ', priority: 0, wcetCycles: 200, periodCycles: 1000, deadlineCycles: 100 },
+    ]);
+    assert.equal(rtaSingle[0].schedulable, false, 'WCET 200 > deadline 100 must be unschedulable');
+    assert.equal(rtaSingle[0].responseCycles, 200);
+
+    // Same-priority blocking + explicit blockingCycles
+    const rtaSamePrio = computeResponseTimeAnalysis([
+        { id: 'A', priority: 1, wcetCycles: 60, periodCycles: 500, deadlineCycles: 100, blockingCycles: 10 },
+        { id: 'B', priority: 1, wcetCycles: 50, periodCycles: 500, deadlineCycles: 100 },
+    ]);
+    // A: 60 + 10 (blocking) + 50 (same-prio B) = 120 > 100 -> unschedulable
+    assert.equal(rtaSamePrio[0].schedulable, false);
+    assert.equal(rtaSamePrio[0].responseCycles, 120);
+
+    // WCET-17: Unverified FPU & SVC/WFI system traps rejected unless explicitly bounded; MOV PC, R0 -> indirect_branch
+    const movPcBuf = Buffer.from([0x87, 0x46]); // MOV PC, R0 (0x4687)
+    assert.equal(engine.decodeThumbMeta((a) => movPcBuf.readUInt16LE(a), 0).kind, 'indirect_branch');
+    const svcBuf = Buffer.from([0x00, 0xdf]); // SVC #0 (0xDF00)
+    const svcMeta = engine.decodeThumbMeta((a) => svcBuf.readUInt16LE(a), 0);
+    assert.equal(svcMeta.systemTrap, true);
+    assert.equal(engine.evaluateInsnTiming(svcMeta, baseTiming).unresolved, true);
+    const fpuMeta = { pc: 0x0, size: 4, kind: 'fpu', nextPc: 0x4, fallsThrough: true, memOps: 0, baseCycles: 2 };
+    assert.equal(engine.evaluateInsnTiming(fpuMeta, baseTiming).unresolved, true);
+    assert.equal(engine.evaluateInsnTiming(fpuMeta, engine.normalizeTimingModel({ fpuCycles: 14 })).cycles, 14);
+
+    // WCET-19: Annotation validation & observed-vs-annotated contradiction detection
+    const valErrs = engine.validateAnnotations({
+        loopBounds: { '0x10': 0, '0x20': -5, '0x30': 1.5 },
+        recursionBounds: { '0x40': 0 },
+        isrPeriods: { IRQ0: -10 },
+        timing: { flashWaitStates: -1 },
+    });
+    assert.equal(valErrs.length, 6);
+
+    const loopProg = new Map([
+        [0x10, { pc: 0x10, size: 2, kind: 'alu', nextPc: 0x12, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x12, { pc: 0x12, size: 2, kind: 'cond_branch', target: 0x10, nextPc: 0x14, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x14, { pc: 0x14, size: 2, kind: 'return', nextPc: 0x16, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const contradicted = engine.solveHybridFunctionWcet(pc => loopProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map([['18:16', 12]]),
+        calleeIsrs: new Map(), activeExc: 0, loopBounds: { '0x10': 5 }, loopSafetyFactor: 1.0,
+        timing: baseTiming, symbols: [], cache: new Map(),
+    });
+    assert.equal(contradicted.wcetCycles, Infinity, 'observed 12 iters contradicting annotated bound 5 must invalidate');
+    assert.ok(contradicted.unresolvedReasons.some(r => r.kind === 'annotation-contradicted'));
 });

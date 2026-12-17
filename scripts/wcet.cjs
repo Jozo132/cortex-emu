@@ -347,13 +347,20 @@ function computeResponseTimeAnalysis(tasks) {
     for (let i = 0; i < ordered.length; i++) {
         const task = ordered[i];
         const deadline = task.deadlineCycles ?? task.periodCycles;
-        const hpUnresolved = ordered.slice(0, i).some(hp =>
-            hp.priority < task.priority &&
-            (!Number.isFinite(hp.wcetCycles) || hp.wcetCycles == null || !Number.isFinite(hp.periodCycles) || hp.periodCycles == null || hp.periodCycles <= 0 || hp.periodSource === 'inferred-average-unsafe')
+        const blocking = task.blockingCycles ?? 0;
+        const badBlocking = typeof blocking !== 'number' || !Number.isFinite(blocking) || blocking < 0;
+        const hpUnresolved = ordered.some((hp, j) =>
+            j !== i && hp.priority <= task.priority && (
+                hp.wcetClassification === 'unresolved' ||
+                !Number.isFinite(hp.wcetCycles) || hp.wcetCycles == null || hp.wcetCycles < 0 ||
+                (hp.priority < task.priority && (
+                    !Number.isFinite(hp.periodCycles) || hp.periodCycles == null || hp.periodCycles <= 0 || hp.periodSource === 'inferred-average-unsafe'
+                ))
+            )
         );
-        const selfWcetUnresolved = !Number.isFinite(task.wcetCycles) || task.wcetCycles == null;
+        const selfWcetUnresolved = task.wcetClassification === 'unresolved' || !Number.isFinite(task.wcetCycles) || task.wcetCycles == null || task.wcetCycles < 0;
         const selfPeriodUnresolved = task.periodSource === 'inferred-average-unsafe' || !Number.isFinite(task.periodCycles) || task.periodCycles == null || task.periodCycles <= 0;
-        if (selfWcetUnresolved || selfPeriodUnresolved || hpUnresolved) {
+        if (selfWcetUnresolved || selfPeriodUnresolved || hpUnresolved || badBlocking) {
             out.push({
                 id: task.id,
                 priority: task.priority,
@@ -365,28 +372,65 @@ function computeResponseTimeAnalysis(tasks) {
                 deadlineCycles: Number.isFinite(deadline) && deadline > 0 ? deadline : null,
                 utilizationPct: null,
                 schedulable: false,
-                rtaStatus: selfWcetUnresolved ? 'unresolved-wcet' : 'unresolved-isr-period',
+                rtaStatus: badBlocking ? 'invalid-blocking' : (selfWcetUnresolved ? 'unresolved-wcet' : (selfPeriodUnresolved ? 'unresolved-isr-period' : 'unresolved-higher-priority')),
             });
             continue;
         }
-        let r = task.wcetCycles;
+        let samePrioBlocking = blocking;
+        for (let j = 0; j < ordered.length; j++) {
+            if (j !== i && ordered[j].priority === task.priority) {
+                samePrioBlocking += ordered[j].wcetCycles;
+            }
+        }
+        let r = task.wcetCycles + samePrioBlocking;
+        let converged = false;
         let schedulable = true;
         for (let iter = 0; iter < 100; iter++) {
+            if (!Number.isFinite(r) || r > Number.MAX_SAFE_INTEGER) {
+                schedulable = false;
+                break;
+            }
+            if (deadline > 0 && r > deadline) {
+                schedulable = false;
+                converged = true;
+                break;
+            }
             let interference = 0;
-            for (let j = 0; j < i; j++) {
+            for (let j = 0; j < ordered.length; j++) {
                 const hp = ordered[j];
                 if (hp.priority < task.priority && hp.periodCycles > 0) {
                     interference += Math.ceil(r / hp.periodCycles) * hp.wcetCycles;
                 }
             }
-            const next = task.wcetCycles + interference;
-            if (next === r) break;
-            r = next;
-            if (deadline > 0 && r > deadline) {
+            const next = task.wcetCycles + samePrioBlocking + interference;
+            if (deadline > 0 && next > deadline) {
+                r = next;
                 schedulable = false;
+                converged = true;
                 break;
             }
+            if (next === r) {
+                converged = true;
+                break;
+            }
+            r = next;
         }
+        if (!converged) {
+            out.push({
+                id: task.id,
+                priority: task.priority,
+                wcetCycles: task.wcetCycles,
+                responseCycles: null,
+                periodCycles: task.periodCycles,
+                periodSource: task.periodSource || 'annotated',
+                deadlineCycles: deadline,
+                utilizationPct: null,
+                schedulable: false,
+                rtaStatus: 'non-convergent',
+            });
+            continue;
+        }
+        if (deadline > 0 && r > deadline) schedulable = false;
         out.push({
             id: task.id,
             priority: task.priority,
@@ -679,11 +723,18 @@ async function analyzeFirmware(options) {
     // Hybrid Static CFG + Dynamic Loop/Edge Merger
     const read16 = (addr) => ex.cortex_emu_read16(handle, addr >>> 0) & 0xffff;
     const cfgByEntry = new Map();
+    const validationErrors = engine.validateAnnotations({
+        loopBounds,
+        recursionBounds: options.recursionBounds || null,
+        isrPeriods: options.isrPeriods || null,
+        timing,
+    });
     const hybridCtx = {
         range: { start: flashBase, end: (flashBase + mcu.memory.flashSize) >>> 0 },
         dynamicEdges,
         measuredLoops,
         calleeIsrs,
+        isrCallees: options.isrCallees || null,
         activeExc: 0,
         loopBounds,
         loopSafetyFactor,
@@ -692,11 +743,32 @@ async function analyzeFirmware(options) {
         maxInsns: options.maxInsns ?? 2048,
         trustObservedLoopBounds: Boolean(options.trustObservedLoopBounds),
         trustDynamicIndirectTargets: Boolean(options.trustDynamicIndirectTargets),
+        allowObservedIsrSpecialization: Boolean(options.allowObservedIsrSpecialization),
         timing,
         symbols,
         cache: new Map(),
         cfgByEntry,
     };
+
+    const requestedEntryPoints = Array.isArray(options.entryPoints) ? [...options.entryPoints] : [];
+    const missingEntryPoints = [];
+    for (const ep of requestedEntryPoints) {
+        let addr = null;
+        if (typeof ep === 'number' && Number.isInteger(ep) && ep >= 0) addr = (ep & ~1) >>> 0;
+        else if (typeof ep === 'string' && /^0x[0-9a-f]+$/i.test(ep)) addr = (Number.parseInt(ep, 16) & ~1) >>> 0;
+        else if (typeof ep === 'string') {
+            const sym = symbols.find(s => s.name === ep);
+            if (sym) addr = sym.addr;
+        }
+        if (addr == null || addr < hybridCtx.range.start || addr >= hybridCtx.range.end) {
+            missingEntryPoints.push(String(ep));
+        } else if (![...routineMap.values()].some(r => r.entryPcNum === addr)) {
+            routineMap.set(`${addr}:0`, {
+                entryPcNum: addr, excNum: 0, calls: 0,
+                bcetCycles: 0, wcetCycles: 0, maxSelfCycles: 0, totalCycles: 0,
+            });
+        }
+    }
 
     const unboundedMap = new Map();
     const routines = [];
@@ -797,6 +869,7 @@ async function analyzeFirmware(options) {
                 exception: r.exception,
                 priority: normPrio,
                 wcetCycles: r.hybridWcetCycles,
+                wcetClassification: r.wcetClassification,
                 periodCycles,
                 observedAvgPeriodCycles,
                 periodSource,
@@ -804,6 +877,11 @@ async function analyzeFirmware(options) {
             };
         });
     const rta = computeResponseTimeAnalysis(rtaTasks);
+
+    const exercisedPcs = new Set(routines.filter(r => r.calls > 0).map(r => Number.parseInt(r.entryPc, 16) >>> 0));
+    const unexercisedVectors = vectors
+        .filter(v => v.exception >= 14 && !exercisedPcs.has(v.addr))
+        .map(v => ({ exception: v.exception, addr: '0x' + v.addr.toString(16), name: resolveSymbol(symbols, v.addr) }));
 
     ex.cortex_emu_destroy(handle);
 
@@ -825,7 +903,69 @@ async function analyzeFirmware(options) {
         callGraph,
         summary,
         rta,
+        validationErrors,
+        coverage: {
+            detectedVectors: vectors.length,
+            analyzedRoutines: routines.length,
+            unexercisedVectors,
+            requestedEntryPoints,
+            missingEntryPoints,
+        },
     };
+}
+
+/**
+ * Fail-closed verification gate for WCET reports (used by CLI --strict / --check and programmatic CI).
+ * Never lets unresolved (null) WCETs, invalid annotations, missing entry points, or unverified RTA pass.
+ */
+function verifyWcetReport(report, { strict = false, checkDeadline = false, checkRta = false } = {}) {
+    const errors = [];
+    if (report.faults > 0) {
+        errors.push(`CPU faults observed during profiling: ${report.faults}`);
+    }
+    for (const ve of report.validationErrors || []) {
+        errors.push(`INVALID ANNOTATION (${ve.kind}): ${ve.detail}`);
+    }
+    if (report.coverage && report.coverage.missingEntryPoints && report.coverage.missingEntryPoints.length > 0) {
+        for (const ep of report.coverage.missingEntryPoints) {
+            errors.push(`MISSING ENTRY POINT: ${ep}`);
+        }
+    }
+    if (strict) {
+        for (const u of report.unboundedLoops || []) {
+            errors.push(`UNBOUNDED LOOP: ${u.enclosing} (${u.headerPc} <- ${u.branchPc})`);
+        }
+        for (const r of report.routines || []) {
+            if (r.wcetClassification === 'unresolved' || r.hybridWcetCycles == null) {
+                const reasons = (r.unresolvedReasons || []).map(x => x.kind).join(', ') || 'unbounded';
+                errors.push(`UNRESOLVED WCET: ${r.name} (${r.entryPc}) [${reasons}]`);
+            }
+        }
+        for (const t of report.rta || []) {
+            if (t.rtaStatus !== 'verified' || !t.schedulable) {
+                errors.push(`RTA FAILED: ${t.id} [${t.rtaStatus || 'unschedulable'}]`);
+            }
+        }
+    }
+    if (checkDeadline && report.deadlineUs > 0) {
+        for (const r of report.routines || []) {
+            if (r.hybridWcetUs == null || r.wcetClassification === 'unresolved') {
+                errors.push(`WCET DEADLINE INCONCLUSIVE (UNRESOLVED): ${r.name} (${r.entryPc}) cannot be verified against ${report.deadlineUs} us deadline`);
+            } else if (r.hybridWcetUs > report.deadlineUs) {
+                errors.push(`WCET DEADLINE EXCEEDED: ${r.name} (${r.hybridWcetUs} us > ${report.deadlineUs} us)`);
+            }
+        }
+    }
+    if (checkRta) {
+        for (const t of report.rta || []) {
+            if (t.rtaStatus !== 'verified' || !t.schedulable) {
+                errors.push(`RTA FAILED: ${t.id} [${t.rtaStatus || 'unschedulable'}]`);
+            }
+        }
+    }
+    const hasHardFail = errors.some(e => e.startsWith('WCET DEADLINE EXCEEDED') || e.startsWith('CPU faults') || e.startsWith('INVALID ANNOTATION'));
+    const verdict = errors.length === 0 ? 'PASS' : (hasHardFail ? 'FAIL' : 'INCONCLUSIVE');
+    return { ok: errors.length === 0, verdict, errors };
 }
 
 function formatWcetReport(report) {
@@ -904,7 +1044,15 @@ if (require.main === module) {
             sweep: args.includes('--sweep') || Boolean(model.sweep),
             stressFunc: parseArg(args, '--stress-func', model.stressFunc || null),
             loopBounds: model.loopBounds || {},
+            recursionBounds: model.recursionBounds || null,
+            indirectTargets: model.indirectTargets || null,
+            isrCallees: model.isrCallees || null,
             isrPeriods: model.isrPeriods || {},
+            entryPoints: model.entryPoints || null,
+            maxInsns: model.maxInsns ?? 2048,
+            trustObservedLoopBounds: Boolean(model.trustObservedLoopBounds),
+            trustDynamicIndirectTargets: Boolean(model.trustDynamicIndirectTargets),
+            allowObservedIsrSpecialization: Boolean(model.allowObservedIsrSpecialization),
             loopSafetyFactor: Number(parseArg(args, '--loop-safety', String(model.loopSafetyFactor || 1.0))),
             timingModel: model.timingModel || null,
         });
@@ -913,20 +1061,14 @@ if (require.main === module) {
         } else {
             process.stdout.write(formatWcetReport(report));
         }
-        if (args.includes('--strict') && report.unboundedLoops.length > 0) {
-            for (const u of report.unboundedLoops) {
-                console.error(`UNBOUNDED LOOP: ${u.enclosing} (${u.headerPc} <- ${u.branchPc})`);
-            }
+        const gate = verifyWcetReport(report, {
+            strict: args.includes('--strict'),
+            checkDeadline: args.includes('--check'),
+            checkRta: args.includes('--strict'),
+        });
+        if (!gate.ok) {
+            for (const msg of gate.errors) console.error(msg);
             process.exit(1);
-        }
-        if (args.includes('--check') && report.deadlineUs > 0) {
-            const violations = report.routines.filter(r => r.hybridWcetUs > report.deadlineUs);
-            if (violations.length > 0) {
-                for (const v of violations) {
-                    console.error(`WCET DEADLINE EXCEEDED: ${v.name} (${v.hybridWcetUs} us > ${report.deadlineUs} us)`);
-                }
-                process.exit(1);
-            }
         }
     })().catch((err) => {
         console.error(err);
@@ -944,5 +1086,6 @@ module.exports = {
     getTimingModel,
     MCU_TIMING_MODELS,
     computeResponseTimeAnalysis,
+    verifyWcetReport,
     formatWcetReport,
 };
