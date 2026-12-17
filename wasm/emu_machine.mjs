@@ -3,13 +3,19 @@
 
 /** Architecture-neutral machine facade over an initialized CortexEmu WASM instance. */
 export class EmuMachine {
-    /** @param {Record<string, Function>} exports @param {number} timeHz */
-    constructor(exports, timeHz) {
+    /** @param {Record<string, Function>} exports @param {number} timeHz @param {number} [existingHandle] */
+    constructor(exports, timeHz, existingHandle = 0) {
         this.exports = exports;
-        this.handle = exports.emu_machine_create(timeHz);
+        this.handle = existingHandle || exports.emu_machine_create(timeHz);
         if (!this.handle) throw Error("Machine allocation failed");
         this.scratch = exports.emu_machine_scratch_create();
         if (!this.scratch) { this.destroy(); throw Error("Scratch allocation failed"); }
+    }
+    /** @param {Record<string, Function>} exports @param {number} [flashSize] @param {number} [entry0] @param {number} [entry1] */
+    static createRp2350Rv(exports, flashSize = 4 * 1024 * 1024, entry0 = 0x10000000, entry1 = 0) {
+        const handle = exports.emu_rp2350_rv_create(flashSize, entry0, entry1);
+        if (!handle) throw Error("RP2350-RV machine allocation failed");
+        return new EmuMachine(exports, 150000000, handle);
     }
     destroy() {
         if (this.scratch) this.exports.emu_machine_scratch_destroy(this.scratch);
@@ -25,6 +31,11 @@ export class EmuMachine {
      * @param {number} dataBase @param {number} dataSize @param {number} entry */
     addCortexM(model, hz, codeBase, codeSize, dataBase, dataSize, entry) {
         return this.exports.emu_machine_add_cortex_m(this.handle, model, hz, codeBase, codeSize, dataBase, dataSize, entry);
+    }
+    /** @param {number} model @param {number} features @param {number} hz @param {number} codeBase @param {number} codeSize
+     * @param {number} dataBase @param {number} dataSize @param {number} entry */
+    addRiscv(model, features, hz, codeBase, codeSize, dataBase, dataSize, entry) {
+        return this.exports.emu_machine_add_riscv(this.handle, model, features, hz, codeBase, codeSize, dataBase, dataSize, entry);
     }
     view() { return new DataView(this.exports.memory.buffer); }
     /** @param {number} core @param {number} address @param {number} width @param {bigint} value */
@@ -131,6 +142,42 @@ export class EmuMachine {
     interrupt(core, source, asserted) {
         return this.exports.emu_machine_interrupt(this.handle, core, source, Number(asserted));
     }
+    /** @param {number} core @param {number|bigint} entry */
+    resetCpu(core, entry) { return this.exports.emu_machine_reset_cpu(this.handle, core, BigInt(entry)); }
+    /** @param {number} core @param {boolean} enabled */
+    coreEnable(core, enabled) { return this.exports.emu_machine_core_enable(this.handle, core, Number(enabled)); }
+    /** @param {Uint8Array} bytes @param {number} architecture */
+    loadElf(bytes, architecture) {
+        const ptr = this.exports.cortex_emu_image_scratch(bytes.length);
+        if (!ptr) throw Error("Image staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
+        const r = this.exports.emu_machine_load_elf(this.handle, ptr, bytes.length, architecture, this.scratch);
+        if (r) throw Error("ELF load failed: " + r);
+        const v = this.view(), p = this.scratch;
+        return { architecture: v.getUint32(p, true), bits: v.getUint32(p + 4, true), bigEndian: Boolean(v.getUint32(p + 8, true)), entry: v.getBigUint64(p + 16, true) };
+    }
+    /** @param {Uint8Array} bytes @param {number} [familyId] */
+    loadUf2(bytes, familyId = 0xe48bff5a) {
+        const ptr = this.exports.cortex_emu_image_scratch(bytes.length);
+        if (!ptr) throw Error("Image staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
+        const r = this.exports.emu_machine_load_uf2(this.handle, ptr, bytes.length, familyId, this.scratch);
+        if (r) throw Error("UF2 load failed: " + r);
+        const v = this.view(), p = this.scratch;
+        return { architecture: v.getUint32(p, true), bits: v.getUint32(p + 4, true), bigEndian: Boolean(v.getUint32(p + 8, true)), entry: v.getBigUint64(p + 16, true) };
+    }
+    /** @param {Uint8Array} bytes */
+    loadRom(bytes) {
+        const ptr = this.exports.cortex_emu_image_scratch(bytes.length);
+        if (!ptr) throw Error("ROM staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
+        const r = this.exports.emu_rp2350_rv_load_rom(this.handle, ptr, bytes.length);
+        if (r) throw Error("ROM load failed: " + r);
+    }
+    /** @param {number} entry */
+    startCore1(entry) { return this.exports.emu_rp2350_rv_start_core1(this.handle, entry); }
+    /** @param {number} mask @param {number} levels */
+    setGpioExternal(mask, levels) { return this.exports.emu_rp2350_rv_set_gpio_external(this.handle, mask, levels); }
 }
 
 /** Architecture-independent dynamic WCET profiler over an EmuMachine WASM instance. */

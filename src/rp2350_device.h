@@ -66,6 +66,17 @@ typedef struct {
     uint32_t rp2350_timer_inte[2];
     uint64_t rp2350_timer_count[2];
     uint64_t rp2350_timer_phase[2];
+    uint32_t rp2350_doorbell[2];
+    uint32_t rp2350_riscv_softirq;
+    uint32_t rp2350_mtime_ctrl;
+    uint64_t rp2350_mtime;
+    uint64_t rp2350_mtime_phase;
+    uint64_t rp2350_mtimecmp[2];
+    uint32_t rp2350_archsel;
+    uint32_t prev_irq_lines[2];
+    uint8_t prev_mtip[2];
+    uint8_t prev_msip[2];
+    uint8_t is_riscv_mode;
 } rp2350_device_t;
 /* SIO access independent of the processor implementation. */
 emu_result_t rp2350_sio_access(void *, uint32_t core, emu_access_t, uint64_t address, unsigned width, uint64_t *value);
@@ -101,7 +112,10 @@ static inline uint32_t rp2350_interrupt_lines(const rp2350_device_t *d, uint32_t
     uint32_t lines = ((usb & d->rp2350_usb_regs[0x90 / 4]) | d->rp2350_usb_regs[0x94 / 4]) ? 1u << 14 : 0;
     for (unsigned timer = 0; timer < 2; ++timer)
         lines |= (((d->rp2350_timer_intr[timer] & d->rp2350_timer_inte[timer]) | d->rp2350_timer_intf[timer]) & 15u) << (timer * 4);
+    for (unsigned dma_irq = 0; dma_irq < 4; ++dma_irq)
+        if (d->rp2350_dma_intr & d->rp2350_dma_inte[dma_irq]) lines |= 1u << (10u + dma_irq);
     if (d->rp2350_fifo_count[core] || d->rp2350_fifo_errors[core]) lines |= 1u << 25;
+    if (d->rp2350_doorbell[core]) lines |= 1u << 26;
     return lines;
 }
 static inline uint32_t rp2350_cached_interrupt_lines(rp2350_device_t *d, uint32_t core) {

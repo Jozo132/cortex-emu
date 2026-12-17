@@ -38,6 +38,7 @@ void emu_machine_destroy(emu_machine_t *m) {
     for (uint32_t i = 0; i < m->count; ++i) m->cpu[i].backend->destroy(m->cpu[i].state);
     for (uint32_t i = 0; i < m->regions; ++i)
         if (m->region[i].owned) free(m->region[i].ram);
+    if (m->owned_device && m->owned_device_free) m->owned_device_free(m->owned_device);
     free(m->region);
     free(m->cpu);
     free(m);
@@ -363,6 +364,41 @@ emu_result_t emu_machine_load_elf(emu_machine_t *m, const void *image, size_t si
         }
     if (!loaded) return EMU_INVALID;
     *out = info;
+    return EMU_OK;
+}
+
+emu_result_t emu_machine_load_uf2(emu_machine_t *m, const void *image, size_t size, uint32_t family_id, emu_image_info_t *out) {
+    if (!m || !image || !size || (size % 512u) != 0u) return EMU_INVALID;
+    const uint8_t *p = image;
+    size_t blocks = size / 512u;
+    uint64_t lowest = UINT64_MAX;
+    uint32_t detected_family = 0u;
+    int loaded = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (size_t i = 0; i < blocks; ++i) {
+            const uint8_t *b = p + i * 512u;
+            if (image_uint(b, 4, 0) != 0x0A324655u || image_uint(b + 4, 4, 0) != 0x9E5D5157u || image_uint(b + 508, 4, 0) != 0x0AB16F30u)
+                return EMU_INVALID;
+            uint32_t flags = (uint32_t)image_uint(b + 8, 4, 0);
+            uint32_t addr = (uint32_t)image_uint(b + 12, 4, 0);
+            uint32_t len = (uint32_t)image_uint(b + 16, 4, 0);
+            uint32_t fam = (flags & 0x00002000u) ? (uint32_t)image_uint(b + 28, 4, 0) : 0u;
+            if (flags & 0x00000001u) continue; /* NOT_MAIN_FLASH */
+            if (family_id && (!(flags & 0x00002000u) || fam != family_id)) return EMU_UNSUPPORTED;
+            if (!len || len > 476u) return EMU_INVALID;
+            uint8_t *dest = image_ram(m, addr, len);
+            if (!dest) return EMU_INVALID;
+            if (!loaded || addr < lowest) lowest = addr;
+            if (!detected_family) detected_family = fam;
+            loaded = 1;
+            if (pass) memcpy(dest, b + 32, len);
+        }
+    }
+    if (!loaded) return EMU_INVALID;
+    if (out) {
+        uint32_t arch = (detected_family == 0xE48BFF5Au) ? EMU_ARCH_RISCV : (detected_family == 0xE48BFF59u) ? EMU_ARCH_CORTEX_M : 0u;
+        *out = (emu_image_info_t){arch, 32u, 0u, lowest};
+    }
     return EMU_OK;
 }
 

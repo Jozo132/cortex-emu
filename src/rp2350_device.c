@@ -57,12 +57,44 @@ emu_result_t rp2350_sio_access(void *context, uint32_t core, emu_access_t op, ui
             uint32_t lock = 1u << ((address - 0xd0000100u) >> 2);
             *value = d->rp2350_spinlocks & lock ? 0 : lock;
             d->rp2350_spinlocks |= lock;
-        } else
+        } else if (address == 0xd0000180u || address == 0xd0000184u)
+            *value = d->rp2350_doorbell[core ^ 1u];
+        else if (address == 0xd0000188u || address == 0xd000018cu)
+            *value = d->rp2350_doorbell[core];
+        else if (address == 0xd00001a0u)
+            *value = d->rp2350_riscv_softirq & 3u;
+        else if (address == 0xd00001a4u)
+            *value = d->rp2350_mtime_ctrl & 0xFu;
+        else if (address == 0xd00001b0u)
+            *value = (uint32_t)d->rp2350_mtime;
+        else if (address == 0xd00001b4u)
+            *value = (uint32_t)(d->rp2350_mtime >> 32);
+        else if (address == 0xd00001b8u)
+            *value = (uint32_t)d->rp2350_mtimecmp[core];
+        else if (address == 0xd00001bcu)
+            *value = (uint32_t)(d->rp2350_mtimecmp[core] >> 32);
+        else
             return EMU_UNSUPPORTED;
         return EMU_OK;
     }
     if (op != EMU_WRITE) return EMU_INVALID;
-    if (address == 0xd0000050u)
+    if (address == 0xd0000010u)
+        d->rp2350_gpio_out = (uint32_t)*value & 0x3FFFFFFFu;
+    else if (address == 0xd0000018u)
+        d->rp2350_gpio_out |= (uint32_t)*value & 0x3FFFFFFFu;
+    else if (address == 0xd0000020u)
+        d->rp2350_gpio_out &= ~((uint32_t)*value & 0x3FFFFFFFu);
+    else if (address == 0xd0000028u)
+        d->rp2350_gpio_out ^= (uint32_t)*value & 0x3FFFFFFFu;
+    else if (address == 0xd0000030u)
+        d->rp2350_gpio_oe = (uint32_t)*value & 0x3FFFFFFFu;
+    else if (address == 0xd0000038u)
+        d->rp2350_gpio_oe |= (uint32_t)*value & 0x3FFFFFFFu;
+    else if (address == 0xd0000040u)
+        d->rp2350_gpio_oe &= ~((uint32_t)*value & 0x3FFFFFFFu);
+    else if (address == 0xd0000048u)
+        d->rp2350_gpio_oe ^= (uint32_t)*value & 0x3FFFFFFFu;
+    else if (address == 0xd0000050u)
         d->rp2350_fifo_errors[core] &= ~((uint32_t)*value & 12u);
     else if (address == 0xd0000054u) {
         uint32_t peer = core ^ 1u, count = d->rp2350_fifo_count[peer];
@@ -74,6 +106,27 @@ emu_result_t rp2350_sio_access(void *context, uint32_t core, emu_access_t op, ui
         }
     } else if (address >= 0xd0000100u && address < 0xd0000180u && !(address & 3u))
         d->rp2350_spinlocks &= ~(1u << ((address - 0xd0000100u) >> 2));
+    else if (address == 0xd0000180u)
+        d->rp2350_doorbell[core ^ 1u] |= (uint32_t)*value & 0xFFu;
+    else if (address == 0xd0000184u)
+        d->rp2350_doorbell[core ^ 1u] &= ~((uint32_t)*value & 0xFFu);
+    else if (address == 0xd0000188u)
+        d->rp2350_doorbell[core] |= (uint32_t)*value & 0xFFu;
+    else if (address == 0xd000018cu)
+        d->rp2350_doorbell[core] &= ~((uint32_t)*value & 0xFFu);
+    else if (address == 0xd00001a0u) {
+        uint32_t v = (uint32_t)*value;
+        d->rp2350_riscv_softirq = (d->rp2350_riscv_softirq | (v & 3u)) & ~((v >> 8) & 3u);
+    } else if (address == 0xd00001a4u)
+        d->rp2350_mtime_ctrl = (uint32_t)*value & 0xFu;
+    else if (address == 0xd00001b0u)
+        d->rp2350_mtime = (d->rp2350_mtime & UINT64_C(0xFFFFFFFF00000000)) | (uint32_t)*value;
+    else if (address == 0xd00001b4u)
+        d->rp2350_mtime = (d->rp2350_mtime & UINT64_C(0x00000000FFFFFFFF)) | ((uint64_t)(uint32_t)*value << 32);
+    else if (address == 0xd00001b8u)
+        d->rp2350_mtimecmp[core] = (d->rp2350_mtimecmp[core] & UINT64_C(0xFFFFFFFF00000000)) | (uint32_t)*value;
+    else if (address == 0xd00001bcu)
+        d->rp2350_mtimecmp[core] = (d->rp2350_mtimecmp[core] & UINT64_C(0x00000000FFFFFFFF)) | ((uint64_t)(uint32_t)*value << 32);
     else
         return EMU_UNSUPPORTED;
     return EMU_OK;
@@ -427,7 +480,7 @@ uint32_t rp2350_watchdog_tick_count(const rp2350_device_t *d) {
     return (divider - (uint32_t)(d->rp2350_watchdog_phase / sys_num % divider)) & 0x1ffu;
 }
 int rp2350_timed_active(const rp2350_device_t *d) {
-    return ((d->rp2350_ticks[2][0] | d->rp2350_ticks[3][0] | d->rp2350_ticks[4][0]) & 1u) ||
+    return ((d->rp2350_ticks[2][0] | d->rp2350_ticks[3][0] | d->rp2350_ticks[4][0]) & 1u) || (d->rp2350_mtime_ctrl & 1u) ||
            (!(d->rp2350_reset & (1u << 28)) && (d->rp2350_usb_regs[0x40 / 4] & 1u) && (d->rp2350_sie_ctrl & 0x10000u) &&
             (d->rp2350_usb_regs[0x50 / 4] & 0x10000u));
 }
@@ -468,6 +521,17 @@ void rp2350_advance_timers(rp2350_device_t *d, uint64_t cycles) {
             }
         }
         d->rp2350_timer_phase[timer] %= period;
+    }
+    if (d->rp2350_mtime_ctrl & 1u) {
+        if (d->rp2350_mtime_ctrl & 2u) {
+            d->rp2350_mtime += cycles;
+        } else {
+            uint32_t divisor = (d->rp2350_ticks[5][0] & 1u) ? (d->rp2350_ticks[5][1] ? d->rp2350_ticks[5][1] : 512u) : 1u;
+            uint64_t period = (uint64_t)sys_num * divisor;
+            d->rp2350_mtime_phase += cycles * sys_den;
+            d->rp2350_mtime += d->rp2350_mtime_phase / period;
+            d->rp2350_mtime_phase %= period;
+        }
     }
     if (rp2350_usb_addressed(d, d->rp2350_usb_regs[0])) {
         uint64_t period = (uint64_t)sys_num * 12000u;
@@ -691,12 +755,20 @@ int rp2350_register_read(rp2350_device_t *d, uint32_t core, uint64_t now, uint32
             return 1;
         }
     }
-    if (addr >= 0xd0000000u && addr < 0xd0000180u) {
+    if (addr >= 0xd0000000u && addr < 0xd0000200u) {
         uint64_t value = 0;
         if (rp2350_sio_access(d, core, EMU_READ, addr, 4, &value) == EMU_OK) {
             *out = (uint32_t)value;
             return 1;
         }
+    }
+    if (addr == 0x40060158u) {
+        *out = d->rp2350_archsel & 3u;
+        return 1;
+    }
+    if (addr == 0x4006015cu) {
+        *out = d->is_riscv_mode ? 3u : 0u;
+        return 1;
     }
     if (addr == 0x40020000u) {
         *out = d->rp2350_reset;
@@ -899,9 +971,13 @@ int rp2350_register_write(rp2350_device_t *d, uint32_t core, uint64_t now, uint3
         *scratch = rp2350_atomic_write(addr, *scratch, val);
         return 1;
     }
-    if (addr >= 0xd0000000u && addr < 0xd0000180u) {
+    if (addr >= 0xd0000000u && addr < 0xd0000200u) {
         uint64_t value = val;
         if (rp2350_sio_access(d, core, EMU_WRITE, addr, 4, &value) == EMU_OK) return 1;
+    }
+    if (normal == 0x40060158u) {
+        d->rp2350_archsel = rp2350_atomic_write(addr, d->rp2350_archsel, val) & 3u;
+        return 1;
     }
     if (normal >= 0x40028004u && normal <= 0x400280ecu && (normal & 7u) == 4u) {
         uint32_t *ctrl = &d->rp2350_gpio_ctrl[(normal - 0x40028004u) / 8];
@@ -1152,11 +1228,17 @@ int rp2350_register_write(rp2350_device_t *d, uint32_t core, uint64_t now, uint3
 
 void rp2350_device_reset(rp2350_device_t *d) {
     uint32_t mask = d->rp2350_gpio_external_mask, levels = d->rp2350_gpio_external_levels;
+    uint8_t rv_mode = d->is_riscv_mode;
+    uint32_t archsel = d->rp2350_archsel;
     /* ROM and its loaded flag survive a peripheral reset. */
     memset(d, 0, offsetof(rp2350_device_t, rp2350_rom));
     memset(d->rp2350_bootram, 0, sizeof(*d) - offsetof(rp2350_device_t, rp2350_bootram));
     d->rp2350_gpio_external_mask = mask;
     d->rp2350_gpio_external_levels = levels;
+    d->is_riscv_mode = rv_mode;
+    d->rp2350_archsel = archsel;
+    d->rp2350_mtimecmp[0] = UINT64_MAX;
+    d->rp2350_mtimecmp[1] = UINT64_MAX;
     rp2350_store32(d->rp2350_bootram, 0x3f8, 0x434f5254u);
     rp2350_store32(d->rp2350_bootram, 0x3fc, 0x45584d55u);
     d->rp2350_bootlocks = 0xffu;
@@ -1234,10 +1316,29 @@ static void device_advance(void *context, const emu_bus_t *bus, uint64_t ticks) 
 }
 static void device_reset(void *context) { rp2350_device_reset(context); }
 static void device_prepare_core(void *context, const emu_bus_t *bus, uint32_t core) {
+    rp2350_device_t *d = context;
     if (!bus->interrupt || core > 1) return;
-    uint32_t lines = rp2350_cached_interrupt_lines(context, core);
-    for (unsigned source = 0; lines; ++source, lines >>= 1)
-        if (lines & 1u) bus->interrupt(bus->context, core, source, 1);
+    uint32_t lines = rp2350_cached_interrupt_lines(d, core);
+    if (!d->is_riscv_mode) {
+        for (unsigned source = 0; lines; ++source, lines >>= 1)
+            if (lines & 1u) bus->interrupt(bus->context, core, source, 1);
+        return;
+    }
+    uint32_t changed = lines ^ d->prev_irq_lines[core];
+    for (unsigned source = 0; changed; ++source, changed >>= 1) {
+        if (changed & 1u) bus->interrupt(bus->context, core, source, (int)((lines >> source) & 1u));
+    }
+    d->prev_irq_lines[core] = lines;
+    uint8_t mtip = (d->rp2350_mtime >= d->rp2350_mtimecmp[core]) ? 1u : 0u;
+    if (mtip != d->prev_mtip[core]) {
+        d->prev_mtip[core] = mtip;
+        bus->interrupt(bus->context, core, EMU_RISCV_IRQ_MTIP, mtip);
+    }
+    uint8_t msip = (uint8_t)((d->rp2350_riscv_softirq >> core) & 1u);
+    if (msip != d->prev_msip[core]) {
+        d->prev_msip[core] = msip;
+        bus->interrupt(bus->context, core, EMU_RISCV_IRQ_MSIP, msip);
+    }
 }
 const emu_device_ops_t rp2350_device_ops = {.access = device_access,
                                             .reset = device_reset,
