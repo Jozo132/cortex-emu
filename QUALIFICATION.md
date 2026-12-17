@@ -120,3 +120,59 @@ this checkpoint.
     QEMU and full unmodified upstream vendor SDK (WCH EVT / ch32fun / Arduino
     CH32 / FreeRTOS / Zephyr) binary matrices remain open until those external
     reference tools and toolchains are provisioned in CI.
+
+# Milestone 4 qualification — ESP32-C3 and CH32V307VCT6
+
+## Architecture and coverage
+
+- **ESP32-C3 (`EMU_RISCV_MODEL_ESP32C3`, `src/esp_common.h`, `src/esp32c3_device.c`, `src/esp32c3.c`)**:
+  - RV32IMC + Zicsr + Zifencei + 16-region PMP + Espressif 31-line prioritized
+    INTC and custom performance/GPIO CSRs (`mpcer`/`mpcmr`/`mpccr`/`mcpu_gpio_*`);
+    unsupported extensions (`A`, `F`, `E`, `U`, `XW`, `Zcb`/`Zcmp`) are
+    explicitly rejected and fail closed in `decode_meta`.
+  - Complete memory map: 384 KiB internal ROM (`0x40000000`, explicit
+    `rom_missing` fault when unloaded), shared 400 KiB IRAM (`0x4037C000`) /
+    384 KiB DRAM (`0x3FC80000`) backing storage, 8 KiB RTC Fast Memory, and
+    64 KiB-page Flash MMU (`0x600C5000`) backing ICache (`0x42000000`) and
+    DCache (`0x3C000000`).
+  - Documented peripherals: `UART0/1`, `SPI0/1/2`, `GPIO` + GPIO Matrix +
+    `IO_MUX`, `RTC_CNTL`, `EFUSE`, `I2C0`, `RMT`, `LEDC`, `TIMG0/1`,
+    `SYSTIMER` (16 MHz), `RNG`, `TWAI` (CAN), `GDMA` (3 ch), `APB_SARADC` +
+    temp sensor, `USB_SERIAL_JTAG`, real FIPS-197 `AES-128`, real FIPS 180-4
+    `SHA-256`, `RSA`/`DS`/`HMAC`, `SYSTEM`, `INTERRUPT_CORE0` (62→31 matrix),
+    and reusable `esp_wifi_bt_t` virtual wireless interface (explicit
+    `0x80000000` error when unattached; virtual packet RX/TX when attached).
+- **CH32V307VCT6 (`EMU_RISCV_MODEL_QINGKE_V4F`, `src/ch32v307_device.c`, `src/ch32v307.c`)**:
+  - QingKe V4F RV32IMACF + Zicsr + Zifencei + XW + 104-IRQ PFIC (4-bit
+    priorities, 3-level HPE nesting, 4 VTF channels, 64-bit SysTick), full 32
+    integer + 32 single-precision floating-point registers (`fcsr`), and
+    configurable Flash/SRAM splits (256K/64K, 192K/128K, 224K/96K, 288K/32K).
+  - Documented peripherals: `GPIOA..E`, `AFIO`, `EXTI`, `RCC`, `FLASH`,
+    `DMA1/2` (7+11 ch), `TIM1..10`, `ADC1/2` (12-bit), `DAC` (2x 12-bit),
+    `USART1..3`/`UART4..8`, `SPI1..3`, `I2C1/2`, `CAN1/2`, `ETH` (MAC+MDIO),
+    `USBHD`/`OTG_FS`, `SDIO`, `DVP`, `FSMC`, `RTC`/`BKP`, IEEE `CRC-32`, `RNG`,
+    `IWDG`, `WWDG`, `PWR`, `PFIC`, and `SDI`.
+- **Inventories & WCET**: `coverage/riscv-instructions.json`,
+  `coverage/esp32c3-matrix.json`, `coverage/ch32v307-matrix.json`,
+  `discoverEsp32c3Vectors` in `scripts/wcet-engine.cjs`, and `esp32c3` /
+  `ch32v307` timing models in `scripts/wcet.cjs`.
+
+## Verification and limitations
+
+- **Native & WASM parity**: `tests/test_riscv.c` (C99 native, 8/8 pass) and
+  `tests/esp32c3.test.cjs` + `tests/ch32v307.test.cjs` (WASM + LLVM 21
+  `rv32imc_zicsr_zifencei` and `rv32imacf_zicsr_zifencei_xwchc`/`ilp32f` ELF
+  binaries) pass alongside full `npm test` with zero regressions across
+  Cortex-M, RP2350-RV, and CH32V003.
+- **Reusable Milestone 5 components**: `src/esp_common.h` (`esp_fifo_t`,
+  `esp_wifi_bt_t`, FIPS-197 AES-128, FIPS 180-4 SHA-256) is structured for
+  direct reuse by Milestone 5 Xtensa ESP32/ESP32-S3 device models.
+- **Remaining limitations**:
+  - ESP32-C3 and QingKe V4F timing models are classified `datasheet-estimated`
+    pending physical silicon probe calibration.
+  - Wi-Fi/BLE RF physical layer and proprietary ESP32-C3/CH32V307 mask ROM
+    binaries are not bundled; missing ROMs fault explicitly and unattached
+    wireless blocks report explicit error status.
+  - Independent Sail/Spike/QEMU differential conformance and unmodified
+    upstream ESP-IDF / WCH EVT full-SDK suites remain open until those
+    external toolchains/simulators are provisioned in CI.

@@ -11,6 +11,10 @@ set(SOURCES
     src/rp2350_rv.c
     src/ch32v003_device.c
     src/ch32v003.c
+    src/esp32c3_device.c
+    src/esp32c3.c
+    src/ch32v307_device.c
+    src/ch32v307.c
     src/backend_cortex_m.c
     src/backend_riscv.c
     src/cpu_riscv.c

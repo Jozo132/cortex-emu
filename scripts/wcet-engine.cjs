@@ -2013,6 +2013,30 @@ function discoverQingkeVectors(readMem, mtvec, { irqCount = 39, vtfIdr = 0, vtfA
     return vectors;
 }
 
+/**
+ * Discover ESP32-C3 vectored interrupt entries from mtvec (mode 1: base + 4*irq for CPU IRQs 1..31).
+ */
+function discoverEsp32c3Vectors(readMem, mtvec, { enabledMask = 0xfffffffe, isValidCodeAddr = null } = {}) {
+    const base = (mtvec & ~3) >>> 0;
+    const mode = mtvec & 3;
+    const vectors = [];
+    const valid = (addr) => (typeof isValidCodeAddr === 'function' ? Boolean(isValidCodeAddr(addr >>> 0)) : true);
+    if (mode === 1) {
+        for (let irq = 1; irq < 32; irq++) {
+            if (!((enabledMask >>> irq) & 1)) continue;
+            const slot = (base + 4 * irq) >>> 0;
+            const meta = decodeRiscv32Meta(readMem, slot);
+            const target = meta && meta.kind === 'branch' && meta.target ? (meta.target >>> 0) : slot;
+            if (valid(target)) {
+                vectors.push({ exception: irq, irq, slot, addr: target, source: 'esp32c3-mtvec-vectored' });
+            }
+        }
+    } else if (valid(base)) {
+        vectors.push({ exception: 0, irq: 0, slot: base, addr: base, source: 'esp32c3-mtvec-direct' });
+    }
+    return vectors;
+}
+
 module.exports = {
     INSN_CLASS,
     INSN_CLASS_NAMES,
@@ -2027,6 +2051,7 @@ module.exports = {
     decodeRiscv32Meta,
     decodeXtensaMeta,
     discoverQingkeVectors,
+    discoverEsp32c3Vectors,
     registerArchDecoder,
     getArchDecoder,
     createMachineDecoder,

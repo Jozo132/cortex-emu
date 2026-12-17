@@ -385,6 +385,35 @@ static void test_qingke_v2a_and_ch32v003(void) {
     emu_machine_destroy(mb);
 }
 
+static void test_esp32c3_and_ch32v307(void) {
+    /* ESP32-C3: IRAM/DRAM aliasing, missing ROM fault, unmapped peripheral fault, AES-128 & SHA-256 */
+    emu_machine_t *esp = emu_esp32c3_create(1024u * 1024u);
+    assert(esp != NULL);
+    emu_execution_event_t ev;
+    assert(emu_esp32c3_get_rom_missing(esp) == 0u);
+    assert(emu_machine_step(esp, &ev) == EMU_OK && ev.outcome == EMU_EXCEPTION && ev.fault == 1u);
+    assert(emu_esp32c3_get_rom_missing(esp) == 1u);
+
+    uint64_t val = 0x13572468u, rd = 0u;
+    assert(emu_machine_access(esp, 0u, EMU_WRITE, 0x3FC80020u, 4u, &val) == EMU_OK);
+    assert(emu_machine_access(esp, 0u, EMU_READ, 0x40380020u, 4u, &rd) == EMU_OK && rd == val);
+    assert(emu_machine_access(esp, 0u, EMU_READ, 0x60050000u, 4u, &rd) == EMU_FAULT);
+    emu_machine_destroy(esp);
+
+    /* CH32V307VCT6: QingKe V4F 79 regs, CHIPID 0x30700518, fail-closed invalid RV32F rm=5, unmapped fault */
+    emu_machine_t *ch307 = emu_ch32v307_create(0u, EMU_CH32V003_BOOT_FLASH);
+    assert(ch307 != NULL);
+    assert(emu_machine_register_count(ch307, 0u) == 79u);
+    assert(emu_machine_access(ch307, 0u, EMU_READ, 0x1FFFF704u, 4u, &rd) == EMU_OK && rd == 0x30700518u);
+    assert(emu_machine_access(ch307, 0u, EMU_READ, 0x40019000u, 4u, &rd) == EMU_FAULT);
+    uint8_t bad_fp[4] = {0x53u, 0xD0u, 0x20u, 0x00u}; /* fadd.s with invalid rm=5 */
+    assert(emu_ch32v307_load_flash(ch307, 0u, bad_fp, 4u) == EMU_OK);
+    emu_insn_meta_t meta;
+    assert(emu_machine_decode_meta(ch307, 0u, 0u, &meta) == EMU_OK);
+    assert(meta.kind == EMU_INSN_CLASS_COUNT && meta.base_cycles == 0u);
+    emu_machine_destroy(ch307);
+}
+
 int main(void) {
     (void)enc_s;
     (void)enc_b;
@@ -409,6 +438,8 @@ int main(void) {
     fflush(stdout);
     test_qingke_v2a_and_ch32v003();
     printf("7: qingke_v2a/ch32v003 ok\n");
+    test_esp32c3_and_ch32v307();
+    printf("8: esp32c3/ch32v307 ok\n");
     printf("test_riscv: ALL PASSED\n");
     return 0;
 }

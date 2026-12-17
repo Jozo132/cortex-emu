@@ -23,6 +23,18 @@ export class EmuMachine {
         if (!handle) throw Error("CH32V003 machine allocation failed");
         return new EmuMachine(exports, 48000000, handle);
     }
+    /** @param {Record<string, Function>} exports @param {number} [flashSize] */
+    static createEsp32c3(exports, flashSize = 4 * 1024 * 1024) {
+        const handle = exports.emu_esp32c3_create(flashSize);
+        if (!handle) throw Error("ESP32-C3 machine allocation failed");
+        return new EmuMachine(exports, 160000000, handle);
+    }
+    /** @param {Record<string, Function>} exports @param {number} [sramCfg] @param {number} [bootMode] */
+    static createCh32v307(exports, sramCfg = 0, bootMode = 0) {
+        const handle = exports.emu_ch32v307_create(sramCfg, bootMode);
+        if (!handle) throw Error("CH32V307 machine allocation failed");
+        return new EmuMachine(exports, 144000000, handle);
+    }
     destroy() {
         if (this.scratch) this.exports.emu_machine_scratch_destroy(this.scratch);
         this.scratch = 0;
@@ -225,6 +237,78 @@ export class EmuMachine {
     ch32ResetCount() { return this.exports.emu_ch32v003_get_reset_count(this.handle) >>> 0; }
     ch32BootRomMissing() { return Boolean(this.exports.emu_ch32v003_get_boot_rom_missing(this.handle)); }
     ch32Tim1Outputs() { return this.exports.emu_ch32v003_get_tim1_outputs(this.handle) >>> 0; }
+    /** @param {Uint8Array} bytes @param {number} architecture */
+    loadEspImage(bytes, architecture = 2) {
+        const ptr = this.exports.cortex_emu_image_scratch(bytes.length);
+        if (!ptr) throw Error("ESP image staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
+        const r = this.exports.emu_machine_load_esp(this.handle, ptr, bytes.length, architecture, this.scratch);
+        if (r) throw Error("ESP image load failed: " + r);
+        const v = this.view(), p = this.scratch;
+        return { architecture: v.getUint32(p, true), bits: v.getUint32(p + 4, true), bigEndian: Boolean(v.getUint32(p + 8, true)), entry: v.getBigUint64(p + 16, true) };
+    }
+    /** @param {Uint8Array} bytes */
+    loadEsp32c3Rom(bytes) {
+        const ptr = this.exports.cortex_emu_image_scratch(bytes.length);
+        if (!ptr) throw Error("ROM staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
+        const r = this.exports.emu_esp32c3_load_rom(this.handle, ptr, bytes.length);
+        if (r) throw Error("ESP32-C3 ROM load failed: " + r);
+    }
+    /** @param {number} offset @param {Uint8Array} bytes */
+    loadEsp32c3Flash(offset, bytes) {
+        const ptr = this.exports.cortex_emu_image_scratch(bytes.length);
+        if (!ptr) throw Error("Flash staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
+        const r = this.exports.emu_esp32c3_load_flash(this.handle, offset, ptr, bytes.length);
+        if (r) throw Error("ESP32-C3 flash load failed: " + r);
+    }
+    esp32c3RomMissing() { return Boolean(this.exports.emu_esp32c3_get_rom_missing(this.handle)); }
+    esp32c3SetGpioInput(mask, levels) { return this.exports.emu_esp32c3_set_gpio_input(this.handle, mask, levels); }
+    esp32c3GetGpioOutput() { return this.exports.emu_esp32c3_get_gpio_output(this.handle) >>> 0; }
+    esp32c3UartPushRx(idx, byte) { return this.exports.emu_esp32c3_uart_push_rx(this.handle, idx, byte & 0xff); }
+    esp32c3UartPopTx(idx) { return this.exports.emu_esp32c3_uart_pop_tx(this.handle, idx); }
+    esp32c3UsbJtagPushRx(byte) { return this.exports.emu_esp32c3_usb_jtag_push_rx(this.handle, byte & 0xff); }
+    esp32c3UsbJtagPopTx() { return this.exports.emu_esp32c3_usb_jtag_pop_tx(this.handle); }
+    esp32c3SetAdcChannel(ch, mv) { return this.exports.emu_esp32c3_set_adc_channel(this.handle, ch, mv); }
+    esp32c3WifiAttach(attached) { return this.exports.emu_esp32c3_wifi_attach(this.handle, Number(Boolean(attached))); }
+    /** @param {Uint8Array} pkt */
+    esp32c3WifiPushRx(pkt) {
+        const ptr = this.exports.cortex_emu_image_scratch(Math.max(1, pkt.length));
+        if (!ptr) throw Error("Wi-Fi staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, pkt.length).set(pkt);
+        return this.exports.emu_esp32c3_wifi_push_rx(this.handle, ptr, pkt.length);
+    }
+    esp32c3WifiPopTx(maxLen = 256) {
+        const ptr = this.exports.cortex_emu_image_scratch(maxLen);
+        if (!ptr) throw Error("Wi-Fi staging allocation failed");
+        const n = this.exports.emu_esp32c3_wifi_pop_tx(this.handle, ptr, maxLen);
+        if (n < 0) return null;
+        return new Uint8Array(this.exports.memory.buffer.slice(ptr, ptr + n));
+    }
+    /** @param {number} offset @param {Uint8Array} bytes */
+    loadCh32v307Flash(offset, bytes) {
+        const ptr = this.exports.cortex_emu_image_scratch(bytes.length);
+        if (!ptr) throw Error("Flash staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
+        const r = this.exports.emu_ch32v307_load_flash(this.handle, offset, ptr, bytes.length);
+        if (r) throw Error("CH32V307 flash load failed: " + r);
+    }
+    /** @param {Uint8Array} bytes */
+    loadCh32v307BootRom(bytes) {
+        const ptr = this.exports.cortex_emu_image_scratch(bytes.length);
+        if (!ptr) throw Error("Boot ROM staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
+        const r = this.exports.emu_ch32v307_load_boot_rom(this.handle, ptr, bytes.length);
+        if (r) throw Error("CH32V307 boot ROM load failed: " + r);
+    }
+    ch32v307BootRomMissing() { return Boolean(this.exports.emu_ch32v307_get_boot_rom_missing(this.handle)); }
+    ch32v307SetGpioInput(port, mask, levels) { return this.exports.emu_ch32v307_set_gpio_input(this.handle, port, mask, levels); }
+    ch32v307GetGpioOutput(port) { return this.exports.emu_ch32v307_get_gpio_output(this.handle, port) >>> 0; }
+    ch32v307SetAdcChannel(idx, ch, mv) { return this.exports.emu_ch32v307_set_adc_channel(this.handle, idx, ch, mv); }
+    ch32v307UartPushRx(idx, byte) { return this.exports.emu_ch32v307_uart_push_rx(this.handle, idx, byte & 0xff); }
+    ch32v307UartPopTx(idx) { return this.exports.emu_ch32v307_uart_pop_tx(this.handle, idx); }
+    ch32v307GetDacOutput(ch) { return this.exports.emu_ch32v307_get_dac_output(this.handle, ch) >>> 0; }
 }
 
 /** Architecture-independent dynamic WCET profiler over an EmuMachine WASM instance. */

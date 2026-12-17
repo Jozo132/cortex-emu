@@ -1,0 +1,1009 @@
+/* SPDX-License-Identifier: MIT */
+#include "ch32v307_device.h"
+#include "emu_machine_internal.h"
+#include <string.h>
+
+#define CH32V307_SNAP_MAGIC 0x43483337u
+#define CH32V307_SNAP_VERSION 1u
+
+static inline void ch307_irq(ch32v307_device_t *hw, uint32_t irq, int asserted) {
+    if (hw->cpu) riscv_cpu_interrupt(hw->cpu, irq, asserted);
+}
+
+static inline uint32_t ch307_pack(uint32_t v, uint32_t addr, unsigned width) {
+    uint32_t sh = (addr & 3u) * 8u;
+    uint32_t mask = (width == 1u) ? 0xFFu : (width == 2u) ? 0xFFFFu : 0xFFFFFFFFu;
+    return (v >> sh) & mask;
+}
+
+static uint32_t ch307_crc32_word(uint32_t crc, uint32_t data) {
+    crc ^= data;
+    for (unsigned i = 0u; i < 32u; ++i) crc = (crc & 0x80000000u) ? ((crc << 1) ^ 0x04C11DB7u) : (crc << 1);
+    return crc;
+}
+
+static uint32_t ch307_xorshift32(uint32_t *s) {
+    uint32_t x = *s ? *s : 0x3070A55Au;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *s = x;
+    return x;
+}
+
+void ch32v307_device_init(ch32v307_device_t *hw, uint8_t *flash, uint32_t flash_size, uint8_t *sram, uint32_t sram_size, uint8_t *boot_rom,
+                          uint32_t sram_cfg, uint32_t boot_mode) {
+    memset(hw, 0, sizeof(*hw));
+    hw->flash = flash;
+    hw->flash_size = flash_size;
+    hw->sram = sram;
+    hw->sram_size = sram_size;
+    hw->boot_rom = boot_rom;
+    hw->sram_cfg = sram_cfg & 3u;
+    hw->boot_mode = (boot_mode == EMU_CH32V003_BOOT_SYSTEM) ? EMU_CH32V003_BOOT_SYSTEM : EMU_CH32V003_BOOT_FLASH;
+    hw->uid[0] = 0x57434837u;
+    hw->uid[1] = 0x30700001u;
+    hw->uid[2] = 0x20260307u;
+    memset(hw->opt_bytes, 0xFF, sizeof(hw->opt_bytes));
+    hw->opt_bytes[0] = 0xA5u;
+    hw->opt_bytes[1] = 0x5Au;
+    hw->opt_bytes[2] = (uint8_t)(0x3Fu | ((hw->sram_cfg & 3u) << 6));
+    hw->opt_bytes[3] = (uint8_t)(~hw->opt_bytes[2]);
+    hw->rng_state = 0x307055AAu;
+    ch32v307_device_reset(hw, (1u << 27) | (1u << 26));
+}
+
+void ch32v307_device_reset(ch32v307_device_t *hw, uint32_t reset_flags) {
+    hw->rcc_ctlr = 0x00000083u; /* HSION | HSIRDY */
+    hw->rcc_cfgr0 = 0u;
+    hw->rcc_ahbpcenr = 0x14u;
+    hw->rcc_apb2pcenr = 0u;
+    hw->rcc_apb1pcenr = 0u;
+    hw->rcc_rstsckr = 0x03u | (reset_flags & 0xFE000000u);
+    hw->flash_actlr = 0u;
+    hw->flash_statr = 0u;
+    hw->flash_ctlr = (1u << 7) | (1u << 15);
+    for (unsigned p = 0u; p < 5u; ++p) {
+        hw->gpio[p].cfglr = 0x44444444u;
+        hw->gpio[p].cfghr = 0x44444444u;
+        hw->gpio[p].outdr = 0u;
+        hw->gpio[p].prev_indr = ch32v307_gpio_read_indr(hw, p);
+    }
+    hw->stk_ctlr = 0u;
+    hw->stk_sr = 0u;
+    hw->stk_cnt = 0u;
+    hw->stk_cmp = 0u;
+    memset(hw->tim, 0, sizeof(hw->tim));
+    for (unsigned i = 0u; i < 10u; ++i) hw->tim[i].atrlr = 0xFFFFu;
+    memset(hw->uart, 0, sizeof(hw->uart));
+    for (unsigned i = 0u; i < 8u; ++i) hw->uart[i].statr = 0x00C0u; /* TXE | TC */
+    for (unsigned i = 0u; i < 3u; ++i) hw->spi_statr[i] = 2u;
+    hw->crc_dr = 0xFFFFFFFFu;
+    hw->rng_sr = 1u; /* DRDY */
+    hw->iwdg_rldr = 0x0FFFu;
+    hw->iwdg_cnt = 0x0FFFu;
+    hw->wwdg_ctlr = 0x7Fu;
+    hw->wwdg_cfgr = 0x7Fu;
+}
+
+uint32_t ch32v307_gpio_read_indr(const ch32v307_device_t *hw, unsigned p) {
+    const ch32v307_gpio_t *g = &hw->gpio[p];
+    uint32_t indr = 0u;
+    for (unsigned pin = 0u; pin < 16u; ++pin) {
+        uint32_t bit = 1u << pin;
+        uint32_t reg = (pin < 8u) ? g->cfglr : g->cfghr;
+        uint32_t cfg = (reg >> ((pin & 7u) * 4u)) & 0xFu;
+        int lvl = 0;
+        if ((cfg & 3u) != 0u)
+            lvl = (g->outdr & bit) != 0u;
+        else if (g->ext_mask & bit)
+            lvl = (g->ext_levels & bit) != 0u;
+        else if (((cfg >> 2) & 3u) == 2u)
+            lvl = (g->outdr & bit) != 0u;
+        if (lvl) indr |= bit;
+    }
+    return indr;
+}
+
+void ch32v307_gpio_update_exti(ch32v307_device_t *hw, unsigned p) {
+    uint32_t cur = ch32v307_gpio_read_indr(hw, p);
+    uint32_t diff = cur ^ hw->gpio[p].prev_indr;
+    hw->gpio[p].prev_indr = cur;
+    for (unsigned line = 0u; line < 16u; ++line) {
+        uint32_t bit = 1u << line;
+        if (!(diff & bit)) continue;
+        unsigned sel = (hw->afio_exticr[line >> 2] >> ((line & 3u) * 4u)) & 0xFu;
+        if (sel != p) continue;
+        int rise = (cur & bit) != 0u;
+        if ((rise && (hw->exti_rtenr & bit)) || (!rise && (hw->exti_ftenr & bit))) {
+            if (hw->exti_evenr & bit) riscv_qingke_signal_event(hw->cpu);
+            if (hw->exti_intenr & bit) {
+                hw->exti_intfr |= bit;
+                uint32_t irq = (line < 5u) ? (CH32V307_IRQ_EXTI0 + line) : (line < 10u) ? 39u : 56u;
+                ch307_irq(hw, irq, 1);
+            }
+        }
+    }
+}
+
+static void ch307_dma_exec(ch32v307_device_t *hw, ch32v307_dma_ch_t *c, uint32_t *intfr, unsigned ch, uint32_t base_irq) {
+    if (!hw->machine || !(c->cfgr & 1u) || !c->cntr) return;
+    const emu_bus_t *bus = &hw->machine->bus;
+    unsigned ps = 1u << ((c->cfgr >> 8) & 3u), ms = 1u << ((c->cfgr >> 10) & 3u);
+    if (ps > 4u) ps = 4u;
+    if (ms > 4u) ms = 4u;
+    int m2p = (c->cfgr & (1u << 4)) != 0u, pinc = (c->cfgr & (1u << 6)) != 0u, minc = (c->cfgr & (1u << 7)) != 0u;
+    while (c->cntr > 0u) {
+        uint64_t val = 0u;
+        emu_result_t r1 = bus->access(bus->context, 0u, EMU_READ, m2p ? c->maddr : c->paddr, m2p ? ms : ps, &val);
+        emu_result_t r2 = (r1 == EMU_OK) ? bus->access(bus->context, 0u, EMU_WRITE, m2p ? c->paddr : c->maddr, m2p ? ps : ms, &val) : r1;
+        if (r1 != EMU_OK || r2 != EMU_OK) break;
+        if (pinc) c->paddr += ps;
+        if (minc) c->maddr += ms;
+        c->cntr--;
+    }
+    *intfr |= (3u << ((ch & 7u) * 4u));
+    if (c->cfgr & 2u) ch307_irq(hw, base_irq + ch, 1);
+}
+
+static emu_result_t ch307_access_flash(ch32v307_device_t *hw, emu_access_t op, uint32_t addr, unsigned width, uint64_t *value) {
+    uint32_t off = (addr >= CH32V307_FLASH_BASE) ? (addr - CH32V307_FLASH_BASE) : addr;
+    if (addr < hw->flash_size && hw->boot_mode == EMU_CH32V003_BOOT_SYSTEM) {
+        if (!hw->boot_rom_loaded) {
+            hw->boot_rom_missing = 1u;
+            return EMU_FAULT;
+        }
+        if (op == EMU_WRITE || off + width > CH32V307_BOOT_ROM_SIZE) return EMU_FAULT;
+        uint64_t v = 0u;
+        for (unsigned i = 0u; i < width; ++i) v |= (uint64_t)hw->boot_rom[off + i] << (8u * i);
+        *value = v;
+        return EMU_OK;
+    }
+    if (off + width > hw->flash_size) return EMU_FAULT;
+    if (op != EMU_WRITE) {
+        uint64_t v = 0u;
+        for (unsigned i = 0u; i < width; ++i) v |= (uint64_t)hw->flash[off + i] << (8u * i);
+        *value = v;
+        return EMU_OK;
+    }
+    if (hw->flash_ctlr & (1u << 7)) return EMU_FAULT;
+    if (hw->flash_ctlr & 1u) {
+        for (unsigned i = 0u; i < width; ++i) hw->flash[off + i] &= (uint8_t)(*value >> (8u * i));
+        hw->flash_statr |= (1u << 5);
+        return EMU_OK;
+    }
+    return EMU_FAULT;
+}
+
+static emu_result_t ch307_access_sysinfo(ch32v307_device_t *hw, emu_access_t op, uint32_t addr, unsigned width, uint64_t *value) {
+    if (addr >= CH32V307_BOOT_ROM_BASE && addr < CH32V307_BOOT_ROM_BASE + CH32V307_BOOT_ROM_SIZE) {
+        if (!hw->boot_rom_loaded) {
+            hw->boot_rom_missing = 1u;
+            return EMU_FAULT;
+        }
+        if (op == EMU_WRITE) return EMU_FAULT;
+        uint32_t off = addr - CH32V307_BOOT_ROM_BASE;
+        uint64_t v = 0u;
+        for (unsigned i = 0u; i < width; ++i) v |= (uint64_t)hw->boot_rom[off + i] << (8u * i);
+        *value = v;
+        return EMU_OK;
+    }
+    if (addr >= CH32V307_OPT_BASE && addr < CH32V307_OPT_BASE + CH32V307_OPT_SIZE) {
+        uint32_t off = addr - CH32V307_OPT_BASE;
+        if (op != EMU_WRITE) {
+            uint64_t v = 0u;
+            for (unsigned i = 0u; i < width; ++i) v |= (uint64_t)hw->opt_bytes[off + i] << (8u * i);
+            *value = v;
+            return EMU_OK;
+        }
+        return EMU_FAULT;
+    }
+    if (op == EMU_WRITE) return EMU_FAULT;
+    uint32_t v = 0u;
+    switch (addr & ~3u) {
+        case 0x1FFFF704u: v = 0x30700518u; break; /* CH32V307VCT6 CHIPID */
+        case 0x1FFFF7E0u: v = hw->flash_size >> 10; break;
+        case 0x1FFFF7E8u: v = hw->uid[0]; break;
+        case 0x1FFFF7ECu: v = hw->uid[1]; break;
+        case 0x1FFFF7F0u: v = hw->uid[2]; break;
+        default: return EMU_FAULT;
+    }
+    *value = ch307_pack(v, addr, width);
+    return EMU_OK;
+}
+
+static int ch307_tim_index(uint32_t base) {
+    switch (base) {
+        case 0x40012C00u: return 0; /* TIM1 */
+        case 0x40000000u: return 1; /* TIM2 */
+        case 0x40000400u: return 2; /* TIM3 */
+        case 0x40000800u: return 3; /* TIM4 */
+        case 0x40000C00u: return 4; /* TIM5 */
+        case 0x40001000u: return 5; /* TIM6 */
+        case 0x40001400u: return 6; /* TIM7 */
+        case 0x40013400u: return 7; /* TIM8 */
+        case 0x40014C00u: return 8; /* TIM9 */
+        case 0x40015000u: return 9; /* TIM10 */
+        default: return -1;
+    }
+}
+
+static int ch307_uart_index(uint32_t base) {
+    switch (base) {
+        case 0x40013800u: return 0; /* USART1 */
+        case 0x40004400u: return 1; /* USART2 */
+        case 0x40004800u: return 2; /* USART3 */
+        case 0x40004C00u: return 3; /* UART4 */
+        case 0x40005000u: return 4; /* UART5 */
+        case 0x40015400u: return 5; /* UART6 */
+        case 0x40015800u: return 6; /* UART7 */
+        case 0x40015C00u: return 7; /* UART8 */
+        default: return -1;
+    }
+}
+
+static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, uint32_t addr, unsigned width, uint64_t *value) {
+    uint32_t base = addr & 0xFFFFFC00u;
+    uint32_t off = addr & 0x000003FFu;
+    uint32_t reg = off & ~3u;
+
+    /* TIM1..TIM10 */
+    int tidx = ch307_tim_index(base);
+    if (tidx >= 0) {
+        ch32v307_tim_t *t = &hw->tim[tidx];
+        if (op == EMU_READ) {
+            uint32_t v = 0u;
+            switch (reg) {
+                case 0x00u: v = t->ctlr1; break;
+                case 0x04u: v = t->ctlr2; break;
+                case 0x08u: v = t->smcfgr; break;
+                case 0x0Cu: v = t->dmaintenr; break;
+                case 0x10u: v = t->intfr; break;
+                case 0x18u: v = t->chctlr1; break;
+                case 0x1Cu: v = t->chctlr2; break;
+                case 0x20u: v = t->ccer; break;
+                case 0x24u: v = t->cnt & 0xFFFFu; break;
+                case 0x28u: v = t->psc & 0xFFFFu; break;
+                case 0x2Cu: v = t->atrlr & 0xFFFFu; break;
+                case 0x30u: v = t->rptcr & 0xFFu; break;
+                case 0x34u:
+                case 0x38u:
+                case 0x3Cu:
+                case 0x40u: v = t->ccr[(reg - 0x34u) >> 2] & 0xFFFFu; break;
+                case 0x44u: v = t->bdtr; break;
+                default: v = 0u; break;
+            }
+            *value = ch307_pack(v, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        switch (reg) {
+            case 0x00u: t->ctlr1 = wv & 0x03FFu; break;
+            case 0x04u: t->ctlr2 = wv & 0xFFFFu; break;
+            case 0x08u: t->smcfgr = wv & 0xFFFFu; break;
+            case 0x0Cu: t->dmaintenr = wv & 0x7FFFu; break;
+            case 0x10u: t->intfr &= wv; break;
+            case 0x14u:
+                if (wv & 1u) {
+                    t->cnt = 0u;
+                    t->psc_acc = 0u;
+                }
+                break;
+            case 0x18u: t->chctlr1 = wv & 0xFFFFu; break;
+            case 0x1Cu: t->chctlr2 = wv & 0xFFFFu; break;
+            case 0x20u: t->ccer = wv & 0xFFFFu; break;
+            case 0x24u: t->cnt = wv & 0xFFFFu; break;
+            case 0x28u: t->psc = wv & 0xFFFFu; break;
+            case 0x2Cu: t->atrlr = wv & 0xFFFFu; break;
+            case 0x30u: t->rptcr = wv & 0xFFu; break;
+            case 0x34u:
+            case 0x38u:
+            case 0x3Cu:
+            case 0x40u: t->ccr[(reg - 0x34u) >> 2] = wv & 0xFFFFu; break;
+            case 0x44u: t->bdtr = wv & 0xFFFFu; break;
+            default: break;
+        }
+        return EMU_OK;
+    }
+
+    /* USART1..3 + UART4..8 */
+    int uidx = ch307_uart_index(base);
+    if (uidx >= 0) {
+        ch32v307_uart_t *u = &hw->uart[uidx];
+        if (op == EMU_READ) {
+            uint32_t v = 0u;
+            if (reg == 0x00u)
+                v = u->statr;
+            else if (reg == 0x04u) {
+                v = u->rx_dr;
+                u->statr &= ~(1u << 5);
+                if (u->rx_count > 0u) {
+                    u->rx_dr = u->rx_fifo[u->rx_tail];
+                    u->rx_tail = (u->rx_tail + 1u) % CH32V307_FIFO_SIZE;
+                    u->rx_count--;
+                    u->statr |= (1u << 5);
+                }
+            } else if (reg == 0x08u)
+                v = u->brr;
+            else if (reg == 0x0Cu)
+                v = u->ctlr1;
+            else if (reg == 0x10u)
+                v = u->ctlr2;
+            else if (reg == 0x14u)
+                v = u->ctlr3;
+            *value = ch307_pack(v, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x00u)
+            u->statr &= (wv | 0xFF9Fu);
+        else if (reg == 0x04u) {
+            if (u->tx_count < CH32V307_FIFO_SIZE) {
+                u->tx_fifo[u->tx_head] = (uint8_t)(wv & 0xFFu);
+                u->tx_head = (u->tx_head + 1u) % CH32V307_FIFO_SIZE;
+                u->tx_count++;
+            }
+            u->statr |= 0xC0u;
+        } else if (reg == 0x08u)
+            u->brr = wv & 0xFFFFu;
+        else if (reg == 0x0Cu)
+            u->ctlr1 = wv & 0x3FFFu;
+        else if (reg == 0x10u)
+            u->ctlr2 = wv & 0x7FFFu;
+        else if (reg == 0x14u)
+            u->ctlr3 = wv & 0x07FFu;
+        return EMU_OK;
+    }
+
+    /* GPIOA..E (0x40010800..0x40011800) */
+    if (base >= 0x40010800u && base <= 0x40011800u) {
+        unsigned p = (base - 0x40010800u) >> 10;
+        ch32v307_gpio_t *g = &hw->gpio[p];
+        if (op == EMU_READ) {
+            uint32_t v = (reg == 0x00u)   ? g->cfglr
+                         : (reg == 0x04u) ? g->cfghr
+                         : (reg == 0x08u) ? ch32v307_gpio_read_indr(hw, p)
+                         : (reg == 0x0Cu) ? (g->outdr & 0xFFFFu)
+                                          : g->lckr;
+            *value = ch307_pack(v, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x00u)
+            g->cfglr = wv;
+        else if (reg == 0x04u)
+            g->cfghr = wv;
+        else if (reg == 0x0Cu)
+            g->outdr = wv & 0xFFFFu;
+        else if (reg == 0x10u)
+            g->outdr = (g->outdr & ~((wv >> 16) & 0xFFFFu)) | (wv & 0xFFFFu);
+        else if (reg == 0x14u)
+            g->outdr &= ~(wv & 0xFFFFu);
+        else if (reg == 0x18u)
+            g->lckr = wv;
+        ch32v307_gpio_update_exti(hw, p);
+        return EMU_OK;
+    }
+
+    /* AFIO (0x40010000) & EXTI (0x40010400) */
+    if (base == 0x40010000u) {
+        if (op == EMU_READ) {
+            uint32_t v = (reg == 0x04u)                  ? hw->afio_pcfr1
+                         : (reg >= 0x08u && reg < 0x18u) ? hw->afio_exticr[(reg - 0x08u) >> 2]
+                         : (reg == 0x1Cu)                ? hw->afio_pcfr2
+                                                         : 0u;
+            *value = ch307_pack(v, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x04u)
+            hw->afio_pcfr1 = wv;
+        else if (reg >= 0x08u && reg < 0x18u)
+            hw->afio_exticr[(reg - 0x08u) >> 2] = wv;
+        else if (reg == 0x1Cu)
+            hw->afio_pcfr2 = wv;
+        return EMU_OK;
+    }
+    if (base == 0x40010400u) {
+        if (op == EMU_READ) {
+            uint32_t v = (reg == 0x00u)   ? hw->exti_intenr
+                         : (reg == 0x04u) ? hw->exti_evenr
+                         : (reg == 0x08u) ? hw->exti_rtenr
+                         : (reg == 0x0Cu) ? hw->exti_ftenr
+                         : (reg == 0x14u) ? hw->exti_intfr
+                                          : 0u;
+            *value = ch307_pack(v, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x00u)
+            hw->exti_intenr = wv;
+        else if (reg == 0x04u)
+            hw->exti_evenr = wv;
+        else if (reg == 0x08u)
+            hw->exti_rtenr = wv;
+        else if (reg == 0x0Cu)
+            hw->exti_ftenr = wv;
+        else if (reg == 0x10u) {
+            hw->exti_intfr |= wv;
+            if (wv & 1u) ch307_irq(hw, CH32V307_IRQ_EXTI0, 1);
+        } else if (reg == 0x14u)
+            hw->exti_intfr &= ~wv;
+        return EMU_OK;
+    }
+
+    /* ADC1 (0x40012400) & ADC2 (0x40012800) */
+    if (base == 0x40012400u || base == 0x40012800u) {
+        ch32v307_adc_t *a = &hw->adc[base == 0x40012800u ? 1u : 0u];
+        if (op == EMU_READ) {
+            uint32_t v = (reg == 0x00u)                   ? a->statr
+                         : (reg == 0x04u)                 ? a->ctlr1
+                         : (reg == 0x08u)                 ? a->ctlr2
+                         : (reg >= 0x2Cu && reg <= 0x34u) ? a->rsqr[(reg - 0x2Cu) >> 2]
+                         : (reg == 0x4Cu)                 ? a->rdatar
+                                                          : 0u;
+            if (reg == 0x4Cu) a->statr &= ~2u;
+            *value = ch307_pack(v, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x00u)
+            a->statr &= wv;
+        else if (reg == 0x04u)
+            a->ctlr1 = wv;
+        else if (reg == 0x08u) {
+            a->ctlr2 = wv & ~((1u << 2) | (1u << 3) | (1u << 22));
+            if (wv & (1u << 22)) {
+                unsigned ch = a->rsqr[2] & 0x1Fu;
+                uint32_t mv = ch < 18u ? a->ch_mv[ch] : 0u;
+                if (mv > 3300u) mv = 3300u;
+                a->rdatar = (mv * 4095u + 1650u) / 3300u;
+                a->statr |= 2u;
+                if (a->ctlr1 & (1u << 5)) ch307_irq(hw, CH32V307_IRQ_ADC1_2, 1);
+            }
+        } else if (reg >= 0x2Cu && reg <= 0x34u)
+            a->rsqr[(reg - 0x2Cu) >> 2] = wv;
+        return EMU_OK;
+    }
+
+    /* DAC (0x40007400) */
+    if (base == 0x40007400u) {
+        if (op == EMU_READ) {
+            uint32_t v = (reg == 0x00u) ? hw->dac_ctlr : (reg == 0x2Cu) ? hw->dac_dor[0] : (reg == 0x30u) ? hw->dac_dor[1] : 0u;
+            *value = ch307_pack(v, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x00u)
+            hw->dac_ctlr = wv;
+        else if (reg == 0x08u) {
+            hw->dac_dhr[0] = wv & 0xFFFu;
+            hw->dac_dor[0] = hw->dac_dhr[0];
+        } else if (reg == 0x14u) {
+            hw->dac_dhr[1] = wv & 0xFFFu;
+            hw->dac_dor[1] = hw->dac_dhr[1];
+        } else if (reg == 0x20u) {
+            hw->dac_dor[0] = wv & 0xFFFu;
+            hw->dac_dor[1] = (wv >> 16) & 0xFFFu;
+        }
+        return EMU_OK;
+    }
+
+    /* DMA1 (0x40020000) & DMA2 (0x40020400) */
+    if (base == 0x40020000u || base == 0x40020400u) {
+        int is2 = (base == 0x40020400u);
+        uint32_t *intfr = is2 ? &hw->dma2_intfr : &hw->dma1_intfr;
+        ch32v307_dma_ch_t *chs = is2 ? hw->dma2 : hw->dma1;
+        unsigned nch = is2 ? 11u : 7u;
+        if (op == EMU_READ) {
+            uint32_t v = 0u;
+            if (reg == 0x00u)
+                v = *intfr;
+            else if (reg >= 0x08u && reg < 0x08u + nch * 0x14u) {
+                unsigned c = (reg - 0x08u) / 0x14u, co = (reg - 0x08u) % 0x14u;
+                v = (co == 0u) ? chs[c].cfgr : (co == 4u) ? chs[c].cntr : (co == 8u) ? chs[c].paddr : chs[c].maddr;
+            }
+            *value = ch307_pack(v, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x04u)
+            *intfr &= ~wv;
+        else if (reg >= 0x08u && reg < 0x08u + nch * 0x14u) {
+            unsigned c = (reg - 0x08u) / 0x14u, co = (reg - 0x08u) % 0x14u;
+            if (co == 0u) {
+                chs[c].cfgr = wv;
+                if ((wv & 1u) && (wv & (1u << 14)))
+                    ch307_dma_exec(hw, &chs[c], intfr, c, is2 ? CH32V307_IRQ_DMA2_CH1 : CH32V307_IRQ_DMA1_CH1);
+            } else if (co == 4u) {
+                chs[c].cntr = wv & 0xFFFFu;
+                chs[c].reload_cntr = wv & 0xFFFFu;
+            } else if (co == 8u)
+                chs[c].paddr = wv;
+            else if (co == 12u)
+                chs[c].maddr = wv;
+        }
+        return EMU_OK;
+    }
+
+    /* RCC (0x40021000) */
+    if (base == 0x40021000u) {
+        if (op == EMU_READ) {
+            uint32_t v = (reg == 0x00u)   ? hw->rcc_ctlr
+                         : (reg == 0x04u) ? hw->rcc_cfgr0
+                         : (reg == 0x08u) ? hw->rcc_intr
+                         : (reg == 0x14u) ? hw->rcc_ahbpcenr
+                         : (reg == 0x18u) ? hw->rcc_apb2pcenr
+                         : (reg == 0x1Cu) ? hw->rcc_apb1pcenr
+                         : (reg == 0x20u) ? hw->rcc_bdctlr
+                         : (reg == 0x24u) ? hw->rcc_rstsckr
+                         : (reg == 0x2Cu) ? hw->rcc_cfgr2
+                                          : 0u;
+            *value = ch307_pack(v, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x00u) {
+            hw->rcc_ctlr = wv;
+            if (wv & 1u) hw->rcc_ctlr |= 2u;
+            if (wv & (1u << 16)) hw->rcc_ctlr |= (1u << 17);
+            if (wv & (1u << 24)) hw->rcc_ctlr |= (1u << 25);
+        } else if (reg == 0x04u)
+            hw->rcc_cfgr0 = (wv & ~(3u << 2)) | ((wv & 3u) << 2);
+        else if (reg == 0x14u)
+            hw->rcc_ahbpcenr = wv;
+        else if (reg == 0x18u)
+            hw->rcc_apb2pcenr = wv;
+        else if (reg == 0x1Cu)
+            hw->rcc_apb1pcenr = wv;
+        else if (reg == 0x20u)
+            hw->rcc_bdctlr = wv;
+        else if (reg == 0x24u) {
+            if (wv & (1u << 24)) hw->rcc_rstsckr &= ~0xFE000000u;
+        } else if (reg == 0x2Cu)
+            hw->rcc_cfgr2 = wv;
+        return EMU_OK;
+    }
+
+    /* FLASH controller (0x40022000) */
+    if (base == 0x40022000u) {
+        if (op == EMU_READ) {
+            uint32_t v = (reg == 0x00u)   ? hw->flash_actlr
+                         : (reg == 0x0Cu) ? hw->flash_statr
+                         : (reg == 0x10u) ? hw->flash_ctlr
+                         : (reg == 0x14u) ? hw->flash_addr
+                         : (reg == 0x1Cu) ? ((uint32_t)hw->opt_bytes[2] << 2)
+                         : (reg == 0x20u) ? 0xFFFFFFFFu
+                                          : 0u;
+            *value = ch307_pack(v, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x00u) {
+            hw->flash_actlr = wv & 7u;
+            if (hw->cpu) hw->cpu->qk_flash_ws = wv & 3u;
+        } else if (reg == 0x04u) {
+            if (wv == 0x45670123u)
+                hw->flash_key_state = 1u;
+            else if (hw->flash_key_state == 1u && wv == 0xCDEF89ABu) {
+                hw->flash_ctlr &= ~(1u << 7);
+                hw->flash_key_state = 0u;
+            } else
+                hw->flash_key_state = 0u;
+        } else if (reg == 0x0Cu)
+            hw->flash_statr &= ~wv;
+        else if (reg == 0x10u) {
+            if (wv & (1u << 7)) hw->flash_ctlr |= (1u << 7);
+            hw->flash_ctlr = (hw->flash_ctlr & (1u << 7)) | (wv & ~(1u << 7));
+            if ((wv & (1u << 6)) && (hw->flash_ctlr & 2u) && !(hw->flash_ctlr & (1u << 7))) {
+                uint32_t poff = (hw->flash_addr >= CH32V307_FLASH_BASE ? hw->flash_addr - CH32V307_FLASH_BASE : hw->flash_addr) & ~0xFFFu;
+                if (poff + 4096u <= hw->flash_size) memset(hw->flash + poff, 0xFF, 4096u);
+                hw->flash_statr |= (1u << 5);
+            }
+        } else if (reg == 0x14u)
+            hw->flash_addr = wv;
+        return EMU_OK;
+    }
+
+    /* CRC (0x40023000) */
+    if (base == 0x40023000u) {
+        if (op == EMU_READ) {
+            *value = ch307_pack(reg == 0x00u ? hw->crc_dr : reg == 0x04u ? hw->crc_idr : 0u, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x00u)
+            hw->crc_dr = ch307_crc32_word(hw->crc_dr, wv);
+        else if (reg == 0x04u)
+            hw->crc_idr = wv & 0xFFu;
+        else if (reg == 0x08u && (wv & 1u))
+            hw->crc_dr = 0xFFFFFFFFu;
+        return EMU_OK;
+    }
+
+    /* CAN1 (0x40006400) & CAN2 (0x40006800) */
+    if (base == 0x40006400u || base == 0x40006800u) {
+        unsigned c = (base == 0x40006800u) ? 1u : 0u;
+        if (op == EMU_READ) {
+            uint32_t v = (reg == 0x00u)    ? hw->can_ctlr[c]
+                         : (reg == 0x04u)  ? hw->can_statr[c]
+                         : (reg == 0x08u)  ? (hw->can_tstatr[c] | (7u << 26))
+                         : (reg == 0x0Cu)  ? hw->can_rfifo0[c]
+                         : (reg == 0x1B0u) ? hw->can_rxmir[c]
+                         : (reg == 0x1B4u) ? hw->can_rxmdtr[c]
+                         : (reg == 0x1B8u) ? hw->can_rxmdlr[c]
+                         : (reg == 0x1BCu) ? hw->can_rxmdhr[c]
+                                           : 0u;
+            *value = ch307_pack(v, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x00u) {
+            hw->can_ctlr[c] = wv;
+            hw->can_statr[c] = (wv & 1u) ? 1u : 0u;
+        } else if (reg == 0x0Cu && (wv & (1u << 5)))
+            hw->can_rfifo0[c] &= ~3u;
+        else if (reg == 0x180u) {
+            hw->can_txmir[c] = wv;
+            if (wv & 1u) { /* TXRQ -> loopback copy to RX FIFO 0 */
+                hw->can_rxmir[c] = wv & ~1u;
+                hw->can_rxmdtr[c] = hw->can_txmdtr[c];
+                hw->can_rxmdlr[c] = hw->can_txmdlr[c];
+                hw->can_rxmdhr[c] = hw->can_txmdhr[c];
+                hw->can_rfifo0[c] = 1u;
+                hw->can_tstatr[c] |= 3u;
+            }
+        } else if (reg == 0x184u)
+            hw->can_txmdtr[c] = wv;
+        else if (reg == 0x188u)
+            hw->can_txmdlr[c] = wv;
+        else if (reg == 0x18Cu)
+            hw->can_txmdhr[c] = wv;
+        return EMU_OK;
+    }
+
+    /* SPI1 (0x40013000), SPI2 (0x40003800), SPI3 (0x40003C00) */
+    if (base == 0x40013000u || base == 0x40003800u || base == 0x40003C00u) {
+        unsigned s = (base == 0x40013000u) ? 0u : (base == 0x40003800u) ? 1u : 2u;
+        if (op == EMU_READ) {
+            uint32_t v = (reg == 0x00u)   ? hw->spi_ctlr1[s]
+                         : (reg == 0x04u) ? hw->spi_ctlr2[s]
+                         : (reg == 0x08u) ? hw->spi_statr[s]
+                         : (reg == 0x0Cu) ? hw->spi_dr[s]
+                         : (reg == 0x1Cu) ? hw->spi_i2scfgr[s]
+                                          : 0u;
+            if (reg == 0x0Cu) hw->spi_statr[s] &= ~1u;
+            *value = ch307_pack(v, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x00u)
+            hw->spi_ctlr1[s] = wv;
+        else if (reg == 0x04u)
+            hw->spi_ctlr2[s] = wv;
+        else if (reg == 0x0Cu) {
+            hw->spi_dr[s] = wv & 0xFFFFu;
+            hw->spi_statr[s] |= 3u;
+        } else if (reg == 0x1Cu)
+            hw->spi_i2scfgr[s] = wv;
+        return EMU_OK;
+    }
+
+    /* I2C1 (0x40005400) & I2C2 (0x40005800) */
+    if (base == 0x40005400u || base == 0x40005800u) {
+        unsigned i = (base == 0x40005800u) ? 1u : 0u;
+        if (op == EMU_READ) {
+            uint32_t v = (reg == 0x00u)   ? hw->i2c_ctlr1[i]
+                         : (reg == 0x04u) ? hw->i2c_ctlr2[i]
+                         : (reg == 0x10u) ? hw->i2c_dr[i]
+                         : (reg == 0x14u) ? hw->i2c_star1[i]
+                         : (reg == 0x18u) ? hw->i2c_star2[i]
+                                          : 0u;
+            *value = ch307_pack(v, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x00u)
+            hw->i2c_ctlr1[i] = wv;
+        else if (reg == 0x04u)
+            hw->i2c_ctlr2[i] = wv;
+        else if (reg == 0x10u) {
+            hw->i2c_dr[i] = wv & 0xFFu;
+            hw->i2c_star1[i] |= 0x84u;
+        }
+        return EMU_OK;
+    }
+
+    /* RTC (0x40002800), WWDG (0x40002C00), IWDG (0x40003000), BKP (0x40006C00), PWR (0x40007000) */
+    if (base == 0x40002800u) {
+        if (op == EMU_READ) {
+            uint32_t v = (reg == 0x04u)   ? (hw->rtc_ctlrl | (1u << 5))
+                         : (reg == 0x18u) ? (hw->rtc_cnt >> 16)
+                         : (reg == 0x1Cu) ? (hw->rtc_cnt & 0xFFFFu)
+                                          : 0u;
+            *value = ch307_pack(v, off, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x04u)
+            hw->rtc_ctlrl = wv;
+        else if (reg == 0x18u)
+            hw->rtc_cnt = (hw->rtc_cnt & 0xFFFFu) | ((wv & 0xFFFFu) << 16);
+        else if (reg == 0x1Cu)
+            hw->rtc_cnt = (hw->rtc_cnt & 0xFFFF0000u) | (wv & 0xFFFFu);
+        return EMU_OK;
+    }
+    if (base == 0x40002C00u || base == 0x40003000u || base == 0x40006C00u || base == 0x40007000u) {
+        if (base == 0x40006C00u) {
+            unsigned idx = (reg >= 0x04u && reg < 0xACu) ? ((reg - 0x04u) >> 2) : 42u;
+            if (op == EMU_READ)
+                *value = ch307_pack(idx < 42u ? hw->bkp_data[idx] : 0u, off, width);
+            else if (idx < 42u)
+                hw->bkp_data[idx] = (uint32_t)*value & 0xFFFFu;
+            return EMU_OK;
+        }
+        if (op == EMU_READ)
+            *value = ch307_pack(base == 0x40007000u ? hw->pwr_ctlr : 0u, off, width);
+        else if (base == 0x40007000u && reg == 0x00u)
+            hw->pwr_ctlr = (uint32_t)*value;
+        return EMU_OK;
+    }
+
+    /* SDIO (0x40018000), USBHS (0x40023400), ETH (0x40028000..0x400293FF) */
+    if (base == 0x40018000u) {
+        if (op == EMU_READ)
+            *value = ch307_pack(reg == 0x00u   ? hw->sdio_power
+                                : reg == 0x04u ? hw->sdio_clkcr
+                                : reg == 0x34u ? hw->sdio_sta
+                                               : 0u,
+                                off, width);
+        else if (reg == 0x00u)
+            hw->sdio_power = (uint32_t)*value;
+        else if (reg == 0x04u)
+            hw->sdio_clkcr = (uint32_t)*value;
+        else if (reg == 0x0Cu) {
+            hw->sdio_cmd = (uint32_t)*value;
+            hw->sdio_sta |= (1u << 7);
+        }
+        return EMU_OK;
+    }
+    if (base == 0x40023400u || (addr >= 0x50000000u && addr < 0x50040000u)) {
+        if (op == EMU_READ)
+            *value = ch307_pack(reg == 0x00u ? hw->usb_ctrl : reg == 0x04u ? hw->usb_int_fg : hw->usb_dev_addr, off, width);
+        else if (reg == 0x00u)
+            hw->usb_ctrl = (uint32_t)*value;
+        else if (reg == 0x04u)
+            hw->usb_int_fg &= ~(uint32_t)*value;
+        else if (reg == 0x08u)
+            hw->usb_dev_addr = (uint32_t)*value & 0x7Fu;
+        return EMU_OK;
+    }
+    if (addr >= 0x40028000u && addr < 0x40029400u) {
+        uint32_t eo = (addr - 0x40028000u) & ~3u;
+        if (op == EMU_READ) {
+            uint32_t v = (eo == 0x0000u)   ? hw->eth_maccr
+                         : (eo == 0x0010u) ? (hw->eth_macmiiar & ~1u)
+                         : (eo == 0x0014u) ? hw->eth_macmiidr
+                         : (eo == 0x1000u) ? (hw->eth_dmabmr & ~1u)
+                         : (eo == 0x1014u) ? hw->eth_dmasr
+                                           : 0u;
+            *value = ch307_pack(v, addr, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (eo == 0x0000u)
+            hw->eth_maccr = wv;
+        else if (eo == 0x0010u) {
+            hw->eth_macmiiar = wv & ~1u;
+            if ((wv & 1u) && !(wv & 2u)) hw->eth_macmiidr = 0x782Du; /* PHY link-up status */
+        } else if (eo == 0x0014u)
+            hw->eth_macmiidr = wv & 0xFFFFu;
+        else if (eo == 0x1000u)
+            hw->eth_dmabmr = wv & ~1u;
+        else if (eo == 0x1014u)
+            hw->eth_dmasr &= ~wv;
+        return EMU_OK;
+    }
+
+    /* DVP (0x50050000), RNG (0x50060800), FSMC (0xA0000000) */
+    if (base == 0x50050000u) {
+        if (op == EMU_READ)
+            *value = ch307_pack(reg == 0x00u ? hw->dvp_cr0 : reg == 0x04u ? hw->dvp_cr1 : hw->dvp_status, off, width);
+        else if (reg == 0x00u)
+            hw->dvp_cr0 = (uint32_t)*value;
+        else if (reg == 0x04u)
+            hw->dvp_cr1 = (uint32_t)*value;
+        return EMU_OK;
+    }
+    if (base == 0x50060800u) {
+        if (op == EMU_READ) {
+            uint32_t v = (reg == 0x00u) ? hw->rng_cr : (reg == 0x04u) ? hw->rng_sr : ch307_xorshift32(&hw->rng_state);
+            *value = ch307_pack(v, off, width);
+            return EMU_OK;
+        }
+        if (reg == 0x00u) hw->rng_cr = (uint32_t)*value;
+        return EMU_OK;
+    }
+    if (addr >= 0xA0000000u && addr < 0xA0001000u) {
+        if (op == EMU_READ)
+            *value = ch307_pack(reg < 0x20u ? hw->fsmc_bcr[reg >> 3] : 0u, off, width);
+        else if (reg < 0x20u)
+            hw->fsmc_bcr[reg >> 3] = (uint32_t)*value;
+        return EMU_OK;
+    }
+
+    /* Unmapped CH32V307 peripheral address: fault explicitly (no silent stubs). */
+    return EMU_FAULT;
+}
+
+static emu_result_t ch307_access_core_priv(ch32v307_device_t *hw, emu_access_t op, uint32_t addr, unsigned width, uint64_t *value) {
+    if (addr >= 0xE000E000u && addr < 0xE000F000u)
+        return hw->cpu ? riscv_qingke_pfic_access(hw->cpu, op, addr - 0xE000E000u, width, value) : EMU_FAULT;
+    if (addr >= 0xE000F000u && addr < 0xE000F100u) {
+        uint32_t reg = (addr - 0xE000F000u) & ~3u;
+        if (op == EMU_READ) {
+            uint32_t v = (reg == 0x00u)   ? hw->stk_ctlr
+                         : (reg == 0x04u) ? hw->stk_sr
+                         : (reg == 0x08u) ? (uint32_t)hw->stk_cnt
+                         : (reg == 0x0Cu) ? (uint32_t)(hw->stk_cnt >> 32)
+                         : (reg == 0x10u) ? (uint32_t)hw->stk_cmp
+                         : (reg == 0x14u) ? (uint32_t)(hw->stk_cmp >> 32)
+                                          : 0u;
+            *value = ch307_pack(v, addr, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (reg == 0x00u) {
+            hw->stk_ctlr = wv;
+            ch307_irq(hw, CH32V307_IRQ_SW, (wv & (1u << 31)) != 0u);
+        } else if (reg == 0x04u) {
+            hw->stk_sr = wv & 1u;
+            if (!hw->stk_sr) ch307_irq(hw, CH32V307_IRQ_SYSTICK, 0);
+        } else if (reg == 0x08u)
+            hw->stk_cnt = (hw->stk_cnt & UINT64_C(0xFFFFFFFF00000000)) | wv;
+        else if (reg == 0x0Cu)
+            hw->stk_cnt = (hw->stk_cnt & 0xFFFFFFFFu) | ((uint64_t)wv << 32);
+        else if (reg == 0x10u)
+            hw->stk_cmp = (hw->stk_cmp & UINT64_C(0xFFFFFFFF00000000)) | wv;
+        else if (reg == 0x14u)
+            hw->stk_cmp = (hw->stk_cmp & 0xFFFFFFFFu) | ((uint64_t)wv << 32);
+        return EMU_OK;
+    }
+    if (addr >= 0xE0000000u && addr < 0xE0000100u) {
+        uint32_t reg = (addr - 0xE0000000u) & ~3u;
+        if (op == EMU_READ) {
+            *value = ch307_pack(reg == 0xF4u ? hw->dm_data0 : reg == 0xF8u ? hw->dm_data1 : 0u, addr, width);
+            return EMU_OK;
+        }
+        if (reg == 0xF4u)
+            hw->dm_data0 = (uint32_t)*value;
+        else if (reg == 0xF8u)
+            hw->dm_data1 = (uint32_t)*value;
+        return EMU_OK;
+    }
+    return EMU_FAULT;
+}
+
+static emu_result_t ch307_mmio_access(void *ctx, uint32_t core, emu_access_t op, uint64_t address, unsigned width, uint64_t *value) {
+    (void)core;
+    ch32v307_device_t *hw = ctx;
+    if (!hw || !value || address > UINT32_MAX) return EMU_FAULT;
+    uint32_t addr = (uint32_t)address;
+    if (addr < hw->flash_size || (addr >= CH32V307_FLASH_BASE && addr < CH32V307_FLASH_BASE + hw->flash_size))
+        return ch307_access_flash(hw, op, addr, width, value);
+    if (addr >= CH32V307_BOOT_ROM_BASE && addr < 0x20000000u) return ch307_access_sysinfo(hw, op, addr, width, value);
+    if (addr >= 0xE0000000u && addr < 0xE0010000u) return ch307_access_core_priv(hw, op, addr, width, value);
+    if ((addr >= 0x40000000u && addr < 0x40040000u) || (addr >= 0x50000000u && addr < 0x50070000u) ||
+        (addr >= 0xA0000000u && addr < 0xA0001000u))
+        return ch307_access_periph(hw, op, addr, width, value);
+    return EMU_FAULT;
+}
+
+static void ch307_advance_bus(void *ctx, const emu_bus_t *bus, uint64_t elapsed_ticks) {
+    (void)bus;
+    ch32v307_device_t *hw = ctx;
+    if (!hw || !elapsed_ticks) return;
+
+    /* 64-bit QingKe V4F SysTick */
+    if (hw->stk_ctlr & 1u) {
+        uint32_t div = (hw->stk_ctlr & 4u) ? 1u : 8u;
+        uint64_t tot = (uint64_t)hw->stk_div_acc + elapsed_ticks;
+        uint64_t steps = tot / div;
+        hw->stk_div_acc = (uint32_t)(tot % div);
+        if (steps > 0u) {
+            hw->stk_cnt += steps;
+            if (hw->stk_cmp > 0u && hw->stk_cnt >= hw->stk_cmp) {
+                hw->stk_sr |= 1u;
+                if (hw->stk_ctlr & 2u) ch307_irq(hw, CH32V307_IRQ_SYSTICK, 1);
+                if (hw->stk_ctlr & 8u) hw->stk_cnt %= hw->stk_cmp;
+            }
+        }
+    }
+
+    /* Advance enabled TIM1..TIM10 */
+    static const uint32_t tim_irqs[10] = {CH32V307_IRQ_TIM1_UP, CH32V307_IRQ_TIM2, 45u, 46u, 66u,
+                                          CH32V307_IRQ_TIM6,    CH32V307_IRQ_TIM7, 60u, 85u, 89u};
+    for (unsigned i = 0u; i < 10u; ++i) {
+        ch32v307_tim_t *t = &hw->tim[i];
+        if (!(t->ctlr1 & 1u)) continue;
+        uint32_t div = (t->psc & 0xFFFFu) + 1u;
+        uint64_t tot = (uint64_t)t->psc_acc + elapsed_ticks;
+        uint64_t steps = tot / div;
+        t->psc_acc = (uint32_t)(tot % div);
+        if (!steps) continue;
+        uint32_t arr = t->atrlr & 0xFFFFu;
+        if (t->cnt + steps > arr) {
+            t->intfr |= 1u;
+            if (t->dmaintenr & 1u) ch307_irq(hw, tim_irqs[i], 1);
+            t->cnt = arr ? (uint32_t)((t->cnt + steps) % (arr + 1u)) : 0u;
+        } else {
+            t->cnt += (uint32_t)steps;
+        }
+    }
+}
+
+static void ch307_reset_cb(void *ctx) {
+    ch32v307_device_t *hw = ctx;
+    if (hw) ch32v307_device_reset(hw, 1u << 26);
+}
+
+typedef struct {
+    uint32_t magic, version;
+    ch32v307_device_t dev;
+} ch307_snap_t;
+
+static emu_result_t ch307_save_cb(const void *ctx, void *buf, size_t *size) {
+    const ch32v307_device_t *hw = ctx;
+    if (!hw || !size) return EMU_INVALID;
+    if (!buf) {
+        *size = sizeof(ch307_snap_t);
+        return EMU_OK;
+    }
+    if (*size != sizeof(ch307_snap_t)) return EMU_INVALID;
+    ch307_snap_t s = {CH32V307_SNAP_MAGIC, CH32V307_SNAP_VERSION, *hw};
+    s.dev.machine = NULL;
+    s.dev.cpu = NULL;
+    s.dev.flash = NULL;
+    s.dev.sram = NULL;
+    s.dev.boot_rom = NULL;
+    memcpy(buf, &s, sizeof(s));
+    return EMU_OK;
+}
+
+static emu_result_t ch307_restore_cb(void *ctx, const void *buf, size_t size) {
+    ch32v307_device_t *hw = ctx;
+    if (!hw || !buf || size != sizeof(ch307_snap_t)) return EMU_INVALID;
+    ch307_snap_t s;
+    memcpy(&s, buf, sizeof(s));
+    if (s.magic != CH32V307_SNAP_MAGIC || s.version != CH32V307_SNAP_VERSION) return EMU_INVALID;
+    emu_machine_t *m = hw->machine;
+    emu_riscv_cpu_t *cpu = hw->cpu;
+    uint8_t *fl = hw->flash, *sr = hw->sram, *br = hw->boot_rom;
+    *hw = s.dev;
+    hw->machine = m;
+    hw->cpu = cpu;
+    hw->flash = fl;
+    hw->sram = sr;
+    hw->boot_rom = br;
+    return EMU_OK;
+}
+
+const emu_device_ops_t ch32v307_device_ops = {
+    .access = ch307_mmio_access,
+    .reset = ch307_reset_cb,
+    .advance = NULL,
+    .save = ch307_save_cb,
+    .restore = ch307_restore_cb,
+    .advance_bus = ch307_advance_bus,
+    .prepare_core = NULL,
+};
+
+const emu_device_ops_t ch32v307_flash_ops = {
+    .access = ch307_mmio_access,
+    .reset = NULL,
+    .advance = NULL,
+    .save = NULL,
+    .restore = NULL,
+    .advance_bus = NULL,
+    .prepare_core = NULL,
+};

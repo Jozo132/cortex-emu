@@ -41,6 +41,39 @@
       "pipelineStages": 2,
       "timingCalibration": "datasheet-estimated",
       "siliconQualification": "offline-verified-pending-physical-probe"
+    },
+    "qingke-v4f": {
+      "modelId": 4,
+      "targetDevice": "ch32v307vct6",
+      "abi": "ilp32f",
+      "gprs": 32,
+      "fprs": 32,
+      "misa": "0x40801125",
+      "enabledExtensions": ["I", "M", "A", "F", "C", "Zicsr", "Zifencei", "Xwchc", "QingKe-PFIC"],
+      "excludedExtensions": ["D", "E", "U", "S", "Zcb", "Zcmp"],
+      "pmpRegions": 4,
+      "externalIrqs": 104,
+      "priorityLevels": 16,
+      "hpeDepth": 3,
+      "vtfChannels": 4,
+      "pipelineStages": 3,
+      "timingCalibration": "datasheet-estimated",
+      "siliconQualification": "offline-verified-pending-physical-probe"
+    },
+    "esp32c3": {
+      "modelId": 5,
+      "targetDevice": "esp32-c3",
+      "abi": "ilp32",
+      "gprs": 32,
+      "misa": "0x40001104",
+      "enabledExtensions": ["I", "M", "C", "Zicsr", "Zifencei", "PMP", "ESP-INTC"],
+      "excludedExtensions": ["A", "F", "D", "E", "U", "S", "Xwchc", "Zcb", "Zcmp"],
+      "pmpRegions": 16,
+      "externalIrqs": 31,
+      "priorityLevels": 15,
+      "pipelineStages": 4,
+      "timingCalibration": "datasheet-estimated",
+      "siliconQualification": "offline-verified-pending-physical-probe"
     }
   },
   "extensions": {
