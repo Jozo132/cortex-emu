@@ -76,6 +76,9 @@ static void test_lx106_core_density_and_gating(void) {
     emit24(iram, &off, xt_rrr(0u, 6u, 2u, 15u, 0u, 4u));
     /* 24-bit ADDX4 a7, a3, a2 (op0=0, op1=0, op2=10, r=7, s=3, t=2) => 23*4 + 100 = 192 */
     emit24(iram, &off, xt_rrr(0u, 2u, 3u, 7u, 0u, 10u));
+    /* GNU Xtensa encodings for ISYNC, RSYNC, ESYNC, DSYNC, MEMW and EXTW. */
+    const uint32_t sync[] = {0x002000u, 0x002010u, 0x002020u, 0x002030u, 0x0020c0u, 0x0020d0u};
+    for (size_t i = 0; i < sizeof(sync) / sizeof(sync[0]); ++i) emit24(iram, &off, sync[i]);
     /* 24-bit ENTRY a1, 32 (Windowed instruction — MUST TRAP as IllegalInstruction on LX106!) */
     size_t entry_off = off;
     emit24(iram, &off, xt_entry(1u, 32u));
@@ -101,7 +104,12 @@ static void test_lx106_core_density_and_gating(void) {
     assert(read_reg(m, 0u, 6u) == 25u);
     assert(read_reg(m, 0u, 7u) == 192u);
 
-    /* 7th instruction: ENTRY on LX106 must raise exception/trap */
+    for (size_t i = 0; i < sizeof(sync) / sizeof(sync[0]); ++i) {
+        assert(emu_machine_step(m, &ev) == EMU_OK);
+        assert(ev.outcome == EMU_INSN && ev.length == 3u);
+    }
+
+    /* ENTRY on LX106 must raise an illegal-instruction exception. */
     assert(emu_machine_step(m, &ev) == EMU_OK);
     assert(ev.outcome == EMU_EXCEPTION || ev.outcome == EMU_TRAP);
     assert(read_reg(m, 0u, 21u) == 0u); /* EXCCAUSE = 0 (IllegalInstruction) */

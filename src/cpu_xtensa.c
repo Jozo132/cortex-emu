@@ -324,7 +324,7 @@ static int xt_classify(uint32_t pc, uint32_t insn, uint32_t len, uint32_t featur
                     }
                 }
                 if (r == 2u) { /* SYNC: ISYNC/RSYNC/ESYNC/DSYNC/EXCW/MEMW/EXTW/NOP */
-                    if (t == 0u && (s <= 3u || s == 8u || s == 12u || s == 13u || s == 15u)) {
+                    if (s == 0u && (t <= 3u || t == 8u || t == 12u || t == 13u || t == 15u)) {
                         out->kind = EMU_INSN_ALU;
                         out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
                         out->base_cycles = 1u;
