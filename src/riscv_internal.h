@@ -99,6 +99,34 @@
 #define RV_CSR_H3_MSLEEP 0xBF0u
 #define RV_CSR_H3_DMDATA0 0xBFFu
 
+/* QingKe V2A/V3/V4 custom CSRs (WCH QingKe Processor Manuals) */
+#define RV_CSR_DSCRATCH1 0x7B3u
+#define RV_CSR_QK_GINTENR 0x800u  /* Global Interrupt Enable (alias of mstatus MIE/MPIE) */
+#define RV_CSR_QK_INTSYSCR 0x804u /* Interrupt System Control: HWSTKEN[0], INESTEN[1], EABIEN[2], PMTCFG[5:4] */
+#define RV_CSR_QK_CORECFGR 0xBC0u /* Core Configuration Register */
+#define RV_CSR_QK_CGCR 0xBC1u     /* Core General Control Register */
+
+/* QingKe INTSYSCR bits */
+#define RV_QK_INTSYSCR_HWSTKEN (1u << 0)
+#define RV_QK_INTSYSCR_INESTEN (1u << 1)
+#define RV_QK_INTSYSCR_EABIEN (1u << 2)
+
+/* QingKe PFIC SCTLR bits */
+#define RV_QK_SCTLR_SLEEPONEXIT (1u << 1)
+#define RV_QK_SCTLR_SLEEPDEEP (1u << 2)
+#define RV_QK_SCTLR_WFITOWFE (1u << 3)
+#define RV_QK_SCTLR_SEVONPEND (1u << 4)
+#define RV_QK_SCTLR_SETEVENT (1u << 5)
+#define RV_QK_SCTLR_SYSRESET (1u << 31)
+
+/* QingKe architectural limits (configurable per V2A/V3/V4 generation) */
+#define RV_QK_MAX_IRQS 64u
+#define RV_QK_V2A_IRQS 39u /* CH32V003: IRQ 0..38 (SPI1 = 38) */
+#define RV_QK_MAX_HPE_DEPTH 4u
+#define RV_QK_MAX_VTF 4u
+#define RV_QK_V2A_HPE_DEPTH 2u
+#define RV_QK_V2A_VTF_COUNT 2u
+
 /* RP2350 Hazard3 architectural constants */
 #define RV_H3_MVENDORID 0x00000913u
 #define RV_H3_MARCHID 0x0000001Bu
@@ -120,13 +148,23 @@
 
 /* Snapshot format version */
 #define RV_SNAPSHOT_MAGIC 0x52563332u
-#define RV_SNAPSHOT_VERSION 1u
+#define RV_SNAPSHOT_VERSION 2u
+
+/* QingKe Hardware Prologue/Epilogue (HPE) stack frame (supports RV32E and RV32I). */
+typedef struct {
+    uint32_t gpr[16]; /* x1, x5..x7, x10..x15 (RV32E: 10 regs) + x16..x17, x28..x31 (RV32I: +6 regs) */
+    uint32_t mepc;
+    uint32_t mstatus;
+    uint32_t irq_num;
+    uint32_t prio;
+} rv_qk_hpe_frame_t;
 
 typedef struct {
     /* Configuration (immutable after create) */
     emu_cpu_config_t config;
     const emu_bus_t *bus;
     uint32_t core;
+    uint32_t num_gprs; /* 16 for RV32E, 32 for RV32I */
     uint32_t num_pmp;
     uint32_t num_ext_irqs;
     uint32_t mvendorid;
@@ -170,6 +208,7 @@ typedef struct {
     uint32_t dcsr;
     uint32_t dpc;
     uint32_t dscratch0;
+    uint32_t dscratch1;
 
     /* Hazard3 Xh3irq state (up to 64 external interrupts, 16 priority levels) */
     uint32_t h3_meie[2];
@@ -180,7 +219,34 @@ typedef struct {
     uint32_t h3_msleep;
     uint32_t h3_dmdata0;
 
-    /* Generic external IRQ line when Xh3irq is absent */
+    /* QingKe V2A/V3/V4 processor & PFIC state */
+    uint32_t qk_intsyscr;
+    uint32_t qk_corecfgr;
+    uint32_t qk_cgcr;
+    uint32_t qk_pfic_ienr[2];
+    uint32_t qk_pfic_ipr[2];
+    uint32_t qk_pfic_iactr[2];
+    uint8_t qk_pfic_iprior[RV_QK_MAX_IRQS];
+    uint32_t qk_pfic_ithresdr;
+    uint32_t qk_pfic_vtfidr;
+    uint32_t qk_pfic_vtfaddr[RV_QK_MAX_VTF];
+    uint32_t qk_pfic_sctlr;
+    uint32_t qk_max_hpe_depth;
+    uint32_t qk_num_vtf;
+    uint32_t qk_prio_bits; /* 2 for V2A (bits [7:6]), 4 for V3/V4 */
+    uint32_t qk_hpe_depth;
+    uint32_t qk_nest_depth;
+    uint32_t qk_active_irq[RV_QK_MAX_HPE_DEPTH];
+    uint32_t qk_active_prio[RV_QK_MAX_HPE_DEPTH];
+    uint32_t qk_active_hpe[RV_QK_MAX_HPE_DEPTH];
+    rv_qk_hpe_frame_t qk_hpe_stack[RV_QK_MAX_HPE_DEPTH];
+    uint32_t qk_event_flag;
+    uint32_t qk_flash_ws;
+    uint32_t qk_sysreset_req;
+    uint32_t qk_sdi_dmdata0;
+    uint32_t qk_sdi_dmdata1;
+
+    /* Generic external IRQ line when Xh3irq / PFIC is absent */
     uint32_t ext_irq_line;
     /* Event flag for Hazard3 h3.block / h3.unblock power hints */
     uint32_t h3_event_flag;
@@ -200,5 +266,8 @@ emu_result_t riscv_cpu_step(emu_riscv_cpu_t *cpu, emu_execution_event_t *event);
 emu_result_t riscv_cpu_interrupt(emu_riscv_cpu_t *cpu, uint32_t source, int asserted);
 void riscv_cpu_memory_written(emu_riscv_cpu_t *cpu, uint64_t address, unsigned width);
 emu_result_t riscv_decode_meta(const emu_riscv_cpu_t *cpu, const emu_bus_t *bus, uint64_t address, emu_insn_meta_t *out);
+/* QingKe PFIC MMIO register access (offset 0x000..0xFFF relative to 0xE000E000). */
+emu_result_t riscv_qingke_pfic_access(emu_riscv_cpu_t *cpu, emu_access_t op, uint32_t offset, unsigned width, uint64_t *value);
+void riscv_qingke_signal_event(emu_riscv_cpu_t *cpu);
 
 #endif

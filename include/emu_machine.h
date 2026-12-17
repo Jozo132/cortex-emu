@@ -20,6 +20,9 @@ extern "C" {
 /* RISC-V processor models and architectural extension flags. */
 #define EMU_RISCV_MODEL_GENERIC 0u
 #define EMU_RISCV_MODEL_HAZARD3 1u
+#define EMU_RISCV_MODEL_QINGKE_V2A 2u
+#define EMU_RISCV_MODEL_QINGKE_V3 3u
+#define EMU_RISCV_MODEL_QINGKE_V4 4u
 #define EMU_RISCV_FEATURE_M (1u << 0)
 #define EMU_RISCV_FEATURE_A (1u << 1)
 #define EMU_RISCV_FEATURE_F (1u << 2)
@@ -38,13 +41,27 @@ extern "C" {
 #define EMU_RISCV_FEATURE_XH3IRQ (1u << 15)
 #define EMU_RISCV_FEATURE_XH3PMPM (1u << 16)
 #define EMU_RISCV_FEATURE_XH3POWER (1u << 17)
-#define EMU_RISCV_FEATURE_ALL_MASK ((1u << 18) - 1u)
+#define EMU_RISCV_FEATURE_E (1u << 18)
+#define EMU_RISCV_FEATURE_XW (1u << 19)
+#define EMU_RISCV_FEATURE_QINGKE_PFIC (1u << 20)
+#define EMU_RISCV_FEATURE_ALL_MASK ((1u << 21) - 1u)
 /* Exact RP2350 Hazard3 feature set: RV32IMAC + Zicsr + Zifencei + Zba/Zbb/Zbs/Zbkb + Zcb/Zcmp + U/PMP + Xh3*. No F/D. */
 #define EMU_RISCV_HAZARD3_FEATURES                                                                                                         \
     (EMU_RISCV_FEATURE_M | EMU_RISCV_FEATURE_A | EMU_RISCV_FEATURE_C | EMU_RISCV_FEATURE_ZICSR | EMU_RISCV_FEATURE_ZIFENCEI |              \
      EMU_RISCV_FEATURE_ZBA | EMU_RISCV_FEATURE_ZBB | EMU_RISCV_FEATURE_ZBS | EMU_RISCV_FEATURE_ZBKB | EMU_RISCV_FEATURE_ZCB |              \
      EMU_RISCV_FEATURE_ZCMP | EMU_RISCV_FEATURE_U | EMU_RISCV_FEATURE_PMP | EMU_RISCV_FEATURE_XH3BEXTM | EMU_RISCV_FEATURE_XH3IRQ |        \
      EMU_RISCV_FEATURE_XH3PMPM | EMU_RISCV_FEATURE_XH3POWER)
+/* Exact CH32V003 QingKe V2A feature set: RV32EC + Zicsr + XW (Xwchc) + QingKe PFIC/HPE/VTF. No M/A/F/U/PMP. */
+#define EMU_RISCV_QINGKE_V2A_FEATURES                                                                                                      \
+    (EMU_RISCV_FEATURE_E | EMU_RISCV_FEATURE_C | EMU_RISCV_FEATURE_ZICSR | EMU_RISCV_FEATURE_XW | EMU_RISCV_FEATURE_QINGKE_PFIC)
+/* CH32V003 package variants. */
+#define EMU_CH32V003_PKG_F4P6 0u /* TSSOP20: 18 GPIOs (CHIPID 0x00300500) */
+#define EMU_CH32V003_PKG_F4U6 1u /* QFN20:   18 GPIOs (CHIPID 0x00310500) */
+#define EMU_CH32V003_PKG_A4M6 2u /* SOP16:   14 GPIOs (CHIPID 0x00320500) */
+#define EMU_CH32V003_PKG_J4M6 3u /* SOP8:     6 GPIOs (CHIPID 0x00330500) */
+/* CH32V003 boot modes. */
+#define EMU_CH32V003_BOOT_FLASH 0u
+#define EMU_CH32V003_BOOT_SYSTEM 1u
 /* Core-local RISC-V interrupt sources passed to emu_machine_interrupt (0..511 are external IRQ lines). */
 #define EMU_RISCV_IRQ_MSIP 0x80000003u
 #define EMU_RISCV_IRQ_MTIP 0x80000007u
@@ -237,6 +254,22 @@ emu_machine_t *emu_rp2350_rv_create(uint32_t flash_size, uint32_t entry0, uint32
 emu_result_t emu_rp2350_rv_load_rom(emu_machine_t *, const void *, size_t);
 emu_result_t emu_rp2350_rv_start_core1(emu_machine_t *, uint32_t entry);
 emu_result_t emu_rp2350_rv_set_gpio_external(emu_machine_t *, uint32_t mask, uint32_t levels);
+/* Production CH32V003 machine setup (QingKe V2A RV32EC + XW + PFIC + full peripheral model). */
+emu_machine_t *emu_ch32v003_create(uint32_t package_variant, uint32_t boot_mode);
+emu_result_t emu_ch32v003_load_flash(emu_machine_t *, uint32_t offset, const void *, size_t);
+emu_result_t emu_ch32v003_load_boot_rom(emu_machine_t *, const void *, size_t);
+emu_result_t emu_ch32v003_set_boot_mode(emu_machine_t *, uint32_t boot_mode);
+emu_result_t emu_ch32v003_set_gpio_input(emu_machine_t *, uint32_t port, uint32_t mask, uint32_t levels);
+uint32_t emu_ch32v003_get_gpio_output(const emu_machine_t *, uint32_t port);
+emu_result_t emu_ch32v003_set_adc_channel(emu_machine_t *, uint32_t channel, uint32_t mv);
+emu_result_t emu_ch32v003_uart_push_rx(emu_machine_t *, uint8_t byte);
+int32_t emu_ch32v003_uart_pop_tx(emu_machine_t *);
+emu_result_t emu_ch32v003_spi_push_rx(emu_machine_t *, uint8_t byte);
+int32_t emu_ch32v003_spi_pop_tx(emu_machine_t *);
+emu_result_t emu_ch32v003_i2c_set_slave_response(emu_machine_t *, uint8_t addr7, const uint8_t *data, size_t len);
+int32_t emu_ch32v003_i2c_pop_tx(emu_machine_t *);
+uint32_t emu_ch32v003_get_reset_count(const emu_machine_t *);
+uint32_t emu_ch32v003_get_boot_rom_missing(const emu_machine_t *);
 uint32_t emu_machine_register_count(const emu_machine_t *, uint32_t core);
 emu_result_t emu_machine_register_info(const emu_machine_t *, uint32_t core, uint32_t reg, emu_register_info_t *);
 emu_result_t emu_machine_register_read(const emu_machine_t *, uint32_t core, uint32_t reg, uint64_t *);

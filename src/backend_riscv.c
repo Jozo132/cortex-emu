@@ -16,6 +16,11 @@ static const emu_register_info_t sys_regs[12] = {
     {"mcause", 32u}, {"mtval", 32u},   {"mscratch", 32u}, {"priv", 32u}, {"mcycle", 64u}, {"minstret", 64u},
 };
 
+static const emu_register_info_t qk_sys_regs[2] = {
+    {"intsyscr", 32u},
+    {"corecfgr", 32u},
+};
+
 typedef struct {
     uint32_t magic;
     uint32_t version;
@@ -50,6 +55,7 @@ typedef struct {
     uint32_t dcsr;
     uint32_t dpc;
     uint32_t dscratch0;
+    uint32_t dscratch1;
     uint32_t h3_meie[2];
     uint32_t h3_meip[2];
     uint32_t h3_meif[2];
@@ -57,6 +63,28 @@ typedef struct {
     uint32_t h3_meicontext;
     uint32_t h3_msleep;
     uint32_t h3_dmdata0;
+    uint32_t qk_intsyscr;
+    uint32_t qk_corecfgr;
+    uint32_t qk_cgcr;
+    uint32_t qk_pfic_ienr[2];
+    uint32_t qk_pfic_ipr[2];
+    uint32_t qk_pfic_iactr[2];
+    uint8_t qk_pfic_iprior[RV_QK_MAX_IRQS];
+    uint32_t qk_pfic_ithresdr;
+    uint32_t qk_pfic_vtfidr;
+    uint32_t qk_pfic_vtfaddr[RV_QK_MAX_VTF];
+    uint32_t qk_pfic_sctlr;
+    uint32_t qk_hpe_depth;
+    uint32_t qk_nest_depth;
+    uint32_t qk_active_irq[RV_QK_MAX_HPE_DEPTH];
+    uint32_t qk_active_prio[RV_QK_MAX_HPE_DEPTH];
+    uint32_t qk_active_hpe[RV_QK_MAX_HPE_DEPTH];
+    rv_qk_hpe_frame_t qk_hpe_stack[RV_QK_MAX_HPE_DEPTH];
+    uint32_t qk_event_flag;
+    uint32_t qk_flash_ws;
+    uint32_t qk_sysreset_req;
+    uint32_t qk_sdi_dmdata0;
+    uint32_t qk_sdi_dmdata1;
     uint32_t ext_irq_line;
     uint32_t h3_event_flag;
     uint32_t lr_valid;
@@ -100,22 +128,35 @@ static emu_result_t rv_interrupt(void *ptr, uint32_t source, int asserted) {
 static uint32_t rv_reg_count(const void *ptr) {
     const emu_riscv_cpu_t *cpu = ptr;
     if (!cpu) return 0u;
-    return (cpu->config.features & EMU_RISCV_FEATURE_F) ? 77u : 44u;
+    uint32_t n = cpu->num_gprs + 12u;
+    if (cpu->config.features & EMU_RISCV_FEATURE_QINGKE_PFIC) n += 2u;
+    if (cpu->config.features & EMU_RISCV_FEATURE_F) n += 33u;
+    return n;
 }
 
 static emu_result_t rv_reg_info(const void *ptr, uint32_t reg, emu_register_info_t *out) {
     const emu_riscv_cpu_t *cpu = ptr;
     if (!cpu || !out || reg >= rv_reg_count(cpu)) return EMU_INVALID;
-    if (reg < 32u) {
+    uint32_t gpr_n = cpu->num_gprs;
+    if (reg < gpr_n) {
         *out = (emu_register_info_t){gpr_names[reg], 32u};
         return EMU_OK;
     }
-    if (reg < 44u) {
-        *out = sys_regs[reg - 32u];
+    uint32_t off = reg - gpr_n;
+    if (off < 12u) {
+        *out = sys_regs[off];
         return EMU_OK;
     }
-    if (reg < 76u) {
-        *out = (emu_register_info_t){fpr_names[reg - 44u], 32u};
+    off -= 12u;
+    if (cpu->config.features & EMU_RISCV_FEATURE_QINGKE_PFIC) {
+        if (off < 2u) {
+            *out = qk_sys_regs[off];
+            return EMU_OK;
+        }
+        off -= 2u;
+    }
+    if (off < 32u) {
+        *out = (emu_register_info_t){fpr_names[off], 32u};
         return EMU_OK;
     }
     *out = (emu_register_info_t){"fcsr", 32u};
@@ -125,27 +166,41 @@ static emu_result_t rv_reg_info(const void *ptr, uint32_t reg, emu_register_info
 static emu_result_t rv_reg_read(const void *ptr, uint32_t reg, uint64_t *out) {
     const emu_riscv_cpu_t *cpu = ptr;
     if (!cpu || !out || reg >= rv_reg_count(cpu)) return EMU_INVALID;
-    if (reg < 32u) {
+    uint32_t gpr_n = cpu->num_gprs;
+    if (reg < gpr_n) {
         *out = reg == 0u ? 0u : cpu->x[reg];
         return EMU_OK;
     }
-    switch (reg) {
-        case 32u: *out = cpu->pc; return EMU_OK;
-        case 33u: *out = cpu->mstatus; return EMU_OK;
-        case 34u: *out = cpu->mie; return EMU_OK;
-        case 35u: *out = cpu->mip; return EMU_OK;
-        case 36u: *out = cpu->mtvec; return EMU_OK;
-        case 37u: *out = cpu->mepc; return EMU_OK;
-        case 38u: *out = cpu->mcause; return EMU_OK;
-        case 39u: *out = cpu->mtval; return EMU_OK;
-        case 40u: *out = cpu->mscratch; return EMU_OK;
-        case 41u: *out = cpu->priv; return EMU_OK;
-        case 42u: *out = cpu->mcycle; return EMU_OK;
-        case 43u: *out = cpu->minstret; return EMU_OK;
+    uint32_t off = reg - gpr_n;
+    switch (off) {
+        case 0u: *out = cpu->pc; return EMU_OK;
+        case 1u: *out = cpu->mstatus; return EMU_OK;
+        case 2u: *out = cpu->mie; return EMU_OK;
+        case 3u: *out = cpu->mip; return EMU_OK;
+        case 4u: *out = cpu->mtvec; return EMU_OK;
+        case 5u: *out = cpu->mepc; return EMU_OK;
+        case 6u: *out = cpu->mcause; return EMU_OK;
+        case 7u: *out = cpu->mtval; return EMU_OK;
+        case 8u: *out = cpu->mscratch; return EMU_OK;
+        case 9u: *out = cpu->priv; return EMU_OK;
+        case 10u: *out = cpu->mcycle; return EMU_OK;
+        case 11u: *out = cpu->minstret; return EMU_OK;
         default: break;
     }
-    if (reg < 76u) {
-        *out = cpu->f[reg - 44u];
+    off -= 12u;
+    if (cpu->config.features & EMU_RISCV_FEATURE_QINGKE_PFIC) {
+        if (off == 0u) {
+            *out = cpu->qk_intsyscr;
+            return EMU_OK;
+        }
+        if (off == 1u) {
+            *out = cpu->qk_corecfgr;
+            return EMU_OK;
+        }
+        off -= 2u;
+    }
+    if (off < 32u) {
+        *out = cpu->f[off];
         return EMU_OK;
     }
     *out = cpu->fcsr;
@@ -155,32 +210,51 @@ static emu_result_t rv_reg_read(const void *ptr, uint32_t reg, uint64_t *out) {
 static emu_result_t rv_reg_write(void *ptr, uint32_t reg, uint64_t val) {
     emu_riscv_cpu_t *cpu = ptr;
     if (!cpu || reg >= rv_reg_count(cpu)) return EMU_INVALID;
-    if (reg < 32u) {
+    uint32_t gpr_n = cpu->num_gprs;
+    if (reg < gpr_n) {
         if (reg != 0u) cpu->x[reg] = (uint32_t)val;
         return EMU_OK;
     }
-    switch (reg) {
-        case 32u: cpu->pc = (uint32_t)val & ((cpu->config.features & EMU_RISCV_FEATURE_C) ? ~1u : ~3u); return EMU_OK;
-        case 33u: cpu->mstatus = (uint32_t)val; return EMU_OK;
-        case 34u: cpu->mie = (uint32_t)val & (RV_MIE_MSIE | RV_MIE_MTIE | RV_MIE_MEIE); return EMU_OK;
-        case 35u: cpu->mip = (uint32_t)val & (RV_MIE_MSIE | RV_MIE_MTIE | RV_MIE_MEIE); return EMU_OK;
-        case 36u: cpu->mtvec = ((uint32_t)val & ~3u) | (((uint32_t)val & 3u) == 1u ? 1u : 0u); return EMU_OK;
-        case 37u: cpu->mepc = (uint32_t)val & ((cpu->config.features & EMU_RISCV_FEATURE_C) ? ~1u : ~3u); return EMU_OK;
-        case 38u: cpu->mcause = (uint32_t)val; return EMU_OK;
-        case 39u: cpu->mtval = (uint32_t)val; return EMU_OK;
-        case 40u: cpu->mscratch = (uint32_t)val; return EMU_OK;
-        case 41u:
+    uint32_t off = reg - gpr_n;
+    switch (off) {
+        case 0u: cpu->pc = (uint32_t)val & ((cpu->config.features & EMU_RISCV_FEATURE_C) ? ~1u : ~3u); return EMU_OK;
+        case 1u: cpu->mstatus = (uint32_t)val; return EMU_OK;
+        case 2u: cpu->mie = (uint32_t)val & (RV_MIE_MSIE | RV_MIE_MTIE | RV_MIE_MEIE); return EMU_OK;
+        case 3u: cpu->mip = (uint32_t)val & (RV_MIE_MSIE | RV_MIE_MTIE | RV_MIE_MEIE); return EMU_OK;
+        case 4u:
+            if (cpu->config.features & EMU_RISCV_FEATURE_QINGKE_PFIC)
+                cpu->mtvec = (uint32_t)val;
+            else
+                cpu->mtvec = ((uint32_t)val & ~3u) | (((uint32_t)val & 3u) == 1u ? 1u : 0u);
+            return EMU_OK;
+        case 5u: cpu->mepc = (uint32_t)val & ((cpu->config.features & EMU_RISCV_FEATURE_C) ? ~1u : ~3u); return EMU_OK;
+        case 6u: cpu->mcause = (uint32_t)val; return EMU_OK;
+        case 7u: cpu->mtval = (uint32_t)val; return EMU_OK;
+        case 8u: cpu->mscratch = (uint32_t)val; return EMU_OK;
+        case 9u:
             if (val == RV_PRIV_M || ((cpu->config.features & EMU_RISCV_FEATURE_U) && val == RV_PRIV_U)) {
                 cpu->priv = (uint32_t)val;
                 return EMU_OK;
             }
             return EMU_INVALID;
-        case 42u: cpu->mcycle = val; return EMU_OK;
-        case 43u: cpu->minstret = val; return EMU_OK;
+        case 10u: cpu->mcycle = val; return EMU_OK;
+        case 11u: cpu->minstret = val; return EMU_OK;
         default: break;
     }
-    if (reg < 76u) {
-        cpu->f[reg - 44u] = (uint32_t)val;
+    off -= 12u;
+    if (cpu->config.features & EMU_RISCV_FEATURE_QINGKE_PFIC) {
+        if (off == 0u) {
+            cpu->qk_intsyscr = (uint32_t)val & 0x3Fu;
+            return EMU_OK;
+        }
+        if (off == 1u) {
+            cpu->qk_corecfgr = (uint32_t)val;
+            return EMU_OK;
+        }
+        off -= 2u;
+    }
+    if (off < 32u) {
+        cpu->f[off] = (uint32_t)val;
         return EMU_OK;
     }
     cpu->fcsr = (uint32_t)val & 0xFFu;
@@ -230,6 +304,7 @@ static emu_result_t rv_save(const void *ptr, void *buffer, size_t *size) {
     snap.dcsr = cpu->dcsr;
     snap.dpc = cpu->dpc;
     snap.dscratch0 = cpu->dscratch0;
+    snap.dscratch1 = cpu->dscratch1;
     memcpy(snap.h3_meie, cpu->h3_meie, sizeof(snap.h3_meie));
     memcpy(snap.h3_meip, cpu->h3_meip, sizeof(snap.h3_meip));
     memcpy(snap.h3_meif, cpu->h3_meif, sizeof(snap.h3_meif));
@@ -237,6 +312,28 @@ static emu_result_t rv_save(const void *ptr, void *buffer, size_t *size) {
     snap.h3_meicontext = cpu->h3_meicontext;
     snap.h3_msleep = cpu->h3_msleep;
     snap.h3_dmdata0 = cpu->h3_dmdata0;
+    snap.qk_intsyscr = cpu->qk_intsyscr;
+    snap.qk_corecfgr = cpu->qk_corecfgr;
+    snap.qk_cgcr = cpu->qk_cgcr;
+    memcpy(snap.qk_pfic_ienr, cpu->qk_pfic_ienr, sizeof(snap.qk_pfic_ienr));
+    memcpy(snap.qk_pfic_ipr, cpu->qk_pfic_ipr, sizeof(snap.qk_pfic_ipr));
+    memcpy(snap.qk_pfic_iactr, cpu->qk_pfic_iactr, sizeof(snap.qk_pfic_iactr));
+    memcpy(snap.qk_pfic_iprior, cpu->qk_pfic_iprior, sizeof(snap.qk_pfic_iprior));
+    snap.qk_pfic_ithresdr = cpu->qk_pfic_ithresdr;
+    snap.qk_pfic_vtfidr = cpu->qk_pfic_vtfidr;
+    memcpy(snap.qk_pfic_vtfaddr, cpu->qk_pfic_vtfaddr, sizeof(snap.qk_pfic_vtfaddr));
+    snap.qk_pfic_sctlr = cpu->qk_pfic_sctlr;
+    snap.qk_hpe_depth = cpu->qk_hpe_depth;
+    snap.qk_nest_depth = cpu->qk_nest_depth;
+    memcpy(snap.qk_active_irq, cpu->qk_active_irq, sizeof(snap.qk_active_irq));
+    memcpy(snap.qk_active_prio, cpu->qk_active_prio, sizeof(snap.qk_active_prio));
+    memcpy(snap.qk_active_hpe, cpu->qk_active_hpe, sizeof(snap.qk_active_hpe));
+    memcpy(snap.qk_hpe_stack, cpu->qk_hpe_stack, sizeof(snap.qk_hpe_stack));
+    snap.qk_event_flag = cpu->qk_event_flag;
+    snap.qk_flash_ws = cpu->qk_flash_ws;
+    snap.qk_sysreset_req = cpu->qk_sysreset_req;
+    snap.qk_sdi_dmdata0 = cpu->qk_sdi_dmdata0;
+    snap.qk_sdi_dmdata1 = cpu->qk_sdi_dmdata1;
     snap.ext_irq_line = cpu->ext_irq_line;
     snap.h3_event_flag = cpu->h3_event_flag;
     snap.lr_valid = cpu->lr_valid;
@@ -283,6 +380,7 @@ static emu_result_t rv_restore(void *ptr, const void *buffer, size_t size) {
     cpu->dcsr = snap.dcsr;
     cpu->dpc = snap.dpc;
     cpu->dscratch0 = snap.dscratch0;
+    cpu->dscratch1 = snap.dscratch1;
     memcpy(cpu->h3_meie, snap.h3_meie, sizeof(cpu->h3_meie));
     memcpy(cpu->h3_meip, snap.h3_meip, sizeof(cpu->h3_meip));
     memcpy(cpu->h3_meif, snap.h3_meif, sizeof(cpu->h3_meif));
@@ -290,6 +388,28 @@ static emu_result_t rv_restore(void *ptr, const void *buffer, size_t size) {
     cpu->h3_meicontext = snap.h3_meicontext;
     cpu->h3_msleep = snap.h3_msleep;
     cpu->h3_dmdata0 = snap.h3_dmdata0;
+    cpu->qk_intsyscr = snap.qk_intsyscr;
+    cpu->qk_corecfgr = snap.qk_corecfgr;
+    cpu->qk_cgcr = snap.qk_cgcr;
+    memcpy(cpu->qk_pfic_ienr, snap.qk_pfic_ienr, sizeof(cpu->qk_pfic_ienr));
+    memcpy(cpu->qk_pfic_ipr, snap.qk_pfic_ipr, sizeof(cpu->qk_pfic_ipr));
+    memcpy(cpu->qk_pfic_iactr, snap.qk_pfic_iactr, sizeof(cpu->qk_pfic_iactr));
+    memcpy(cpu->qk_pfic_iprior, snap.qk_pfic_iprior, sizeof(cpu->qk_pfic_iprior));
+    cpu->qk_pfic_ithresdr = snap.qk_pfic_ithresdr;
+    cpu->qk_pfic_vtfidr = snap.qk_pfic_vtfidr;
+    memcpy(cpu->qk_pfic_vtfaddr, snap.qk_pfic_vtfaddr, sizeof(cpu->qk_pfic_vtfaddr));
+    cpu->qk_pfic_sctlr = snap.qk_pfic_sctlr;
+    cpu->qk_hpe_depth = snap.qk_hpe_depth;
+    cpu->qk_nest_depth = snap.qk_nest_depth;
+    memcpy(cpu->qk_active_irq, snap.qk_active_irq, sizeof(cpu->qk_active_irq));
+    memcpy(cpu->qk_active_prio, snap.qk_active_prio, sizeof(cpu->qk_active_prio));
+    memcpy(cpu->qk_active_hpe, snap.qk_active_hpe, sizeof(cpu->qk_active_hpe));
+    memcpy(cpu->qk_hpe_stack, snap.qk_hpe_stack, sizeof(cpu->qk_hpe_stack));
+    cpu->qk_event_flag = snap.qk_event_flag;
+    cpu->qk_flash_ws = snap.qk_flash_ws;
+    cpu->qk_sysreset_req = snap.qk_sysreset_req;
+    cpu->qk_sdi_dmdata0 = snap.qk_sdi_dmdata0;
+    cpu->qk_sdi_dmdata1 = snap.qk_sdi_dmdata1;
     cpu->ext_irq_line = snap.ext_irq_line;
     cpu->h3_event_flag = snap.h3_event_flag;
     cpu->lr_valid = snap.lr_valid;
