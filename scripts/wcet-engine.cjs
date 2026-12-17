@@ -90,6 +90,7 @@ function normalizeTimingModel(base = {}, overrides = null) {
         multicoreContentionPerMemAccess: 0,
         activeCores: 1,
         sharedBusContentionPenalty: 0,
+        cacheMode: 'worst-case',
         cacheMissPenalty: 0,
         cacheMissProbability: 0,
         icacheMissPenalty: null,
@@ -97,7 +98,7 @@ function normalizeTimingModel(base = {}, overrides = null) {
         dcacheMissPenalty: 0,
         dcacheMissProbability: 0,
         pipelineStages: 3,
-        fetchWaitMultiplier: 0,
+        fetchWaitMultiplier: 1,
         memoryRegions: null,
         ...base,
     };
@@ -109,19 +110,29 @@ function normalizeTimingModel(base = {}, overrides = null) {
 }
 
 function effectiveMemContention(timing) {
+    const probabilistic = timing.cacheMode === 'probabilistic';
+    const dmaBurst = timing.dmaBurstPenalty || 0;
     const dma = (timing.dmaContentionPerMemAccess || 0) +
-        ((timing.dmaBandwidthFraction || 0) * (timing.dmaBurstPenalty || 0));
+        (dmaBurst > 0 ? (probabilistic ? ((timing.dmaBandwidthFraction || 0) * dmaBurst) : ((timing.dmaBandwidthFraction || 0) > 0 ? dmaBurst : 0)) : 0);
     const mc = (timing.multicoreContentionPerMemAccess || 0) +
         ((timing.activeCores || 1) > 1 ? (timing.sharedBusContentionPenalty || 0) : 0);
-    const dcache = (timing.dcacheMissPenalty || 0) * (timing.dcacheMissProbability || 0);
-    const sram = timing.sramWaitStates || 0;
-    return (timing.busContentionPerMemAccess || 0) + dma + mc + dcache + sram;
+    const dcachePen = timing.dcacheMissPenalty || 0;
+    const dcache = dcachePen > 0
+        ? (probabilistic ? dcachePen * (timing.dcacheMissProbability || 0) : dcachePen)
+        : 0;
+    const memWait = Math.max(timing.sramWaitStates || 0, timing.mmioWaitStates || 0);
+    return (timing.busContentionPerMemAccess || 0) + dma + mc + dcache + memWait;
 }
 
 function effectiveIcachePenalty(timing) {
     const pen = timing.icacheMissPenalty != null ? timing.icacheMissPenalty : (timing.cacheMissPenalty || 0);
-    const prob = timing.icacheMissProbability != null ? timing.icacheMissProbability : (timing.cacheMissProbability || 0);
-    return pen * prob;
+    if (pen <= 0) return 0;
+    if (timing.cacheMode === 'probabilistic') {
+        const prob = timing.icacheMissProbability != null ? timing.icacheMissProbability : (timing.cacheMissProbability || 0);
+        return pen * prob;
+    }
+    /* Conservative worst-case cache bound: assume instruction fetch miss on every access. */
+    return pen;
 }
 
 function regionFetchLatency(pc, timing) {
@@ -130,7 +141,8 @@ function regionFetchLatency(pc, timing) {
             if (pc >= reg.start && pc < reg.end) return reg.fetchWaitStates || 0;
         }
     }
-    return (timing.fetchWaitMultiplier || 0) * (timing.flashWaitStates || 0);
+    const mult = timing.fetchWaitMultiplier != null ? timing.fetchWaitMultiplier : 1;
+    return mult * (timing.flashWaitStates || 0);
 }
 
 /**
@@ -138,6 +150,13 @@ function regionFetchLatency(pc, timing) {
  * Instruction semantics (kind, memOps, baseCycles) are strictly independent of the timing model.
  */
 function evaluateInsnTiming(meta, timing) {
+    if (meta.kind === 'unknown' || meta.unresolved) {
+        return {
+            cycles: Infinity,
+            takenExtra: 0,
+            unresolved: true,
+        };
+    }
     const icache = effectiveIcachePenalty(timing);
     const memContention = effectiveMemContention(timing);
     const fetchExtra = regionFetchLatency(meta.pc, timing);
@@ -251,7 +270,29 @@ function decodeThumbMeta(readMem, pc) {
                 (top4 >= 6 && top4 <= 9 && ((hw >> 11) & 1) !== 0);
             return { pc, size, kind: isLoad ? 'load' : 'store', nextPc, fallsThrough: true, memOps: 1, baseCycles: 2 };
         }
-        return { pc, size, kind: 'alu', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+        // Known 16-bit Thumb ALU / shift / add / sub / mov / cmp / ADR / SP-adjust / SXTH / REV / IT / NOP / hints / SVC / CPS
+        if (
+            top4 <= 3 || // LSL/LSR/ASR/ADD/SUB/MOV/CMP immediate/reg
+            (hw & 0xfc00) === 0x4000 || // Data-processing register (AND..MVN)
+            (hw & 0xfc00) === 0x4400 || // Special data instructions (ADD/CMP/MOV high regs)
+            top4 === 0xa || // ADR / ADD (SP plus imm)
+            (hw & 0xff00) === 0xb000 || // ADD/SUB SP, #imm
+            (hw & 0xff00) === 0xb200 || // SXTH/SXTB/UXTH/UXTB
+            (hw & 0xff00) === 0xba00 || // REV/REV16/REVSH
+            (hw & 0xffe8) === 0xb660 || // CPSIE/CPSID
+            (hw & 0xff00) === 0xbf00 || // IT / NOP / YIELD / WFE / WFI / SEV
+            (hw & 0xff00) === 0xdf00 || // SVC
+            (hw & 0xff00) === 0xbe00    // BKPT
+        ) {
+            if ((hw & 0xffc0) === 0x4340) {
+                return { pc, size, kind: 'mul_div', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+            }
+            if ((hw & 0xff00) === 0xdf00 || (hw & 0xff00) === 0xbf00 || (hw & 0xffe8) === 0xb660 || (hw & 0xff00) === 0xbe00) {
+                return { pc, size, kind: 'system', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+            }
+            return { pc, size, kind: 'alu', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+        }
+        return { pc, size, kind: 'unknown', unresolved: true, nextPc, fallsThrough: true, memOps: 0, baseCycles: null };
     }
 
     const hw2 = readMem((pc + 2) >>> 0, 2) & 0xffff;
@@ -283,14 +324,35 @@ function decodeThumbMeta(readMem, pc) {
             fallsThrough: !isRet, memOps: n, baseCycles: 1 + n + (isRet ? 2 : 0),
         };
     }
+    if ((hw & 0xffd0) === 0xe900 || (hw & 0xffd0) === 0xe880) {
+        const n = Math.max(1, popcount16(hw2));
+        return { pc, size, kind: 'store_multi', nextPc, fallsThrough: true, memOps: n, baseCycles: 1 + n };
+    }
     if (((hw & 0xfff0) === 0xfb90 || (hw & 0xfff0) === 0xfbb0) && (hw2 & 0xf0f0) === 0xf0f0) {
         return { pc, size, kind: 'mul_div', nextPc, fallsThrough: true, memOps: 0, baseCycles: 12 };
+    }
+    if ((hw & 0xff00) === 0xfb00) {
+        return { pc, size, kind: 'mul_div', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
     }
     if ((hw & 0xfe00) === 0xf800 || (hw & 0xfe00) === 0xe800 || (hw & 0xff00) === 0xed00) {
         const isLoad = (hw & 0x0010) !== 0;
         return { pc, size, kind: isLoad ? 'load' : 'store', nextPc, fallsThrough: true, memOps: 1, baseCycles: 2 };
     }
-    return { pc, size, kind: 'alu', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+    // Known 32-bit Thumb data-processing (modified imm, plain imm, shifted reg, reg) & barriers/MRS/MSR & VFP
+    if (
+        ((hw & 0xf800) === 0xf000 && (hw2 & 0x8000) === 0x0000) || // Data processing (modified/plain imm)
+        ((hw & 0xfe00) === 0xea00 && (hw2 & 0x8000) === 0x0000) || // Data processing (shifted reg)
+        ((hw & 0xff00) === 0xfa00 && (hw2 & 0xf000) === 0xf000)    // Data processing (register)
+    ) {
+        return { pc, size, kind: 'alu', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+    }
+    if ((hw & 0xfff0) === 0xf3b0 || (hw & 0xfff0) === 0xf380 || (hw & 0xfff0) === 0xf3e0) {
+        return { pc, size, kind: 'system', nextPc, fallsThrough: true, memOps: 0, baseCycles: 2 };
+    }
+    if ((hw & 0xff00) === 0xee00) {
+        return { pc, size, kind: 'fpu', nextPc, fallsThrough: true, memOps: 0, baseCycles: 2 };
+    }
+    return { pc, size, kind: 'unknown', unresolved: true, nextPc, fallsThrough: true, memOps: 0, baseCycles: null };
 }
 
 /**
@@ -361,7 +423,15 @@ function decodeRiscv32Meta(readMem, pc) {
             const isStore = funct3 >= 6;
             return { pc, size, kind: isStore ? 'store' : 'load', nextPc, fallsThrough: true, memOps: 1, baseCycles: 1 };
         }
-        return { pc, size, kind: 'alu', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+        // Known compressed ALU / immediate / shift / stack-adjust / mv / add / Zcmp mv
+        if (
+            (hw !== 0 && q === 0 && funct3 === 0) || // C.ADDI4SPN
+            (q === 1 && (funct3 === 0 || funct3 === 2 || funct3 === 3 || funct3 === 4)) || // C.NOP/ADDI/LI/ADDI16SP/LUI/SRLI/SRAI/ANDI/SUB/XOR/OR/AND/Zcb
+            (q === 2 && (funct3 === 0 || funct3 === 4 || (funct3 === 5 && ((hw & 0xfc63) === 0xac22 || (hw & 0xfc63) === 0xac62)))) // C.SLLI/C.MV/C.ADD/CM.MV*
+        ) {
+            return { pc, size, kind: 'alu', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+        }
+        return { pc, size, kind: 'unknown', unresolved: true, nextPc, fallsThrough: true, memOps: 0, baseCycles: null };
     }
 
     const insn = ((readMem((pc + 2) >>> 0, 2) & 0xffff) << 16) | hw;
@@ -425,7 +495,11 @@ function decodeRiscv32Meta(readMem, pc) {
     if (opcode === 0x53 || opcode === 0x43 || opcode === 0x47 || opcode === 0x4b || opcode === 0x4f) {
         return { pc, size, kind: 'fpu', nextPc, fallsThrough: true, memOps: 0, baseCycles: 2 };
     }
-    return { pc, size, kind: 'alu', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+    // Known RV32I / bitmanip / fence / Hazard3 custom-0 ALU opcodes
+    if (opcode === 0x37 || opcode === 0x17 || opcode === 0x13 || opcode === 0x33 || opcode === 0x0f || opcode === 0x0b) {
+        return { pc, size, kind: 'alu', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+    }
+    return { pc, size, kind: 'unknown', unresolved: true, nextPc, fallsThrough: true, memOps: 0, baseCycles: null };
 }
 
 /**
@@ -455,7 +529,11 @@ function decodeXtensaMeta(readMem, pc) {
         if (op0 === 0x08 || op0 === 0x09) {
             return { pc, size, kind: op0 === 0x08 ? 'load' : 'store', nextPc, fallsThrough: true, memOps: 1, baseCycles: 1 };
         }
-        return { pc, size, kind: 'alu', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+        // Known Xtensa narrow ALU / MOV.N / ADD.N / ADDI.N / MOVI.N / NOP.N (op0=0xA, 0xB, 0xC, 0xD)
+        if (op0 === 0x0a || op0 === 0x0b || op0 === 0x0c || op0 === 0x0d) {
+            return { pc, size, kind: 'alu', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+        }
+        return { pc, size, kind: 'unknown', unresolved: true, nextPc, fallsThrough: true, memOps: 0, baseCycles: null };
     }
 
     const b2 = readMem((pc + 2) >>> 0, 1) & 0xff;
@@ -505,7 +583,11 @@ function decodeXtensaMeta(readMem, pc) {
         const isStore = r === 4 || r === 5 || r === 6;
         return { pc, size, kind: isStore ? 'store' : 'load', nextPc, fallsThrough: true, memOps: 1, baseCycles: 1 };
     }
-    return { pc, size, kind: 'alu', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+    // Known Xtensa 24-bit ALU/system op0 encodings (0=QRST, 1=L32R, 3=LSCI, 4=MAC16)
+    if (op0 === 0 || op0 === 1 || op0 === 3 || op0 === 4) {
+        return { pc, size, kind: op0 === 1 ? 'load' : 'alu', nextPc, fallsThrough: true, memOps: op0 === 1 ? 1 : 0, baseCycles: 1 };
+    }
+    return { pc, size, kind: 'unknown', unresolved: true, nextPc, fallsThrough: true, memOps: 0, baseCycles: null };
 }
 
 const ARCH_DECODERS = new Map([
@@ -638,22 +720,48 @@ function collectNaturalLoopBody(header, backNode, preds) {
  * Architecture-independent static CFG builder.
  * `decodeInsn(pc)` returns common metadata `{ pc, size, kind, target, nextPc, fallsThrough, memOps, baseCycles }`.
  */
-function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbols = [], maxInsns = 2048) {
+function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbols = [], maxInsns = 2048, indirectTargets = null) {
     const funcRange = resolveFunctionBounds(symbols, entryPc, range);
     const insns = new Map();
     const leaders = new Set([entryPc]);
     const worklist = [entryPc];
+    const unknownInsns = [];
+    let truncated = false;
     const inFunc = (addr) => addr >= funcRange.start && addr < funcRange.end;
     const inCode = (addr) => addr >= range.start && addr < range.end;
 
-    while (worklist.length > 0 && insns.size < maxInsns) {
+    const getAnnotatedTargets = (srcPc) => {
+        if (!indirectTargets) return null;
+        const hex = '0x' + srcPc.toString(16);
+        const list = indirectTargets[hex] || indirectTargets[srcPc] || null;
+        if (!Array.isArray(list) || list.length === 0) return null;
+        return list.map(t => {
+            if (typeof t === 'number') return t >>> 0;
+            if (/^0x[0-9a-f]+$/i.test(t)) return Number.parseInt(t, 16) >>> 0;
+            const sym = Array.isArray(symbols) ? symbols.find(s => s.name === t) : null;
+            return sym ? sym.addr : null;
+        }).filter(v => v != null);
+    };
+
+    while (worklist.length > 0) {
+        if (insns.size >= maxInsns) {
+            truncated = true;
+            break;
+        }
         let pc = worklist.pop();
-        while (inFunc(pc) && !insns.has(pc) && insns.size < maxInsns) {
+        while (inFunc(pc) && !insns.has(pc)) {
+            if (insns.size >= maxInsns) {
+                truncated = true;
+                break;
+            }
             const meta = decodeInsn(pc);
             if (!meta || !meta.size) break;
             const cost = evaluateInsnTiming(meta, timing);
-            const inst = { ...meta, cycles: cost.cycles, takenExtra: cost.takenExtra };
+            const inst = { ...meta, cycles: cost.cycles, takenExtra: cost.takenExtra, unresolved: Boolean(meta.unresolved || cost.unresolved) };
             insns.set(pc, inst);
+            if (inst.kind === 'unknown' || inst.unresolved) {
+                unknownInsns.push(pc);
+            }
             if (inst.kind === 'branch') {
                 if (inFunc(inst.target)) {
                     leaders.add(inst.target);
@@ -674,10 +782,20 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
             }
             if (inst.kind === 'return' || inst.kind === 'exception_return') break;
             if (inst.kind === 'indirect_branch') {
-                for (const edge of dynamicEdges) {
-                    if (edge.srcPcNum === pc && inFunc(edge.dstPcNum)) {
-                        leaders.add(edge.dstPcNum);
-                        worklist.push(edge.dstPcNum);
+                const annotated = getAnnotatedTargets(pc);
+                if (annotated) {
+                    for (const dst of annotated) {
+                        if (inFunc(dst)) {
+                            leaders.add(dst);
+                            worklist.push(dst);
+                        }
+                    }
+                } else {
+                    for (const edge of dynamicEdges) {
+                        if (edge.srcPcNum === pc && inFunc(edge.dstPcNum)) {
+                            leaders.add(edge.dstPcNum);
+                            worklist.push(edge.dstPcNum);
+                        }
                     }
                 }
                 break;
@@ -695,11 +813,16 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
         const calls = [];
         const indirectCalls = [];
         const indirectBranches = [];
+        const dynamicOnlyIndirectBranches = [];
         const tailCalls = [];
+        const blockUnknownInsns = [];
         let lastInst = null;
         while (insns.has(pc)) {
             if (pc !== start && leaders.has(pc)) break;
             const inst = insns.get(pc);
+            if (inst.kind === 'unknown' || inst.unresolved) {
+                blockUnknownInsns.push(pc);
+            }
             cycles += inst.cycles;
             if (inst.kind === 'call') calls.push(inst.target);
             if (inst.kind === 'indirect_call') indirectCalls.push(pc);
@@ -731,23 +854,38 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                 }
                 if (insns.has(lastInst.nextPc)) rawEdges.push({ branchPc: lastInst.pc, target: lastInst.nextPc, extra: 0 });
             } else if (lastInst.kind === 'indirect_branch') {
-                let matched = 0;
-                for (const edge of dynamicEdges) {
-                    if (edge.srcPcNum === lastInst.pc) {
-                        matched++;
-                        if (insns.has(edge.dstPcNum)) rawEdges.push({ branchPc: lastInst.pc, target: edge.dstPcNum, extra: 0 });
-                        else if (!inFunc(edge.dstPcNum) && inCode(edge.dstPcNum)) {
-                            calls.push(edge.dstPcNum);
-                            tailCalls.push(edge.dstPcNum);
+                const annotated = getAnnotatedTargets(lastInst.pc);
+                if (annotated) {
+                    for (const dst of annotated) {
+                        if (insns.has(dst)) rawEdges.push({ branchPc: lastInst.pc, target: dst, extra: 0 });
+                        else if (!inFunc(dst) && inCode(dst)) {
+                            calls.push(dst);
+                            tailCalls.push(dst);
                         }
                     }
+                } else {
+                    let matched = 0;
+                    for (const edge of dynamicEdges) {
+                        if (edge.srcPcNum === lastInst.pc) {
+                            matched++;
+                            if (insns.has(edge.dstPcNum)) rawEdges.push({ branchPc: lastInst.pc, target: edge.dstPcNum, extra: 0 });
+                            else if (!inFunc(edge.dstPcNum) && inCode(edge.dstPcNum)) {
+                                calls.push(edge.dstPcNum);
+                                tailCalls.push(edge.dstPcNum);
+                            }
+                        }
+                    }
+                    if (matched === 0) indirectBranches.push(lastInst.pc);
+                    else dynamicOnlyIndirectBranches.push(lastInst.pc);
                 }
-                if (matched === 0) indirectBranches.push(lastInst.pc);
             } else if (lastInst.fallsThrough && insns.has(lastInst.nextPc)) {
                 rawEdges.push({ branchPc: lastInst.pc, target: lastInst.nextPc, extra: 0 });
             }
         }
-        blocks.set(start, { start, cycles, calls, indirectCalls, indirectBranches, tailCalls, rawEdges, succs: [], backEdges: [] });
+        blocks.set(start, {
+            start, cycles, calls, indirectCalls, indirectBranches, dynamicOnlyIndirectBranches,
+            tailCalls, unknownInsns: blockUnknownInsns, rawEdges, succs: [], backEdges: [],
+        });
     }
 
     const { dom, preds } = computeDominators(entryPc, blocks);
@@ -766,7 +904,7 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
             }
         }
     }
-    return { entryPc, blocks, insnCount: insns.size, funcRange };
+    return { entryPc, blocks, insnCount: insns.size, funcRange, truncated, maxInsns, unknownInsns };
 }
 
 /**
@@ -888,23 +1026,43 @@ function classifyWcetBound({
     return 'estimated-bound';
 }
 
-function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()) {
+function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set(), callDepth = new Map()) {
     const activeExc = ctx.activeExc || 0;
-    const cacheKey = `${entryPc}:${activeExc}`;
-    if (ctx.cache.has(cacheKey)) return ctx.cache.get(cacheKey);
+    const hexEntry = '0x' + entryPc.toString(16);
+    const curDepth = callDepth.get(entryPc) || 0;
+    const maxRecDepth = ctx.recursionBounds
+        ? (ctx.recursionBounds[hexEntry] ?? ctx.recursionBounds[resolveSymbol(ctx.symbols, entryPc)] ?? null)
+        : null;
+    const cacheKey = `${entryPc}:${activeExc}:${curDepth}`;
+    if (curDepth === 0 && ctx.cache.has(cacheKey)) return ctx.cache.get(cacheKey);
     if (callStack.has(entryPc)) {
-        return {
-            wcetCycles: 0,
-            unboundedLoops: [],
-            unresolvedReasons: [{ kind: 'recursion', pc: '0x' + entryPc.toString(16), detail: 'Recursive call cycle detected' }],
-            assumptions: [],
-            isConditional: false,
-            blocksAnalyzed: 0,
-        };
+        if (maxRecDepth != null && curDepth < maxRecDepth) {
+            /* Bounded recursion: unroll up to annotated maxRecDepth */
+        } else if (maxRecDepth != null && curDepth >= maxRecDepth) {
+            return {
+                wcetCycles: 0,
+                unboundedLoops: [],
+                unresolvedReasons: [],
+                assumptions: [`recursion-bound:annotated(${hexEntry}=${maxRecDepth})`],
+                isConditional: true,
+                blocksAnalyzed: 0,
+            };
+        } else {
+            return {
+                wcetCycles: Infinity,
+                unboundedLoops: [],
+                unresolvedReasons: [{ kind: 'recursion', pc: hexEntry, detail: 'Unbounded recursive call cycle detected; provide recursionBounds annotation for a finite bound' }],
+                assumptions: [],
+                isConditional: false,
+                blocksAnalyzed: 0,
+            };
+        }
     }
 
     callStack.add(entryPc);
-    const cfg = buildStaticCfg(decodeInsn, entryPc, ctx.range, ctx.dynamicEdges, ctx.timing, ctx.symbols);
+    callDepth.set(entryPc, curDepth + 1);
+    const maxInsns = ctx.maxInsns ?? 2048;
+    const cfg = buildStaticCfg(decodeInsn, entryPc, ctx.range, ctx.dynamicEdges, ctx.timing, ctx.symbols, maxInsns, ctx.indirectTargets || null);
     if (ctx.cfgByEntry) ctx.cfgByEntry.set(entryPc, cfg);
     const isSharedDispatcher = activeExc > 0 && ctx.calleeIsrs && (ctx.calleeIsrs.get(entryPc)?.size || 0) >= 2;
     const memo = new Map();
@@ -915,17 +1073,42 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
     let isConditional = false;
 
     if (ctx.timing.calibration) assumptions.add(`timing-model:${ctx.timing.calibration}`);
-    if ((ctx.timing.cacheMissProbability || 0) > 0 || (ctx.timing.icacheMissProbability || 0) > 0 || (ctx.timing.dcacheMissProbability || 0) > 0) {
-        assumptions.add('cache:probabilistic-miss-rate');
-        isConditional = true;
+    const hasIcache = (ctx.timing.icacheMissPenalty != null ? ctx.timing.icacheMissPenalty : (ctx.timing.cacheMissPenalty || 0)) > 0;
+    const hasDcache = (ctx.timing.dcacheMissPenalty || 0) > 0;
+    if (hasIcache || hasDcache) {
+        if (ctx.timing.cacheMode === 'probabilistic') {
+            assumptions.add('cache:probabilistic-miss-rate');
+            unresolvedReasons.push({
+                kind: 'probabilistic-cache-model',
+                pc: hexEntry,
+                detail: 'Probabilistic cache miss rate does not establish a conservative worst-case upper bound',
+            });
+            isConditional = true;
+        } else {
+            assumptions.add('cache:worst-case-always-miss');
+        }
     }
-    if ((ctx.timing.dmaContentionPerMemAccess || 0) > 0 || (ctx.timing.dmaBandwidthFraction || 0) > 0) {
+    if ((ctx.timing.dmaContentionPerMemAccess || 0) > 0 || (ctx.timing.dmaBandwidthFraction || 0) > 0 || (ctx.timing.dmaBurstPenalty || 0) > 0) {
         assumptions.add('contention:dma-modeled');
         isConditional = true;
     }
     if ((ctx.timing.multicoreContentionPerMemAccess || 0) > 0 || ((ctx.timing.activeCores || 1) > 1 && (ctx.timing.sharedBusContentionPenalty || 0) > 0)) {
         assumptions.add('contention:multicore-modeled');
         isConditional = true;
+    }
+    if (cfg.truncated) {
+        unresolvedReasons.push({
+            kind: 'cfg-truncated',
+            pc: hexEntry,
+            detail: `Static CFG traversal reached instruction limit (${cfg.maxInsns}); analysis is incomplete`,
+        });
+    }
+    for (const unkPc of cfg.unknownInsns || []) {
+        unresolvedReasons.push({
+            kind: 'unknown-instruction',
+            pc: '0x' + unkPc.toString(16),
+            detail: 'Unrecognized instruction encoding; conservative cost cannot be assumed',
+        });
     }
 
     function calleeBelongsToOtherIsr(callee) {
@@ -934,18 +1117,80 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
         return Boolean(seenIn && seenIn.size > 0 && !seenIn.has(activeExc));
     }
 
-    function blockLongest(blockAddr) {
-        if (memo.has(blockAddr)) return memo.get(blockAddr);
-        if (visiting.has(blockAddr)) return 0;
+    function getAnnotatedIndirectTargets(srcPc) {
+        if (!ctx.indirectTargets) return null;
+        const hex = '0x' + srcPc.toString(16);
+        const list = ctx.indirectTargets[hex] || ctx.indirectTargets[srcPc] || null;
+        if (!Array.isArray(list) || list.length === 0) return null;
+        return list.map(t => {
+            if (typeof t === 'number') return t >>> 0;
+            if (/^0x[0-9a-f]+$/i.test(t)) return Number.parseInt(t, 16) >>> 0;
+            const sym = Array.isArray(ctx.symbols) ? ctx.symbols.find(s => s.name === t) : null;
+            return sym ? sym.addr : null;
+        }).filter(v => v != null);
+    }
+
+    const blockDirectCostMemo = new Map();
+    const backEdgeItersMemo = new Map();
+
+    function resolveBackEdgeIters(be) {
+        const key = `${be.branchPc}:${be.targetPc}`;
+        if (backEdgeItersMemo.has(key)) return backEdgeItersMemo.get(key);
+        const hexBranch = '0x' + be.branchPc.toString(16);
+        const hexTarget = '0x' + be.targetPc.toString(16);
+        let iters = null;
+        if (ctx.loopBounds[hexTarget] != null) {
+            iters = ctx.loopBounds[hexTarget];
+            assumptions.add(`loop-bound:annotated(${hexTarget}=${iters})`);
+            isConditional = true;
+        } else if (ctx.loopBounds[hexBranch] != null) {
+            iters = ctx.loopBounds[hexBranch];
+            assumptions.add(`loop-bound:annotated(${hexBranch}=${iters})`);
+            isConditional = true;
+        } else if (ctx.measuredLoops.has(key)) {
+            const observed = ctx.measuredLoops.get(key);
+            iters = Math.ceil(observed * ctx.loopSafetyFactor);
+            assumptions.add(`loop-bound:observed-dynamic-only(${hexTarget}=${observed})`);
+            if (ctx.loopSafetyFactor !== 1.0) {
+                assumptions.add(`loop-safety-factor:${ctx.loopSafetyFactor}`);
+            }
+            if (ctx.trustObservedLoopBounds) {
+                isConditional = true;
+            } else {
+                unresolvedReasons.push({
+                    kind: 'unproven-loop-bound',
+                    pc: hexTarget,
+                    observedMaxIters: observed,
+                    detail: `Loop ${hexBranch} -> ${hexTarget} relies on dynamically observed max (${observed}); provide explicit loopBounds annotation for a conservative upper bound`,
+                });
+            }
+        } else {
+            unboundedLoops.push({
+                enclosing: resolveSymbol(ctx.symbols, be.targetPc),
+                headerPc: hexTarget,
+                branchPc: hexBranch,
+                boundSource: 'UNBOUNDED',
+            });
+            unresolvedReasons.push({
+                kind: 'unbounded-loop',
+                pc: hexTarget,
+                detail: `Loop back-edge ${hexBranch} -> ${hexTarget} has no measured or annotated bound`,
+            });
+            iters = Infinity;
+        }
+        backEdgeItersMemo.set(key, iters);
+        return iters;
+    }
+
+    function blockOwnAndCallCost(blockAddr) {
+        if (blockDirectCostMemo.has(blockAddr)) return blockDirectCostMemo.get(blockAddr);
         const blk = cfg.blocks.get(blockAddr);
         if (!blk) return 0;
-        visiting.add(blockAddr);
-
         let cost = blk.cycles;
         for (const callee of blk.calls) {
             if (callee >= ctx.range.start && callee < ctx.range.end) {
                 if (calleeBelongsToOtherIsr(callee)) continue;
-                const sub = solveHybridFunctionWcet(decodeInsn, callee, ctx, callStack);
+                const sub = solveHybridFunctionWcet(decodeInsn, callee, ctx, callStack, callDepth);
                 cost += sub.wcetCycles;
                 for (const u of sub.unboundedLoops) unboundedLoops.push(u);
                 for (const r of sub.unresolvedReasons) unresolvedReasons.push(r);
@@ -954,28 +1199,56 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
             }
         }
         for (const srcPc of blk.indirectCalls) {
+            const hexSrc = '0x' + srcPc.toString(16);
+            const annotated = getAnnotatedIndirectTargets(srcPc);
             let maxIndirect = 0;
             let resolvedCount = 0;
-            for (const edge of ctx.dynamicEdges) {
-                if (edge.srcPcNum === srcPc && edge.dstPcNum >= ctx.range.start && edge.dstPcNum < ctx.range.end) {
-                    if (calleeBelongsToOtherIsr(edge.dstPcNum)) continue;
-                    resolvedCount++;
-                    assumptions.add('indirect-call:dynamic-observed');
+            if (annotated) {
+                assumptions.add(`indirect-call:annotated(${hexSrc})`);
+                isConditional = true;
+                for (const dst of annotated) {
+                    if (dst >= ctx.range.start && dst < ctx.range.end) {
+                        if (calleeBelongsToOtherIsr(dst)) continue;
+                        resolvedCount++;
+                        const sub = solveHybridFunctionWcet(decodeInsn, dst, ctx, callStack, callDepth);
+                        if (sub.wcetCycles > maxIndirect) maxIndirect = sub.wcetCycles;
+                        for (const u of sub.unboundedLoops) unboundedLoops.push(u);
+                        for (const r of sub.unresolvedReasons) unresolvedReasons.push(r);
+                        for (const a of sub.assumptions) assumptions.add(a);
+                        if (sub.isConditional) isConditional = true;
+                    }
+                }
+            } else {
+                for (const edge of ctx.dynamicEdges) {
+                    if (edge.srcPcNum === srcPc && edge.dstPcNum >= ctx.range.start && edge.dstPcNum < ctx.range.end) {
+                        if (calleeBelongsToOtherIsr(edge.dstPcNum)) continue;
+                        resolvedCount++;
+                        assumptions.add(`indirect-call:dynamic-observed(${hexSrc})`);
+                        const sub = solveHybridFunctionWcet(decodeInsn, edge.dstPcNum, ctx, callStack, callDepth);
+                        if (sub.wcetCycles > maxIndirect) maxIndirect = sub.wcetCycles;
+                        for (const u of sub.unboundedLoops) unboundedLoops.push(u);
+                        for (const r of sub.unresolvedReasons) unresolvedReasons.push(r);
+                        for (const a of sub.assumptions) assumptions.add(a);
+                        if (sub.isConditional) isConditional = true;
+                    }
+                }
+                if (resolvedCount > 0 && !ctx.trustDynamicIndirectTargets) {
+                    unresolvedReasons.push({
+                        kind: 'incomplete-indirect-call',
+                        pc: hexSrc,
+                        detail: 'Indirect call targets inferred from dynamic observation only; provide explicit indirectTargets annotation for a conservative upper bound',
+                    });
+                } else if (resolvedCount > 0) {
                     isConditional = true;
-                    const sub = solveHybridFunctionWcet(decodeInsn, edge.dstPcNum, ctx, callStack);
-                    if (sub.wcetCycles > maxIndirect) maxIndirect = sub.wcetCycles;
-                    for (const u of sub.unboundedLoops) unboundedLoops.push(u);
-                    for (const r of sub.unresolvedReasons) unresolvedReasons.push(r);
-                    for (const a of sub.assumptions) assumptions.add(a);
-                    if (sub.isConditional) isConditional = true;
                 }
             }
             if (resolvedCount === 0) {
                 unresolvedReasons.push({
                     kind: 'unresolved-indirect-call',
-                    pc: '0x' + srcPc.toString(16),
+                    pc: hexSrc,
                     detail: 'No dynamic or annotated targets for indirect call',
                 });
+                maxIndirect = Infinity;
             }
             cost += maxIndirect;
         }
@@ -985,49 +1258,102 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
                 pc: '0x' + srcPc.toString(16),
                 detail: 'No dynamic or annotated targets for indirect branch',
             });
+            cost = Infinity;
+        }
+        for (const srcPc of blk.dynamicOnlyIndirectBranches || []) {
+            const hexSrc = '0x' + srcPc.toString(16);
+            assumptions.add(`indirect-branch:dynamic-observed(${hexSrc})`);
+            if (!ctx.trustDynamicIndirectTargets) {
+                unresolvedReasons.push({
+                    kind: 'incomplete-indirect-branch',
+                    pc: hexSrc,
+                    detail: 'Indirect branch targets inferred from dynamic observation only; provide explicit indirectTargets annotation for a conservative upper bound',
+                });
+            } else {
+                isConditional = true;
+            }
+        }
+        blockDirectCostMemo.set(blockAddr, cost);
+        return cost;
+    }
+
+    /**
+     * Exact worst-case single-iteration cost of natural loop (header -> ... -> backNode)
+     * restricted to `bodySet`, including all called functions, intra-loop taken-branch penalties,
+     * and strictly nested inner loops (multiplied by their full iteration counts).
+     */
+    const loopIterCostMemo = new Map();
+    function computeLoopIterationCost(header, backNode, bodySet, backExtra) {
+        const lkey = `${header}:${backNode}`;
+        if (loopIterCostMemo.has(lkey)) return loopIterCostMemo.get(lkey);
+        const dpMemo = new Map();
+        const dpVisiting = new Set();
+
+        function dp(addr) {
+            if (dpMemo.has(addr)) return dpMemo.get(addr);
+            if (dpVisiting.has(addr)) return 0;
+            const b = cfg.blocks.get(addr);
+            if (!b) return 0;
+            dpVisiting.add(addr);
+
+            let c = blockOwnAndCallCost(addr);
+            // Include strictly inner nested loops whose back-edge terminates at `addr`
+            for (const innerBe of b.backEdges) {
+                if (innerBe.targetPc === header) continue; // outer loop's own back-edge
+                if (!bodySet.has(innerBe.targetPc)) continue;
+                const innerIters = resolveBackEdgeIters(innerBe);
+                if (innerIters === Infinity) {
+                    c = Infinity;
+                } else if (innerIters > 1) {
+                    const innerCost = computeLoopIterationCost(innerBe.targetPc, addr, innerBe.body, innerBe.extra);
+                    c += innerCost * (innerIters - 1);
+                }
+            }
+
+            if (addr === backNode) {
+                dpVisiting.delete(addr);
+                dpMemo.set(addr, c);
+                return c;
+            }
+
+            let bestPathToBack = -1;
+            for (const s of b.succs) {
+                if (!bodySet.has(s.target)) continue;
+                const sub = dp(s.target);
+                if (sub >= 0) {
+                    const cand = s.extra + sub;
+                    if (cand > bestPathToBack) bestPathToBack = cand;
+                }
+            }
+            dpVisiting.delete(addr);
+            const res = bestPathToBack >= 0 ? c + bestPathToBack : -1;
+            dpMemo.set(addr, res);
+            return res;
         }
 
-        // Apply loop bounds only for verified natural loops (targetPc dominates blockAddr)
+        const pathCost = dp(header);
+        const total = pathCost >= 0 ? pathCost + backExtra : Infinity;
+        loopIterCostMemo.set(lkey, total);
+        return total;
+    }
+
+    function blockLongest(blockAddr) {
+        if (memo.has(blockAddr)) return memo.get(blockAddr);
+        if (visiting.has(blockAddr)) return 0;
+        const blk = cfg.blocks.get(blockAddr);
+        if (!blk) return 0;
+        visiting.add(blockAddr);
+
+        let cost = blockOwnAndCallCost(blockAddr);
+
+        // Apply loop bounds for verified natural loops (targetPc dominates blockAddr)
         for (const be of blk.backEdges) {
-            const key = `${be.branchPc}:${be.targetPc}`;
-            const hexBranch = '0x' + be.branchPc.toString(16);
-            const hexTarget = '0x' + be.targetPc.toString(16);
-            let iters = null;
-            if (ctx.loopBounds[hexTarget] != null) {
-                iters = ctx.loopBounds[hexTarget];
-                assumptions.add(`loop-bound:annotated(${hexTarget}=${iters})`);
-                isConditional = true;
-            } else if (ctx.loopBounds[hexBranch] != null) {
-                iters = ctx.loopBounds[hexBranch];
-                assumptions.add(`loop-bound:annotated(${hexBranch}=${iters})`);
-                isConditional = true;
-            } else if (ctx.measuredLoops.has(key)) {
-                iters = Math.ceil(ctx.measuredLoops.get(key) * ctx.loopSafetyFactor);
-                if (ctx.loopSafetyFactor !== 1.0) {
-                    assumptions.add(`loop-safety-factor:${ctx.loopSafetyFactor}`);
-                    isConditional = true;
-                }
-            } else {
-                unboundedLoops.push({
-                    enclosing: resolveSymbol(ctx.symbols, be.targetPc),
-                    headerPc: hexTarget,
-                    branchPc: hexBranch,
-                    boundSource: 'UNBOUNDED',
-                });
-                unresolvedReasons.push({
-                    kind: 'unbounded-loop',
-                    pc: hexTarget,
-                    detail: `Loop back-edge ${hexBranch} -> ${hexTarget} has no measured or annotated bound`,
-                });
-                iters = 1;
-            }
-            if (iters > 1) {
-                let bodyCost = be.extra;
-                for (const addr of be.body) {
-                    const b = cfg.blocks.get(addr);
-                    if (b) bodyCost += b.cycles;
-                }
-                cost += bodyCost * (iters - 1);
+            const iters = resolveBackEdgeIters(be);
+            if (iters === Infinity) {
+                cost = Infinity;
+            } else if (iters > 1) {
+                const iterCost = computeLoopIterationCost(be.targetPc, blockAddr, be.body, be.extra);
+                cost += iterCost * (iters - 1);
             }
         }
 
@@ -1038,13 +1364,15 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
         }
 
         visiting.delete(blockAddr);
-        const total = Math.ceil(cost + bestSucc);
+        const total = Number.isFinite(cost + bestSucc) ? Math.ceil(cost + bestSucc) : Infinity;
         memo.set(blockAddr, total);
         return total;
     }
 
-    const wcetCycles = blockLongest(entryPc);
-    callStack.delete(entryPc);
+    const rawWcet = blockLongest(entryPc);
+    const wcetCycles = cfg.truncated ? Infinity : rawWcet;
+    callDepth.set(entryPc, curDepth);
+    if (curDepth === 0) callStack.delete(entryPc);
     const result = {
         wcetCycles,
         unboundedLoops,
@@ -1052,8 +1380,9 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
         assumptions: [...assumptions],
         isConditional,
         blocksAnalyzed: cfg.blocks.size,
+        cfgTruncated: cfg.truncated,
     };
-    ctx.cache.set(cacheKey, result);
+    if (curDepth === 0) ctx.cache.set(cacheKey, result);
     return result;
 }
 
@@ -1071,6 +1400,11 @@ function analyzeMachineProfile({
     timingModel = null,
     loopBounds = {},
     loopSafetyFactor = 1.0,
+    indirectTargets = null,
+    recursionBounds = null,
+    maxInsns = 2048,
+    trustObservedLoopBounds = false,
+    trustDynamicIndirectTargets = false,
     symbols = [],
     deadlineUs = 0,
 }) {
@@ -1099,6 +1433,11 @@ function analyzeMachineProfile({
         activeExc: 0,
         loopBounds,
         loopSafetyFactor,
+        indirectTargets,
+        recursionBounds,
+        maxInsns,
+        trustObservedLoopBounds,
+        trustDynamicIndirectTargets,
         timing,
         symbols,
         cache: new Map(),
@@ -1113,8 +1452,9 @@ function analyzeMachineProfile({
         ctx.activeExc = r.exception;
         const hybrid = solveHybridFunctionWcet(decodeInsn, r.entryPc, ctx);
         const isrOverhead = r.isIsr ? (timing.irqEntryCycles + timing.irqExitCycles) : 0;
-        const staticEstimateCycles = hybrid.wcetCycles + isrOverhead;
-        const hybridCycles = Math.max(r.wcetCycles, staticEstimateCycles);
+        const rawStatic = Number.isFinite(hybrid.wcetCycles) ? (hybrid.wcetCycles + isrOverhead) : null;
+        const staticEstimateCycles = rawStatic;
+        const hybridCycles = rawStatic != null ? Math.max(r.wcetCycles, rawStatic) : null;
         for (const u of hybrid.unboundedLoops) unboundedMap.set(`${u.branchPc}:${u.headerPc}`, u);
         const classification = classifyWcetBound({
             calibration: timing.calibration,
@@ -1124,7 +1464,7 @@ function analyzeMachineProfile({
             isConditional: hybrid.isConditional,
         });
         const maxUs = Number(((r.wcetCycles / clockHz) * 1e6).toFixed(3));
-        const hybridUs = Number(((hybridCycles / clockHz) * 1e6).toFixed(3));
+        const hybridUs = hybridCycles != null ? Number(((hybridCycles / clockHz) * 1e6).toFixed(3)) : null;
         routines.push({
             name: resolveSymbol(symbols, r.entryPc),
             entryPc: '0x' + r.entryPc.toString(16),
@@ -1140,13 +1480,13 @@ function analyzeMachineProfile({
             avgCycles: r.calls > 0 ? Number((r.totalCycles / r.calls).toFixed(1)) : 0,
             wcetUs: maxUs,
             hybridWcetUs: hybridUs,
-            deadlinePct: deadlineUs > 0 ? Number(((hybridUs / deadlineUs) * 100).toFixed(2)) : null,
+            deadlinePct: (deadlineUs > 0 && hybridUs != null) ? Number(((hybridUs / deadlineUs) * 100).toFixed(2)) : null,
             wcetClassification: classification,
             assumptions: hybrid.assumptions,
             unresolvedReasons: hybrid.unresolvedReasons,
         });
     }
-    routines.sort((a, b) => b.hybridWcetCycles - a.hybridWcetCycles);
+    routines.sort((a, b) => (b.hybridWcetCycles ?? Infinity) - (a.hybridWcetCycles ?? Infinity));
 
     const callGraph = buildCallGraph(entryPcs, cfgByEntry, dynamicEdges, codeRange, symbols);
     const summary = {

@@ -166,7 +166,9 @@ test('Hybrid CFG detects unexercised static loops, applies timing calibration, a
     assert.equal(annotated.unboundedLoops.length, 0);
     const fnNom = nominal.routines.find(r => r.entryPc === '0x8000080');
     const fnAnn = annotated.routines.find(r => r.entryPc === '0x8000080');
-    assert.ok(fnAnn.hybridWcetCycles > fnNom.hybridWcetCycles, 'annotated 100-iter branch dominates hybrid WCET');
+    assert.equal(fnNom.hybridWcetCycles, null, 'unbounded loop yields null (unbounded) hybrid WCET, not a finite underestimate');
+    assert.equal(fnNom.wcetClassification, 'unresolved');
+    assert.ok(fnAnn.hybridWcetCycles > 0, 'annotated 100-iter branch produces finite hybrid WCET');
 
     // 3. Automated stimulus sweep + function stress harness exercises both R0=0 (0x92 loop) and R0=64 (0x84 loop)
     const stressed = await analyzeFirmware({
@@ -333,6 +335,7 @@ test('WCET prevents false loop inflation on shared epilogues, tail-calls, sectio
         clockHz: 48000000,
         cycles: 600,
         tickIntervalCycles: 150,
+        isrPeriods: { SysTick_Handler: 150 },
         beforeRun(ex, handle) {
             ex.cortex_emu_write32(handle, 0xe000ed08, 0x08001000); // relocate VTOR
             ex.cortex_emu_write32(handle, 0xe000ed20, 0x40000000); // SysTick prio 1 (0x40 >> 6)
@@ -562,7 +565,7 @@ test('Architecture-independent static CFG, call graph, and loop analysis work fo
     );
     assert.ok(rvContendedRes.assumptions.includes('contention:dma-modeled'));
     assert.ok(rvContendedRes.assumptions.includes('contention:multicore-modeled'));
-    assert.ok(rvContendedRes.assumptions.includes('cache:probabilistic-miss-rate'));
+    assert.ok(rvContendedRes.assumptions.includes('cache:worst-case-always-miss'));
 
     // ── Xtensa mixed 2-byte narrow (.n) + 3-byte standard image ──
     // 0x0000: CALL0 +0x10 -> offset = (0x10 - 0x00 - 4) >> 2 = 3 -> (3 << 6) | 5 = 0x0000C5 (3B)
@@ -663,8 +666,157 @@ test('Explicit WCET provenance distinguishes calibrated, estimated, conditional,
     const estRes = engine.solveHybridFunctionWcet(decode, 0x30, estCtx);
     assert.equal(engine.classifyWcetBound({ calibration: 'datasheet-estimated', ...estRes }), 'estimated-bound');
 
-    // 5. Clean function with probabilistic cache / DMA contention -> conditional-bound
+    // 5. Clean function with DMA contention -> conditional-bound
     const condCtx = makeCtx('silicon-calibrated', { dmaContentionPerMemAccess: 2 });
     const condRes = engine.solveHybridFunctionWcet(decode, 0x30, condCtx);
     assert.equal(engine.classifyWcetBound({ calibration: 'silicon-calibrated', ...condRes }), 'conditional-bound');
+});
+
+test('WCET soundness: conservative upper-bound guarantees across all 9 underestimation hazards', async () => {
+    const engine = require('../scripts/wcet-engine.cjs');
+
+    // 1. Worst-case cache penalty (not miss-probability average) + flash wait states applied by default
+    const baseTiming = engine.normalizeTimingModel({ flashWaitStates: 0, cacheMissPenalty: 0, takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 });
+    const wsTiming = engine.normalizeTimingModel({ flashWaitStates: 3, cacheMissPenalty: 0, takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 });
+    const cacheWcTiming = engine.normalizeTimingModel({ flashWaitStates: 0, cacheMissPenalty: 8, cacheMissProbability: 0.05, dcacheMissPenalty: 6, dcacheMissProbability: 0.05, takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 });
+    const cacheProbTiming = engine.normalizeTimingModel({ flashWaitStates: 0, cacheMode: 'probabilistic', cacheMissPenalty: 8, cacheMissProbability: 0.05, takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 });
+
+    const aluMeta = { pc: 0x0, size: 2, kind: 'alu', nextPc: 0x2, fallsThrough: true, memOps: 0, baseCycles: 1 };
+    const loadMeta = { pc: 0x2, size: 2, kind: 'load', nextPc: 0x4, fallsThrough: true, memOps: 1, baseCycles: 1 };
+    assert.equal(engine.evaluateInsnTiming(aluMeta, baseTiming).cycles, 1);
+    assert.equal(engine.evaluateInsnTiming(aluMeta, wsTiming).cycles, 4, 'flashWaitStates=3 adds 3 cycles per fetch by default');
+    assert.equal(engine.evaluateInsnTiming(aluMeta, cacheWcTiming).cycles, 9, 'worst-case cache mode applies full icacheMissPenalty (1+8), not 8*0.05');
+    assert.equal(engine.evaluateInsnTiming(loadMeta, cacheWcTiming).cycles, 15, 'worst-case cache mode applies full icache+dcache miss penalty (1+8+6)');
+
+    // Probabilistic cache mode must be flagged as unresolved (non-conservative)
+    const leafProg = new Map([
+        [0x10, { pc: 0x10, size: 2, kind: 'alu', nextPc: 0x12, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x12, { pc: 0x12, size: 2, kind: 'return', nextPc: 0x14, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const probRes = engine.solveHybridFunctionWcet(pc => leafProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, timing: cacheProbTiming, symbols: [], cache: new Map(),
+    });
+    assert.equal(engine.classifyWcetBound({ calibration: 'silicon-calibrated', ...probRes }), 'unresolved');
+    assert.ok(probRes.unresolvedReasons.some(r => r.kind === 'probabilistic-cache-model'));
+
+    // 2. Unbounded recursion returns Infinity (NOT 0); annotated recursionBounds unrolls cleanly
+    const recProg = new Map([
+        [0x10, { pc: 0x10, size: 4, kind: 'call', target: 0x10, nextPc: 0x14, fallsThrough: true, memOps: 0, baseCycles: 2 }],
+        [0x14, { pc: 0x14, size: 2, kind: 'return', nextPc: 0x16, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const recUnbounded = engine.solveHybridFunctionWcet(pc => recProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, timing: baseTiming, symbols: [], cache: new Map(),
+    });
+    assert.equal(recUnbounded.wcetCycles, Infinity, 'unbounded recursion must return Infinity, never 0');
+    assert.ok(recUnbounded.unresolvedReasons.some(r => r.kind === 'recursion'));
+
+    const recBounded = engine.solveHybridFunctionWcet(pc => recProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, recursionBounds: { '0x10': 3 },
+        timing: baseTiming, symbols: [], cache: new Map(),
+    });
+    assert.equal(recBounded.wcetCycles, 9, 'recursion depth 3 unrolls to 3 * (2 + 1) = 9 cycles');
+    assert.equal(engine.classifyWcetBound({ calibration: 'silicon-calibrated', ...recBounded }), 'conditional-bound');
+
+    // 3. Unrecognized instruction encodings flagged as unknown/unresolved (NOT 1 cycle)
+    const badThumb = Buffer.from([0xff, 0xff, 0xff, 0xff]); // 0xFFFF 0xFFFF undefined Thumb-32
+    const badThumbMeta = engine.decodeThumbMeta((a) => badThumb.readUInt16LE(a), 0);
+    assert.equal(badThumbMeta.kind, 'unknown');
+    assert.equal(badThumbMeta.unresolved, true);
+    const badRv = Buffer.from([0x00, 0x00, 0x00, 0x00]); // 0x0000 illegal compressed RV32
+    const badRvMeta = engine.decodeRiscv32Meta((a) => badRv.readUInt16LE(a), 0);
+    assert.equal(badRvMeta.kind, 'unknown');
+    assert.equal(badRvMeta.unresolved, true);
+    const badRes = engine.solveHybridFunctionWcet(pc => engine.decodeRiscv32Meta((a) => badRv.readUInt16LE(a), pc), 0, {
+        range: { start: 0, end: 4 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, timing: baseTiming, symbols: [], cache: new Map(),
+    });
+    assert.equal(badRes.wcetCycles, Infinity, 'unknown instruction yields Infinity, never 1 cycle');
+    assert.ok(badRes.unresolvedReasons.some(r => r.kind === 'unknown-instruction'));
+
+    // 4. Observed dynamic max loop iterations alone are NOT a proven conservative bound
+    const loopProg = new Map([
+        [0x10, { pc: 0x10, size: 2, kind: 'alu', nextPc: 0x12, fallsThrough: true, memOps: 0, baseCycles: 2 }],
+        [0x12, { pc: 0x12, size: 2, kind: 'cond_branch', target: 0x10, nextPc: 0x14, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x14, { pc: 0x14, size: 2, kind: 'return', nextPc: 0x16, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const obsOnly = engine.solveHybridFunctionWcet(pc => loopProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map([['18:16', 5]]), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, timing: baseTiming, symbols: [], cache: new Map(),
+    });
+    assert.equal(engine.classifyWcetBound({ calibration: 'silicon-calibrated', ...obsOnly }), 'unresolved');
+    assert.ok(obsOnly.unresolvedReasons.some(r => r.kind === 'unproven-loop-bound'));
+
+    // 5. Nested loop + function call inside inner loop: exact cycle multiplication (outer=3, inner=4, callee=100)
+    //   0x10 (H_out): alu (10 cyc) -> 0x12
+    //   0x12 (H_in):  call 0x40 (5 cyc) -> 0x16; cond_branch back to 0x12 (0 cyc base, takenExtra=2) -> falls through to 0x18
+    //   0x18 (B_out): cond_branch back to 0x10 (3 cyc base, takenExtra=2) -> falls through to 0x1A
+    //   0x1A (exit):  return (1 cyc)
+    //   0x40 (foo):   alu (99 cyc) -> 0x42 return (1 cyc) => foo = 100 cyc
+    const nestedProg = new Map([
+        [0x10, { pc: 0x10, size: 2, kind: 'alu', nextPc: 0x12, fallsThrough: true, memOps: 0, baseCycles: 10 }],
+        [0x12, { pc: 0x12, size: 4, kind: 'call', target: 0x40, nextPc: 0x16, fallsThrough: true, memOps: 0, baseCycles: 5 }],
+        [0x16, { pc: 0x16, size: 2, kind: 'cond_branch', target: 0x12, nextPc: 0x18, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x18, { pc: 0x18, size: 2, kind: 'cond_branch', target: 0x10, nextPc: 0x1a, fallsThrough: true, memOps: 0, baseCycles: 3 }],
+        [0x1a, { pc: 0x1a, size: 2, kind: 'return', nextPc: 0x1c, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+        [0x40, { pc: 0x40, size: 2, kind: 'alu', nextPc: 0x42, fallsThrough: true, memOps: 0, baseCycles: 99 }],
+        [0x42, { pc: 0x42, size: 2, kind: 'return', nextPc: 0x44, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const nestedRes = engine.solveHybridFunctionWcet(pc => nestedProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: { '0x12': 4, '0x10': 3 }, loopSafetyFactor: 1.0, timing: baseTiming,
+        symbols: [{ name: 'outer_fn', addr: 0x10, size: 0x10 }, { name: 'foo', addr: 0x40, size: 8 }], cache: new Map(),
+    });
+    // Expected exact cycles:
+    //   H_out: 3 * 10 = 30
+    //   H_in:  3 * 4 * (5 + 1 + 100) + 3 * (4 - 1) * 2 = 12 * 106 + 18 = 1290
+    //   B_out: 3 * 3 + (3 - 1) * 2 = 13
+    //   exit:  1
+    //   Total: 30 + 1290 + 13 + 1 = 1334
+    assert.equal(nestedRes.wcetCycles, 1334, 'nested loop + callee costs multiplied across all outer*inner iterations');
+
+    // 6. Indirect call with dynamic-only targets -> unresolved; with explicit indirectTargets -> conditional-bound
+    const indProg = new Map([
+        [0x10, { pc: 0x10, size: 4, kind: 'indirect_call', nextPc: 0x14, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x14, { pc: 0x14, size: 2, kind: 'return', nextPc: 0x16, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+        [0x20, { pc: 0x20, size: 2, kind: 'alu', nextPc: 0x22, fallsThrough: true, memOps: 0, baseCycles: 5 }],
+        [0x22, { pc: 0x22, size: 2, kind: 'return', nextPc: 0x24, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+        [0x30, { pc: 0x30, size: 2, kind: 'alu', nextPc: 0x32, fallsThrough: true, memOps: 0, baseCycles: 50 }],
+        [0x32, { pc: 0x32, size: 2, kind: 'return', nextPc: 0x34, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const indDynOnly = engine.solveHybridFunctionWcet(pc => indProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [{ srcPcNum: 0x10, dstPcNum: 0x20, count: 1 }],
+        measuredLoops: new Map(), calleeIsrs: new Map(), activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0,
+        timing: baseTiming, symbols: [], cache: new Map(),
+    });
+    assert.equal(engine.classifyWcetBound({ calibration: 'silicon-calibrated', ...indDynOnly }), 'unresolved');
+    assert.ok(indDynOnly.unresolvedReasons.some(r => r.kind === 'incomplete-indirect-call'));
+
+    const indAnnotated = engine.solveHybridFunctionWcet(pc => indProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], indirectTargets: { '0x10': [0x20, 0x30] },
+        measuredLoops: new Map(), calleeIsrs: new Map(), activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0,
+        timing: baseTiming, symbols: [], cache: new Map(),
+    });
+    assert.equal(indAnnotated.wcetCycles, 53, 'explicit indirectTargets picks worst-case target (50+1) + caller (1+1) = 53');
+    assert.equal(engine.classifyWcetBound({ calibration: 'silicon-calibrated', ...indAnnotated }), 'conditional-bound');
+
+    // 7. Static CFG truncation at maxInsns -> explicit incomplete-analysis verdict & Infinity
+    const longDecode = (pc) => ({ pc, size: 2, kind: pc >= 0x100 ? 'return' : 'alu', nextPc: pc + 2, fallsThrough: pc < 0x100, memOps: 0, baseCycles: 1 });
+    const truncRes = engine.solveHybridFunctionWcet(longDecode, 0, {
+        range: { start: 0, end: 0x200 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, maxInsns: 10, timing: baseTiming, symbols: [], cache: new Map(),
+    });
+    assert.equal(truncRes.cfgTruncated, true);
+    assert.equal(truncRes.wcetCycles, Infinity);
+    assert.ok(truncRes.unresolvedReasons.some(r => r.kind === 'cfg-truncated'));
+
+    // 8. RTA refuses to treat inferred average ISR period as conservative minimum interarrival time
+    const unsafeRta = computeResponseTimeAnalysis([
+        { id: 'Sporadic_IRQ', priority: 0, wcetCycles: 50, periodCycles: null, observedAvgPeriodCycles: 500, periodSource: 'inferred-average-unsafe' },
+    ]);
+    assert.equal(unsafeRta[0].schedulable, false);
+    assert.equal(unsafeRta[0].responseCycles, null);
+    assert.equal(unsafeRta[0].rtaStatus, 'unresolved-isr-period');
 });
