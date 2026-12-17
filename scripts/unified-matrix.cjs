@@ -23,6 +23,12 @@ function buildUnifiedMatrix() {
     const esp8266 = readJson('esp8266-matrix.json');
     const esp32 = readJson('esp32-matrix.json');
 
+    const riscvExtensionList = Object.values(riscvInsns.extensions || {});
+    const riscvInstructionCount = riscvExtensionList.reduce(
+        (sum, ext) => sum + (Array.isArray(ext && ext.instructions) ? ext.instructions.length : 0),
+        0
+    );
+
     return {
         schemaVersion: 1,
         generatedBy: 'scripts/unified-matrix.cjs',
@@ -31,7 +37,7 @@ function buildUnifiedMatrix() {
                 id: 'cortex-m',
                 backend: 'src/backend_cortex_m.c',
                 instructionInventory: 'coverage/instructions.json',
-                instructionEntries: Array.isArray(cortexInsns.instructions) ? cortexInsns.instructions.length : Object.keys(cortexInsns).length,
+                instructionEntries: Array.isArray(cortexInsns.entries) ? cortexInsns.entries.length : 0,
                 implementation: 'implemented',
                 independentConformance: 'compiler-differential-arm-none-eabi-gcc (qemu-system-arm not provisioned locally)',
                 timingCalibration: 'silicon-calibrated (stm32f103/stm32c011 recorded datasets); datasheet-estimated for other Cortex-M',
@@ -41,7 +47,8 @@ function buildUnifiedMatrix() {
                 id: 'riscv32',
                 backend: 'src/backend_riscv.c',
                 instructionInventory: 'coverage/riscv-instructions.json',
-                instructionEntries: Array.isArray(riscvInsns.instructions) ? riscvInsns.instructions.length : Object.keys(riscvInsns).length,
+                instructionEntries: riscvInstructionCount,
+                extensionGroups: riscvExtensionList.length,
                 implementation: 'implemented',
                 independentConformance: 'compiler-differential-clang-rv32-vs-x86_64-gcc (sail/spike/qemu-system-riscv32 not provisioned locally)',
                 timingCalibration: 'datasheet-estimated',
@@ -51,7 +58,7 @@ function buildUnifiedMatrix() {
                 id: 'xtensa',
                 backend: 'src/backend_xtensa.c',
                 instructionInventory: 'coverage/xtensa-instructions.json',
-                instructionEntries: xtensaInsns.instructionGroups.length,
+                instructionGroups: Array.isArray(xtensaInsns.instructionGroups) ? xtensaInsns.instructionGroups.length : 0,
                 implementation: 'implemented',
                 independentConformance: 'unit-verified (xtensa-lx106-elf-gcc, xtensa-esp32-elf-gcc, qemu-system-xtensa not provisioned locally)',
                 timingCalibration: 'datasheet-estimated',
