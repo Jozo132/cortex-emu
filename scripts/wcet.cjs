@@ -809,6 +809,10 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
         const profRoutines = prof.routines();
         const profLoops = prof.loops();
         const profEdges = prof.edges();
+        const profOverflows = prof.overflows();
+        if (profOverflows > 0) {
+            validationErrors.push(`profiler-capacity-exceeded: ${profOverflows} profiling events were dropped`);
+        }
         const dynamicEdges = profEdges.map(e => ({ core: e.core ?? 0, srcPcNum: e.srcPc >>> 0, dstPcNum: e.dstPc >>> 0, count: e.count }));
         const measuredLoopsByCore = new Map();
         const measuredLoopsAll = [];

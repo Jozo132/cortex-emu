@@ -98,6 +98,7 @@ uint64_t emu_wcet_isr_callee_field(const emu_wcet_profiler_t *, uint32_t index, 
 uint64_t emu_wcet_core_class_count(const emu_wcet_profiler_t *, uint32_t core, uint32_t insn_class);
 uint64_t emu_wcet_core_class_cycles(const emu_wcet_profiler_t *, uint32_t core, uint32_t insn_class);
 uint64_t emu_wcet_core_metric(const emu_wcet_profiler_t *, uint32_t core, uint32_t metric);
+uint64_t emu_wcet_overflow_count(const emu_wcet_profiler_t *);
 
 #ifdef __cplusplus
 }

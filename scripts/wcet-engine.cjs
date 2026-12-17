@@ -998,18 +998,23 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
             if (inst.kind === 'unknown' || inst.unresolved) {
                 unknownInsns.push({ pc, kind: inst.unresolvedKind || 'unknown-instruction' });
             }
-            if ((inst.hwLoop || (inst.flags & INSN_FLAG.HW_LOOP)) && inst.target > inst.nextPc) {
-                if (!hwLoopLatches.has(inst.target)) hwLoopLatches.set(inst.target, new Set());
-                hwLoopLatches.get(inst.target).add(inst.nextPc);
-                if (inFunc(inst.nextPc)) {
-                    leaders.add(inst.nextPc);
-                    worklist.push(inst.nextPc);
+            if (inst.hwLoop || (inst.flags & INSN_FLAG.HW_LOOP)) {
+                if (inst.target > inst.nextPc) {
+                    if (!hwLoopLatches.has(inst.target)) hwLoopLatches.set(inst.target, new Set());
+                    hwLoopLatches.get(inst.target).add(inst.nextPc);
+                    if (inFunc(inst.nextPc)) {
+                        leaders.add(inst.nextPc);
+                        worklist.push(inst.nextPc);
+                    }
+                    if (inFunc(inst.target)) {
+                        leaders.add(inst.target);
+                        worklist.push(inst.target);
+                    }
+                    break;
+                } else {
+                    /* Direct WSR/XSR modification of LBEG/LEND/LCOUNT: dynamic loop bounds cannot be reconstructed statically */
+                    unknownInsns.push({ pc, kind: 'dynamic-hw-loop-register' });
                 }
-                if (inFunc(inst.target)) {
-                    leaders.add(inst.target);
-                    worklist.push(inst.target);
-                }
-                break;
             }
             if (inst.kind === 'branch') {
                 if (inFunc(inst.target)) {
@@ -1147,6 +1152,14 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                     callSites.push({ target: lastInst.nextPc, extra: 0 });
                 } else {
                     outOfRangeTargets.push({ srcPc: lastInst.pc, target: lastInst.nextPc, kind: 'out-of-range-fallthrough' });
+                }
+                /* Implicit Xtensa hardware-loop back-edge when a conditional branch ends at LEND */
+                if (hwLoopLatches.has(lastInst.nextPc)) {
+                    for (const lbeg of hwLoopLatches.get(lastInst.nextPc)) {
+                        if (lbeg <= lastInst.pc && insns.has(lbeg)) {
+                            rawEdges.push({ branchPc: lastInst.pc, target: lbeg, extra: 0 });
+                        }
+                    }
                 }
             } else if (lastInst.kind === 'indirect_branch') {
                 const annotated = resolveAnnotatedIndirectTargets(indirectTargets, lastInst.pc, range, symbols, dynamicEdges);

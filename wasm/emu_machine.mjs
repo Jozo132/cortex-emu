@@ -416,6 +416,7 @@ export class EmuWcetProfiler {
         this.handle = 0;
     }
     reset() { this.exports.emu_wcet_reset(this.handle); }
+    overflows() { return Number(this.exports.emu_wcet_overflow_count(this.handle)); }
     /** @param {EmuMachine} machine */
     attach(machine) { this.exports.emu_wcet_attach(machine.handle, this.handle); }
     /** @param {EmuMachine} machine */

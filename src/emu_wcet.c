@@ -32,6 +32,7 @@ struct emu_wcet_profiler {
     uint32_t loop_count;
     uint32_t edge_count;
     uint32_t isr_callee_count;
+    uint64_t overflow_count;
     emu_wcet_routine_t routines[EMU_WCET_MAX_ROUTINES];
     wcet_loop_slot_t loops[EMU_WCET_MAX_LOOPS];
     emu_wcet_edge_t edges[EMU_WCET_MAX_EDGES];
@@ -77,6 +78,8 @@ static void record_routine(emu_wcet_profiler_t *p, uint32_t core, uint64_t entry
         r->max_cycles = inclusive;
         r->max_self_cycles = self_cycles;
         r->total_cycles = inclusive;
+    } else {
+        p->overflow_count++;
     }
 }
 
@@ -95,6 +98,8 @@ static void record_edge(emu_wcet_profiler_t *p, uint32_t core, uint64_t src_pc, 
         e->core = core;
         e->is_call = is_call;
         e->count = 1u;
+    } else {
+        p->overflow_count++;
     }
 }
 
@@ -272,6 +277,8 @@ void emu_wcet_on_event(emu_wcet_profiler_t *p, const emu_execution_event_t *even
 }
 
 uint32_t emu_wcet_routine_count(const emu_wcet_profiler_t *p) { return p ? p->routine_count : 0u; }
+
+uint64_t emu_wcet_overflow_count(const emu_wcet_profiler_t *p) { return p ? p->overflow_count : 0u; }
 
 emu_result_t emu_wcet_routine_info(const emu_wcet_profiler_t *p, uint32_t index, emu_wcet_routine_t *out) {
     if (!p || !out || index >= p->routine_count) return EMU_INVALID;

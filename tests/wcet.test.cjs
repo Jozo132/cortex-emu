@@ -1272,3 +1272,34 @@ test('Analytical soundness: corrected per-activation exhaustive bounded-path ref
     }
     assert.equal(underestimations, 0, 'Zero underestimations across all 50 property-based synthetic CFGs');
 });
+
+test('Milestone 6.3: Xtensa hardware-loop conditional-exit/cond-branch-at-LEND and dynamic WSR LCOUNT fail-closed', () => {
+    const engine = require('../scripts/wcet-engine.cjs');
+    const timing = engine.normalizeTimingModel({ calibration: 'silicon-calibrated', takenBranchPenalty: 2 });
+
+    // 1. LOOPNEZ at 0x10 (LBEG=0x13, LEND=0x19) where last insn at 0x16 is a cond_branch exiting to 0x19
+    const hwProg = new Map([
+        [0x10, { pc: 0x10, size: 3, kind: 'alu', hwLoop: true, flags: engine.INSN_FLAG.FALLS_THROUGH | engine.INSN_FLAG.HAS_TARGET | engine.INSN_FLAG.HW_LOOP | engine.INSN_FLAG.CONDITIONAL, target: 0x19, nextPc: 0x13, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x13, { pc: 0x13, size: 3, kind: 'alu', nextPc: 0x16, fallsThrough: true, memOps: 0, baseCycles: 5 }],
+        [0x16, { pc: 0x16, size: 3, kind: 'cond_branch', target: 0x19, nextPc: 0x19, fallsThrough: true, memOps: 0, baseCycles: 2 }],
+        [0x19, { pc: 0x19, size: 2, kind: 'return', nextPc: 0x1b, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const res = engine.solveHybridFunctionWcet(pc => hwProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: { '0x13': 4 }, loopSafetyFactor: 1.0, timing, symbols: [], cache: new Map(),
+    });
+    // Setup(1) + 4 iterations * (5 + 2) + return(1) = 30 minimum feasible
+    assert.ok(Number.isFinite(res.wcetCycles) && res.wcetCycles >= 30, `HW loop with cond_branch at LEND must be >= 30, got ${res.wcetCycles}`);
+
+    // 2. Direct WSR LCOUNT (hwLoop flag with target=0) MUST fail closed (Infinity, dynamic-hw-loop-register)
+    const dynProg = new Map([
+        [0x10, { pc: 0x10, size: 3, kind: 'system', hwLoop: true, flags: engine.INSN_FLAG.FALLS_THROUGH | engine.INSN_FLAG.HW_LOOP, target: 0, nextPc: 0x13, fallsThrough: true, memOps: 0, baseCycles: 1 }],
+        [0x13, { pc: 0x13, size: 2, kind: 'return', nextPc: 0x15, fallsThrough: false, memOps: 0, baseCycles: 1 }],
+    ]);
+    const dynRes = engine.solveHybridFunctionWcet(pc => dynProg.get(pc), 0x10, {
+        range: { start: 0, end: 0x100 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, timing, symbols: [], cache: new Map(),
+    });
+    assert.equal(dynRes.wcetCycles, Infinity);
+    assert.ok(dynRes.unresolvedReasons.some(r => r.kind === 'dynamic-hw-loop-register' || r.kind === 'unknown-instruction'));
+});

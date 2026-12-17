@@ -501,8 +501,10 @@ static int xt_classify(uint32_t pc, uint32_t insn, uint32_t len, uint32_t featur
                 /* RST3: RSR(0), WSR(1), SEXT(2), CLAMPS(3), MIN/MAX/MINU/MAXU(4..7), MOVEQZ/NEZ/LTZ/GEZ(8..11), MOVF/MOVT(12..13), RUR(14),
                  * WUR(15) */
                 if (op2 == 0u || op2 == 1u) {
+                    uint32_t sr = ((insn >> 8) & 0xFFu);
                     out->kind = EMU_INSN_SYSTEM;
-                    out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_PRIVILEGED;
+                    out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_PRIVILEGED |
+                                 ((op2 == 1u && sr <= 2u && (features & EMU_XTENSA_FEATURE_LOOP)) ? EMU_INSN_FLAG_HW_LOOP : 0u);
                     out->base_cycles = 1u;
                     return 1;
                 }
