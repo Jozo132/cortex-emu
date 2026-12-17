@@ -135,6 +135,26 @@ emu_result_t emu_esp8266_set_adc_mv(emu_machine_t *m, uint32_t mv) {
     return EMU_OK;
 }
 
+emu_result_t emu_esp8266_set_iq_source(emu_machine_t *m, const int16_t *interleaved, uint32_t pairs) {
+    esp8266_device_t *hw = esp8266_hw(m);
+    if (!hw || pairs > EMU_ESP8266_IQ_MAX_SAMPLES || (pairs && !interleaved)) return EMU_INVALID;
+    if (hw->iq_ticks_left) return EMU_BUSY;
+
+    int32_t sum[2] = {0, 0};
+    for (uint32_t i = 0; i < pairs; ++i) {
+        const int16_t in_phase = interleaved[2u * i], quadrature = interleaved[2u * i + 1u];
+        if (in_phase < -512 || in_phase > 511 || quadrature < -512 || quadrature > 511) return EMU_INVALID;
+        sum[0] += in_phase;
+        sum[1] += quadrature;
+    }
+    if (pairs) memcpy(hw->iq_source, interleaved, pairs * sizeof(hw->iq_source[0]));
+    hw->iq_source_count = pairs;
+    hw->iq_period_sum[0] = sum[0];
+    hw->iq_period_sum[1] = sum[1];
+    hw->iq_source_epoch = m->time;
+    return EMU_OK;
+}
+
 emu_result_t emu_esp8266_wifi_attach(emu_machine_t *m, int attached) {
     esp8266_device_t *hw = esp8266_hw(m);
     if (!hw) return EMU_INVALID;

@@ -354,6 +354,11 @@ uint32_t emu_esp8266_get_gpio_output(const emu_machine_t *);
 emu_result_t emu_esp8266_uart_push_rx(emu_machine_t *, uint32_t uart_idx, uint8_t byte);
 int32_t emu_esp8266_uart_pop_tx(emu_machine_t *, uint32_t uart_idx);
 emu_result_t emu_esp8266_set_adc_mv(emu_machine_t *, uint32_t mv);
+/* Periodic complex input sampled at 40 MHz, using signed 10-bit sample units.
+   Copies interleaved I,Q pairs and restarts their phase at current machine time.
+   Passing zero pairs selects silence. Returns EMU_BUSY during acquisition. */
+#define EMU_ESP8266_IQ_MAX_SAMPLES 4096u
+emu_result_t emu_esp8266_set_iq_source(emu_machine_t *, const int16_t *interleaved, uint32_t pairs);
 emu_result_t emu_esp8266_wifi_attach(emu_machine_t *, int attached);
 emu_result_t emu_esp8266_wifi_push_rx(emu_machine_t *, const void *data, uint32_t len);
 int32_t emu_esp8266_wifi_pop_tx(emu_machine_t *, void *out, uint32_t max_len);

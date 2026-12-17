@@ -120,6 +120,82 @@ async function run() {
         m.destroy();
     }
 
+    // Receive I/Q estimator at both machine clocks, independent of packet Wi-Fi.
+    for (const hz of [80000000, 160000000]) {
+        const m = EmuMachine.createEsp8266(ex, 1024 * 1024, hz);
+        const ctrl = 0x6000057c, iSum = 0x600005dc, qSum = 0x600005e0;
+        const ready = 0x80000000n;
+        const ticksPerSample = BigInt(hz / 40000000);
+        const base = 0x40100000;
+        const image = buildEspImage(base, base, [0x06, 0xff, 0xff]); // j .
+        m.loadEspImage(image, 3);
+        assert.equal(m.resetCpu(0, base), 0);
+        const advance = ticks => assert.equal(m.run(m.time() + ticks), 0);
+        const source = new Int16Array([3, -5, 6, 8, -9, -10]);
+        assert.equal(m.esp8266SetIqSource(source), 0);
+        assert.equal(m.esp8266SetIqSource(new Int16Array([512, 0])), -1);
+        assert.throws(() => m.esp8266SetIqSource(new Int16Array([0])), RangeError);
+        source.fill(0); // The emulator owns a copy.
+        advance(ticksPerSample); // Start at the second sample of the periodic stimulus.
+        const config = BigInt((4 - 1) * 4 + 2); // START with ENABLE clear
+        assert.equal(m.write(0, ctrl, 4, config | ready), 0);
+        assert.equal(m.read(0, ctrl, 4), config);
+        assert.equal(m.read(0, iSum, 4), 0n);
+        assert.equal(m.esp8266SetIqSource(new Int16Array()), -5);
+        assert.notEqual(m.write(0, qSum, 4, 0n), 0);
+        assert.notEqual(m.write(0, ctrl, 1, 0n), 0);
+        assert.throws(() => m.read(0, 0x600005e4, 4), /Memory read failed/);
+        advance(11n * ticksPerSample);
+        assert.equal(m.read(0, ctrl, 4), config);
+        const mid = m.snapshot();
+        assert.ok(mid);
+        advance(ticksPerSample);
+        assert.equal(m.read(0, ctrl, 4), config | ready);
+        assert.equal(m.read(0, iSum, 4), 6n * 64n);
+        assert.equal(BigInt.asIntN(32, m.read(0, qSum, 4)), 1n * 64n);
+        assert.equal(m.write(0, ctrl, 4, config), 0); // Held START does not retrigger.
+        assert.equal(m.read(0, ctrl, 4), config | ready);
+        assert.equal(m.restore(mid), 0);
+        assert.equal(m.read(0, ctrl, 4), config);
+        assert.equal(m.read(0, iSum, 4), 0n);
+        advance(ticksPerSample);
+        assert.equal(m.read(0, ctrl, 4), config | ready);
+        assert.equal(m.read(0, iSum, 4), 6n * 64n);
+        m.releaseSnapshot(mid);
+
+        assert.equal(m.write(0, ctrl, 4, 1n), 0);
+        assert.equal(m.write(0, ctrl, 4, 0x40003n), 0); // Alternate mode, one sample.
+        assert.equal(m.write(0, ctrl, 4, 0n), 0); // Cancel while busy.
+        advance(9n * ticksPerSample);
+        assert.equal(m.read(0, ctrl, 4), 0n);
+        assert.equal(m.read(0, iSum, 4), 6n * 64n);
+        assert.equal(m.esp8266SetIqSource(new Int16Array([-512, 511])), 0);
+        assert.equal(m.write(0, ctrl, 4, 0x1ffffn), 0); // Maximum window.
+        advance((32768n + 8n) * ticksPerSample);
+        assert.equal(BigInt.asIntN(32, m.read(0, iSum, 4)), -512n * 32768n * 64n);
+        assert.equal(m.read(0, qSum, 4), 511n * 32768n * 64n);
+        assert.equal(ex.emu_machine_reset(m.handle), 0);
+        assert.equal(m.read(0, ctrl, 4), 0n);
+        assert.equal(m.read(0, iSum, 4), 0n);
+        assert.equal(m.esp8266SetIqSource(new Int16Array()), 0);
+        assert.equal(m.write(0, ctrl, 4, 3n), 0);
+        advance(9n * ticksPerSample);
+        assert.equal(m.read(0, ctrl, 4), 3n | ready);
+        assert.equal(m.read(0, qSum, 4), 0n);
+        // A guest uses the same store, MEMW, load and bit-branch sequence as
+        // the silicon probe. Result reads occur only after it sees READY.
+        const poll = Buffer.from('42a00042621f32621fc0200042221ff774f952223762223806ffff', 'hex');
+        m.loadEspImage(buildEspImage(base, base, poll), 3);
+        assert.equal(m.resetCpu(0, base), 0);
+        assert.equal(m.esp8266SetIqSource(new Int16Array([-7, 11])), 0);
+        assert.equal(m.writeRegister(0, 2, 0x60000500n), 0);
+        assert.equal(m.writeRegister(0, 3, 0x7fn), 0); // 32 samples
+        advance((32n + 8n) * ticksPerSample + 20n);
+        assert.equal(BigInt.asIntN(32, m.readRegister(0, 5)), -7n * 32n * 64n);
+        assert.equal(m.readRegister(0, 6), 11n * 32n * 64n);
+        m.destroy();
+    }
+
     // 3. WCET analysis & fail-closed calibration gate for ESP8266
     {
         const code = [];

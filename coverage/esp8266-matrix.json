@@ -22,6 +22,7 @@
     { "name": "WDT", "status": "partial", "notes": "Control/feed register model" },
     { "name": "RTC & RTC_MEM", "status": "implemented", "notes": "768-byte RTC memory, RTC GPIO, ADC readout (0..1000 mV)" },
     { "name": "SLC/I2S", "status": "partial", "notes": "Configuration and interrupt status register subset" },
+    { "name": "Wi-Fi receive I/Q estimator", "status": "partial", "notes": "Timed control and signed I/Q sums with a periodic synthetic 40 MHz input. Control and window-duration slope checked on ESP-01. Power, RF response and calibrated WCET remain unmodeled." },
     { "name": "Wi-Fi", "status": "virtual_interface_not_rf", "notes": "Virtual attach/status interface; no RF/PHY simulation" },
     { "name": "Hardware PWM / I2C / Bluetooth", "status": "absent", "notes": "Not present in ESP8266EX silicon; unmapped accesses fault with EMU_FAULT" }
   ]

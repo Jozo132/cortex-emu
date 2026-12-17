@@ -4,7 +4,13 @@
 #include <string.h>
 
 #define ESP8266_SNAP_MAGIC 0x45533832u
-#define ESP8266_SNAP_VERSION 1u
+#define ESP8266_SNAP_VERSION 2u
+
+#define ESP8266_IQ_START (1u << 1)
+#define ESP8266_IQ_READY (1u << 31)
+#define ESP8266_IQ_WINDOW_MASK (0x7fffu << 2)
+#define ESP8266_IQ_CONTROL_MASK (1u | ESP8266_IQ_START | ESP8266_IQ_WINDOW_MASK | (1u << 18))
+#define ESP8266_IQ_SAMPLE_HZ 40000000u
 
 static inline void esp8266_irq(esp8266_device_t *hw, uint32_t irq, int asserted) {
     if (hw->cpu) xtensa_cpu_interrupt(hw->cpu, irq, asserted);
@@ -43,6 +49,10 @@ void esp8266_device_reset(esp8266_device_t *hw) {
     hw->frc1_load = hw->frc1_count = hw->frc1_ctrl = hw->frc1_div_acc = 0u;
     hw->frc2_count = hw->frc2_alarm = hw->frc2_ctrl = hw->frc2_div_acc = 0u;
     hw->wdt_ctl = 0u;
+    hw->iq_source_epoch = 0u;
+    hw->iq_control = hw->iq_ticks_left = 0u;
+    hw->iq_result[0] = hw->iq_result[1] = hw->iq_pending[0] = hw->iq_pending[1] = 0;
+
     hw->wifi.status = hw->wifi.attached ? 1u : 0x80000000u;
 }
 
@@ -62,6 +72,41 @@ void esp8266_gpio_update(esp8266_device_t *hw) {
         if (fire) hw->gpio_status |= bit;
     }
     esp8266_irq(hw, ESP8266_IRQ_GPIO, hw->gpio_status != 0u);
+}
+
+static void esp8266_iq_configure(esp8266_device_t *hw, uint32_t value) {
+    uint32_t previous = hw->iq_control;
+    hw->iq_control = value & ESP8266_IQ_CONTROL_MASK;
+    if (!(hw->iq_control & ESP8266_IQ_START)) {
+        hw->iq_ticks_left = 0u;
+        return;
+    }
+    if (previous & ESP8266_IQ_START) {
+        hw->iq_control |= previous & ESP8266_IQ_READY;
+        return;
+    }
+
+    uint32_t samples = ((value & ESP8266_IQ_WINDOW_MASK) >> 2) + 1u;
+    /* The machine clock remains fixed across guest DPORT clock changes. One
+       sample is 25 ns. The model adds eight sample periods of fixed latency. */
+    uint32_t ticks_per_sample = hw->machine->hz / ESP8266_IQ_SAMPLE_HZ;
+    hw->iq_ticks_left = (samples + 8u) * ticks_per_sample;
+    int32_t i_sum = 0, q_sum = 0;
+    uint32_t count = hw->iq_source_count;
+    if (count) {
+        uint32_t whole_periods = samples / count;
+        i_sum = hw->iq_period_sum[0] * (int32_t)whole_periods;
+        q_sum = hw->iq_period_sum[1] * (int32_t)whole_periods;
+        uint64_t ticks = hw->machine->time - hw->iq_source_epoch;
+        uint32_t index = (uint32_t)((ticks / ticks_per_sample) % count);
+        for (uint32_t remaining = samples % count; remaining; --remaining) {
+            i_sum += hw->iq_source[index][0];
+            q_sum += hw->iq_source[index][1];
+            if (++index == count) index = 0;
+        }
+    }
+    hw->iq_pending[0] = i_sum * 64;
+    hw->iq_pending[1] = q_sum * 64;
 }
 
 static emu_result_t esp8266_access_periph(esp8266_device_t *hw, emu_access_t op, uint32_t addr, unsigned width, uint64_t *value) {
@@ -141,6 +186,24 @@ static emu_result_t esp8266_access_periph(esp8266_device_t *hw, emu_access_t op,
 
     uint32_t block = addr & 0xFFFFFF00u;
     uint32_t reg = addr & 0x000000FCu;
+
+    /* Receive calibration window and signed I/Q sums. Unverified power and
+       second-order estimator registers are left unmapped. */
+    if (block == 0x60000500u) {
+        if (op == EMU_FETCH || width != 4u || (addr & 3u)) return EMU_FAULT;
+        if (reg == 0x7cu) {
+            if (op == EMU_READ)
+                *value = hw->iq_control;
+            else
+                esp8266_iq_configure(hw, (uint32_t)*value);
+            return EMU_OK;
+        }
+        if (op == EMU_READ && (reg == 0xdcu || reg == 0xe0u)) {
+            *value = (uint32_t)hw->iq_result[reg == 0xe0u];
+            return EMU_OK;
+        }
+        return EMU_FAULT;
+    }
 
     /* UART0 (0x60000000) & UART1 (0x60000F00) */
     if (block == 0x60000000u || block == 0x60000F00u) {
@@ -375,6 +438,16 @@ static void esp8266_advance_bus(void *ctx, const emu_bus_t *bus, uint64_t elapse
     (void)bus;
     esp8266_device_t *hw = ctx;
     if (!hw || !elapsed_ticks) return;
+
+    if (hw->iq_ticks_left) {
+        if (elapsed_ticks >= hw->iq_ticks_left) {
+            hw->iq_ticks_left = 0u;
+            hw->iq_result[0] = hw->iq_pending[0];
+            hw->iq_result[1] = hw->iq_pending[1];
+            hw->iq_control |= ESP8266_IQ_READY;
+        } else
+            hw->iq_ticks_left -= (uint32_t)elapsed_ticks;
+    }
 
     /* FRC1 (23-bit down counter) */
     if (hw->wdt_ctl & 1u) {

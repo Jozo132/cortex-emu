@@ -67,6 +67,15 @@ typedef struct {
     uint32_t wdt_ctl, wdt_op, wdt_op_nd, wdt_cnt, wdt_expired;
     uint32_t rtc_ctrl, rtc_gpio_out, rtc_gpio_en;
     uint32_t adc_mv;
+
+    /* Wi-Fi receive DC/IQ estimator. External input survives device reset. */
+    int16_t iq_source[EMU_ESP8266_IQ_MAX_SAMPLES][2];
+    uint32_t iq_source_count;
+    int32_t iq_period_sum[2];
+    uint64_t iq_source_epoch;
+    uint32_t iq_control, iq_ticks_left;
+    int32_t iq_result[2], iq_pending[2];
+
     uint32_t slc_conf0, slc_int_raw, slc_int_ena;
     uint32_t i2s_conf;
     esp_wifi_bt_t wifi;

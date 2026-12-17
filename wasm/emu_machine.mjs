@@ -348,6 +348,18 @@ export class EmuMachine {
     esp8266UartPushRx(idx, byte) { return this.exports.emu_esp8266_uart_push_rx(this.handle, idx, byte & 0xff); }
     esp8266UartPopTx(idx) { return this.exports.emu_esp8266_uart_pop_tx(this.handle, idx); }
     esp8266SetAdcMv(mv) { return this.exports.emu_esp8266_set_adc_mv(this.handle, mv); }
+    /** @param {Int16Array} samples Interleaved I,Q samples at 40 MHz. */
+    esp8266SetIqSource(samples) {
+        if (!(samples instanceof Int16Array) || samples.length % 2 || samples.length > 8192) {
+            throw new RangeError("Expected up to 4096 interleaved I,Q pairs");
+        }
+        if (!samples.length) return this.exports.emu_esp8266_set_iq_source(this.handle, 0, 0);
+        const ptr = this.exports.cortex_emu_image_scratch(samples.byteLength);
+        if (!ptr) throw Error("I/Q staging allocation failed");
+        const view = new DataView(this.exports.memory.buffer, ptr, samples.byteLength);
+        for (let i = 0; i < samples.length; ++i) view.setInt16(i * 2, samples[i], true);
+        return this.exports.emu_esp8266_set_iq_source(this.handle, ptr, samples.length / 2);
+    }
     esp8266WifiAttach(attached) { return this.exports.emu_esp8266_wifi_attach(this.handle, Number(Boolean(attached))); }
     /** @param {Uint8Array} pkt */
     esp8266WifiPushRx(pkt) {
