@@ -23,6 +23,8 @@ extern "C" {
 #define EMU_RISCV_MODEL_QINGKE_V2A 2u
 #define EMU_RISCV_MODEL_QINGKE_V3 3u
 #define EMU_RISCV_MODEL_QINGKE_V4 4u
+#define EMU_RISCV_MODEL_ESP32C3 5u
+#define EMU_RISCV_MODEL_QINGKE_V4F EMU_RISCV_MODEL_QINGKE_V4
 #define EMU_RISCV_FEATURE_M (1u << 0)
 #define EMU_RISCV_FEATURE_A (1u << 1)
 #define EMU_RISCV_FEATURE_F (1u << 2)
@@ -44,7 +46,8 @@ extern "C" {
 #define EMU_RISCV_FEATURE_E (1u << 18)
 #define EMU_RISCV_FEATURE_XW (1u << 19)
 #define EMU_RISCV_FEATURE_QINGKE_PFIC (1u << 20)
-#define EMU_RISCV_FEATURE_ALL_MASK ((1u << 21) - 1u)
+#define EMU_RISCV_FEATURE_ESP_INTC (1u << 21)
+#define EMU_RISCV_FEATURE_ALL_MASK ((1u << 22) - 1u)
 /* Exact RP2350 Hazard3 feature set: RV32IMAC + Zicsr + Zifencei + Zba/Zbb/Zbs/Zbkb + Zcb/Zcmp + U/PMP + Xh3*. No F/D. */
 #define EMU_RISCV_HAZARD3_FEATURES                                                                                                         \
     (EMU_RISCV_FEATURE_M | EMU_RISCV_FEATURE_A | EMU_RISCV_FEATURE_C | EMU_RISCV_FEATURE_ZICSR | EMU_RISCV_FEATURE_ZIFENCEI |              \
@@ -54,6 +57,14 @@ extern "C" {
 /* Exact CH32V003 QingKe V2A feature set: RV32EC + Zicsr + XW (Xwchc) + QingKe PFIC/HPE/VTF. No M/A/F/U/PMP. */
 #define EMU_RISCV_QINGKE_V2A_FEATURES                                                                                                      \
     (EMU_RISCV_FEATURE_E | EMU_RISCV_FEATURE_C | EMU_RISCV_FEATURE_ZICSR | EMU_RISCV_FEATURE_XW | EMU_RISCV_FEATURE_QINGKE_PFIC)
+/* Exact CH32V307 QingKe V4F feature set: RV32IMACF + Zicsr + Zifencei + XW + QingKe PFIC/HPE/VTF. */
+#define EMU_RISCV_QINGKE_V4F_FEATURES                                                                                                      \
+    (EMU_RISCV_FEATURE_M | EMU_RISCV_FEATURE_A | EMU_RISCV_FEATURE_F | EMU_RISCV_FEATURE_C | EMU_RISCV_FEATURE_ZICSR |                     \
+     EMU_RISCV_FEATURE_ZIFENCEI | EMU_RISCV_FEATURE_XW | EMU_RISCV_FEATURE_QINGKE_PFIC)
+/* Exact ESP32-C3 feature set: RV32IMC + Zicsr + Zifencei + PMP + Espressif 31-line INTC. No A/F/U/XW/Xh3. */
+#define EMU_RISCV_ESP32C3_FEATURES                                                                                                         \
+    (EMU_RISCV_FEATURE_M | EMU_RISCV_FEATURE_C | EMU_RISCV_FEATURE_ZICSR | EMU_RISCV_FEATURE_ZIFENCEI | EMU_RISCV_FEATURE_PMP |            \
+     EMU_RISCV_FEATURE_ESP_INTC)
 /* CH32V003 package variants. */
 #define EMU_CH32V003_PKG_F4P6 0u /* TSSOP20: 18 GPIOs (CHIPID 0x00300500) */
 #define EMU_CH32V003_PKG_F4U6 1u /* QFN20:   18 GPIOs (CHIPID 0x00310500) */

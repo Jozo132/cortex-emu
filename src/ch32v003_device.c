@@ -576,9 +576,11 @@ static void ch32_tim_tick(ch32v003_device_t *hw, unsigned idx, uint64_t ticks) {
     }
 
     uint32_t psc_div = (t->psc & 0xFFFFu) + 1u;
-    uint64_t total = (uint64_t)t->psc_acc + ticks;
+    uint32_t old_psc_acc = t->psc_acc;
+    uint64_t total = (uint64_t)old_psc_acc + ticks;
     uint64_t steps = total / psc_div;
-    t->psc_acc = (uint32_t)(total % psc_div);
+    uint32_t rem_ticks = (uint32_t)(total % psc_div);
+    t->psc_acc = rem_ticks;
     if (steps == 0u) {
         if (idx == 0u) ch32_tim_update_outputs(t, 1, (uint32_t)ticks);
         return;
@@ -591,6 +593,11 @@ static void ch32_tim_tick(ch32v003_device_t *hw, unsigned idx, uint64_t ticks) {
     if (steps > 65536u && arr > 0u) steps = (steps % ((uint64_t)arr + 1u)) + ((uint64_t)arr + 1u);
 
     for (uint64_t s = 0u; s < steps; ++s) {
+        /* Advance dead-time counter over the exact input ticks elapsed before this counter step */
+        if (idx == 0u) {
+            uint32_t dt_step = (s == 0u) ? (psc_div - old_psc_acc) : psc_div;
+            ch32_tim_update_outputs(t, 1, dt_step);
+        }
         int update = 0;
         if (arr == 0u) {
             t->cnt = 0u;
@@ -662,9 +669,12 @@ static void ch32_tim_tick(ch32v003_device_t *hw, unsigned idx, uint64_t ticks) {
                 }
             }
         }
-        if (idx == 0u) ch32_tim_update_outputs(t, 1, psc_div);
+        if (idx == 0u) ch32_tim_update_outputs(t, 1, 0u);
     }
-    if (idx != 0u) ch32_tim_update_outputs(t, 0, 0u);
+    if (idx == 0u && rem_ticks > 0u)
+        ch32_tim_update_outputs(t, 1, rem_ticks);
+    else if (idx != 0u)
+        ch32_tim_update_outputs(t, 0, 0u);
     ch32_tim_update_irqs(hw, idx);
 }
 

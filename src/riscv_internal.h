@@ -120,12 +120,23 @@
 #define RV_QK_SCTLR_SYSRESET (1u << 31)
 
 /* QingKe architectural limits (configurable per V2A/V3/V4 generation) */
-#define RV_QK_MAX_IRQS 64u
-#define RV_QK_V2A_IRQS 39u /* CH32V003: IRQ 0..38 (SPI1 = 38) */
+#define RV_QK_MAX_IRQS 128u
+#define RV_QK_IRQ_WORDS 4u
+#define RV_QK_V2A_IRQS 39u  /* CH32V003: IRQ 0..38 (SPI1 = 38) */
+#define RV_QK_V4F_IRQS 104u /* CH32V307: IRQ 0..103 */
 #define RV_QK_MAX_HPE_DEPTH 4u
 #define RV_QK_MAX_VTF 4u
 #define RV_QK_V2A_HPE_DEPTH 2u
 #define RV_QK_V2A_VTF_COUNT 2u
+
+/* Espressif ESP32-C3 custom CSRs (ESP32-C3 Technical Reference Manual) */
+#define RV_CSR_ESP_MPCER 0x7E0u         /* Machine Performance Counter Event */
+#define RV_CSR_ESP_MPCMR 0x7E1u         /* Machine Performance Counter Mode */
+#define RV_CSR_ESP_MPCCR 0x7E2u         /* Machine Performance Counter Count */
+#define RV_CSR_ESP_MCPU_GPIO_OEN 0x803u /* Dedicated CPU GPIO output enable */
+#define RV_CSR_ESP_MCPU_GPIO_IN 0x804u  /* Dedicated CPU GPIO input */
+#define RV_CSR_ESP_MCPU_GPIO_OUT 0x805u /* Dedicated CPU GPIO output */
+#define RV_ESP_MAX_CPU_IRQS 32u         /* CPU interrupts 1..31 */
 
 /* RP2350 Hazard3 architectural constants */
 #define RV_H3_MVENDORID 0x00000913u
@@ -148,7 +159,7 @@
 
 /* Snapshot format version */
 #define RV_SNAPSHOT_MAGIC 0x52563332u
-#define RV_SNAPSHOT_VERSION 2u
+#define RV_SNAPSHOT_VERSION 3u
 
 /* QingKe Hardware Prologue/Epilogue (HPE) stack frame (supports RV32E and RV32I). */
 typedef struct {
@@ -223,9 +234,9 @@ typedef struct {
     uint32_t qk_intsyscr;
     uint32_t qk_corecfgr;
     uint32_t qk_cgcr;
-    uint32_t qk_pfic_ienr[2];
-    uint32_t qk_pfic_ipr[2];
-    uint32_t qk_pfic_iactr[2];
+    uint32_t qk_pfic_ienr[RV_QK_IRQ_WORDS];
+    uint32_t qk_pfic_ipr[RV_QK_IRQ_WORDS];
+    uint32_t qk_pfic_iactr[RV_QK_IRQ_WORDS];
     uint8_t qk_pfic_iprior[RV_QK_MAX_IRQS];
     uint32_t qk_pfic_ithresdr;
     uint32_t qk_pfic_vtfidr;
@@ -246,7 +257,19 @@ typedef struct {
     uint32_t qk_sdi_dmdata0;
     uint32_t qk_sdi_dmdata1;
 
-    /* Generic external IRQ line when Xh3irq / PFIC is absent */
+    /* Espressif ESP32-C3 31-line INTC & custom CSRs */
+    uint32_t esp_irq_enable;
+    uint32_t esp_irq_pending;
+    uint8_t esp_irq_prio[RV_ESP_MAX_CPU_IRQS];
+    uint32_t esp_irq_thresh;
+    uint32_t esp_mpcer;
+    uint32_t esp_mpcmr;
+    uint32_t esp_mpccr;
+    uint32_t esp_gpio_oen;
+    uint32_t esp_gpio_in;
+    uint32_t esp_gpio_out;
+
+    /* Generic external IRQ line when Xh3irq / PFIC / ESP_INTC is absent */
     uint32_t ext_irq_line;
     /* Event flag for Hazard3 h3.block / h3.unblock power hints */
     uint32_t h3_event_flag;
@@ -269,5 +292,9 @@ emu_result_t riscv_decode_meta(const emu_riscv_cpu_t *cpu, const emu_bus_t *bus,
 /* QingKe PFIC MMIO register access (offset 0x000..0xFFF relative to 0xE000E000). */
 emu_result_t riscv_qingke_pfic_access(emu_riscv_cpu_t *cpu, emu_access_t op, uint32_t offset, unsigned width, uint64_t *value);
 void riscv_qingke_signal_event(emu_riscv_cpu_t *cpu);
+/* Espressif ESP32-C3 31-line INTC configuration helpers. */
+void riscv_esp_intc_set_enable(emu_riscv_cpu_t *cpu, uint32_t mask);
+void riscv_esp_intc_set_prio(emu_riscv_cpu_t *cpu, uint32_t cpu_irq, uint32_t prio);
+void riscv_esp_intc_set_thresh(emu_riscv_cpu_t *cpu, uint32_t thresh);
 
 #endif
