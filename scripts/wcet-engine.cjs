@@ -719,18 +719,21 @@ function decodeXtensaMeta(readMem, pc) {
         const op1 = (insn >>> 16) & 0x0f;
         const op2 = (insn >>> 20) & 0x0f;
         if (op1 === 0 && op2 === 0) {
-            const sub = (insn >>> 4) & 0x0f;
-            if (sub === 0 && ((insn >>> 8) & 0x0f) === 0) {
-                const sn = (insn >>> 12) & 0x0f;
-                if (sn === 2 || sn === 3) return { pc, size, kind: 'return', nextPc, fallsThrough: false, memOps: 0, baseCycles: 1 };
+            const t = (insn >>> 4) & 0x0f;
+            const source = (insn >>> 8) & 0x0f;
+            const r = (insn >>> 12) & 0x0f;
+            if (r === 0 && (t === 8 || t === 9)) {
+                return { pc, size, kind: 'return', nextPc, fallsThrough: false, memOps: 0, baseCycles: 1 };
             }
-            if (sub === 0 && ((insn >>> 8) & 0x0f) === 3) {
+            if ((r === 1 && ((t === 0 && [1, 2, 3].includes(source)) ||
+                            (t === 1 && [0, 1, 2, 4, 5].includes(source)))) ||
+                (r === 3 && ((t === 0 && [0, 2, 4, 5].includes(source)) || t === 1))) {
                 return { pc, size, kind: 'exception_return', nextPc, fallsThrough: false, memOps: 0, baseCycles: 1 };
             }
-            if (sub === 0 && ((insn >>> 12) & 0x0f) === 0x0a) {
+            if (r === 0 && t === 10) {
                 return { pc, size, kind: 'indirect_branch', nextPc, fallsThrough: false, memOps: 0, baseCycles: 1 };
             }
-            if (sub === 0 && (((insn >>> 12) & 0x0c) === 0x0c)) {
+            if (r === 0 && t >= 12) {
                 return { pc, size, kind: 'indirect_call', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
             }
         }
@@ -745,9 +748,14 @@ function decodeXtensaMeta(readMem, pc) {
             return { pc, size, kind: 'alu', hwLoop: true, flags, target, nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
         }
     }
-    // Conditional branches (op0=7, or op0=6 with n!=0)
-    if (op0 === 7 || (op0 === 6 && ((b0 >>> 4) & 3) !== 0)) {
-        const imm = op0 === 7 ? signExtend((insn >>> 16) & 0xff, 8) : signExtend((insn >>> 12) & 0xfff, 12);
+    // SI zero-comparisons use a signed 12-bit displacement. Other SI
+    // comparisons and B-format branches use a signed 8-bit displacement.
+    const n = (b0 >>> 4) & 3, m = b0 >>> 6, r = (insn >>> 12) & 15;
+    if (op0 === 6 && n === 3 && m === 0) {
+        return { pc, size, kind: 'alu', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 }; // ENTRY
+    }
+    if (op0 === 7 || (op0 === 6 && (n === 1 || n === 2 || (n === 3 && (m >= 2 || r <= 1))))) {
+        const imm = op0 === 6 && n === 1 ? signExtend((insn >>> 12) & 0xfff, 12) : signExtend(b2, 8);
         const target = (pc + imm + 4) >>> 0;
         return { pc, size, kind: 'cond_branch', target, nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
     }

@@ -373,6 +373,7 @@ function parseElf32(buffer) {
     if (buffer.length < 52 || buffer.readUInt32LE(0) !== 0x464c457f || buffer[4] !== 1 || buffer[5] !== 1) {
         return null;
     }
+    const thumbSymbols = buffer.readUInt16LE(18) === 40; // EM_ARM
     const phoff = buffer.readUInt32LE(28);
     const shoff = buffer.readUInt32LE(32);
     const phentsize = buffer.readUInt16LE(42);
@@ -431,7 +432,7 @@ function parseElf32(buffer) {
             let end = nameOff;
             while (end < strTab.length && strTab[end] !== 0) end++;
             const name = strTab.subarray(nameOff, end).toString('utf8');
-            if (name) symbols.push({ name, addr: (value & ~1) >>> 0, size });
+            if (name) symbols.push({ name, addr: thumbSymbols ? (value & ~1) >>> 0 : value, size });
         }
     }
     symbols.sort((a, b) => a.addr - b.addr);

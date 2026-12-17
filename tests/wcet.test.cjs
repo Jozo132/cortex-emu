@@ -1493,3 +1493,30 @@ test('Context-sensitive abstract interpretation prunes infeasible interprocedura
     assert.ok(Array.isArray(resB.pathWitness) && resB.pathWitness.length > 0,
         'worst-case pathWitness must be emitted');
 });
+
+test('Xtensa WCET reconstructs immediate branches and indirect call sites from firmware bytes', () => {
+    const { decodeXtensaMeta } = require('../scripts/wcet-engine.cjs');
+    const decode = (hex, pc) => {
+        const bytes = Buffer.from(hex, 'hex');
+        return decodeXtensaMeta(address => bytes[address - pc], pc);
+    };
+    // bltui a3, 2, 0x401030e6 from the ESP8266 interrupt handler
+    assert.equal(decode('b6230d', 0x401030d5).target, 0x401030e6);
+    // beqz a0, 0x40103112 uses the longer zero-comparison displacement
+    assert.equal(decode('163003', 0x401030db).target, 0x40103112);
+    assert.equal(decode('c00800', 0).kind, 'indirect_call'); // callx0 a8
+    assert.equal(decode('a00200', 0).kind, 'indirect_branch'); // jx a2
+    assert.equal(decode('800000', 0).kind, 'return'); // ret
+});
+
+test('ELF32 preserves odd Xtensa function starts and clears the Thumb tag only for ARM', () => {
+    const image = buildMinimalSectionOnlyElf({
+        progbitsAddr: 0x40103000,
+        progbitsData: Buffer.alloc(16),
+        symbols: [{ name: 'entry', addr: 0x40103001, size: 3 }],
+    });
+    image.writeUInt16LE(94, 18);
+    assert.equal(parseElf32(image).symbols[0].addr, 0x40103001);
+    image.writeUInt16LE(40, 18);
+    assert.equal(parseElf32(image).symbols[0].addr, 0x40103000);
+});
