@@ -8,7 +8,10 @@ set(SOURCES
     src/emu_machine.c
     src/emu_wcet.c
     src/rp2350_device.c
+    src/rp2350_rv.c
     src/backend_cortex_m.c
+    src/backend_riscv.c
+    src/cpu_riscv.c
     src/cortex_emu.c
     src/cpu_thumb16.c
     src/cpu_thumb32.c
@@ -82,6 +85,8 @@ endif()
 
 add_executable(emu_machine_test tests/test_machine.c)
 target_link_libraries(emu_machine_test PRIVATE cortex_emu)
+add_executable(riscv_test tests/test_riscv.c)
+target_link_libraries(riscv_test PRIVATE cortex_emu)
 add_executable(benchmark_machine EXCLUDE_FROM_ALL scripts/benchmark-machine.c)
 target_link_libraries(benchmark_machine PRIVATE cortex_emu)
 if(CORTEX_EMU_RELEASE_IPO AND CORTEX_EMU_IPO_SUPPORTED)
@@ -92,6 +97,7 @@ target_include_directories(benchmark_machine PRIVATE include src third_party/sof
 enable_testing()
 add_test(NAME cortex_emu_basic COMMAND cortex_emu_test)
 add_test(NAME emu_machine COMMAND emu_machine_test)
+add_test(NAME riscv COMMAND riscv_test)
 
 # ── WebAssembly build ──────────────────────────────────────────────────────
 # The WASM build uses a bare-metal LLVM pipeline (clang++ + wasm-ld, not Emscripten).

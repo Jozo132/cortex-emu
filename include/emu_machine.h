@@ -17,6 +17,38 @@ extern "C" {
 #define EMU_ARCH_TEST 0x80000000u
 #define EMU_CORTEX_FEATURE_DSP 1u
 #define EMU_CORTEX_FEATURE_FPU 2u
+/* RISC-V processor models and architectural extension flags. */
+#define EMU_RISCV_MODEL_GENERIC 0u
+#define EMU_RISCV_MODEL_HAZARD3 1u
+#define EMU_RISCV_FEATURE_M (1u << 0)
+#define EMU_RISCV_FEATURE_A (1u << 1)
+#define EMU_RISCV_FEATURE_F (1u << 2)
+#define EMU_RISCV_FEATURE_C (1u << 3)
+#define EMU_RISCV_FEATURE_ZICSR (1u << 4)
+#define EMU_RISCV_FEATURE_ZIFENCEI (1u << 5)
+#define EMU_RISCV_FEATURE_ZBA (1u << 6)
+#define EMU_RISCV_FEATURE_ZBB (1u << 7)
+#define EMU_RISCV_FEATURE_ZBS (1u << 8)
+#define EMU_RISCV_FEATURE_ZBKB (1u << 9)
+#define EMU_RISCV_FEATURE_ZCB (1u << 10)
+#define EMU_RISCV_FEATURE_ZCMP (1u << 11)
+#define EMU_RISCV_FEATURE_U (1u << 12)
+#define EMU_RISCV_FEATURE_PMP (1u << 13)
+#define EMU_RISCV_FEATURE_XH3BEXTM (1u << 14)
+#define EMU_RISCV_FEATURE_XH3IRQ (1u << 15)
+#define EMU_RISCV_FEATURE_XH3PMPM (1u << 16)
+#define EMU_RISCV_FEATURE_XH3POWER (1u << 17)
+#define EMU_RISCV_FEATURE_ALL_MASK ((1u << 18) - 1u)
+/* Exact RP2350 Hazard3 feature set: RV32IMAC + Zicsr + Zifencei + Zba/Zbb/Zbs/Zbkb + Zcb/Zcmp + U/PMP + Xh3*. No F/D. */
+#define EMU_RISCV_HAZARD3_FEATURES                                                                                                         \
+    (EMU_RISCV_FEATURE_M | EMU_RISCV_FEATURE_A | EMU_RISCV_FEATURE_C | EMU_RISCV_FEATURE_ZICSR | EMU_RISCV_FEATURE_ZIFENCEI |              \
+     EMU_RISCV_FEATURE_ZBA | EMU_RISCV_FEATURE_ZBB | EMU_RISCV_FEATURE_ZBS | EMU_RISCV_FEATURE_ZBKB | EMU_RISCV_FEATURE_ZCB |              \
+     EMU_RISCV_FEATURE_ZCMP | EMU_RISCV_FEATURE_U | EMU_RISCV_FEATURE_PMP | EMU_RISCV_FEATURE_XH3BEXTM | EMU_RISCV_FEATURE_XH3IRQ |        \
+     EMU_RISCV_FEATURE_XH3PMPM | EMU_RISCV_FEATURE_XH3POWER)
+/* Core-local RISC-V interrupt sources passed to emu_machine_interrupt (0..511 are external IRQ lines). */
+#define EMU_RISCV_IRQ_MSIP 0x80000003u
+#define EMU_RISCV_IRQ_MTIP 0x80000007u
+#define EMU_RISCV_IRQ_MEIP 0x8000000Bu
 #define EMU_CAP_REGISTERS 1u
 #define EMU_CAP_SNAPSHOT 2u
 #define EMU_CAP_INTERRUPT 4u
@@ -136,6 +168,8 @@ typedef struct {
 
 /* Built-in adapter for the existing Thumb Cortex-M implementation. */
 const emu_cpu_backend_t *emu_cortex_m_backend(void);
+/* Built-in RV32 / Hazard3 execution backend. */
+const emu_cpu_backend_t *emu_riscv_backend(void);
 
 typedef struct emu_machine emu_machine_t;
 typedef emu_result_t (*emu_mmio_fn)(void *, uint32_t, emu_access_t, uint64_t, unsigned, uint64_t *);
@@ -195,6 +229,14 @@ void emu_machine_scratch_destroy(void *);
 /* Scalar convenience entry points for WASM clients. */
 int32_t emu_machine_add_cortex_m(emu_machine_t *, uint32_t model, uint32_t hz, uint32_t code_base, uint32_t code_size, uint32_t data_base,
                                  uint32_t data_size, uint32_t entry);
+int32_t emu_machine_add_riscv(emu_machine_t *, uint32_t model, uint32_t features, uint32_t hz, uint32_t code_base, uint32_t code_size,
+                              uint32_t data_base, uint32_t data_size, uint32_t entry);
+emu_result_t emu_machine_load_uf2(emu_machine_t *, const void *, size_t, uint32_t family_id, emu_image_info_t *);
+/* Production RP2350-RV machine setup sharing rp2350_device_t peripherals. */
+emu_machine_t *emu_rp2350_rv_create(uint32_t flash_size, uint32_t entry0, uint32_t entry1);
+emu_result_t emu_rp2350_rv_load_rom(emu_machine_t *, const void *, size_t);
+emu_result_t emu_rp2350_rv_start_core1(emu_machine_t *, uint32_t entry);
+emu_result_t emu_rp2350_rv_set_gpio_external(emu_machine_t *, uint32_t mask, uint32_t levels);
 uint32_t emu_machine_register_count(const emu_machine_t *, uint32_t core);
 emu_result_t emu_machine_register_info(const emu_machine_t *, uint32_t core, uint32_t reg, emu_register_info_t *);
 emu_result_t emu_machine_register_read(const emu_machine_t *, uint32_t core, uint32_t reg, uint64_t *);

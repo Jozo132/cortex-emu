@@ -1,0 +1,148 @@
+{
+  "schemaVersion": 1,
+  "architecture": "riscv32",
+  "processorModels": {
+    "generic": {
+      "modelId": 0,
+      "configurableExtensions": ["I", "M", "A", "F", "C", "Zicsr", "Zifencei", "Zba", "Zbb", "Zbs", "Zbkb", "Zcb", "Zcmp", "U", "PMP"],
+      "timingCalibration": "uncalibrated-functional"
+    },
+    "hazard3": {
+      "modelId": 1,
+      "targetDevice": "rp2350-rv",
+      "mvendorid": "0x00000913",
+      "marchid": "0x0000001b",
+      "mimpid": "0x86fc4e3f",
+      "misa": "0x40901105",
+      "enabledExtensions": ["I", "M", "A", "C", "Zicsr", "Zifencei", "Zba", "Zbb", "Zbs", "Zbkb", "Zcb", "Zcmp", "U", "PMP", "Xh3bextm", "Xh3irq", "Xh3pmpm", "Xh3power"],
+      "excludedExtensions": ["F", "D", "S", "Zicond"],
+      "pmpRegions": 8,
+      "externalIrqs": 52,
+      "priorityLevels": 16,
+      "timingCalibration": "datasheet-estimated",
+      "siliconQualification": "offline-verified-pending-physical-probe"
+    }
+  },
+  "extensions": {
+    "RV32I": {
+      "status": "implemented",
+      "verification": ["unit-tested", "llvm-compiled", "arm-differential"],
+      "instructions": [
+        "lui", "auipc", "jal", "jalr",
+        "beq", "bne", "blt", "bge", "bltu", "bgeu",
+        "lb", "lh", "lw", "lbu", "lhu",
+        "sb", "sh", "sw",
+        "addi", "slti", "sltiu", "xori", "ori", "andi", "slli", "srli", "srai",
+        "add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and",
+        "fence", "ecall", "ebreak"
+      ]
+    },
+    "M": {
+      "status": "implemented",
+      "verification": ["unit-tested", "llvm-compiled", "arm-differential"],
+      "instructions": ["mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu"]
+    },
+    "A": {
+      "status": "implemented",
+      "verification": ["unit-tested", "multicore-lrsc"],
+      "instructions": [
+        "lr.w", "sc.w",
+        "amoswap.w", "amoadd.w", "amoxor.w", "amoand.w", "amoor.w",
+        "amomin.w", "amomax.w", "amominu.w", "amomaxu.w"
+      ]
+    },
+    "F": {
+      "status": "implemented",
+      "note": "Generic RV32F via SoftFloat; explicitly rejected on RP2350 Hazard3",
+      "verification": ["unit-tested", "llvm-compiled"],
+      "instructions": [
+        "flw", "fsw", "fmadd.s", "fmsub.s", "fnmsub.s", "fnmadd.s",
+        "fadd.s", "fsub.s", "fmul.s", "fdiv.s", "fsqrt.s",
+        "fsgnj.s", "fsgnjn.s", "fsgnjx.s", "fmin.s", "fmax.s",
+        "fcvt.w.s", "fcvt.wu.s", "fmv.x.w", "feq.s", "flt.s", "fle.s",
+        "fclass.s", "fcvt.s.w", "fcvt.s.wu", "fmv.w.x"
+      ]
+    },
+    "C": {
+      "status": "implemented",
+      "verification": ["unit-tested", "llvm-compiled", "arm-differential"],
+      "instructions": [
+        "c.addi4spn", "c.lw", "c.flw", "c.sw", "c.fsw",
+        "c.nop", "c.addi", "c.jal", "c.li", "c.addi16sp", "c.lui",
+        "c.srli", "c.srai", "c.andi", "c.sub", "c.xor", "c.or", "c.and",
+        "c.j", "c.beqz", "c.bnez",
+        "c.slli", "c.lwsp", "c.flwsp", "c.jr", "c.mv", "c.ebreak", "c.jalr", "c.add", "c.swsp", "c.fswsp"
+      ]
+    },
+    "Zicsr": {
+      "status": "implemented",
+      "verification": ["unit-tested", "llvm-compiled"],
+      "instructions": ["csrrw", "csrrs", "csrrc", "csrrwi", "csrrsi", "csrrci"]
+    },
+    "Zifencei": {
+      "status": "implemented",
+      "verification": ["unit-tested"],
+      "instructions": ["fence.i"]
+    },
+    "Zba": {
+      "status": "implemented",
+      "verification": ["unit-tested", "llvm-compiled"],
+      "instructions": ["sh1add", "sh2add", "sh3add"]
+    },
+    "Zbb": {
+      "status": "implemented",
+      "verification": ["unit-tested", "llvm-compiled"],
+      "instructions": [
+        "andn", "orn", "xnor", "clz", "ctz", "cpop",
+        "max", "maxu", "min", "minu", "sext.b", "sext.h", "zext.h",
+        "rol", "ror", "rori", "orc.b", "rev8"
+      ]
+    },
+    "Zbs": {
+      "status": "implemented",
+      "verification": ["unit-tested", "llvm-compiled"],
+      "instructions": ["bclr", "bclri", "bext", "bexti", "binv", "binvi", "bset", "bseti"]
+    },
+    "Zbkb": {
+      "status": "implemented",
+      "verification": ["unit-tested", "llvm-compiled"],
+      "instructions": ["pack", "packh", "brev8", "zip", "unzip", "rol", "ror", "rori", "andn", "orn", "xnor", "rev8"]
+    },
+    "Zcb": {
+      "status": "implemented",
+      "verification": ["unit-tested", "llvm-compiled"],
+      "instructions": ["c.lbu", "c.lhu", "c.lh", "c.sb", "c.sh", "c.zext.b", "c.sext.b", "c.zext.h", "c.sext.h", "c.not", "c.mul"]
+    },
+    "Zcmp": {
+      "status": "implemented",
+      "verification": ["unit-tested", "llvm-compiled"],
+      "instructions": ["cm.push", "cm.pop", "cm.popret", "cm.popretz", "cm.mva01s", "cm.mvsa01"]
+    },
+    "Privileged": {
+      "status": "implemented",
+      "verification": ["unit-tested", "llvm-compiled"],
+      "instructions": ["mret", "wfi"],
+      "features": ["M-mode", "U-mode", "PMP (OFF/TOR/NA4/NAPOT)", "mtvec direct & vectored", "mcycle/minstret", "cause-0 misaligned traps"]
+    },
+    "Xh3bextm": {
+      "status": "implemented",
+      "verification": ["unit-tested"],
+      "instructions": ["h3.bextm", "h3.bextmi"]
+    },
+    "Xh3irq": {
+      "status": "implemented",
+      "verification": ["unit-tested", "llvm-compiled"],
+      "csrs": ["meiea", "meipa", "meifa", "meipra", "meinext", "meicontext", "msleep"]
+    },
+    "Xh3pmpm": {
+      "status": "implemented",
+      "verification": ["unit-tested"],
+      "csrs": ["pmpcfgm0"]
+    },
+    "Xh3power": {
+      "status": "implemented",
+      "verification": ["unit-tested"],
+      "instructions": ["h3.block", "h3.unblock"]
+    }
+  }
+}
