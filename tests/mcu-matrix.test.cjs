@@ -45,3 +45,23 @@ test('README matrix counts implemented and verified entries and preserves surrou
     assert.ok(generated.endsWith('\r\n' + end + '\r\nafter'));
     assert.throws(() => updateReadmeMatrix(start + start + end, data), /marker pair/);
 });
+
+test('RISC-V instruction and device coverage matrices (CH32V003, ESP32-C3, CH32V307) are schema-valid', () => {
+    const rv = require('../coverage/riscv-instructions.json');
+    assert.equal(rv.schemaVersion, 1);
+    for (const model of ['generic', 'hazard3', 'qingke-v2a', 'qingke-v4f', 'esp32c3']) {
+        assert.ok(rv.processorModels[model], `Missing processorModel ${model}`);
+    }
+    for (const file of ['ch32v003-matrix.json', 'esp32c3-matrix.json', 'ch32v307-matrix.json']) {
+        const doc = require(`../coverage/${file}`);
+        assert.equal(doc.schemaVersion, 1, `${file} schemaVersion`);
+        assert.equal(doc.architecture, 'riscv32', `${file} architecture`);
+        assert.ok(Array.isArray(doc.peripherals) && doc.peripherals.length >= 15, `${file} peripherals`);
+        const seen = new Set();
+        for (const p of doc.peripherals) {
+            assert.ok(typeof p.id === 'string' && !seen.has(p.id), `${file} duplicate peripheral ${p.id}`);
+            seen.add(p.id);
+            assert.ok(['unimplemented', 'partial', 'implemented', 'verified'].includes(p.status), `${file} invalid status ${p.status}`);
+        }
+    }
+});

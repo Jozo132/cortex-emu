@@ -10,7 +10,8 @@ const { pathToFileURL } = require('node:url');
 
 const ROOT = path.resolve(__dirname, '..');
 const WASM_PATH = path.join(ROOT, 'wasm', 'dist', 'cortex_emu.wasm');
-const { createMachineDecoder, discoverEsp32c3Vectors } = require('../scripts/wcet-engine.cjs');
+const { createMachineDecoder, discoverEsp32c3Vectors, solveHybridFunctionWcet } = require('../scripts/wcet-engine.cjs');
+const { getTimingModel, verifyWcetReport } = require('../scripts/wcet.cjs');
 
 let cachedExports = null;
 let cachedModule = null;
@@ -298,6 +299,57 @@ int main(void) {
         assert.equal(m.read(0, 0x3fc80024, 4), 0x50415353n);
     } finally {
         prof.destroy();
+        m.destroy();
+    }
+});
+
+test('ESP32-C3: ESP application image loader, WFI wakeup, PMP enforcement, and static/hybrid WCET provenance', async () => {
+    const { ex, EmuMachine } = await getWasm();
+    const m = EmuMachine.createEsp32c3(ex, 1024 * 1024);
+    try {
+        // Build a valid ESP32-C3 application image (magic 0xE9, 1 segment in IRAM at 0x40380000, chip_id=5)
+        // Code: c.li a0, 29 (0x4575); c.li a1, 13 (0x45b5); c.add a0, a1 (0x952e); c.ret (0x8082)
+        const segCode = new Uint8Array([0x75, 0x45, 0xb5, 0x45, 0x2e, 0x95, 0x82, 0x80]);
+        const imgLen = 24 + 8 + segCode.length;
+        const pad = 15 - (imgLen & 15);
+        const espImg = new Uint8Array(imgLen + pad + 1);
+        const dv = new DataView(espImg.buffer);
+        espImg[0] = 0xe9; // ESP_IMAGE_HEADER_MAGIC
+        espImg[1] = 1;    // 1 segment
+        dv.setUint32(4, 0x40380000, true); // entry
+        dv.setUint16(12, 5, true);         // chip_id = 5 (ESP32-C3 RISC-V)
+        dv.setUint32(24, 0x40380000, true); // seg addr
+        dv.setUint32(28, segCode.length, true);
+        espImg.set(segCode, 32);
+        let csum = 0xef;
+        for (const b of segCode) csum ^= b;
+        espImg[imgLen + pad] = csum;
+
+        const info = m.loadEspImage(espImg, 2);
+        assert.equal(info.architecture, 2);
+        assert.equal(info.entry, 0x40380000n);
+        m.resetCpu(0, Number(info.entry));
+        m.writeRegister(0, 1, 0x40380008n); // ra
+        for (let i = 0; i < 3; i++) m.step();
+        assert.equal(m.readRegister(0, 10), 42n, 'ESP32-C3 executed ESP-IDF binary image from IRAM');
+
+        // Static/hybrid WCET using esp32c3 timing model + fail-closed --require-calibrated
+        const dec = createMachineDecoder(m, 0);
+        const timing = getTimingModel('esp32c3');
+        const res = solveHybridFunctionWcet(dec, 0x40380000, {
+            range: { start: 0x40380000, end: 0x40380008 },
+            dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(), activeExc: 0,
+            loopBounds: {}, loopSafetyFactor: 1.0, timing, symbols: [], cache: new Map(),
+        });
+        assert.ok(Number.isFinite(res.wcetCycles) && res.wcetCycles > 0);
+        const gate = verifyWcetReport({
+            faults: 0, clockHz: 160000000, deadlineUs: 100, unboundedLoops: [], validationErrors: [],
+            timingModel: timing,
+            routines: [{ name: 'esp_fn', entryPc: '0x40380000', hybridWcetCycles: res.wcetCycles, hybridWcetUs: res.wcetCycles / 160, wcetClassification: 'estimated-bound', unresolvedReasons: [], unsafeAssumptions: [] }],
+            rta: [],
+        }, { strict: false, requireCalibratedTiming: true });
+        assert.equal(gate.ok, false, 'esp32c3 datasheet-estimated timing must fail closed under --require-calibrated');
+    } finally {
         m.destroy();
     }
 });

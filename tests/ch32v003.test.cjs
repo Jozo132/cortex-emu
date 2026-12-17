@@ -782,6 +782,36 @@ test('CH32V003 closure: fail-closed decodeMeta, unmapped peripheral faults, and 
         assert.equal(m.ch32Tim1Outputs() & 0x11, 0, 'DTG=0x80 + CKD=01 holds both CH1 and CH1N off 50 ticks after transition');
         for (let i = 0; i < 220; i++) m.step();
         assert.equal((m.ch32Tim1Outputs() >> 4) & 1, 1, 'CH1N asserts after 256-tick dead-time expires');
+
+        // Verify range 2 (DTG=0xC0 -> (32+0)*8 = 256 ticks) and range 3 (DTG=0xE0 -> (32+0)*16 = 512 ticks)
+        // plus PSC > 0 prescaler boundary & inverted output polarity (CC1P=1, CC1NP=1)
+        m.write(0, 0x40012c00, 4, 0n);      // CEN=0
+        m.write(0, 0x40012c28, 4, 3n);      // PSC=3 (div 4)
+        m.write(0, 0x40012c24, 4, 9n);      // CNT=9
+        m.write(0, 0x40012c2c, 4, 200n);    // ATRLR=200
+        m.write(0, 0x40012c34, 4, 10n);     // CCR1=10
+        m.write(0, 0x40012c20, 4, 0x000fn); // CC1E|CC1P|CC1NE|CC1NP (active-low polarity)
+        m.write(0, 0x40012c44, 4, 0x80c0n); // MOE | DTG=0xC0 (range 2: 256 ticks)
+        m.write(0, 0x40012c00, 4, 1n);      // CEN=1
+        for (let i = 0; i < 100; i++) m.step();
+        // During dead-time with inverted polarity (CC1P=1, CC1NP=1), both inactive outputs read 1 (0x11)
+        assert.equal(m.ch32Tim1Outputs() & 0x11, 0x11, 'DTG range 2 (0xC0) holds both inverted outputs inactive during dead-time');
+        for (let i = 0; i < 200; i++) m.step();
+        assert.equal(m.ch32Tim1Outputs() & 0x11, 0x01, 'CH1N (inverted -> 0) activates after 256-tick range-2 dead-time');
+
+        // Range 3 (DTG=0xE0 -> 512 ticks), normal polarity
+        m.write(0, 0x40012c00, 4, 0n);
+        m.write(0, 0x40012c28, 4, 0n);
+        m.write(0, 0x40012c24, 4, 99n);
+        m.write(0, 0x40012c2c, 4, 999n);
+        m.write(0, 0x40012c34, 4, 100n);
+        m.write(0, 0x40012c20, 4, 0x0005n); // normal polarity
+        m.write(0, 0x40012c44, 4, 0x80e0n); // MOE | DTG=0xE0 (range 3: 512 ticks)
+        m.write(0, 0x40012c00, 4, 1n);
+        for (let i = 0; i < 400; i++) m.step();
+        assert.equal(m.ch32Tim1Outputs() & 0x11, 0, 'DTG range 3 (0xE0 = 512 ticks) still active at 400 ticks');
+        for (let i = 0; i < 150; i++) m.step();
+        assert.equal((m.ch32Tim1Outputs() >> 4) & 1, 1, 'CH1N activates after 512-tick range-3 dead-time expires');
     } finally {
         m.destroy();
     }

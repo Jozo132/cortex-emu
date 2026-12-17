@@ -10,7 +10,8 @@ const { pathToFileURL } = require('node:url');
 
 const ROOT = path.resolve(__dirname, '..');
 const WASM_PATH = path.join(ROOT, 'wasm', 'dist', 'cortex_emu.wasm');
-const { createMachineDecoder, discoverQingkeVectors } = require('../scripts/wcet-engine.cjs');
+const { createMachineDecoder, discoverQingkeVectors, solveHybridFunctionWcet } = require('../scripts/wcet-engine.cjs');
+const { getTimingModel, verifyWcetReport } = require('../scripts/wcet.cjs');
 
 let cachedExports = null;
 let cachedModule = null;
@@ -271,6 +272,25 @@ int main(void) {
         assert.equal(m.read(0, 0x2000001c, 4), 0n);
         m.run(20000n);
         assert.equal(m.read(0, 0x2000001c, 4), 0x50415353n);
+
+        // Static/hybrid WCET using ch32v307 timing model + fail-closed --require-calibrated
+        const dec = createMachineDecoder(m, 0);
+        const timing = getTimingModel('ch32v307');
+        // Write a tiny 2-insn leaf function in SRAM to bound statically
+        m.write(0, 0x20000500, 4, 0x80824575n); // c.li a0, 29; c.ret
+        const res = solveHybridFunctionWcet(dec, 0x20000500, {
+            range: { start: 0x20000500, end: 0x20000504 },
+            dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(), activeExc: 0,
+            loopBounds: {}, loopSafetyFactor: 1.0, timing, symbols: [], cache: new Map(),
+        });
+        assert.ok(Number.isFinite(res.wcetCycles) && res.wcetCycles > 0);
+        const gate = verifyWcetReport({
+            faults: 0, clockHz: 144000000, deadlineUs: 100, unboundedLoops: [], validationErrors: [],
+            timingModel: timing,
+            routines: [{ name: 'v4f_fn', entryPc: '0x20000500', hybridWcetCycles: res.wcetCycles, hybridWcetUs: res.wcetCycles / 144, wcetClassification: 'estimated-bound', unresolvedReasons: [], unsafeAssumptions: [] }],
+            rta: [],
+        }, { strict: false, requireCalibratedTiming: true });
+        assert.equal(gate.ok, false, 'ch32v307 datasheet-estimated timing must fail closed under --require-calibrated');
     } finally {
         prof.destroy();
         m.destroy();
