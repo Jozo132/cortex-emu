@@ -6,10 +6,11 @@ const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 
-const supportedCores = new Set(['cortex-m0', 'cortex-m0plus', 'cortex-m3', 'cortex-m4', 'cortex-m7', 'cortex-m33', 'cortex-m55', 'cortex-m85', 'hazard3']);
+const supportedCores = new Set(['cortex-m0', 'cortex-m0plus', 'cortex-m3', 'cortex-m4', 'cortex-m7', 'cortex-m33', 'cortex-m55', 'cortex-m85', 'hazard3', 'qingke-v2a', 'qingke-v2']);
 const compilerTargets = { 'cortex-m0': 'armv6m', 'cortex-m0plus': 'armv6m', 'cortex-m3': 'armv7-m',
     'cortex-m4': 'armv7e-m', 'cortex-m7': 'armv7e-m', 'cortex-m33': 'armv8m-mainline',
-    'cortex-m55': 'armv8m-mainline', 'cortex-m85': 'armv8m-mainline', 'hazard3': 'riscv32' };
+    'cortex-m55': 'armv8m-mainline', 'cortex-m85': 'armv8m-mainline', 'hazard3': 'riscv32',
+    'qingke-v2a': 'riscv32', 'qingke-v2': 'riscv32' };
 const coreIds = { 'cortex-m0': 0, 'cortex-m0plus': 1, 'cortex-m3': 2, 'cortex-m4': 3, 'cortex-m33': 4, 'cortex-m7': 5, 'cortex-m55': 6, 'cortex-m85': 7 };
 const workload = `
 typedef unsigned int word;
@@ -32,7 +33,7 @@ function describeBoard(manifest) {
     const metadata = manifest.metadata || {};
     const cpu = metadata.cpu || null;
     const cortexM = typeof cpu === 'string' && /^cortex-m\d/i.test(cpu);
-    const riscv = typeof cpu === 'string' && /^(hazard3|rv32)/i.test(cpu) || /^riscv32/i.test(metadata.architecture || '');
+    const riscv = typeof cpu === 'string' && /^(hazard3|qingke-v\d|rv32)/i.test(cpu) || /^riscv32/i.test(metadata.architecture || '');
     const armTarget = /^armv[678]/i.test(metadata.architecture || '');
     return {
         board: manifest.name,
@@ -64,7 +65,7 @@ function readBoards(registry) {
 function describeCatalogueCore(vendor, name, family, core) {
     const cpu = core.type_full || null;
     const isCortexM = cpu && /^cortex-m\d/i.test(cpu);
-    const isRiscv = cpu && /^(hazard3|rv32)/i.test(cpu);
+    const isRiscv = cpu && /^(hazard3|qingke-v\d|rv32)/i.test(cpu);
     return {
         vendor, device: name, family, coreName: core.name || null, cpu,
         classification: isCortexM ? 'cortex-m' : isRiscv ? 'riscv32' : 'unknown-or-non-cortex-m',

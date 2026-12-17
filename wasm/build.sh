@@ -45,6 +45,8 @@ SOURCES=(
     "$REPO_DIR/src/emu_wcet.c"
     "$REPO_DIR/src/rp2350_device.c"
     "$REPO_DIR/src/rp2350_rv.c"
+    "$REPO_DIR/src/ch32v003_device.c"
+    "$REPO_DIR/src/ch32v003.c"
     "$REPO_DIR/src/backend_cortex_m.c"
     "$REPO_DIR/src/backend_riscv.c"
     "$REPO_DIR/src/cpu_riscv.c"

@@ -556,8 +556,19 @@ function decodeRiscv32Meta(readMem, pc) {
                 if (sub === 4 || sub === 6) return { pc, size, kind: 'return', nextPc, fallsThrough: false, memOps: n, baseCycles: n + 1 };
             }
         }
-        // Zcb loads/stores/mul
+        // WCH XW / Xwchc compressed byte/halfword loads & stores
+        // C.LBU (q=0, funct3=1), C.SB (q=0, funct3=5), C.LHU (q=2, funct3=1), C.SH (q=2, funct3=5)
+        if ((q === 0 || q === 2) && (funct3 === 1 || funct3 === 5)) {
+            const isStore = funct3 === 5;
+            return { pc, size, kind: isStore ? 'store' : 'load', nextPc, fallsThrough: true, memOps: 1, baseCycles: 1 };
+        }
+        // XW SP-relative (q=0, funct3=4, bits[12:11]==00): C.LBUSP/C.LHUSP (sub 0,1) / C.SBSP/C.SHSP (sub 2,3)
+        // and Zcb loads/stores (q=0, funct3=4, sub 0..3)
         if (q === 0 && funct3 === 4) {
+            if (((hw >> 11) & 3) === 0) {
+                const xwSub = (hw >> 5) & 3;
+                return { pc, size, kind: xwSub < 2 ? 'load' : 'store', nextPc, fallsThrough: true, memOps: 1, baseCycles: 1 };
+            }
             const sub = (hw >> 10) & 7;
             if (sub <= 1) return { pc, size, kind: 'load', nextPc, fallsThrough: true, memOps: 1, baseCycles: 1 };
             if (sub === 2 || sub === 3) return { pc, size, kind: 'store', nextPc, fallsThrough: true, memOps: 1, baseCycles: 1 };
@@ -1942,6 +1953,50 @@ function analyzeMachineProfile({
     };
 }
 
+/**
+ * Discover QingKe V2A/V3/V4 interrupt vectors from mtvec (modes 0..3) and PFIC VTF channels.
+ * Mode 3 (MODE1=1, MODE0=1) is an address table of 32-bit handler pointers at base + 4*irq.
+ * Active VTF channels override the vector table entry for their configured IRQ id.
+ */
+function discoverQingkeVectors(readMem, mtvec, { irqCount = 39, vtfIdr = 0, vtfAddrs = [], isValidCodeAddr = null } = {}) {
+    const base = (mtvec & ~3) >>> 0;
+    const mode = mtvec & 3;
+    const vectors = [];
+    const seen = new Map();
+    const valid = (addr) => {
+        const clean = (addr & ~1) >>> 0;
+        if (clean === 0) return false;
+        return typeof isValidCodeAddr === 'function' ? Boolean(isValidCodeAddr(clean)) : true;
+    };
+    for (let k = 0; k < vtfAddrs.length; k++) {
+        const raw = vtfAddrs[k] >>> 0;
+        if (!(raw & 1)) continue;
+        const irq = (vtfIdr >>> (8 * k)) & 0xff;
+        const addr = (raw & ~1) >>> 0;
+        if (irq < irqCount && valid(addr)) {
+            seen.set(irq, { exception: irq, irq, addr, source: `vtf${k}` });
+        }
+    }
+    if (mode === 3 || mode === 1) {
+        for (let irq = 2; irq < irqCount; irq++) {
+            if (seen.has(irq)) continue;
+            const slot = (base + 4 * irq) >>> 0;
+            const addr = mode === 3 ? ((readMem(slot, 4) >>> 0) & ~1) >>> 0 : slot;
+            if (valid(addr)) {
+                seen.set(irq, { exception: irq, irq, addr, source: mode === 3 ? 'mtvec-addr-table' : 'mtvec-vectored' });
+            }
+        }
+    } else {
+        const addr = mode === 2 ? ((readMem(base, 4) >>> 0) & ~1) >>> 0 : base;
+        if (valid(addr)) {
+            seen.set(0, { exception: 0, irq: 0, addr, source: mode === 2 ? 'mtvec-direct-addr' : 'mtvec-direct' });
+        }
+    }
+    for (const entry of seen.values()) vectors.push(entry);
+    vectors.sort((a, b) => a.irq - b.irq);
+    return vectors;
+}
+
 module.exports = {
     INSN_CLASS,
     INSN_CLASS_NAMES,
@@ -1955,6 +2010,7 @@ module.exports = {
     decodeThumbMeta,
     decodeRiscv32Meta,
     decodeXtensaMeta,
+    discoverQingkeVectors,
     registerArchDecoder,
     getArchDecoder,
     createMachineDecoder,

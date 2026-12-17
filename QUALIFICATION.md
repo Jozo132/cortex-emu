@@ -68,3 +68,51 @@ this checkpoint.
 - **Timing calibration status**: Hazard3 pipeline/divider/branch timing is
   currently `datasheet-estimated` (offline-verified). Physical RP2350 Hazard3
   silicon timing calibration remains pending authorized hardware probe runs.
+
+# Milestone 3 scope expansion — QingKe V2A and CH32V003
+
+## Architecture and coverage
+
+- **Generalized RISC-V backend (`src/cpu_riscv.c`, `src/backend_riscv.c`)**:
+  Supports configurable RV32I (32 GPRs) and RV32E (16 GPRs, ILP32E) within the
+  single shared RISC-V engine. Encodings referencing `x16..x31` in RV32E mode
+  and disabled extensions (M, A, F on QingKe V2A) trap with illegal instruction
+  (cause 2).
+- **Reusable QingKe processor infrastructure (`EMU_RISCV_MODEL_QINGKE_V2A/V3/V4`)**:
+  Implements WCH `Xwchc` (`XW`) compressed instructions (`C.LBU`, `C.LHU`,
+  `C.SB`, `C.SH`, `C.LBUSP`, `C.LHUSP`, `C.SBSP`, `C.SHSP`), QingKe custom CSRs
+  (`gintenr`, `intsyscr`, `corecfgr`, `cgcr`), PFIC interrupt arbitration with
+  configurable priority bits, threshold (`ITHRESDR`), 2-level nesting, Hardware
+  Prologue/Epilogue (HPE), Vector Table Free (VTF), `mtvec` modes 0/1/2/3,
+  `WFI`/`WFE`/event signaling, and SDI `DMDATA0`/`DMDATA1`.
+- **Complete CH32V003 device model (`src/ch32v003_device.c`, `src/ch32v003.c`)**:
+  Covers all four package variants (`CH32V003F4P6`, `F4U6`, `A4M6`, `J4M6`),
+  shared backing storage for `0x08000000` Flash and `0x00000000` boot-dependent
+  alias, explicit missing system bootloader ROM fault reporting, 2 KiB SRAM,
+  ESIG, Option Bytes, GPIO/AFIO/EXTI, RCC (HSI 24 MHz / PLL 48 MHz / LSI 128 kHz),
+  Flash IAP (1 KiB standard + 64 B fast erase/program + WRPR), 7-channel DMA1,
+  TIM1 (complementary PWM + BDTR dead-time), TIM2 (PWM/capture/quadrature encoder),
+  QingKe SysTick, USART1, SPI1, I2C1, 10-bit ADC1, OPA/EXTEN, PWR/AWU, IWDG,
+  and WWDG.
+- **Inventories**: `coverage/riscv-instructions.json` (`qingke-v2a`, `RV32E`,
+  `Xwchc`, `QingKe-PFIC`) and `coverage/ch32v003-matrix.json`.
+
+## Verification and limitations
+
+- **Native & WASM parity**: `tests/test_riscv.c` (C99 native) and
+  `tests/ch32v003.test.cjs` (WASM + LLVM 21 `clang --target=riscv32
+  -march=rv32ec_xwchc -mabi=ilp32e`) verify RV32E enforcement, all 8 Xwchc
+  instructions, PFIC HPE/VTF/2-level nesting, WFI/WFE, all peripherals, Flash
+  IAP aliasing, missing boot ROM handling, snapshot/restore, dynamic WCET
+  profiling, and `discoverQingkeVectors` static analysis.
+- **Timing, analog, and physical silicon limitations**:
+  - QingKe V2A timing (2-stage pipeline, 0/1-WS flash, APB latency, HPE/VTF
+    interrupt latency) is classified as `datasheet-estimated` until physical
+    CH32V003 silicon probes (via Cortex-Probe / WCH-Link / minichlink SDI)
+    calibrate exact branch, DMA contention, and wait-state cycle bounds.
+  - Analog blocks (10-bit ADC SAR quantization, OPA/comparator routing) use
+    idealized digital transfer models; analog nonlinearity, sample-and-hold
+    impedance, and supply brown-out dynamics are not modeled.
+  - WCH single-wire debug (SDI) wire-level timing is out of scope for the
+    functional emulator; architectural `DMDATA0`/`DMDATA1` and debug CSRs are
+    exposed for host printf/semihosting and debugger integration.

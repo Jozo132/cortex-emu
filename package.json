@@ -28,8 +28,8 @@
         "test:hardware": "node scripts/test_hardware.js --replay",
         "build": "node scripts/build.js",
         "build:clean": "node scripts/build.js --clean",
-        "test": "npm run test:coverage && npm run test:matrix && npm run test:targets && npm run lint:registers && npm run test:style && node scripts/test.js && node --test tests/machine-wasm.test.cjs tests/riscv-rp2350.test.cjs && npm run test:hardware && node --test tests/regression.test.cjs && npm run test:wcet && npm run test:bench",
-        "test:skip-build": "npm run test:coverage && npm run test:matrix && npm run test:targets && npm run lint:registers && npm run test:style && node scripts/test.js --skip-build && node --test tests/machine-wasm.test.cjs tests/riscv-rp2350.test.cjs && npm run test:hardware && node --test tests/regression.test.cjs && npm run test:wcet && npm run test:bench",
+        "test": "npm run test:coverage && npm run test:matrix && npm run test:targets && npm run lint:registers && npm run test:style && node scripts/test.js && node --test tests/machine-wasm.test.cjs tests/riscv-rp2350.test.cjs tests/ch32v003.test.cjs && npm run test:hardware && node --test tests/regression.test.cjs && npm run test:wcet && npm run test:bench",
+        "test:skip-build": "npm run test:coverage && npm run test:matrix && npm run test:targets && npm run lint:registers && npm run test:style && node scripts/test.js --skip-build && node --test tests/machine-wasm.test.cjs tests/riscv-rp2350.test.cjs tests/ch32v003.test.cjs && npm run test:hardware && node --test tests/regression.test.cjs && npm run test:wcet && npm run test:bench",
         "test:native": "npm run test:coverage && npm run test:matrix && npm run test:targets && npm run lint:registers && npm run test:style && node scripts/test.js --native && npm run test:hardware && node --test tests/regression.test.cjs && npm run test:wcet && npm run test:bench"
     },
     "license": "MIT"

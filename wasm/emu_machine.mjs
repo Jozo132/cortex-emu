@@ -17,6 +17,12 @@ export class EmuMachine {
         if (!handle) throw Error("RP2350-RV machine allocation failed");
         return new EmuMachine(exports, 150000000, handle);
     }
+    /** @param {Record<string, Function>} exports @param {number} [packageVariant] @param {number} [bootMode] */
+    static createCh32v003(exports, packageVariant = 0, bootMode = 0) {
+        const handle = exports.emu_ch32v003_create(packageVariant, bootMode);
+        if (!handle) throw Error("CH32V003 machine allocation failed");
+        return new EmuMachine(exports, 48000000, handle);
+    }
     destroy() {
         if (this.scratch) this.exports.emu_machine_scratch_destroy(this.scratch);
         this.scratch = 0;
@@ -178,6 +184,46 @@ export class EmuMachine {
     startCore1(entry) { return this.exports.emu_rp2350_rv_start_core1(this.handle, entry); }
     /** @param {number} mask @param {number} levels */
     setGpioExternal(mask, levels) { return this.exports.emu_rp2350_rv_set_gpio_external(this.handle, mask, levels); }
+    /** @param {number} offset @param {Uint8Array} bytes */
+    loadCh32Flash(offset, bytes) {
+        const ptr = this.exports.cortex_emu_image_scratch(bytes.length);
+        if (!ptr) throw Error("Flash staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
+        const r = this.exports.emu_ch32v003_load_flash(this.handle, offset, ptr, bytes.length);
+        if (r) throw Error("CH32V003 flash load failed: " + r);
+    }
+    /** @param {Uint8Array} bytes */
+    loadCh32BootRom(bytes) {
+        const ptr = this.exports.cortex_emu_image_scratch(bytes.length);
+        if (!ptr) throw Error("Boot ROM staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
+        const r = this.exports.emu_ch32v003_load_boot_rom(this.handle, ptr, bytes.length);
+        if (r) throw Error("CH32V003 boot ROM load failed: " + r);
+    }
+    /** @param {number} mode */
+    setCh32BootMode(mode) { return this.exports.emu_ch32v003_set_boot_mode(this.handle, mode); }
+    /** @param {number} port @param {number} mask @param {number} levels */
+    setCh32GpioInput(port, mask, levels) { return this.exports.emu_ch32v003_set_gpio_input(this.handle, port, mask, levels); }
+    /** @param {number} port */
+    getCh32GpioOutput(port) { return this.exports.emu_ch32v003_get_gpio_output(this.handle, port) >>> 0; }
+    /** @param {number} channel @param {number} mv */
+    setCh32AdcChannel(channel, mv) { return this.exports.emu_ch32v003_set_adc_channel(this.handle, channel, mv); }
+    /** @param {number} byte */
+    uartPushRx(byte) { return this.exports.emu_ch32v003_uart_push_rx(this.handle, byte & 0xff); }
+    uartPopTx() { return this.exports.emu_ch32v003_uart_pop_tx(this.handle); }
+    /** @param {number} byte */
+    spiPushRx(byte) { return this.exports.emu_ch32v003_spi_push_rx(this.handle, byte & 0xff); }
+    spiPopTx() { return this.exports.emu_ch32v003_spi_pop_tx(this.handle); }
+    /** @param {number} addr7 @param {Uint8Array} bytes */
+    i2cSetSlaveResponse(addr7, bytes) {
+        const ptr = this.exports.cortex_emu_image_scratch(Math.max(1, bytes.length));
+        if (!ptr) throw Error("I2C staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
+        return this.exports.emu_ch32v003_i2c_set_slave_response(this.handle, addr7 & 0x7f, ptr, bytes.length);
+    }
+    i2cPopTx() { return this.exports.emu_ch32v003_i2c_pop_tx(this.handle); }
+    ch32ResetCount() { return this.exports.emu_ch32v003_get_reset_count(this.handle) >>> 0; }
+    ch32BootRomMissing() { return Boolean(this.exports.emu_ch32v003_get_boot_rom_missing(this.handle)); }
 }
 
 /** Architecture-independent dynamic WCET profiler over an EmuMachine WASM instance. */

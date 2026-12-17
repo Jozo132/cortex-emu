@@ -1,0 +1,686 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
+
+const ROOT = path.resolve(__dirname, '..');
+const WASM_PATH = path.join(ROOT, 'wasm', 'dist', 'cortex_emu.wasm');
+const { decodeRiscv32Meta, discoverQingkeVectors, normalizeTimingModel, evaluateInsnTiming } = require('../scripts/wcet-engine.cjs');
+
+let cachedExports = null;
+let cachedModule = null;
+
+async function getWasm() {
+    if (!cachedExports) {
+        const buf = fs.readFileSync(WASM_PATH);
+        const { instance } = await WebAssembly.instantiate(buf, { env: { cortex_emu_custom_v1: () => 0 } });
+        cachedExports = instance.exports;
+    }
+    if (!cachedModule) {
+        cachedModule = await import(pathToFileURL(path.join(ROOT, 'wasm', 'emu_machine.mjs')).href);
+    }
+    return { ex: cachedExports, EmuMachine: cachedModule.EmuMachine, EmuWcetProfiler: cachedModule.EmuWcetProfiler };
+}
+
+function findLlvmTool(name) {
+    const ext = process.platform === 'win32' ? '.exe' : '';
+    try {
+        execFileSync(process.platform === 'win32' ? 'where' : 'which', [name + ext], { stdio: 'pipe' });
+        return name + ext;
+    } catch {
+        return null;
+    }
+}
+
+const CLANG = findLlvmTool('clang');
+const LLD = findLlvmTool('ld.lld');
+
+function compileCh32Elf(cSource, { march = 'rv32ec_xwchc', baseAddr = 0x08000000, asmStartup = null } = {}) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ch32v003-'));
+    try {
+        const ldPath = path.join(tmp, 'ch32.ld');
+        const cPath = path.join(tmp, 'main.c');
+        const objPath = path.join(tmp, 'main.o');
+        const elfPath = path.join(tmp, 'fw.elf');
+        const objs = [objPath];
+
+        fs.writeFileSync(ldPath, `ENTRY(_start)
+MEMORY {
+  FLASH (rx)  : ORIGIN = 0x${baseAddr.toString(16)}, LENGTH = 16K
+  RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 2K
+}
+SECTIONS {
+  .init : { KEEP(*(.init)) } > FLASH
+  .text : { *(.text*) *(.rodata*) } > FLASH
+  .data : { *(.data*) } > RAM AT > FLASH
+  .bss  : { *(.bss*) *(COMMON) } > RAM
+}
+`);
+        if (asmStartup) {
+            const sPath = path.join(tmp, 'start.S');
+            const sObj = path.join(tmp, 'start.o');
+            fs.writeFileSync(sPath, asmStartup);
+            execFileSync(CLANG, ['--target=riscv32', `-march=${march}`, '-mabi=ilp32e', '-c', sPath, '-o', sObj], { stdio: 'pipe' });
+            objs.unshift(sObj);
+        }
+        fs.writeFileSync(cPath, cSource);
+        execFileSync(CLANG, [
+            '--target=riscv32', `-march=${march}`, '-mabi=ilp32e', '-Os', '-ffreestanding', '-fno-builtin',
+            '-nostdlib', '-c', cPath, '-o', objPath,
+        ], { stdio: 'pipe' });
+        execFileSync(LLD, ['-T', ldPath, '--gc-sections', ...objs, '-o', elfPath], { stdio: 'pipe' });
+        return fs.readFileSync(elfPath);
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
+}
+
+test('CH32V003 QingKe V2A: RV32E 16-register enforcement, misa, and illegal M/A/F traps', async () => {
+    const { ex, EmuMachine } = await getWasm();
+    const m = EmuMachine.createCh32v003(ex, 0, 0);
+    try {
+        // 16 GPRs (x0..a5) + 12 sys regs + 2 QingKe CSRs (intsyscr, corecfgr) = 30
+        assert.equal(m.registerCount(0), 30);
+        assert.equal(m.registerInfo(0, 15).name, 'a5');
+        assert.equal(m.registerInfo(0, 16).name, 'pc');
+        assert.equal(m.registerInfo(0, 28).name, 'intsyscr');
+        assert.equal(m.registerInfo(0, 29).name, 'corecfgr');
+
+        // Put a trap handler at 0x00000100: c.j . (0xa001)
+        const trapCode = new Uint8Array(0x120);
+        const dv = new DataView(trapCode.buffer);
+        // 0x0000: addi x16, x0, 1 => illegal in RV32E (rd = 16 >= 16)
+        dv.setUint32(0x00, 0x00100813, true);
+        // 0x0004: mul a0, a1, a2 => illegal on QingKe V2A (M disabled)
+        dv.setUint32(0x04, 0x02c58533, true);
+        // 0x0008: c.li x16, 1 => 0x4805 (illegal in RV32E, rd = 16)
+        dv.setUint16(0x08, 0x4805, true);
+        // 0x0100: c.j . (0xa001)
+        dv.setUint16(0x100, 0xa001, true);
+        m.loadCh32Flash(0, trapCode);
+
+        // Set mtvec = 0x100 (direct mode 0)
+        m.writeRegister(0, 20, 0x100n); // mtvec = reg 16+4
+        let ev = m.step();
+        assert.equal(ev.outcome, 4); // EMU_EXCEPTION
+        assert.equal(ev.fault, 2);   // RV_CAUSE_ILLEGAL_INSN
+        assert.equal(m.readRegister(0, 16), 0x100n); // pc jumped to trap handler
+
+        // Test M-ext MUL traps as illegal
+        m.writeRegister(0, 16, 0x04n);
+        ev = m.step();
+        assert.equal(ev.outcome, 4);
+        assert.equal(ev.fault, 2);
+
+        // Test 16-bit C.LI x16, 1 traps as illegal
+        m.writeRegister(0, 16, 0x08n);
+        ev = m.step();
+        assert.equal(ev.outcome, 4);
+        assert.equal(ev.fault, 2);
+    } finally {
+        m.destroy();
+    }
+});
+
+test('CH32V003 memory aliasing, package variants, and explicit missing boot ROM reporting', async () => {
+    const { ex, EmuMachine } = await getWasm();
+
+    // Verify all 4 package variants report exact CHIPID and pin masks
+    const expectedChipIds = [0x00300500n, 0x00310500n, 0x00320500n, 0x00330500n];
+    for (let pkg = 0; pkg < 4; pkg++) {
+        const mp = EmuMachine.createCh32v003(ex, pkg, 0);
+        try {
+            assert.equal(mp.read(0, 0x1ffff7c4, 4), expectedChipIds[pkg]);
+            assert.equal(mp.read(0, 0x1ffff7e0, 2), 16n); // 16 KiB flash size
+        } finally {
+            mp.destroy();
+        }
+    }
+
+    // Boot from system bootloader without loading ROM image -> explicit missing ROM error, no silent stub!
+    const mBoot = EmuMachine.createCh32v003(ex, 0, 1);
+    try {
+        assert.equal(mBoot.ch32BootRomMissing(), false);
+        const ev = mBoot.step();
+        assert.equal(ev.outcome, 4); // EMU_EXCEPTION (instruction access fault)
+        assert.equal(ev.fault, 1);   // RV_CAUSE_INSN_ACCESS_FAULT
+        assert.equal(mBoot.ch32BootRomMissing(), true);
+
+        // Now load a legitimate boot ROM image (c.li a0, 0x15; c.j .)
+        const rom = new Uint8Array(8);
+        const rdv = new DataView(rom.buffer);
+        rdv.setUint16(0, 0x4555, true); // c.li a0, 21
+        rdv.setUint16(2, 0xa001, true); // c.j .
+        mBoot.loadCh32BootRom(rom);
+        assert.equal(mBoot.ch32BootRomMissing(), false);
+        mBoot.resetCpu(0, 0);
+        mBoot.step();
+        assert.equal(mBoot.readRegister(0, 10), 21n);
+        assert.equal(mBoot.read(0, 0x1ffff000, 2), 0x4555n); // Alias matches 0x1FFFF000
+    } finally {
+        mBoot.destroy();
+    }
+});
+
+test('CH32V003 LLVM-compiled RV32EC + Xwchc firmware: all 8 XW instructions, PFIC HPE/VTF/nesting, WFI/WFE, flash WS', { skip: !CLANG || !LLD }, async () => {
+    const { ex, EmuMachine, EmuWcetProfiler } = await getWasm();
+
+    const startup = `
+.section .init,"ax",@progbits
+.global _start
+.align 2
+_start:
+    j reset_entry
+    .word 0
+    .word nmi_handler        /* 2: NMI */
+    .word fault_handler      /* 3: HardFault */
+    .space 32                /* 4..11 */
+    .word systick_handler    /* 12: SysTick */
+    .word 0                  /* 13 */
+    .word sw_handler         /* 14: SW */
+    .word 0                  /* 15 */
+    .word 0                  /* 16: WWDG */
+    .word 0                  /* 17: PVD */
+    .word 0                  /* 18: FLASH */
+    .word 0                  /* 19: RCC */
+    .word exti_handler       /* 20: EXTI7_0 */
+
+.text
+reset_entry:
+    li sp, 0x20000800
+    /* Enable HPE + 2-level nesting in INTSYSCR (0x804) */
+    li a0, 0x03
+    csrw 0x804, a0
+    /* mtvec = 0x00000003 (base 0, mode 3: vectored address table) */
+    li a0, 0x00000003
+    csrw mtvec, a0
+    /* Enable global interrupts (mstatus.MIE = bit 3) */
+    csrsi mstatus, 8
+    jal ra, main
+1:  j 1b
+
+.global nmi_handler
+nmi_handler:
+    mret
+
+.global fault_handler
+fault_handler:
+    li a0, 0xDEAD
+    li a1, 0x2000003C
+    sw a0, 0(a1)
+1:  j 1b
+
+.global systick_handler
+systick_handler:
+    /* Clobber caller-saved regs a0..a5, t0..t2 to prove HPE restores them! */
+    li a0, 0xE000F004
+    sw zero, 0(a0)
+    li a1, 0x20000010
+    lw a2, 0(a1)
+    addi a2, a2, 1
+    sw a2, 0(a1)
+    li t0, 0x11111111
+    li t1, 0x22222222
+    li a3, 0x33333333
+    mret
+
+.global sw_handler
+sw_handler:
+    li a0, 0x20000014
+    lw a1, 0(a0)
+    addi a1, a1, 10
+    sw a1, 0(a0)
+    /* Clear SWIE */
+    li a2, 0xE000F000
+    lw a3, 0(a2)
+    li a4, 0x7FFFFFFF
+    and a3, a3, a4
+    sw a3, 0(a2)
+    mret
+
+.global vtf_exti_handler
+vtf_exti_handler:
+    li a0, 0x40010414 /* EXTI_INTFR */
+    li a1, 0xFF
+    sw a1, 0(a0)
+    li a2, 0x20000018
+    lw a3, 0(a2)
+    addi a3, a3, 7
+    sw a3, 0(a2)
+    mret
+
+.global exti_handler
+exti_handler:
+    mret
+`;
+
+    const cCode = `
+#include <stdint.h>
+extern void vtf_exti_handler(void);
+
+static volatile uint32_t *const MAILBOX = (volatile uint32_t *)0x20000000u;
+
+__attribute__((noinline))
+static uint32_t test_xwchc(volatile uint8_t *buf, volatile uint16_t *hbuf) {
+    /* Generates Xwchc C.SB, C.LBU, C.SH, C.LHU, C.SBSP, C.LBUSP, C.SHSP, C.LHUSP */
+    buf[3] = 0x5Au;
+    buf[17] = 0xA5u;
+    hbuf[5] = 0x1234u;
+    hbuf[16] = 0x5678u;
+    volatile uint8_t sp_b[8];
+    volatile uint16_t sp_h[8];
+    sp_b[3] = buf[3];
+    sp_b[6] = buf[17];
+    sp_h[2] = hbuf[5];
+    sp_h[5] = hbuf[16];
+    return (uint32_t)sp_b[3] + (uint32_t)sp_b[6] + (uint32_t)sp_h[2] + (uint32_t)sp_h[5];
+}
+
+int main(void) {
+    /* 1. Exercise Xwchc compressed byte/halfword instructions */
+    volatile uint8_t *b = (volatile uint8_t *)0x20000100u;
+    volatile uint16_t *h = (volatile uint16_t *)0x20000140u;
+    MAILBOX[0] = test_xwchc(b, h);
+
+    /* 2. Configure RCC PLL -> 48 MHz + Flash 1 WS */
+    *(volatile uint32_t *)0x40022000u = 1u; /* FLASH_ACTLR = 1 WS */
+    *(volatile uint32_t *)0x40021004u = 0u; /* HPRE = /1 */
+    *(volatile uint32_t *)0x40021000u |= (1u << 24); /* PLLON */
+    while (!(*(volatile uint32_t *)0x40021000u & (1u << 25))) {}
+    *(volatile uint32_t *)0x40021004u = 2u; /* SW = PLL */
+
+    /* 3. Enable PFIC SysTick (IRQ 12), SW (IRQ 14), and VTF0 for EXTI7_0 (IRQ 20) */
+    *(volatile uint32_t *)0xE000E060u = 20u; /* VTFIDR: ch0 = IRQ 20 */
+    *(volatile uint32_t *)0xE000E080u = ((uint32_t)vtf_exti_handler) | 1u; /* VTFADDRR0 enabled */
+    *(volatile uint32_t *)0xE000E100u = (1u << 12) | (1u << 14) | (1u << 20); /* PFIC IENR1 */
+
+    /* 4. Configure SysTick compare = 40, HCLK, auto-reload, STIE */
+    *(volatile uint32_t *)0xE000F010u = 40u;
+    *(volatile uint32_t *)0xE000F000u = 0x0Fu;
+
+    /* 5. Verify HPE preserves caller-saved t0 across SysTick interrupt */
+    register uint32_t guard __asm__("t0") = 0xCAFEBABEu;
+    __asm__ volatile("" : "+r"(guard));
+    while (MAILBOX[4] < 2u) {
+        __asm__ volatile("nop");
+    }
+    MAILBOX[1] = guard;
+
+    /* 6. Trigger SW interrupt (IRQ 14) */
+    *(volatile uint32_t *)0xE000F000u |= (1u << 31);
+    while (MAILBOX[5] < 10u) {}
+
+    /* 7. Configure EXTI line 2 on Port C rising edge + trigger via SWIEVR -> VTF0 handler */
+    *(volatile uint32_t *)0x40010008u = (2u << 4); /* AFIO_EXTICR: line 2 = PC */
+    *(volatile uint32_t *)0x40010400u = (1u << 2); /* EXTI_INTENR */
+    *(volatile uint32_t *)0x40010408u = (1u << 2); /* EXTI_RTENR */
+    *(volatile uint32_t *)0x40010410u = (1u << 2); /* EXTI_SWIEVR */
+    while (MAILBOX[6] < 7u) {}
+
+    /* 8. Test WFE with SCTLR.WFITOWFE + SETEVENT */
+    *(volatile uint32_t *)0xE000ED10u = (1u << 3) | (1u << 5); /* WFITOWFE | SETEVENT */
+    __asm__ volatile("wfi"); /* Consumes event without blocking */
+    MAILBOX[2] = 0x50415353u; /* PASS */
+    for (;;) {}
+}
+`;
+
+    const elf = compileCh32Elf(cCode, { march: 'rv32ec_xwchc', baseAddr: 0x00000000, asmStartup: startup });
+    const m = EmuMachine.createCh32v003(ex, 0, 0);
+    const prof = new EmuWcetProfiler(ex);
+    try {
+        const info = m.loadElf(elf, 2);
+        assert.equal(info.architecture, 2);
+        m.resetCpu(0, Number(info.entry));
+        prof.attach(m);
+
+        m.run(20000n);
+        assert.equal(m.read(0, 0x20000000, 4), BigInt(0x5a + 0xa5 + 0x1234 + 0x5678));
+        assert.equal(m.read(0, 0x20000004, 4), 0xcafebaben); // HPE preserved t0!
+        assert.equal(m.read(0, 0x20000008, 4), 0x50415353n); // PASS
+        assert.ok(m.read(0, 0x20000010, 4) >= 2n);           // SysTick ISR ran >= 2 times
+        assert.equal(m.read(0, 0x20000014, 4), 10n);         // SW ISR ran
+        assert.equal(m.read(0, 0x20000018, 4), 7n);          // VTF0 EXTI ISR ran
+        assert.equal(m.read(0, 0x2000003c, 4), 0n);          // No HardFault
+
+        // Verify dynamic WCET profiler captured routines & ISRs
+        const routines = prof.routines();
+        assert.ok(routines.length >= 2, 'Dynamic WCET profiler captured CH32V003 routines/ISRs');
+
+        // Verify QingKe static vector discovery (mtvec mode 3 + VTF0 override)
+        const readMem = (addr, width) => Number(m.read(0, addr, width));
+        const mtvec = Number(m.readRegister(0, 20));
+        const vtfIdr = Number(m.read(0, 0xe000e060, 4));
+        const vtf0 = Number(m.read(0, 0xe000e080, 4));
+        const vectors = discoverQingkeVectors(readMem, mtvec, { irqCount: 39, vtfIdr, vtfAddrs: [vtf0] });
+        const v20 = vectors.find((v) => v.irq === 20);
+        const v12 = vectors.find((v) => v.irq === 12);
+        assert.ok(v20 && v20.source === 'vtf0', 'discoverQingkeVectors identifies VTF0 handler for IRQ 20');
+        assert.ok(v12 && v12.source === 'mtvec-addr-table', 'discoverQingkeVectors identifies mtvec mode-3 address table for IRQ 12');
+
+        // Verify WCET engine decodes Xwchc instructions cleanly (0x3128 = c.lbu, 0x81c8 = c.sbsp)
+        const xwMem = (addr) => (addr === 0 ? 0x3128 : 0x81c8);
+        assert.equal(decodeRiscv32Meta(xwMem, 0).kind, 'load');
+        assert.equal(decodeRiscv32Meta(xwMem, 2).kind, 'store');
+    } finally {
+        prof.destroy();
+        m.destroy();
+    }
+});
+
+test('CH32V003 peripherals: GPIO, DMA1, TIM1/TIM2, ADC1+DMA, USART1, SPI1, I2C1, Flash IAP, IWDG/WWDG, AWU, snapshots', { skip: !CLANG || !LLD }, async () => {
+    const { ex, EmuMachine } = await getWasm();
+
+    const startup = `
+.section .init,"ax",@progbits
+.global _start
+.align 2
+_start:
+    li sp, 0x20000800
+    jal ra, main
+1:  j 1b
+`;
+
+    const cCode = `
+#include <stdint.h>
+static volatile uint32_t *const RES = (volatile uint32_t *)0x20000000u;
+
+int main(void) {
+    /* 1. GPIO C: PC0 push-pull output, set via BSHR */
+    *(volatile uint32_t *)0x40011000u = 0x44444443u; /* PC0 50MHz PP */
+    *(volatile uint32_t *)0x40011010u = 0x01u;       /* BSHR set PC0 */
+
+    /* 2. DMA1 Ch1 M2M: copy 4 words from 0x20000200 -> 0x20000220 */
+    volatile uint32_t *src = (volatile uint32_t *)0x20000200u;
+    volatile uint32_t *dst = (volatile uint32_t *)0x20000220u;
+    src[0] = 0x11223344u; src[1] = 0x55667788u; src[2] = 0x99AABBCCu; src[3] = 0xDDEEFF00u;
+    *(volatile uint32_t *)0x40020010u = (uint32_t)src; /* PADDR */
+    *(volatile uint32_t *)0x40020014u = (uint32_t)dst; /* MADDR */
+    *(volatile uint32_t *)0x4002000Cu = 4u;            /* CNTR */
+    *(volatile uint32_t *)0x40020008u = (1u << 14) | (2u << 10) | (2u << 8) | (1u << 7) | (1u << 6) | 1u;
+    RES[0] = dst[0] ^ dst[3];
+
+    /* 3. ADC1 + DMA1 Ch1: convert ch 2 (1650 mV -> ~512) into 0x20000240 */
+    volatile uint16_t *adc_buf = (volatile uint16_t *)0x20000240u;
+    *(volatile uint32_t *)0x40020008u = 0u;    /* disable ch1 */
+    *(volatile uint32_t *)0x40020004u = 0xFu;  /* clear DMA1 Ch1 flags */
+    *(volatile uint32_t *)0x40020010u = 0x4001244Cu;   /* ADC1 RDATAR */
+    *(volatile uint32_t *)0x40020014u = (uint32_t)adc_buf;
+    *(volatile uint32_t *)0x4002000Cu = 1u;
+    *(volatile uint32_t *)0x40020008u = (1u << 10) | (1u << 8) | (1u << 7) | 1u; /* 16-bit P2M */
+    *(volatile uint32_t *)0x40012434u = 2u;            /* RSQR3: ch 2 */
+    *(volatile uint32_t *)0x40012408u = (1u << 8) | 1u; /* ADON | DMA */
+    *(volatile uint32_t *)0x40012408u = (1u << 22) | (1u << 8) | 1u; /* SWSTART */
+    /* DMA1 Ch1 reads RDATAR on EOC (clearing EOC); wait for DMA1 TCIF1 */
+    while (!(*(volatile uint32_t *)0x40020000u & 2u)) {}
+    RES[1] = adc_buf[0];
+
+    /* 4. TIM1 complementary PWM + dead-time BDTR */
+    *(volatile uint32_t *)0x40012C28u = 0u;     /* PSC = 0 */
+    *(volatile uint32_t *)0x40012C2Cu = 99u;    /* ATRLR = 99 */
+    *(volatile uint32_t *)0x40012C34u = 50u;    /* CH1CVR = 50 */
+    *(volatile uint32_t *)0x40012C18u = 0x0060u;/* PWM1 */
+    *(volatile uint32_t *)0x40012C20u = 0x0005u;/* CC1E | CC1NE */
+    *(volatile uint32_t *)0x40012C44u = 0x800Au;/* MOE | DTG=10 */
+    *(volatile uint32_t *)0x40012C00u = 1u;     /* CEN */
+    while (!(*(volatile uint32_t *)0x40012C10u & 1u)) {}
+    RES[2] = *(volatile uint32_t *)0x40012C10u;
+
+    /* 5. USART1 TX & RX */
+    *(volatile uint32_t *)0x4001380Cu = (1u << 13) | (1u << 3) | (1u << 2); /* UE | TE | RE */
+    *(volatile uint32_t *)0x40013804u = 'H';
+    *(volatile uint32_t *)0x40013804u = 'i';
+    while (!(*(volatile uint32_t *)0x40013800u & (1u << 5))) {}
+    RES[3] = *(volatile uint32_t *)0x40013804u;
+
+    /* 6. SPI1 full-duplex */
+    *(volatile uint32_t *)0x40013000u = (1u << 6) | (1u << 2); /* SPE | MSTR */
+    *(volatile uint32_t *)0x4001300Cu = 0xA5u;
+    while (!(*(volatile uint32_t *)0x40013008u & 1u)) {}
+    RES[4] = *(volatile uint32_t *)0x4001300Cu;
+
+    /* 7. I2C1 master write + read */
+    *(volatile uint32_t *)0x40005400u = 1u;        /* PE */
+    *(volatile uint32_t *)0x40005400u = 1u | (1u << 8); /* START */
+    *(volatile uint32_t *)0x40005410u = (0x50u << 1) | 0u; /* SLA+W */
+    (void)*(volatile uint32_t *)0x40005418u;       /* clear ADDR */
+    *(volatile uint32_t *)0x40005410u = 0x7Eu;     /* TX data */
+    *(volatile uint32_t *)0x40005400u = 1u | (1u << 8); /* repeated START */
+    *(volatile uint32_t *)0x40005410u = (0x50u << 1) | 1u; /* SLA+R */
+    (void)*(volatile uint32_t *)0x40005418u;       /* clear ADDR */
+    RES[5] = *(volatile uint32_t *)0x40005410u;    /* RX data */
+    *(volatile uint32_t *)0x40005400u = 1u | (1u << 9); /* STOP */
+
+    /* 8. Flash IAP: unlock, erase page 0x08003C00, program halfword, read via BOTH 0x08003C00 and alias 0x00003C00 */
+    *(volatile uint32_t *)0x40022004u = 0x45670123u;
+    *(volatile uint32_t *)0x40022004u = 0xCDEF89ABu;
+    *(volatile uint32_t *)0x40022014u = 0x08003C00u;
+    *(volatile uint32_t *)0x40022010u = (1u << 1) | (1u << 6); /* PER | STRT */
+    *(volatile uint32_t *)0x40022010u = 1u; /* PG */
+    *(volatile uint16_t *)0x08003C00u = 0xBEEFu;
+    *(volatile uint32_t *)0x40022010u = (1u << 7); /* LOCK */
+    RES[6] = ((uint32_t)(*(volatile uint16_t *)0x08003C00u) << 16) | *(volatile uint16_t *)0x00003C00u;
+
+    /* 9. OPA / EXTEN */
+    *(volatile uint32_t *)0x40023800u = (1u << 16) | (1u << 17);
+    RES[7] = *(volatile uint32_t *)0x40023800u;
+
+    RES[8] = 0x50415353u; /* PASS */
+    for (;;) {}
+}
+`;
+
+    const elf = compileCh32Elf(cCode, { march: 'rv32ec_xwchc', baseAddr: 0x08000000, asmStartup: startup });
+    const m = EmuMachine.createCh32v003(ex, 0, 0);
+    try {
+        const info = m.loadElf(elf, 2);
+        m.resetCpu(0, Number(info.entry));
+        m.setCh32AdcChannel(2, 1650); // ~512 (half of 1023)
+        m.uartPushRx(0x52);           // 'R'
+        m.spiPushRx(0x3c);
+        m.i2cSetSlaveResponse(0x50, new Uint8Array([0x9a]));
+
+        const snap0 = m.snapshot();
+        m.run(10000n);
+
+        assert.equal(m.getCh32GpioOutput(1) & 1, 1);                      // PC0 high
+        assert.equal(m.read(0, 0x20000000, 4), BigInt((0x11223344 ^ 0xddeeff00) >>> 0)); // DMA M2M
+        const adcVal = Number(m.read(0, 0x20000004, 4));
+        assert.ok(adcVal >= 510 && adcVal <= 513, `ADC1+DMA expected ~512, got ${adcVal}`);
+        assert.ok((Number(m.read(0, 0x20000008, 4)) & 1) !== 0);          // TIM1 UIF
+        assert.equal(m.uartPopTx(), 'H'.charCodeAt(0));
+        assert.equal(m.uartPopTx(), 'i'.charCodeAt(0));
+        assert.equal(m.read(0, 0x2000000c, 4), 0x52n);                    // USART1 RX
+        assert.equal(m.spiPopTx(), 0xa5);
+        assert.equal(m.read(0, 0x20000010, 4), 0x3cn);                    // SPI1 RX
+        assert.equal(m.i2cPopTx(), 0x7e);
+        assert.equal(m.read(0, 0x20000014, 4), 0x9an);                    // I2C1 RX
+        assert.equal(m.read(0, 0x20000018, 4), 0xbeefbeefn);              // Flash IAP + 0x00000000 alias!
+        assert.equal(m.read(0, 0x2000001c, 4), 0x00030000n);              // OPA / EXTEN
+        assert.equal(m.read(0, 0x20000020, 4), 0x50415353n);              // PASS
+
+        // Snapshot/restore deterministic replay
+        assert.equal(m.restore(snap0), 0);
+        m.releaseSnapshot(snap0);
+        assert.equal(m.read(0, 0x20000020, 4), 0n);
+        m.run(10000n);
+        assert.equal(m.read(0, 0x20000020, 4), 0x50415353n);
+
+        // Verify IWDG watchdog reset sets IWDGRSTF and increments reset_count
+        m.write(0, 0x40003000, 4, 0x5555n); // unlock
+        m.write(0, 0x40003004, 4, 0n);      // prescaler /4
+        m.write(0, 0x40003008, 4, 2n);      // reload = 2
+        m.write(0, 0x40003000, 4, 0xccccn); // start IWDG
+        const beforeResets = m.ch32ResetCount();
+        m.run(m.time() + 10000n);
+        assert.ok(m.ch32ResetCount() > beforeResets, 'IWDG expiry triggered system reset');
+        assert.ok((Number(m.read(0, 0x40021024, 4)) & (1 << 29)) !== 0, 'RCC_RSTSCKR.IWDGRSTF set');
+    } finally {
+        m.destroy();
+    }
+});
+
+test('CH32V003 advanced: 2-level PFIC nesting, TIM2 encoder, AWU sleep wakeup, WWDG reset, fast 64B flash & option bytes, debug & timing', { skip: !CLANG || !LLD }, async () => {
+    const { ex, EmuMachine } = await getWasm();
+
+    const startup = `
+.section .init,"ax",@progbits
+.global _start
+.align 2
+_start:
+    j reset_entry
+    .space 44                /* 1..11 */
+    .word irq12_high         /* 12: SysTick (high prio 0) */
+    .word 0                  /* 13 */
+    .word irq14_low          /* 14: SW (low prio 3) */
+    .space 24                /* 15..20 */
+    .word irq21_awu          /* 21: AWU */
+
+.text
+reset_entry:
+    li sp, 0x20000800
+    li a0, 0x03              /* HWSTKEN | INESTEN */
+    csrw 0x804, a0
+    li a0, 0x00000003        /* mtvec mode 3 */
+    csrw mtvec, a0
+    csrsi mstatus, 8
+    jal ra, main
+1:  j 1b
+
+.global irq14_low
+irq14_low:
+    /* Mark low ISR entered, clear SWIE, then pend higher-priority IRQ 12 via PFIC IPSR1 */
+    li a0, 0x20000000
+    li a1, 1
+    sw a1, 0(a0)             /* RES[0] = 1 (entered low ISR) */
+    li a2, 0xE000F000
+    sw zero, 0(a2)
+    li a3, 0xE000E200        /* PFIC IPSR1 */
+    li a4, (1 << 12)
+    sw a4, 0(a3)             /* Preempt immediately with higher-priority IRQ 12! */
+    nop
+    nop
+    lw a1, 4(a0)             /* Read RES[1] set by nested high ISR */
+    addi a1, a1, 100
+    sw a1, 8(a0)             /* RES[2] = 142 proves high ISR preempted and returned cleanly */
+    mret
+
+.global irq12_high
+irq12_high:
+    li a0, 0x20000004
+    li a1, 42
+    sw a1, 0(a0)             /* RES[1] = 42 */
+    li a2, 0xE000E04C        /* PFIC GISR: NESTSTA should show depth 2 (0x3) */
+    lw a3, 0(a2)
+    li a4, 0x2000000C
+    sw a3, 0(a4)             /* RES[3] = GISR during nested IRQ */
+    mret
+
+.global irq21_awu
+irq21_awu:
+    li a0, 0x40010414        /* EXTI_INTFR */
+    li a1, (1 << 9)
+    sw a1, 0(a0)
+    li a2, 0x20000010
+    li a3, 0xAA55
+    sw a3, 0(a2)             /* RES[4] = 0xAA55 (AWU woke CPU!) */
+    mret
+`;
+
+    const cCode = `
+#include <stdint.h>
+static volatile uint32_t *const RES = (volatile uint32_t *)0x20000000u;
+
+int main(void) {
+    /* 1. PFIC 2-level nesting: IRQ 12 prio 0 (0x00), IRQ 14 prio 3 (0xC0) */
+    *(volatile uint8_t *)0xE000E40Cu = 0x00u;
+    *(volatile uint8_t *)0xE000E40Eu = 0xC0u;
+    *(volatile uint32_t *)0xE000E100u = (1u << 12) | (1u << 14) | (1u << 21);
+    *(volatile uint32_t *)0xE000F000u = (1u << 31); /* Trigger IRQ 14 */
+    while (RES[2] == 0u) {}
+
+    /* 2. Fast 64-byte Flash erase + program at 0x08003800 + Option Bytes DATA0 */
+    *(volatile uint32_t *)0x40022004u = 0x45670123u;
+    *(volatile uint32_t *)0x40022004u = 0xCDEF89ABu;
+    *(volatile uint32_t *)0x40022024u = 0x45670123u; /* MODEKEYR */
+    *(volatile uint32_t *)0x40022024u = 0xCDEF89ABu;
+    *(volatile uint32_t *)0x40022014u = 0x08003800u;
+    *(volatile uint32_t *)0x40022010u = (1u << 17) | (1u << 6); /* FTER | STRT */
+    *(volatile uint32_t *)0x40022010u = (1u << 16) | (1u << 19); /* FTPG | BUFRST */
+    *(volatile uint32_t *)0x08003800u = 0x13579BDFu;
+    *(volatile uint32_t *)0x40022014u = 0x08003800u;
+    *(volatile uint32_t *)0x40022010u = (1u << 16) | (1u << 6); /* FTPG | STRT */
+    RES[5] = *(volatile uint32_t *)0x00003800u; /* Read via 0x00000000 alias */
+
+    /* Option bytes DATA0 at 0x1FFFF804 */
+    *(volatile uint32_t *)0x40022008u = 0x45670123u; /* OBKEYR */
+    *(volatile uint32_t *)0x40022008u = 0xCDEF89ABu;
+    *(volatile uint32_t *)0x40022010u = (1u << 4);   /* OBPG */
+    *(volatile uint16_t *)0x1FFFF804u = 0x005Au;
+    RES[6] = (*(volatile uint32_t *)0x4002201Cu >> 10) & 0xFFu; /* FLASH_OBR.DATA0 */
+
+    /* 3. AWU wakeup from WFI sleep */
+    *(volatile uint32_t *)0x40010400u = (1u << 9); /* EXTI9 INTENR */
+    *(volatile uint32_t *)0x40007010u = 0u;        /* AWUPSC = /1 */
+    *(volatile uint32_t *)0x4000700Cu = 2u;        /* AWUWR = 2 */
+    *(volatile uint32_t *)0x40007008u = 2u;        /* AWUCSR.AWUEN */
+    __asm__ volatile("wfi");
+    RES[7] = 0x50415353u; /* Reached only after AWU woke CPU from WFI! */
+    for (;;) {}
+}
+`;
+
+    const elf = compileCh32Elf(cCode, { march: 'rv32ec_xwchc', baseAddr: 0x00000000, asmStartup: startup });
+    const m = EmuMachine.createCh32v003(ex, 0, 0);
+    try {
+        const info = m.loadElf(elf, 2);
+        m.resetCpu(0, Number(info.entry));
+
+        // Measure flash wait state timing difference (0 WS vs 1 WS)
+        const ev0 = m.step();
+        m.write(0, 0x40022000, 4, 1n); // FLASH_ACTLR = 1 WS
+        const ev1 = m.step();
+        assert.ok(ev1.cycles >= ev0.cycles, '1-WS flash fetch does not execute faster than 0-WS');
+        m.write(0, 0x40022000, 4, 0n);
+
+        m.run(20000n);
+        assert.equal(m.read(0, 0x20000000, 4), 1n);          // Low ISR entered
+        assert.equal(m.read(0, 0x20000004, 4), 42n);         // High ISR preempted
+        assert.equal(m.read(0, 0x20000008, 4), 142n);        // Low ISR resumed after nested HPE pop
+        assert.equal(Number(m.read(0, 0x2000000c, 4)) & 3, 3); // PFIC GISR.NESTSTA == 0b11 (depth 2)
+        assert.equal(m.read(0, 0x20000010, 4), 0xaa55n);     // AWU ISR ran
+        assert.equal(m.read(0, 0x20000014, 4), 0x13579bdfn); // Fast 64B flash program + alias
+        assert.equal(m.read(0, 0x20000018, 4), 0x5an);       // Option byte DATA0 reflected in FLASH_OBR
+        assert.equal(m.read(0, 0x2000001c, 4), 0x50415353n); // Woke from WFI via AWU!
+
+        // TIM2 quadrature encoder mode (SMS=3 on PD4/PD3)
+        m.write(0, 0x4000002c, 4, 100n); // ATRLR = 100
+        m.write(0, 0x40000008, 4, 3n);   // SMCFGR SMS = 3 (encoder mode)
+        m.write(0, 0x40000000, 4, 1n);   // CEN = 1
+        // Step quadrature forward (A=PD4, B=PD3): 00 -> 01 -> 11 -> 10 -> 00 (4 counts up)
+        for (const lvl of [0x08, 0x18, 0x10, 0x00]) {
+            m.setCh32GpioInput(3, 0x18, lvl);
+            m.step();
+        }
+        assert.equal(m.read(0, 0x40000024, 4), 4n, 'TIM2 quadrature encoder counted 4 edges forward');
+        // Step quadrature reverse: 00 -> 10 -> 11 -> 01 -> 00 (4 counts down back to 0)
+        for (const lvl of [0x10, 0x18, 0x08, 0x00]) {
+            m.setCh32GpioInput(3, 0x18, lvl);
+            m.step();
+        }
+        assert.equal(m.read(0, 0x40000024, 4), 0n, 'TIM2 quadrature encoder counted 4 edges reverse back to 0');
+
+        // WWDG immediate window/underflow reset sets WWDGRSTF
+        const beforeWwdg = m.ch32ResetCount();
+        m.write(0, 0x40002c00, 4, 0x80n | 0x3fn); // WDGA=1 with T < 0x40 -> immediate WWDG reset
+        assert.equal(m.ch32ResetCount(), beforeWwdg + 1);
+        assert.ok((Number(m.read(0, 0x40021024, 4)) & (1 << 30)) !== 0, 'RCC_RSTSCKR.WWDGRSTF set');
+    } finally {
+        m.destroy();
+    }
+});

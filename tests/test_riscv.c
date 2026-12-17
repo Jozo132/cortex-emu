@@ -308,6 +308,76 @@ static void test_pmp_umode_and_cause0_wcet(void) {
     emu_machine_destroy(m);
 }
 
+static void test_qingke_v2a_and_ch32v003(void) {
+    /* QingKe V2A rejects M, A, and F extensions */
+    emu_machine_t *bad = emu_machine_create(48000000u);
+    assert(emu_machine_map_ram(bad, 0x00000000u, 4096u, 1) == EMU_OK);
+    emu_cpu_config_t bad_cfg = {EMU_ARCH_RISCV,
+                                EMU_RISCV_MODEL_QINGKE_V2A,
+                                EMU_RISCV_QINGKE_V2A_FEATURES | EMU_RISCV_FEATURE_M,
+                                48000000u,
+                                0x00000000u,
+                                0x20000000u,
+                                4096u,
+                                2048u};
+    uint32_t cid = 0;
+    assert(emu_machine_add_cpu(bad, emu_riscv_backend(), &bad_cfg, 0u, &cid) == EMU_UNSUPPORTED);
+    emu_machine_destroy(bad);
+
+    /* Create CH32V003F4P6 and verify RV32E 16-register count, CHIPID, flash alias, and Xwchc instructions */
+    emu_machine_t *m = emu_ch32v003_create(EMU_CH32V003_PKG_F4P6, EMU_CH32V003_BOOT_FLASH);
+    assert(m != NULL);
+    assert(emu_machine_register_count(m, 0u) == 30u); /* 16 GPRs + 12 sys + 2 QingKe CSRs */
+    uint64_t chip_id = 0;
+    assert(emu_machine_access(m, 0u, EMU_READ, 0x1FFFF7C4u, 4u, &chip_id) == EMU_OK);
+    assert(chip_id == 0x00300500u);
+
+    /* Load Xwchc instructions:
+       0x00: c.sbsp a0, 3(sp)   = 0x81C8
+       0x02: c.lbusp a1, 3(sp)  = 0x818C
+       0x04: c.shsp a2, 2(sp)   = 0x8170
+       0x06: c.lhusp a3, 2(sp)  = 0x8134
+       0x08: addi x16, x0, 1    = 0x00100813 (illegal in RV32E!) */
+    uint8_t prog[16] = {0xC8u, 0x81u, 0x8Cu, 0x81u, 0x70u, 0x81u, 0x34u, 0x81u, 0x13u, 0x08u, 0x10u, 0x00u, 0x01u, 0xA0u, 0x00u, 0x00u};
+    assert(emu_ch32v003_load_flash(m, 0u, prog, sizeof(prog)) == EMU_OK);
+    /* Verify 0x00000000 and 0x08000000 alias the exact same flash backing storage */
+    uint64_t w0 = 0, w8 = 0;
+    assert(emu_machine_access(m, 0u, EMU_READ, 0x00000000u, 4u, &w0) == EMU_OK);
+    assert(emu_machine_access(m, 0u, EMU_READ, 0x08000000u, 4u, &w8) == EMU_OK);
+    assert(w0 == w8 && (w0 & 0xFFFFu) == 0x81C8u);
+
+    /* Verify decode_meta classifies Xwchc loads/stores */
+    emu_insn_meta_t meta;
+    assert(emu_machine_decode_meta(m, 0u, 0x00000000u, &meta) == EMU_OK);
+    assert(meta.length == 2u && meta.kind == EMU_INSN_STORE && meta.mem_ops == 1u);
+    assert(emu_machine_decode_meta(m, 0u, 0x00000002u, &meta) == EMU_OK);
+    assert(meta.length == 2u && meta.kind == EMU_INSN_LOAD && meta.mem_ops == 1u);
+
+    /* Execute Xwchc SP-relative store/load round-trip */
+    wreg(m, 0u, 2u, 0x20000700u);  /* sp */
+    wreg(m, 0u, 10u, 0x000000ABu); /* a0 */
+    wreg(m, 0u, 12u, 0x0000CAFEu); /* a2 */
+    wreg(m, 0u, 20u, 0x0000000Cu); /* mtvec = 0x0C */
+    emu_execution_event_t ev;
+    for (int i = 0; i < 4; ++i) assert(emu_machine_step(m, &ev) == EMU_OK && ev.outcome == EMU_INSN);
+    assert(rreg(m, 0u, 11u) == 0xABu);   /* a1 from c.lbusp */
+    assert(rreg(m, 0u, 13u) == 0xCAFEu); /* a3 from c.lhusp */
+
+    /* 5th instruction: addi x16, x0, 1 must trap with ILLEGAL_INSN (cause 2) */
+    assert(emu_machine_step(m, &ev) == EMU_OK);
+    assert(ev.outcome == EMU_EXCEPTION && ev.fault == 2u);
+    emu_machine_destroy(m);
+
+    /* Missing boot ROM must fault explicitly rather than stubbing */
+    emu_machine_t *mb = emu_ch32v003_create(EMU_CH32V003_PKG_J4M6, EMU_CH32V003_BOOT_SYSTEM);
+    assert(mb != NULL);
+    assert(emu_ch32v003_get_boot_rom_missing(mb) == 0u);
+    assert(emu_machine_step(mb, &ev) == EMU_OK);
+    assert(ev.outcome == EMU_EXCEPTION && ev.fault == 1u);
+    assert(emu_ch32v003_get_boot_rom_missing(mb) == 1u);
+    emu_machine_destroy(mb);
+}
+
 int main(void) {
     (void)enc_s;
     (void)enc_b;
@@ -328,6 +398,10 @@ int main(void) {
     printf("5: xh3irq ok\n");
     fflush(stdout);
     test_pmp_umode_and_cause0_wcet();
+    printf("6: pmp/wcet ok\n");
+    fflush(stdout);
+    test_qingke_v2a_and_ch32v003();
+    printf("7: qingke_v2a/ch32v003 ok\n");
     printf("test_riscv: ALL PASSED\n");
     return 0;
 }

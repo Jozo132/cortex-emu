@@ -4,7 +4,7 @@
   "processorModels": {
     "generic": {
       "modelId": 0,
-      "configurableExtensions": ["I", "M", "A", "F", "C", "Zicsr", "Zifencei", "Zba", "Zbb", "Zbs", "Zbkb", "Zcb", "Zcmp", "U", "PMP"],
+      "configurableExtensions": ["I", "E", "M", "A", "F", "C", "Zicsr", "Zifencei", "Zba", "Zbb", "Zbs", "Zbkb", "Zcb", "Zcmp", "U", "PMP", "Xwchc", "QingKe-PFIC"],
       "timingCalibration": "uncalibrated-functional"
     },
     "hazard3": {
@@ -15,10 +15,30 @@
       "mimpid": "0x86fc4e3f",
       "misa": "0x40901105",
       "enabledExtensions": ["I", "M", "A", "C", "Zicsr", "Zifencei", "Zba", "Zbb", "Zbs", "Zbkb", "Zcb", "Zcmp", "U", "PMP", "Xh3bextm", "Xh3irq", "Xh3pmpm", "Xh3power"],
-      "excludedExtensions": ["F", "D", "S", "Zicond"],
+      "excludedExtensions": ["F", "D", "S", "Zicond", "E", "Xwchc"],
       "pmpRegions": 8,
       "externalIrqs": 52,
       "priorityLevels": 16,
+      "timingCalibration": "datasheet-estimated",
+      "siliconQualification": "offline-verified-pending-physical-probe"
+    },
+    "qingke-v2a": {
+      "modelId": 2,
+      "targetDevice": "ch32v003",
+      "abi": "ilp32e",
+      "gprs": 16,
+      "mvendorid": "0x00000000",
+      "marchid": "0x00000000",
+      "mimpid": "0x00000000",
+      "misa": "0x40800014",
+      "enabledExtensions": ["E", "C", "Zicsr", "Xwchc", "QingKe-PFIC"],
+      "excludedExtensions": ["I", "M", "A", "F", "D", "U", "S", "PMP", "Zcb", "Zcmp"],
+      "pmpRegions": 0,
+      "externalIrqs": 39,
+      "priorityLevels": 4,
+      "hpeDepth": 2,
+      "vtfChannels": 2,
+      "pipelineStages": 2,
       "timingCalibration": "datasheet-estimated",
       "siliconQualification": "offline-verified-pending-physical-probe"
     }
@@ -143,6 +163,24 @@
       "status": "implemented",
       "verification": ["unit-tested"],
       "instructions": ["h3.block", "h3.unblock"]
+    },
+    "RV32E": {
+      "status": "implemented",
+      "verification": ["unit-tested", "llvm-compiled"],
+      "note": "16-register base ISA (x0..x15, ILP32E); encodings referencing x16..x31 trap with illegal instruction",
+      "gprs": 16
+    },
+    "Xwchc": {
+      "status": "implemented",
+      "verification": ["unit-tested", "llvm-compiled"],
+      "note": "WCH QingKe XW/Xwchc compressed byte and halfword loads/stores; mutually exclusive with Zcb/Zcmp",
+      "instructions": ["c.lbu", "c.lhu", "c.sb", "c.sh", "c.lbusp", "c.lhusp", "c.sbsp", "c.shsp"]
+    },
+    "QingKe-PFIC": {
+      "status": "implemented",
+      "verification": ["unit-tested", "llvm-compiled"],
+      "csrs": ["gintenr", "intsyscr", "corecfgr", "cgcr", "dscratch1"],
+      "features": ["PFIC 39/64 IRQ arbitration", "2-bit/4-bit priorities", "ITHRESDR threshold", "HPE hardware prologue/epilogue", "VTF vector table free", "mtvec modes 0/1/2/3", "WFI/WFE/SEVONPEND/SLEEPONEXIT", "SDI DMDATA0/1"]
     }
   }
 }
