@@ -113,7 +113,7 @@ static void test_lx106_core_density_and_gating(void) {
     assert(emu_machine_step(m, &ev) == EMU_OK);
     assert(ev.outcome == EMU_EXCEPTION || ev.outcome == EMU_TRAP);
     assert(ev.next_address == 0x40000070u); /* LX106 double-exception vector */
-    assert(read_reg(m, 0u, 21u) == 0u); /* EXCCAUSE = 0 (IllegalInstruction) */
+    assert(read_reg(m, 0u, 21u) == 0u);     /* EXCCAUSE = 0 (IllegalInstruction) */
 
     emu_machine_destroy(m);
 }
