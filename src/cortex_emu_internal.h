@@ -603,6 +603,12 @@ struct cortex_emu {
     /* ── PWR ────────────────────────────────────────────────────────── */
     uint32_t pwr_cr;
     uint32_t pwr_csr;
+    uint32_t pwr_cr3;
+    uint32_t pwr_cr4;
+    uint32_t pwr_sr1;
+    uint32_t pwr_sr2;
+    uint32_t pwr_pucr[6];
+    uint32_t pwr_pdcr[6];
 
     /* ── CRC ────────────────────────────────────────────────────────── */
     uint32_t crc_dr;

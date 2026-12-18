@@ -931,6 +931,10 @@ void cortex_emu_reset(cortex_emu_t *emu) {
         emu->gpio_afrl[i] = 0;
         emu->gpio_afrh[i] = 0;
     }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
+        emu->gpio_moder[2] = 0xF0000000u; /* GPIOC: PC14/PC15 analog */
+        emu->gpio_moder[3] = 0x00000030u; /* GPIOF: PF2-NRST analog */
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401) {
         emu->gpio_moder[0] = 0xa8000000u;
         emu->gpio_ospeedr[0] = 0x0c000000u;

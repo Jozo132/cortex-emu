@@ -3,7 +3,8 @@ static uint32_t gpio_visible_state(const cortex_emu_t *emu, uint32_t port);
 
 /* GPIO port index: 0=A, 1=B, 2=C, 3=F, 4=D, 5=E */
 static int gpio_port_index(uint32_t addr) {
-    if (addr >= 0x50000000u && addr < 0x50000800u) return (int)((addr - 0x50000000u) / 0x400u);
+    if (addr >= 0x50000000u && addr < 0x50000C00u) return (int)((addr - 0x50000000u) / 0x400u);
+    if (addr >= 0x50001400u && addr < 0x50001800u) return 3;
     /* STM32F1: GPIOA=0x40010800, GPIOB=0x40010C00, GPIOC=0x40011000 */
     if (addr >= 0x40010800u && addr < 0x40010C00u) return 0;
     if (addr >= 0x40010C00u && addr < 0x40011000u) return 1;
@@ -176,17 +177,20 @@ uint32_t emu_gpio_read(cortex_emu_t *emu, uint32_t addr) {
 void emu_gpio_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
         int port = gpio_port_index(addr);
-        if (port < 0 || !(emu->rcc_ahb2enr & (1u << port))) return;
+        uint32_t clk_bit = (port == 3) ? (1u << 5) : (1u << port);
+        if (port < 0 || !(emu->rcc_ahb2enr & clk_bit)) return;
+        uint32_t pin_mask = (port == 3) ? 0x0004u : 0xFFFFu;
+        uint32_t field_mask = (port == 3) ? 0x00000030u : 0xFFFFFFFFu;
         emu_reg_offset_t reg = addr & 0x3FFu;
-        if (reg == 0x00) emu->gpio_moder[port] = val;
-        if (reg == 0x04) emu->gpio_otyper[port] = val & 0xFFFFu;
-        if (reg == 0x08) emu->gpio_ospeedr[port] = val;
-        if (reg == 0x0C) emu->gpio_pupdr[port] = val;
-        if (reg == 0x14) emu->gpio_odr[port] = val & 0xFFFFu;
-        if (reg == 0x18) emu->gpio_odr[port] = (emu->gpio_odr[port] & ~(val >> 16)) | (val & 0xFFFFu);
+        if (reg == 0x00) emu->gpio_moder[port] = val & field_mask;
+        if (reg == 0x04) emu->gpio_otyper[port] = val & pin_mask;
+        if (reg == 0x08) emu->gpio_ospeedr[port] = val & field_mask;
+        if (reg == 0x0C) emu->gpio_pupdr[port] = val & field_mask;
+        if (reg == 0x14) emu->gpio_odr[port] = val & pin_mask;
+        if (reg == 0x18) emu->gpio_odr[port] = ((emu->gpio_odr[port] & ~(val >> 16)) | (val & 0xFFFFu)) & pin_mask;
         if (reg == 0x20) emu->gpio_afrl[port] = val;
         if (reg == 0x24) emu->gpio_afrh[port] = val;
-        if (reg == 0x28) emu->gpio_odr[port] &= ~(val & 0xFFFFu);
+        if (reg == 0x28) emu->gpio_odr[port] &= ~(val & pin_mask);
         emu_exti_gpio_update(emu, port, emu_gpio_c0_visible_state(emu, port));
         return;
     }

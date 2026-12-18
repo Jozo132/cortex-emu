@@ -1,0 +1,348 @@
+{
+  "schemaVersion": 1,
+  "device": "STM32C011",
+  "core": "Cortex-M0+",
+  "clockHz": 12000000,
+  "flashBytes": 32768,
+  "sramBytes": 6144,
+  "method": "Exact SRAM-resident silicon probe (RP2350 SWD); two repeated captures identical; Flash page 15 erased/programmed/re-erased clean",
+  "probe": {
+    "variant": "peripherals",
+    "source": "tests/hardware/stm32c0_peripherals_probe.c",
+    "compiler": "arm-none-eabi-gcc.exe (GNU Tools for STM32 13.3.rel1.20240926-1715) 13.3.1 20240614",
+    "sourceSha256": "bc83655856b61a496354d75e0dbc0980cd7af492b67b4e24408bfc5d72be1fc8",
+    "linkerSha256": "7847f54da8c2f4b6905118e6ab6edd4b3a5006de63e2471389675cf094ce38e3",
+    "imageSha256": "8b6031a92a9347d41c5f35e56beba095dc80110960cbcbf86cc7e0cc52227f76",
+    "imageBase64": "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"
+  },
+  "observations": [
+    {
+      "id": "0x8000",
+      "value": 65535
+    },
+    {
+      "id": "0x8001",
+      "value": 1
+    },
+    {
+      "id": "0x8002",
+      "value": 1
+    },
+    {
+      "id": "0x8010",
+      "value": 65535
+    },
+    {
+      "id": "0x8020",
+      "value": 65535
+    },
+    {
+      "id": "0x8011",
+      "value": 1
+    },
+    {
+      "id": "0x8012",
+      "value": 1
+    },
+    {
+      "id": "0x8013",
+      "value": 1
+    },
+    {
+      "id": "0x8021",
+      "value": 1
+    },
+    {
+      "id": "0x8022",
+      "value": 1
+    },
+    {
+      "id": "0x8023",
+      "value": 1
+    },
+    {
+      "id": "0x8100",
+      "value": 4026531840
+    },
+    {
+      "id": "0x8101",
+      "value": 16384
+    },
+    {
+      "id": "0x8102",
+      "value": 0
+    },
+    {
+      "id": "0x8103",
+      "value": 0
+    },
+    {
+      "id": "0x8110",
+      "value": 48
+    },
+    {
+      "id": "0x8111",
+      "value": 4
+    },
+    {
+      "id": "0x8112",
+      "value": 0
+    },
+    {
+      "id": "0x8113",
+      "value": 0
+    },
+    {
+      "id": "0x8200",
+      "value": 0
+    },
+    {
+      "id": "0x8201",
+      "value": 65536
+    },
+    {
+      "id": "0x8202",
+      "value": 1
+    },
+    {
+      "id": "0x8203",
+      "value": 1
+    },
+    {
+      "id": "0x8204",
+      "value": 1
+    },
+    {
+      "id": "0x8205",
+      "value": 0
+    },
+    {
+      "id": "0x8206",
+      "value": 0
+    },
+    {
+      "id": "0x8207",
+      "value": 0
+    },
+    {
+      "id": "0x8300",
+      "value": 8
+    },
+    {
+      "id": "0x8301",
+      "value": 32768
+    },
+    {
+      "id": "0x8302",
+      "value": 0
+    },
+    {
+      "id": "0x8303",
+      "value": 0
+    },
+    {
+      "id": "0x8304",
+      "value": 128
+    },
+    {
+      "id": "0x8305",
+      "value": 21
+    },
+    {
+      "id": "0x8306",
+      "value": 42
+    },
+    {
+      "id": "0x8400",
+      "value": 127
+    },
+    {
+      "id": "0x8401",
+      "value": 127
+    },
+    {
+      "id": "0x8402",
+      "value": 0
+    },
+    {
+      "id": "0x8403",
+      "value": 597
+    },
+    {
+      "id": "0x8404",
+      "value": 14933
+    },
+    {
+      "id": "0x8410",
+      "value": 0
+    },
+    {
+      "id": "0x8411",
+      "value": 4095
+    },
+    {
+      "id": "0x8412",
+      "value": 0
+    },
+    {
+      "id": "0x8413",
+      "value": 4095
+    },
+    {
+      "id": "0x8500",
+      "value": 0
+    },
+    {
+      "id": "0x8501",
+      "value": 1792
+    },
+    {
+      "id": "0x8502",
+      "value": 2
+    },
+    {
+      "id": "0x8503",
+      "value": 7
+    },
+    {
+      "id": "0x8504",
+      "value": 836
+    },
+    {
+      "id": "0x8505",
+      "value": 5888
+    },
+    {
+      "id": "0x8506",
+      "value": 2
+    },
+    {
+      "id": "0x8600",
+      "value": 0
+    },
+    {
+      "id": "0x8601",
+      "value": 1
+    },
+    {
+      "id": "0x8602",
+      "value": 3161435
+    },
+    {
+      "id": "0x8603",
+      "value": 32852
+    },
+    {
+      "id": "0x8604",
+      "value": 32928
+    },
+    {
+      "id": "0x8605",
+      "value": 1
+    },
+    {
+      "id": "0x8700",
+      "value": 1
+    },
+    {
+      "id": "0x8701",
+      "value": 7
+    },
+    {
+      "id": "0x8702",
+      "value": 0
+    },
+    {
+      "id": "0x8703",
+      "value": 1
+    },
+    {
+      "id": "0x8704",
+      "value": 1193046
+    },
+    {
+      "id": "0x8705",
+      "value": 2503192
+    },
+    {
+      "id": "0x8706",
+      "value": 8323327
+    },
+    {
+      "id": "0x8707",
+      "value": 1193040
+    },
+    {
+      "id": "0x8708",
+      "value": 23
+    },
+    {
+      "id": "0x8800",
+      "value": 0
+    },
+    {
+      "id": "0x8801",
+      "value": 5
+    },
+    {
+      "id": "0x8802",
+      "value": 50
+    },
+    {
+      "id": "0x8803",
+      "value": 51
+    },
+    {
+      "id": "0x8900",
+      "value": 263680
+    },
+    {
+      "id": "0x8901",
+      "value": 3221225472
+    },
+    {
+      "id": "0x8902",
+      "value": 1073741824
+    },
+    {
+      "id": "0x8903",
+      "value": 1
+    },
+    {
+      "id": "0x8904",
+      "value": 0
+    },
+    {
+      "id": "0x8905",
+      "value": 4294967295
+    },
+    {
+      "id": "0x8906",
+      "value": 4294967295
+    },
+    {
+      "id": "0x8907",
+      "value": 1
+    },
+    {
+      "id": "0x8908",
+      "value": 1
+    },
+    {
+      "id": "0x8909",
+      "value": 287454020
+    },
+    {
+      "id": "0x890A",
+      "value": 1432778632
+    },
+    {
+      "id": "0x890B",
+      "value": 8
+    },
+    {
+      "id": "0x890C",
+      "value": 3221225472
+    }
+  ]
+}

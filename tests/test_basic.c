@@ -1384,11 +1384,12 @@ static void test_rtc_bkp_syscfg_and_custom_cores(void) {
     if (cortex_emu_read32(f1, 0x40002818u) != 0x1234u || cortex_emu_read32(f1, 0x4000281Cu) != 0x5678u) die("F103 RTC CNT write/read");
     cortex_emu_destroy(f1);
 
-    /* 3. STM32C011 RTC WPR unlock + INIT/INITF + TR/DR */
+    /* 3. STM32C011 RTC, GPIOC/GPIOF, PWR, WWDG, SPI1, and SYSCFG ITLINE */
     cortex_emu_t *c0 = cortex_emu_create();
     cortex_emu_configure(c0, CORTEX_EMU_CORE_M0PLUS, 0x08000000u, 32768u, 0x20000000u, 6144u, 12000000u);
     if (cortex_emu_set_device(c0, CORTEX_EMU_DEVICE_STM32C0)) die("C011 RTC select");
     cortex_emu_reset(c0);
+    if (cortex_emu_read32(c0, 0x4000280Cu) != 0x07u) die("C011 RTC ICSR reset");
     cortex_emu_write32(c0, 0x4000280Cu, 0x80u); /* locked */
     if (cortex_emu_read32(c0, 0x4000280Cu) & 0x40u) die("C011 RTC WPR lock");
     cortex_emu_write32(c0, 0x40002824u, 0xCAu);
@@ -1396,7 +1397,27 @@ static void test_rtc_bkp_syscfg_and_custom_cores(void) {
     cortex_emu_write32(c0, 0x4000280Cu, 0x80u); /* INIT=1 -> INITF=1 */
     if ((cortex_emu_read32(c0, 0x4000280Cu) & 0x40u) == 0) die("C011 RTC INITF");
     cortex_emu_write32(c0, 0x40002800u, 0x00123456u);
-    if (cortex_emu_read32(c0, 0x40002800u) != 0x00123456u) die("C011 RTC TR write/read");
+    cortex_emu_write32(c0, 0x40002804u, 0x00263218u);
+    cortex_emu_write32(c0, 0x4000280Cu, 0u);
+    if (cortex_emu_read32(c0, 0x40002800u) != 0x00123456u || cortex_emu_read32(c0, 0x4000280Cu) != 0x17u) die("C011 RTC TR/INITS");
+    if (cortex_emu_read32(c0, 0x50000800u) != 0xF0000000u || cortex_emu_read32(c0, 0x50001400u) != 0x30u) die("C011 GPIOC/F MODER reset");
+    cortex_emu_write32(c0, 0x40021034u, (1u << 2) | (1u << 5));
+    cortex_emu_write32(c0, 0x50001414u, 0x5u);
+    if (cortex_emu_read32(c0, 0x50001414u) != 0x4u) die("C011 GPIOF PF2 mask");
+    if (cortex_emu_read32(c0, 0x40007000u) != 0x08u || cortex_emu_read32(c0, 0x40007008u) != 0x8000u ||
+        cortex_emu_read32(c0, 0x40007014u) != 0x80u)
+        die("C011 PWR reset");
+    cortex_emu_write32(c0, 0x40007020u, 0x15u);
+    if (cortex_emu_read32(c0, 0x40007020u) != 0x15u) die("C011 PWR PUCRA");
+    cortex_emu_write32(c0, 0x40002C04u, 0x2D5u);
+    if (cortex_emu_read32(c0, 0x40002C04u) != 0x255u) die("C011 WWDG CFR mask");
+    if (cortex_emu_read32(c0, 0x40013004u) != 0x0700u) die("C011 SPI1 CR2 reset");
+    cortex_emu_write32(c0, 0x40021040u, (1u << 15) | 1u);
+    cortex_emu_write32(c0, 0x4000200Cu, 1u);
+    cortex_emu_write32(c0, 0x40002014u, 1u);
+    if (cortex_emu_read32(c0, 0x400100CCu) != 1u) die("C011 SYSCFG ITLINE19 set");
+    cortex_emu_write32(c0, 0x40002010u, 0u);
+    if (cortex_emu_read32(c0, 0x400100CCu) != 0u) die("C011 SYSCFG ITLINE19 clear");
     cortex_emu_destroy(c0);
 
     /* 4. STM32F401 SYSCFG + EXTI */

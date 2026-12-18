@@ -82,7 +82,7 @@ Each fraction counts entries marked `implemented` or `verified` out of the entri
 
 | Target | Core | CPU features | Peripherals | AF routes | Peripheral gaps |
 | --- | --- | ---: | ---: | ---: | ---: |
-| STM32C011F6 | M0+ | 7/7 | 13/24 | 9/19 | 11 |
+| STM32C011F6 | M0+ | 7/7 | 20/24 | 9/19 | 4 |
 | STM32F103C8 | M3 | 6/7 | 18/30 | 18/24 | 12 |
 | STM32F401RC | M4 | 4/7 | 5/37 | 1/14 | 32 |
 | MM32F0010 | M0 | 4/5 | 12/17 | 24/27 | 5 |

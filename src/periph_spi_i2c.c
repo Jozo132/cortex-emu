@@ -210,7 +210,7 @@ void emu_spi_reset(cortex_emu_t *emu) {
         return;
     }
     emu->spi_cr1 = 0;
-    emu->spi_cr2 = 0;
+    emu->spi_cr2 = emu->device_type == CORTEX_EMU_DEVICE_STM32C0 ? 0x0700u : 0u;
     emu->spi_sr = 0x0002u; /* TXE=1 */
     emu->spi_dr = 0;
     emu->spi_crcpr = 0x0007u;

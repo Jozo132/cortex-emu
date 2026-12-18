@@ -82,7 +82,8 @@ function loadFixture(name, expectedCount) {
     const image = Buffer.from(fixture.probe.imageBase64, 'base64');
     assert.equal(digest(image), fixture.probe.imageSha256, 'Captured probe image hash');
     const textDigest = relative => digest(fs.readFileSync(path.join(root, relative), 'utf8').replace(/\r\n/g, '\n'));
-    assert.equal(textDigest('tests/hardware/stm32c0_probe.c'), fixture.probe.sourceSha256,
+    const sourcePath = fixture.probe.source || 'tests/hardware/stm32c0_probe.c';
+    assert.equal(textDigest(sourcePath), fixture.probe.sourceSha256,
         'Probe source changed: recapture hardware before accepting a new fixture');
     assert.equal(textDigest('tests/hardware/stm32c0_probe.ld'), fixture.probe.linkerSha256,
         'Probe linker changed: recapture hardware before accepting a new fixture');
@@ -137,7 +138,8 @@ async function replayFixture() {
     await replayFixtureFile('stm32c011-io-observations.json', 69);
     await replayFixtureFile('stm32c011-extended-observations.json', 64);
     await replayFixtureFile('stm32c011-arbitration-observations.json', 16);
-    console.log('PASS STM32C011 hardware total: 261 observations');
+    await replayFixtureFile('stm32c011-peripherals-observations.json', 82);
+    console.log('PASS STM32C011 hardware total: 343 observations');
     await replayTimingCalibration();
 }
 
