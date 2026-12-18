@@ -704,12 +704,18 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
     const clockHz = options.clockHz || mcu.memory.resetClockHz;
     const deadlineUs = options.deadlineUs || 0;
     const timing = getTimingModel(mcu.id, options.timingModel || null);
+    const bootFromRom = options.esp8266RomPath != null;
 
     let m;
     if (mcu.id === 'rp2350-rv') m = EmuMachine.createRp2350Rv(ex);
     else if (mcu.id === 'ch32v003') m = EmuMachine.createCh32v003(ex, 0, 0);
     else if (mcu.id === 'esp32c3') m = EmuMachine.createEsp32c3(ex, 4 * 1024 * 1024);
-    else if (mcu.id === 'esp8266') m = EmuMachine.createEsp8266(ex, 1024 * 1024, clockHz === 160000000 ? 160000000 : 80000000);
+    else if (mcu.id === 'esp8266') {
+        const flashSize = bootFromRom
+            ? Math.max(mcu.memory.flashSize, Math.ceil(firmwareBytes.length / 65536) * 65536)
+            : mcu.memory.flashSize;
+        m = EmuMachine.createEsp8266(ex, flashSize, clockHz === 160000000 ? 160000000 : 80000000);
+    }
     else if (mcu.id === 'esp32') m = EmuMachine.createEsp32(ex, 2, 4 * 1024 * 1024, 0, clockHz);
     else m = EmuMachine.createCh32v307(ex, 0, 0);
 
@@ -724,7 +730,11 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
             if (symElf && symElf.symbols.length > 0) symbols = symElf.symbols;
         }
         let entry = Number.parseInt(mcu.memory.flashBase, 16) >>> 0;
-        if (elf) {
+        if (bootFromRom) {
+            m.loadEsp8266Rom(fs.readFileSync(options.esp8266RomPath));
+            m.loadEsp8266Flash(0, firmwareBytes);
+            entry = Number(m.readRegister(0, 16));
+        } else if (elf) {
             const info = m.loadElf(new Uint8Array(firmwareBytes), archCode);
             entry = Number(info.entry) >>> 0;
         } else if ((mcu.id === 'esp32c3' || mcu.id === 'esp8266' || mcu.id === 'esp32') && firmwareBytes.length >= 24 && firmwareBytes[0] === 0xe9) {
@@ -748,17 +758,36 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
         prof.attach(m);
 
         let totalFaults = 0;
+        let firstBootFault = null;
         const targetTime = BigInt(maxCycles);
         while (m.time() < targetTime) {
             const ev = m.step();
-            if (ev.outcome === 4) totalFaults++; // EMU_EXCEPTION
+            if (ev.outcome === 4 || (bootFromRom && ev.fault)) { // EMU_EXCEPTION or backend fault
+                totalFaults++;
+                if (bootFromRom) {
+                    const address = Number(ev.address);
+                    const opcode = [];
+                    for (let i = 0; i < (ev.length || 3); i++) {
+                        try { opcode.push(Number(m.read(0, address + i, 1))); } catch { break; }
+                    }
+                    firstBootFault = {
+                        pc: '0x' + address.toString(16),
+                        opcode: Buffer.from(opcode).toString('hex'),
+                        exception: ev.exception,
+                        fault: ev.fault,
+                        excvaddr: '0x' + m.readRegister(0, 22).toString(16),
+                    };
+                    break;
+                }
+            }
         }
         const totalCyclesExecuted = Number(m.time());
 
         const readMemForCore = (coreId) => (addr, width) => {
             try { return Number(m.read(coreId, addr >>> 0, width)); } catch { return 0; }
         };
-        const isValidCode = (a) => a >= mcu.codeRange.start && a < mcu.codeRange.end;
+        const isValidCode = (a) => (a >= mcu.codeRange.start && a < mcu.codeRange.end) ||
+            (bootFromRom && a >= 0x40000000 && a < 0x40010000);
         const maxProbeCores = (mcu.id === 'esp32' || mcu.id === 'rp2350-rv') ? 2 : 1;
         const activeVtors = {};
         const vectors = [];
@@ -976,6 +1005,7 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
             cyclesExecuted: totalCyclesExecuted,
             deadlineUs,
             faults: totalFaults,
+            ...(bootFromRom ? { boot: { entry: '0x' + entry.toString(16), firstFault: firstBootFault } } : {}),
             activeVtor: '0x' + mtvec.toString(16),
             activeVtors,
             vectorsDetected: vectors.length,
@@ -1010,6 +1040,9 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
 async function analyzeFirmware(options) {
     const wasmPath = options.wasmPath || DEFAULT_WASM;
     const mcu = loadMcuDescriptor(options.mcu || 'stm32c011');
+    if (options.esp8266RomPath != null && mcu.id !== 'esp8266') {
+        throw new Error('ESP8266 ROM boot requires --mcu esp8266');
+    }
     const maxCycles = options.cycles ?? 200000;
     const clockHz = options.clockHz || mcu.memory.resetClockHz;
     const deadlineUs = options.deadlineUs || 0;
@@ -1638,10 +1671,12 @@ function verifyWcetReport(report, { strict = false, checkDeadline = false, check
 
 function formatWcetReport(report) {
     const lines = [
-        `# cortex-emu Hybrid WCET Analysis (${report.mcuName}, ${(report.clockHz / 1e6).toFixed(1)} MHz, ${report.cyclesExecuted.toLocaleString('en-US')} cycles, ${report.passesRun} pass${report.passesRun === 1 ? '' : 'es'})`,
+        `# cortex-emu Hybrid WCET Analysis (${report.mcuName ?? report.mcu}, ${(report.clockHz / 1e6).toFixed(1)} MHz, ${report.cyclesExecuted.toLocaleString('en-US')} cycles, ${report.passesRun ?? 1} pass${(report.passesRun ?? 1) === 1 ? '' : 'es'})`,
         '',
         `- Timing model: \`${report.timingModel.calibration}\` (WS=${report.timingModel.flashWaitStates}, branch=+${report.timingModel.takenBranchPenalty}, call=+${report.timingModel.callPenalty}, IRQ=${report.timingModel.irqEntryCycles}+${report.timingModel.irqExitCycles})`,
         `- Active VTOR: \`${report.activeVtor}\`, Vectors: ${report.vectorsDetected}, Routines: ${report.routines.length}, Loops: ${report.loops.length}, Unbounded loops: ${report.unboundedLoops.length}, Indirect edges: ${report.indirectEdges.length}, Faults: ${report.faults}`,
+        ...(report.boot ? [`- ROM boot entry: \`${report.boot.entry}\``] : []),
+        ...(report.boot?.firstFault ? [`- First boot fault: \`${report.boot.firstFault.pc}\` (opcode \`${report.boot.firstFault.opcode}\`, cause ${report.boot.firstFault.exception}, EXCVADDR \`${report.boot.firstFault.excvaddr}\`)`] : []),
         ...(report.summary ? [`- Bound provenance: calibrated=${report.summary.calibrated}, estimated=${report.summary.estimated}, conditional=${report.summary.conditional}, unresolved=${report.summary.unresolved}`] : []),
         '',
         '## Auto-Detected Routines & ISRs',
@@ -1695,16 +1730,21 @@ if (require.main === module) {
         const args = process.argv.slice(2);
         const firmwarePath = args.find(a => !a.startsWith('-'));
         if (!firmwarePath) {
-            console.error('Usage: node scripts/wcet.cjs <firmware.elf|firmware.bin> [--symbols <file.elf>] [--mcu stm32c011] [--cycles 200000] [--clock 48000000] [--deadline-us 500] [--sweep] [--stress-func <name|0xaddr>] [--model <file.json>] [--loop-safety 1.0] [--strict] [--json] [--check]');
+            console.error('Usage: node scripts/wcet.cjs <firmware.elf|firmware.bin> [--symbols <file.elf>] [--mcu stm32c011] [--esp8266-rom <rom.bin>] [--cycles 200000] [--clock 48000000] [--deadline-us 500] [--sweep] [--stress-func <name|0xaddr>] [--model <file.json>] [--loop-safety 1.0] [--strict] [--json] [--check]');
             process.exit(1);
         }
         let model = {};
         const modelPath = parseArg(args, '--model', null);
         if (modelPath) model = JSON.parse(fs.readFileSync(path.resolve(modelPath), 'utf8'));
         const symbolsPath = parseArg(args, '--symbols', model.symbolsElfPath || null);
+        const esp8266RomPath = parseArg(args, '--esp8266-rom', null);
+        if (args.includes('--esp8266-rom') && (!esp8266RomPath || esp8266RomPath.startsWith('-'))) {
+            throw new Error('--esp8266-rom requires a ROM image path');
+        }
         const report = await analyzeFirmware({
             firmwarePath: path.resolve(firmwarePath),
             symbolsElfPath: symbolsPath ? path.resolve(symbolsPath) : undefined,
+            esp8266RomPath,
             mcu: parseArg(args, '--mcu', model.mcu || 'stm32c011'),
             cycles: Number(parseArg(args, '--cycles', String(model.cycles || 200000))),
             clockHz: Number(parseArg(args, '--clock', String(model.clockHz || 0))) || undefined,

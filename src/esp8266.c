@@ -75,7 +75,7 @@ emu_machine_t *emu_esp8266_create(uint32_t flash_size, uint32_t cpu_hz) {
         .data_size = ESP8266_DRAM_SIZE,
     };
     uint32_t core_id = 0u;
-    if (emu_machine_add_cpu(m, emu_xtensa_backend(), &cfg, ESP8266_ROM_BASE, &core_id) != EMU_OK) {
+    if (emu_machine_add_cpu(m, emu_xtensa_backend(), &cfg, ESP8266_RESET_VECTOR, &core_id) != EMU_OK) {
         emu_machine_destroy(m);
         return NULL;
     }

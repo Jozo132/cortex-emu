@@ -2,6 +2,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const assert = require('assert');
 const { pathToFileURL } = require('url');
@@ -51,14 +52,18 @@ async function run() {
     // 1. Missing ROM fault check
     {
         const m = EmuMachine.createEsp8266(ex, 1024 * 1024, 80000000);
+        assert.strictEqual(m.readRegister(0, 16), 0x40000080n);
         assert.strictEqual(m.esp8266RomMissing(), false);
         assert.throws(() => m.read(0, 0x40000000, 4), /Memory read failed/);
         assert.strictEqual(m.esp8266RomMissing(), true);
-        const rom = new Uint8Array(64);
-        rom[0] = 0x3d; rom[1] = 0xf0; // NOP.N
+        const rom = new Uint8Array(132);
+        rom.set([0x3d, 0xf0], 0x80); // NOP.N at the reset vector
         m.loadEsp8266Rom(rom);
         assert.strictEqual(m.esp8266RomMissing(), false);
-        assert.strictEqual(m.read(0, 0x40000000, 2), 0xf03dn);
+        assert.strictEqual(m.read(0, 0x40000080, 2), 0xf03dn);
+        assert.strictEqual(m.step().nextAddress, 0x40000082n);
+        assert.strictEqual(ex.emu_machine_reset(m.handle), 0);
+        assert.strictEqual(m.step().address, 0x40000080n);
         m.destroy();
     }
 
@@ -217,6 +222,36 @@ async function run() {
         const vecs = engine.discoverXtensaVectors(0x40100000, { isLx6: false });
         assert.strictEqual(vecs.length, 5);
         assert.strictEqual(wcet.verifyWcetReport(report, { strict: false, requireCalibratedTiming: true }).ok, false);
+    }
+
+    // A legacy E9 flash dump boots through the loaded ROM and reports the
+    // first failing instruction without profiling its exception handler.
+    {
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'esp8266-wcet-'));
+        try {
+            const romPath = path.join(tmp, 'rom.bin');
+            const rom = Buffer.alloc(0x88);
+            rom.set([0x3d, 0xf0, 0, 0, 0], 0x80); // NOP.N; ILL
+            fs.writeFileSync(romPath, rom);
+            const firmware = Buffer.alloc(1024 * 1024, 0xff);
+            firmware.set([0xe9, 3, 0, 0x20]);
+            const report = await wcet.analyzeFirmware({
+                mcu: 'esp8266',
+                firmware,
+                cycles: 200,
+                esp8266RomPath: romPath,
+                wasmPath: WASM_PATH,
+            });
+            assert.strictEqual(report.faults, 1);
+            assert.deepStrictEqual(report.boot, {
+                entry: '0x40000080',
+                firstFault: { pc: '0x40000082', opcode: '000000', exception: 0, fault: 0, excvaddr: '0x40000082' },
+            });
+            assert.ok(report.cyclesExecuted < 200);
+            assert.strictEqual(wcet.verifyWcetReport(report).ok, false);
+        } finally {
+            fs.rmSync(tmp, { recursive: true, force: true });
+        }
     }
 
     console.log('PASS esp8266.test.cjs');
