@@ -112,6 +112,7 @@ static void test_lx106_core_density_and_gating(void) {
     /* ENTRY on LX106 must raise an illegal-instruction exception. */
     assert(emu_machine_step(m, &ev) == EMU_OK);
     assert(ev.outcome == EMU_EXCEPTION || ev.outcome == EMU_TRAP);
+    assert(ev.next_address == 0x40000070u); /* LX106 double-exception vector */
     assert(read_reg(m, 0u, 21u) == 0u); /* EXCCAUSE = 0 (IllegalInstruction) */
 
     emu_machine_destroy(m);
@@ -155,6 +156,11 @@ static void test_lx106_region_protection(void) {
     assert(emu_machine_register_write(m, 0u, 16u, code + off - 3u) == EMU_OK);
     assert(emu_machine_step(m, &ev) == EMU_OK && ev.outcome == EMU_INSN);
     assert(read_reg(m, 0u, 6u) == 0x42u);
+    assert(emu_machine_register_write(m, 0u, 17u, 0x20u) == EMU_OK);
+    assert(emu_machine_register_write(m, 0u, 24u, 1u << 5) == EMU_OK);
+    assert(emu_machine_interrupt(m, 0u, 5u, 1) == EMU_OK);
+    assert(emu_machine_step(m, &ev) == EMU_OK && ev.outcome == EMU_INTERRUPT);
+    assert(ev.next_address == 0x40000050u); /* LX106 user interrupt vector */
     emu_machine_destroy(m);
 }
 

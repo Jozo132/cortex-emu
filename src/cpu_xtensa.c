@@ -49,8 +49,7 @@ static inline uint32_t xt_clz32(uint32_t v) {
 static uint32_t xt_access_fault(const emu_xtensa_cpu_t *cpu, emu_access_t op, uint32_t addr) {
     if (!xt_has(cpu, EMU_XTENSA_FEATURE_REGION_PROTECTION)) return 0u;
     unsigned region = addr >> 29;
-    if (op == EMU_FETCH)
-        return (0x003eu & (1u << cpu->itlb_attr[region])) ? 0u : XT_EXC_INSN_FETCH_PROHIBITED;
+    if (op == EMU_FETCH) return (0x003eu & (1u << cpu->itlb_attr[region])) ? 0u : XT_EXC_INSN_FETCH_PROHIBITED;
     if (0x4037u & (1u << cpu->dtlb_attr[region])) return 0u;
     return op == EMU_READ ? XT_EXC_LOAD_PROHIBITED : XT_EXC_STORE_PROHIBITED;
 }
@@ -84,14 +83,19 @@ static emu_result_t xt_write(const emu_xtensa_cpu_t *cpu, uint32_t addr, unsigne
 
 /* ── Exception & Windowed ABI helpers ─────────────────────────────────── */
 
+static uint32_t xt_level1_vector(const emu_xtensa_cpu_t *cpu) {
+    if (cpu->config.model == EMU_XTENSA_MODEL_LX106) return (cpu->ps & XT_PS_UM) ? 0x50u : 0x30u;
+    return (cpu->ps & XT_PS_UM) ? XT_VEC_USER : XT_VEC_KERNEL;
+}
+
 static void xt_take_exception(emu_xtensa_cpu_t *cpu, uint32_t cause, uint32_t vaddr, uint32_t pc, emu_execution_event_t *ev) {
     uint32_t vec = 0u;
     if (cpu->ps & XT_PS_EXCM) {
         cpu->depc = pc;
-        vec = cpu->vecbase + XT_VEC_DOUBLE;
+        vec = cpu->vecbase + (cpu->config.model == EMU_XTENSA_MODEL_LX106 ? 0x70u : XT_VEC_DOUBLE);
     } else {
         cpu->epc[0] = pc;
-        vec = cpu->vecbase + ((cpu->ps & XT_PS_UM) ? XT_VEC_USER : XT_VEC_KERNEL);
+        vec = cpu->vecbase + xt_level1_vector(cpu);
     }
     cpu->exccause = cause;
     cpu->excvaddr = vaddr;
@@ -118,14 +122,14 @@ static void xt_take_interrupt(emu_xtensa_cpu_t *cpu, uint32_t level, uint32_t ir
         cpu->epc[0] = pc;
         cpu->exccause = XT_EXC_LEVEL1_INT;
         cpu->ps |= XT_PS_EXCM;
-        vec = cpu->vecbase + ((cpu->ps & XT_PS_UM) ? XT_VEC_USER : XT_VEC_KERNEL);
+        vec = cpu->vecbase + xt_level1_vector(cpu);
     } else {
         uint32_t idx = (level <= 7u) ? (level - 1u) : 6u;
         cpu->epc[idx] = pc;
         cpu->eps[idx - 1u] = cpu->ps;
         cpu->ps = (cpu->ps & ~XT_PS_INTLEVEL_MASK) | (level & XT_PS_INTLEVEL_MASK) | XT_PS_EXCM;
         static const uint32_t lvl_off[6] = {XT_VEC_LEVEL2, XT_VEC_LEVEL3, XT_VEC_LEVEL4, XT_VEC_LEVEL5, XT_VEC_DEBUG, XT_VEC_NMI};
-        vec = cpu->vecbase + lvl_off[idx - 1u];
+        vec = cpu->vecbase + (cpu->config.model == EMU_XTENSA_MODEL_LX106 ? (level == 3u ? 0x20u : 0x10u) : lvl_off[idx - 1u]);
     }
     cpu->pc = vec;
     cpu->run_state = EMU_RUNNING;
@@ -453,8 +457,7 @@ static int xt_classify(uint32_t pc, uint32_t insn, uint32_t len, uint32_t featur
                     out->base_cycles = 1u;
                     return 1;
                 }
-                if (op2 == 5u && (r == 6u || r == 7u || r == 14u || r == 15u) &&
-                    (features & EMU_XTENSA_FEATURE_REGION_PROTECTION)) {
+                if (op2 == 5u && (r == 6u || r == 7u || r == 14u || r == 15u) && (features & EMU_XTENSA_FEATURE_REGION_PROTECTION)) {
                     out->kind = EMU_INSN_SYSTEM;
                     out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_PRIVILEGED;
                     out->base_cycles = 1u;
@@ -930,7 +933,7 @@ emu_result_t xtensa_cpu_init(emu_xtensa_cpu_t *cpu, const emu_cpu_config_t *cfg,
     cpu->bus = bus;
     cpu->core = core;
     cpu->num_aregs = (features & EMU_XTENSA_FEATURE_WINDOWED) ? 64u : 16u;
-    cpu->num_irqs = (cfg->model == EMU_XTENSA_MODEL_LX106) ? 16u : 32u;
+    cpu->num_irqs = (cfg->model == EMU_XTENSA_MODEL_LX106) ? 15u : 32u;
 
     /* Default interrupt priority levels (level 1 for standard IRQs, level 3 for timer/high-pri) */
     for (unsigned i = 0u; i < 32u; ++i) cpu->irq_level[i] = 1u;
