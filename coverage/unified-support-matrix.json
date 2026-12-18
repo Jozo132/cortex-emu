@@ -27,7 +27,7 @@
       "id": "xtensa",
       "backend": "src/backend_xtensa.c",
       "instructionInventory": "coverage/xtensa-instructions.json",
-      "instructionGroups": 13,
+      "instructionGroups": 14,
       "implementation": "implemented",
       "independentConformance": "unit-verified (xtensa-lx106-elf-gcc, xtensa-esp32-elf-gcc, qemu-system-xtensa not provisioned locally)",
       "timingCalibration": "datasheet-estimated",
