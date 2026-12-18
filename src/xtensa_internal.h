@@ -27,6 +27,9 @@
 #define XT_EXC_INT_DIVIDE_BY_ZERO 6u
 #define XT_EXC_PRIVILEGED 8u
 #define XT_EXC_LOAD_STORE_ALIGN 9u
+#define XT_EXC_INSN_FETCH_PROHIBITED 20u
+#define XT_EXC_LOAD_PROHIBITED 28u
+#define XT_EXC_STORE_PROHIBITED 29u
 #define XT_EXC_CP0_DISABLED 32u
 
 /* Xtensa Special Register numbers (RSR / WSR / XSR) */
@@ -121,7 +124,7 @@
 #define XT_VEC_DOUBLE 0x3C0u
 
 #define XT_SNAPSHOT_MAGIC 0x58544E53u
-#define XT_SNAPSHOT_VERSION 1u
+#define XT_SNAPSHOT_VERSION 2u
 
 typedef struct {
     /* Configuration (immutable after create) */
@@ -137,6 +140,7 @@ typedef struct {
     uint32_t ar[64]; /* Physical address registers (windowed via windowbase * 4) */
     uint32_t f[16];  /* Single-precision FP registers f0..f15 */
     uint32_t pc;
+    uint8_t itlb_attr[8], dtlb_attr[8];
     emu_state_t run_state;
 
     /* Special & User registers */

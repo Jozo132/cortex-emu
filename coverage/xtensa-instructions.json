@@ -6,7 +6,7 @@
       "id": "lx106",
       "abi": "call0",
       "arCount": 16,
-      "features": ["density", "mul16", "mul32", "nsa", "timer", "debug", "interrupt", "exception", "relocatable_vectors"]
+      "features": ["density", "mul16", "mul32", "nsa", "timer", "debug", "interrupt", "exception", "relocatable_vectors", "region_protection"]
     },
     {
       "id": "lx6",
@@ -28,6 +28,7 @@
     { "group": "Boolean Option", "lx106": "unsupported_traps", "lx6": "implemented", "notes": "BR register, ANDB/ANDBC/ORB/ORBC/XORB, ALL4/ANY4/ALL8/ANY8, BT/BF, MOVT/MOVF" },
     { "group": "Single-Precision FP (SoftFloat)", "lx106": "unsupported_traps", "lx6": "implemented", "notes": "IEEE-754 SoftFloat ADD.S/SUB.S/MUL.S/MADD.S/MSUB.S/FLOAT.S/TRUNC.S/LSI/SSI/LSX/SSX/WFR/RFR/comparisons" },
     { "group": "Atomic S32C1I", "lx106": "unsupported_traps", "lx6": "implemented", "notes": "Compare-and-swap via SCOMPARE1 for dual-core synchronization" },
+    { "group": "Region Protection", "lx106": "partial", "lx6": "unsupported_traps", "notes": "WITLB, WDTLB, RITLB1, RDTLB1, separate fetch and data permissions. CPU tests cover access faults and reset. Region timing is uncalibrated." },
     { "group": "Special/User Registers & Exceptions", "lx106": "implemented", "lx6": "implemented", "notes": "RSR/WSR/XSR/RUR/WUR, RSIL, WAITI, RFE/RFI, CCOUNT/CCOMPARE0, multi-level interrupts, VECBASE" }
   ],
   "decodeMetaPolicy": "fail-closed (EMU_INSN_CLASS_COUNT, base_cycles=0 for unknown or feature-disabled encodings)"

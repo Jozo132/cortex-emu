@@ -117,6 +117,47 @@ static void test_lx106_core_density_and_gating(void) {
     emu_machine_destroy(m);
 }
 
+static void test_lx106_region_protection(void) {
+    emu_machine_t *m = emu_machine_create(80000000u);
+    uint8_t iram[32] = {0}, dram[4] = {0x42};
+    const uint32_t code = 0x40100000u, data = 0x3ffe8000u;
+    assert(m);
+    assert(emu_machine_map_memory(m, code, iram, sizeof(iram), 1) == EMU_OK);
+    assert(emu_machine_map_memory(m, data, dram, sizeof(dram), 1) == EMU_OK);
+
+    size_t off = 0;
+    emit24(iram, &off, 0x506340u);                   /* WITLB a4, a3 */
+    emit24(iram, &off, 0x002000u);                   /* ISYNC */
+    emit24(iram, &off, 0x507350u);                   /* RITLB1 a5, a3 */
+    emit24(iram, &off, xt_rri8(2u, 6u, 3u, 2u, 0u)); /* L32I a6, a3, 0 */
+    emit24(iram, &off, 0x50e340u);                   /* WDTLB a4, a3 */
+    emit24(iram, &off, 0x002030u);                   /* DSYNC */
+    emit24(iram, &off, 0x50f370u);                   /* RDTLB1 a7, a3 */
+    emit24(iram, &off, xt_rri8(2u, 6u, 3u, 2u, 0u));
+    assert(emu_machine_add_xtensa(m, EMU_XTENSA_MODEL_LX106, EMU_XTENSA_LX106_FEATURES, 80000000u, code, sizeof(iram), data, sizeof(dram),
+                                  code) == 0);
+    assert(emu_machine_register_write(m, 0u, 3u, data) == EMU_OK);
+    assert(emu_machine_register_write(m, 0u, 4u, 15u) == EMU_OK);
+    emu_execution_event_t ev;
+    for (unsigned i = 0; i < 7; ++i) {
+        assert(emu_machine_step(m, &ev) == EMU_OK);
+        assert(ev.outcome == EMU_INSN);
+    }
+    assert(read_reg(m, 0u, 5u) == 0x2000000fu);
+    assert(read_reg(m, 0u, 6u) == 0x42u);
+    assert(read_reg(m, 0u, 7u) == 0x2000000fu);
+    assert(emu_machine_step(m, &ev) == EMU_OK && ev.exception == 28u);
+    assert(read_reg(m, 0u, 22u) == data);
+    assert(emu_machine_register_write(m, 0u, 16u, data) == EMU_OK);
+    assert(emu_machine_step(m, &ev) == EMU_OK && ev.exception == 20u);
+    assert(emu_machine_reset(m) == EMU_OK);
+    assert(emu_machine_register_write(m, 0u, 3u, data) == EMU_OK);
+    assert(emu_machine_register_write(m, 0u, 16u, code + off - 3u) == EMU_OK);
+    assert(emu_machine_step(m, &ev) == EMU_OK && ev.outcome == EMU_INSN);
+    assert(read_reg(m, 0u, 6u) == 0x42u);
+    emu_machine_destroy(m);
+}
+
 static void test_lx6_windowed_loops_fp_and_s32c1i(void) {
     emu_machine_t *m = emu_machine_create(240000000u);
     assert(m != NULL);
@@ -208,6 +249,7 @@ static void test_lx6_windowed_loops_fp_and_s32c1i(void) {
 
 int main(void) {
     test_lx106_core_density_and_gating();
+    test_lx106_region_protection();
     test_lx6_windowed_loops_fp_and_s32c1i();
     puts("PASS test_xtensa (LX106 + LX6)");
     return 0;

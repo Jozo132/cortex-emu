@@ -44,7 +44,24 @@ static inline uint32_t xt_clz32(uint32_t v) {
 
 /* ── Bus helpers ──────────────────────────────────────────────────────── */
 
+/* LX106 uses identity-mapped, 512 MiB regions. Attribute encodings
+   follow the fetch, load and store access lists in its core configuration. */
+static uint32_t xt_access_fault(const emu_xtensa_cpu_t *cpu, emu_access_t op, uint32_t addr) {
+    if (!xt_has(cpu, EMU_XTENSA_FEATURE_REGION_PROTECTION)) return 0u;
+    unsigned region = addr >> 29;
+    if (op == EMU_FETCH)
+        return (0x003eu & (1u << cpu->itlb_attr[region])) ? 0u : XT_EXC_INSN_FETCH_PROHIBITED;
+    if (0x4037u & (1u << cpu->dtlb_attr[region])) return 0u;
+    return op == EMU_READ ? XT_EXC_LOAD_PROHIBITED : XT_EXC_STORE_PROHIBITED;
+}
+
+static uint32_t xt_memory_exception(const emu_xtensa_cpu_t *cpu, emu_access_t op, uint32_t addr) {
+    uint32_t cause = xt_access_fault(cpu, op, addr);
+    return cause ? cause : op == EMU_FETCH ? XT_EXC_INSN_FETCH_ERROR : XT_EXC_LOAD_STORE_ERROR;
+}
+
 static emu_result_t xt_fetch8(const emu_xtensa_cpu_t *cpu, uint32_t addr, uint8_t *out) {
+    if (xt_access_fault(cpu, EMU_FETCH, addr)) return EMU_FAULT;
     uint64_t v = 0u;
     emu_result_t r = cpu->bus->access(cpu->bus->context, cpu->core, EMU_FETCH, addr, 1u, &v);
     if (r == EMU_OK) *out = (uint8_t)v;
@@ -52,6 +69,7 @@ static emu_result_t xt_fetch8(const emu_xtensa_cpu_t *cpu, uint32_t addr, uint8_
 }
 
 static emu_result_t xt_read(const emu_xtensa_cpu_t *cpu, uint32_t addr, unsigned width, uint32_t *out) {
+    if (xt_access_fault(cpu, EMU_READ, addr)) return EMU_FAULT;
     uint64_t v = 0u;
     emu_result_t r = cpu->bus->access(cpu->bus->context, cpu->core, EMU_READ, addr, width, &v);
     if (r == EMU_OK) *out = (uint32_t)v;
@@ -59,6 +77,7 @@ static emu_result_t xt_read(const emu_xtensa_cpu_t *cpu, uint32_t addr, unsigned
 }
 
 static emu_result_t xt_write(const emu_xtensa_cpu_t *cpu, uint32_t addr, unsigned width, uint32_t val) {
+    if (xt_access_fault(cpu, EMU_WRITE, addr)) return EMU_FAULT;
     uint64_t v = val;
     return cpu->bus->access(cpu->bus->context, cpu->core, EMU_WRITE, addr, width, &v);
 }
@@ -431,6 +450,13 @@ static int xt_classify(uint32_t pc, uint32_t insn, uint32_t len, uint32_t featur
                     if (r == 8u && !(features & EMU_XTENSA_FEATURE_WINDOWED)) return 0;
                     out->kind = EMU_INSN_ALU;
                     out->flags = EMU_INSN_FLAG_FALLS_THROUGH;
+                    out->base_cycles = 1u;
+                    return 1;
+                }
+                if (op2 == 5u && (r == 6u || r == 7u || r == 14u || r == 15u) &&
+                    (features & EMU_XTENSA_FEATURE_REGION_PROTECTION)) {
+                    out->kind = EMU_INSN_SYSTEM;
+                    out->flags = EMU_INSN_FLAG_FALLS_THROUGH | EMU_INSN_FLAG_PRIVILEGED;
                     out->base_cycles = 1u;
                     return 1;
                 }
@@ -933,6 +959,8 @@ emu_result_t xtensa_cpu_reset(emu_xtensa_cpu_t *cpu, uint64_t entry) {
     if (!cpu || entry > UINT32_MAX) return EMU_INVALID;
     memset(cpu->ar, 0, sizeof(cpu->ar));
     memset(cpu->f, 0, sizeof(cpu->f));
+    memset(cpu->itlb_attr, 2, sizeof(cpu->itlb_attr));
+    memset(cpu->dtlb_attr, 2, sizeof(cpu->dtlb_attr));
     cpu->pc = (uint32_t)entry;
     cpu->run_state = EMU_RUNNING;
     cpu->ps = 0x0000001Fu; /* INTLEVEL=15, EXCM=1 at reset */
@@ -1025,15 +1053,17 @@ emu_result_t xtensa_cpu_step(emu_xtensa_cpu_t *cpu, emu_execution_event_t *event
 
     uint32_t pc = cpu->pc;
     uint8_t b0 = 0, b1 = 0, b2 = 0;
-    if (xt_fetch8(cpu, pc, &b0) != EMU_OK || xt_fetch8(cpu, pc + 1u, &b1) != EMU_OK) {
-        xt_take_exception(cpu, XT_EXC_INSN_FETCH_ERROR, pc, pc, event);
+    for (unsigned i = 0; i < 2; ++i) {
+        uint32_t addr = pc + i;
+        if (xt_fetch8(cpu, addr, i == 0 ? &b0 : &b1) == EMU_OK) continue;
+        xt_take_exception(cpu, xt_memory_exception(cpu, EMU_FETCH, addr), addr, pc, event);
         return EMU_OK;
     }
     uint32_t len = (b0 & 0x8u) ? 2u : 3u;
     uint32_t insn = (uint32_t)b0 | ((uint32_t)b1 << 8);
     if (len == 3u) {
         if (xt_fetch8(cpu, pc + 2u, &b2) != EMU_OK) {
-            xt_take_exception(cpu, XT_EXC_INSN_FETCH_ERROR, pc + 2u, pc, event);
+            xt_take_exception(cpu, xt_memory_exception(cpu, EMU_FETCH, pc + 2u), pc + 2u, pc, event);
             return EMU_OK;
         }
         insn |= ((uint32_t)b2 << 16);
@@ -1066,7 +1096,7 @@ emu_result_t xtensa_cpu_step(emu_xtensa_cpu_t *cpu, emu_execution_event_t *event
                 }
                 uint32_t val = 0u;
                 if (xt_read(cpu, addr, 4u, &val) != EMU_OK) {
-                    xt_take_exception(cpu, XT_EXC_LOAD_STORE_ERROR, addr, pc, event);
+                    xt_take_exception(cpu, xt_memory_exception(cpu, EMU_READ, addr), addr, pc, event);
                     return EMU_OK;
                 }
                 xt_ar_set(cpu, t, val);
@@ -1079,7 +1109,7 @@ emu_result_t xtensa_cpu_step(emu_xtensa_cpu_t *cpu, emu_execution_event_t *event
                     return EMU_OK;
                 }
                 if (xt_write(cpu, addr, 4u, xt_ar_get(cpu, t)) != EMU_OK) {
-                    xt_take_exception(cpu, XT_EXC_LOAD_STORE_ERROR, addr, pc, event);
+                    xt_take_exception(cpu, xt_memory_exception(cpu, EMU_WRITE, addr), addr, pc, event);
                     return EMU_OK;
                 }
                 break;
@@ -1228,6 +1258,15 @@ emu_result_t xtensa_cpu_step(emu_xtensa_cpu_t *cpu, emu_execution_event_t *event
                             xt_ar_set(cpu, t, xt_clz32(vs));
                         }
                         break;
+                    case 5u: { /* WITLB / WDTLB / RITLB1 / RDTLB1 */
+                        uint8_t *attr = r < 8u ? cpu->itlb_attr : cpu->dtlb_attr;
+                        unsigned region = vs >> 29;
+                        if (r & 1u)
+                            xt_ar_set(cpu, t, (region << 29) | attr[region]);
+                        else
+                            attr[region] = vt & 15u;
+                        break;
+                    }
                     case 6u:
                         xt_ar_set(cpu, r, (s == 0u) ? (uint32_t)(-(int32_t)vt) : ((int32_t)vt < 0 ? (uint32_t)(-(int32_t)vt) : vt));
                         break;
@@ -1400,13 +1439,13 @@ emu_result_t xtensa_cpu_step(emu_xtensa_cpu_t *cpu, emu_execution_event_t *event
                 if (op2 == 0u || op2 == 1u) {
                     uint32_t val = 0u;
                     if (xt_read(cpu, addr, 4u, &val) != EMU_OK) {
-                        xt_take_exception(cpu, XT_EXC_LOAD_STORE_ERROR, addr, pc, event);
+                        xt_take_exception(cpu, xt_memory_exception(cpu, EMU_READ, addr), addr, pc, event);
                         return EMU_OK;
                     }
                     cpu->f[r] = val;
                 } else {
                     if (xt_write(cpu, addr, 4u, cpu->f[r]) != EMU_OK) {
-                        xt_take_exception(cpu, XT_EXC_LOAD_STORE_ERROR, addr, pc, event);
+                        xt_take_exception(cpu, xt_memory_exception(cpu, EMU_WRITE, addr), addr, pc, event);
                         return EMU_OK;
                     }
                 }
@@ -1482,7 +1521,7 @@ emu_result_t xtensa_cpu_step(emu_xtensa_cpu_t *cpu, emu_execution_event_t *event
             uint32_t addr = base + ((0xFFFF0000u | imm16) << 2);
             uint32_t val = 0u;
             if (xt_read(cpu, addr, 4u, &val) != EMU_OK) {
-                xt_take_exception(cpu, XT_EXC_LOAD_STORE_ERROR, addr, pc, event);
+                xt_take_exception(cpu, xt_memory_exception(cpu, EMU_READ, addr), addr, pc, event);
                 return EMU_OK;
             }
             xt_ar_set(cpu, t, val);
@@ -1500,7 +1539,7 @@ emu_result_t xtensa_cpu_step(emu_xtensa_cpu_t *cpu, emu_execution_event_t *event
                 }
                 uint32_t val = 0u;
                 if (xt_read(cpu, addr, w, &val) != EMU_OK) {
-                    xt_take_exception(cpu, XT_EXC_LOAD_STORE_ERROR, addr, pc, event);
+                    xt_take_exception(cpu, xt_memory_exception(cpu, EMU_READ, addr), addr, pc, event);
                     return EMU_OK;
                 }
                 xt_ar_set(cpu, t, (r == 9u) ? (uint32_t)xt_sext(val, 16u) : val);
@@ -1512,7 +1551,7 @@ emu_result_t xtensa_cpu_step(emu_xtensa_cpu_t *cpu, emu_execution_event_t *event
                     return EMU_OK;
                 }
                 if (xt_write(cpu, addr, w, xt_ar_get(cpu, t)) != EMU_OK) {
-                    xt_take_exception(cpu, XT_EXC_LOAD_STORE_ERROR, addr, pc, event);
+                    xt_take_exception(cpu, xt_memory_exception(cpu, EMU_WRITE, addr), addr, pc, event);
                     return EMU_OK;
                 }
             } else if (r == 10u) { /* MOVI */
@@ -1529,12 +1568,12 @@ emu_result_t xtensa_cpu_step(emu_xtensa_cpu_t *cpu, emu_execution_event_t *event
                 }
                 uint32_t old = 0u;
                 if (xt_read(cpu, addr, 4u, &old) != EMU_OK) {
-                    xt_take_exception(cpu, XT_EXC_LOAD_STORE_ERROR, addr, pc, event);
+                    xt_take_exception(cpu, xt_memory_exception(cpu, EMU_READ, addr), addr, pc, event);
                     return EMU_OK;
                 }
                 if (old == cpu->scompare1) {
                     if (xt_write(cpu, addr, 4u, xt_ar_get(cpu, t)) != EMU_OK) {
-                        xt_take_exception(cpu, XT_EXC_LOAD_STORE_ERROR, addr, pc, event);
+                        xt_take_exception(cpu, xt_memory_exception(cpu, EMU_WRITE, addr), addr, pc, event);
                         return EMU_OK;
                     }
                 }
@@ -1555,13 +1594,13 @@ emu_result_t xtensa_cpu_step(emu_xtensa_cpu_t *cpu, emu_execution_event_t *event
             if (r == 0u || r == 8u) {
                 uint32_t val = 0u;
                 if (xt_read(cpu, addr, 4u, &val) != EMU_OK) {
-                    xt_take_exception(cpu, XT_EXC_LOAD_STORE_ERROR, addr, pc, event);
+                    xt_take_exception(cpu, xt_memory_exception(cpu, EMU_READ, addr), addr, pc, event);
                     return EMU_OK;
                 }
                 cpu->f[t] = val;
             } else {
                 if (xt_write(cpu, addr, 4u, cpu->f[t]) != EMU_OK) {
-                    xt_take_exception(cpu, XT_EXC_LOAD_STORE_ERROR, addr, pc, event);
+                    xt_take_exception(cpu, xt_memory_exception(cpu, EMU_WRITE, addr), addr, pc, event);
                     return EMU_OK;
                 }
             }
