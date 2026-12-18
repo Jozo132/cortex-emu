@@ -115,13 +115,104 @@ async function run() {
         for (let i = 0; i < 10; i++) m.step();
         assert.ok(m.read(0, 0x60000604, 4) < 100n);
 
-        // Unmapped peripheral address (e.g. non-existent hardware I2C/PWM at 0x60000D00) must fault
-        assert.throws(() => m.read(0, 0x60000d00, 4), /Memory read failed/);
+        // Unmapped peripheral address (e.g. unimplemented word at 0x60000D70) must fault
+        assert.throws(() => m.read(0, 0x60000d70, 4), /Memory read failed/);
 
         // Restore snapshot and verify deterministic reset
         assert.strictEqual(m.restore(snap), 0);
         assert.strictEqual(m.readRegister(0, 4), 0n);
         m.releaseSnapshot(snap);
+        m.destroy();
+    }
+
+    // SPI0 flash data words, status commands and an in-flight snapshot.
+    {
+        const m = EmuMachine.createEsp8266(ex, 1024 * 1024, 80000000);
+        const code = 0x40100000, spi = 0x60000200;
+        m.loadEsp8266Flash(0x10, Uint8Array.of(0xe9, 3, 0, 0x20, 0x42));
+        m.loadEspImage(buildEspImage(code, code, [0x06, 0xff, 0xff]), 3); // j .
+        assert.strictEqual(m.resetCpu(0, code), 0);
+        const read = offset => m.read(0, spi + offset, 4);
+        const write = (offset, value) => assert.strictEqual(m.write(0, spi + offset, 4, value), 0);
+        const advance = ticks => assert.strictEqual(m.run(m.time() + ticks), 0);
+        m.esp8266SetIdentity([1, 2, 0x8000, 4], 0x144020);
+        assert.strictEqual(m.read(0, 0x3ff0005c, 4), 4n);
+        write(0, 0x10000000n); // RDID
+        advance(128n);
+        assert.strictEqual(read(0x40), 0x144020n);
+        write(4, 0x05100010n); // Read through the first physical flash alias.
+        write(0, 0x80000000n);
+        assert.strictEqual(read(0), 0x80000000n);
+        const pending = m.snapshot();
+        advance(128n);
+        assert.strictEqual(read(0), 0n);
+        assert.strictEqual(read(0x40), 0x200003e9n);
+        assert.strictEqual(read(0x44), 0x42n);
+        assert.strictEqual(m.restore(pending), 0);
+        assert.strictEqual(read(0), 0x80000000n);
+        advance(128n);
+        assert.strictEqual(read(0x40), 0x200003e9n);
+        m.releaseSnapshot(pending);
+
+        write(0, 0x40000000n); // WREN
+        advance(128n);
+        write(0, 0x08000000n); // RDSR
+        advance(128n);
+        assert.strictEqual(read(0x10), 2n);
+        write(0, 0x20000000n); // WRDI
+        advance(128n);
+        write(0, 0x08000000n);
+        advance(128n);
+        assert.strictEqual(read(0x10), 0n);
+        write(0x40, 0xf0f0f0f0n);
+        write(4, 0x04000010n);
+        write(0, 0x02000000n); // Program is ignored without write enable.
+        advance(128n);
+        assert.strictEqual(m.read(0, 0x40200010, 4), 0x200003e9n);
+        write(0, 0x40000000n);
+        advance(128n);
+        write(0, 0x02000000n);
+        advance(128n);
+        assert.strictEqual(m.read(0, 0x40200010, 4), 0x200000e0n);
+        const programmed = m.snapshot();
+        write(0, 0x40000000n);
+        advance(128n);
+        write(4, 0n);
+        write(0, 0x01000000n); // Sector erase.
+        advance(128n);
+        assert.strictEqual(m.read(0, 0x40200010, 4), 0xffffffffn);
+        assert.strictEqual(m.restore(programmed), 0);
+        assert.strictEqual(m.read(0, 0x40200010, 4), 0x200000e0n);
+        m.releaseSnapshot(programmed);
+        m.destroy();
+    }
+
+    // The AT transmitter raises TX-empty after it queues output in RAM.
+    {
+        const m = EmuMachine.createEsp8266(ex, 1024 * 1024, 80000000);
+        const uart = 0x60000000, code = 0x40100000;
+        const read = offset => m.read(0, uart + offset, 4);
+        const write = (offset, value) => assert.strictEqual(m.write(0, uart + offset, 4, value), 0);
+        m.loadEspImage(buildEspImage(code, code, [0x06, 0xff, 0xff]), 3); // j .
+        assert.strictEqual(m.resetCpu(0, code), 0);
+        write(0x24, 0x82000104n); // RX timeout of 2 characters, TX threshold 1, RX threshold 4
+        write(0x14, 8n);
+        write(0x10, 0xffffn);
+        write(0x0c, 0x102n);
+        assert.strictEqual(read(8), 2n);
+        assert.strictEqual(m.readRegister(0, 25) & 32n, 32n);
+        write(0, 0x41n);
+        write(0, 0x42n);
+        assert.strictEqual(read(8), 0n);
+        assert.strictEqual(m.esp8266UartPopTx(0), 0x41);
+        assert.strictEqual(read(8), 2n);
+        write(0x0c, 0x100n);
+        assert.strictEqual(m.esp8266UartPushRx(0, 0x43), 0);
+        assert.strictEqual(read(8), 0n);
+        assert.strictEqual(m.run(m.time() + 200n), 0);
+        assert.strictEqual(read(8), 0x100n);
+        assert.strictEqual(read(0), 0x43n);
+        assert.strictEqual(read(8), 0n);
         m.destroy();
     }
 
@@ -149,7 +240,9 @@ async function run() {
         assert.equal(m.esp8266SetIqSource(new Int16Array()), -5);
         assert.notEqual(m.write(0, qSum, 4, 0n), 0);
         assert.notEqual(m.write(0, ctrl, 1, 0n), 0);
-        assert.throws(() => m.read(0, 0x600005e4, 4), /Memory read failed/);
+        assert.strictEqual(m.read(0, 0x600005e4, 4), 0n);
+        assert.notStrictEqual(m.write(0, 0x600005e4, 4, 0n), 0);
+        assert.strictEqual(m.read(0, 0x60000580, 4), 0n);
         advance(11n * ticksPerSample);
         assert.equal(m.read(0, ctrl, 4), config);
         const mid = m.snapshot();
@@ -158,6 +251,10 @@ async function run() {
         assert.equal(m.read(0, ctrl, 4), config | ready);
         assert.equal(m.read(0, iSum, 4), 6n * 64n);
         assert.equal(BigInt.asIntN(32, m.read(0, qSum, 4)), 1n * 64n);
+        assert.strictEqual(m.read(0, 0x600005e4, 4), 415n);
+        for (const [offset, expected] of [[0x80, 162n], [0x84, 171n], [0x88, 171n], [0x8c, 253n]]) {
+            assert.strictEqual(m.read(0, 0x60000500 + offset, 4), expected);
+        }
         assert.equal(m.write(0, ctrl, 4, config), 0); // Held START does not retrigger.
         assert.equal(m.read(0, ctrl, 4), config | ready);
         assert.equal(m.restore(mid), 0);
@@ -246,6 +343,7 @@ async function run() {
             assert.deepStrictEqual(report.boot, {
                 entry: '0x40000080',
                 firstFault: { pc: '0x40000082', opcode: '000000', exception: 0, fault: 0, excvaddr: '0x40000082' },
+                uart0: '',
             });
             assert.ok(report.cyclesExecuted < 200);
             assert.strictEqual(wcet.verifyWcetReport(report).ok, false);

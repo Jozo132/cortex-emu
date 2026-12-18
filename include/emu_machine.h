@@ -350,6 +350,7 @@ uint32_t emu_ch32v307_get_boot_rom_missing(const emu_machine_t *);
 emu_machine_t *emu_esp8266_create(uint32_t flash_size, uint32_t cpu_hz);
 emu_result_t emu_esp8266_load_rom(emu_machine_t *, const void *, size_t);
 emu_result_t emu_esp8266_load_flash(emu_machine_t *, uint32_t offset, const void *, size_t);
+emu_result_t emu_esp8266_set_identity(emu_machine_t *, uint32_t otp0, uint32_t otp1, uint32_t otp2, uint32_t otp3, uint32_t flash_jedec_id);
 emu_result_t emu_esp8266_set_gpio_input(emu_machine_t *, uint32_t mask, uint32_t levels);
 uint32_t emu_esp8266_get_gpio_output(const emu_machine_t *);
 emu_result_t emu_esp8266_uart_push_rx(emu_machine_t *, uint32_t uart_idx, uint8_t byte);

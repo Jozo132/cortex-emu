@@ -342,6 +342,15 @@ export class EmuMachine {
         const r = this.exports.emu_esp8266_load_flash(this.handle, offset, ptr, bytes.length);
         if (r) throw Error("ESP8266 flash load failed: " + r);
     }
+    /** @param {number[]} otp @param {number} flashJedecId */
+    esp8266SetIdentity(otp, flashJedecId) {
+        if (!Array.isArray(otp) || otp.length !== 4 || !otp.every(word => Number.isInteger(word) && word >= 0 && word <= 0xffffffff) ||
+            !Number.isInteger(flashJedecId) || flashJedecId < 1 || flashJedecId > 0xffffff) {
+            throw new RangeError("Invalid ESP8266 identity words or JEDEC flash ID");
+        }
+        const result = this.exports.emu_esp8266_set_identity(this.handle, ...otp, flashJedecId);
+        if (result) throw Error("ESP8266 identity setup failed: " + result);
+    }
     esp8266RomMissing() { return Boolean(this.exports.emu_esp8266_get_rom_missing(this.handle)); }
     esp8266SetGpioInput(mask, levels) { return this.exports.emu_esp8266_set_gpio_input(this.handle, mask, levels); }
     esp8266GetGpioOutput() { return this.exports.emu_esp8266_get_gpio_output(this.handle) >>> 0; }

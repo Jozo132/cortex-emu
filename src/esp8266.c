@@ -58,7 +58,8 @@ emu_machine_t *emu_esp8266_create(uint32_t flash_size, uint32_t cpu_hz) {
         emu_machine_map_device(m, ESP8266_ROM_BASE, ESP8266_ROM_SIZE, &esp8266_device_ops, hw) != EMU_OK ||
         emu_machine_map_memory(m, ESP8266_IRAM_BASE, hw->iram, ESP8266_IRAM_SIZE, 1) != EMU_OK ||
         emu_machine_map_device(m, ESP8266_FLASH_XIP_BASE, flash_size, &esp8266_flash_ops, hw) != EMU_OK ||
-        emu_machine_map_device(m, 0x60000000u, 0x00002000u, &esp8266_device_ops, hw) != EMU_OK) {
+        emu_machine_map_device(m, 0x60000000u, 0x00002000u, &esp8266_device_ops, hw) != EMU_OK ||
+        emu_machine_map_device(m, ESP8266_RADIO_BASE, ESP8266_RADIO_SIZE, &esp8266_device_ops, hw) != EMU_OK) {
         emu_machine_destroy(m);
         return NULL;
     }
@@ -100,6 +101,18 @@ emu_result_t emu_esp8266_load_flash(emu_machine_t *m, uint32_t offset, const voi
     return EMU_OK;
 }
 
+emu_result_t emu_esp8266_set_identity(emu_machine_t *m, uint32_t otp0, uint32_t otp1, uint32_t otp2, uint32_t otp3,
+                                      uint32_t flash_jedec_id) {
+    esp8266_device_t *hw = esp8266_hw(m);
+    if (!hw || !flash_jedec_id || flash_jedec_id > 0xffffffu) return EMU_INVALID;
+    hw->otp[0] = otp0;
+    hw->otp[1] = otp1;
+    hw->otp[2] = otp2;
+    hw->otp[3] = otp3;
+    hw->flash_jedec_id = flash_jedec_id;
+    return EMU_OK;
+}
+
 emu_result_t emu_esp8266_set_gpio_input(emu_machine_t *m, uint32_t mask, uint32_t levels) {
     esp8266_device_t *hw = esp8266_hw(m);
     if (!hw) return EMU_INVALID;
@@ -118,14 +131,17 @@ emu_result_t emu_esp8266_uart_push_rx(emu_machine_t *m, uint32_t uart_idx, uint8
     esp8266_device_t *hw = esp8266_hw(m);
     if (!hw || uart_idx >= 2u) return EMU_INVALID;
     if (!esp_fifo_push(&hw->uart_rx[uart_idx], byte)) return EMU_BUSY;
-    hw->uart_int_raw[uart_idx] |= 1u;
-    if ((hw->uart_int_raw[uart_idx] & hw->uart_int_ena[uart_idx]) && hw->cpu) xtensa_cpu_interrupt(hw->cpu, ESP8266_IRQ_UART, 1);
+    hw->uart_rx_ticks[uart_idx] = 0u;
+    esp8266_uart_update(hw, uart_idx);
     return EMU_OK;
 }
 
 int32_t emu_esp8266_uart_pop_tx(emu_machine_t *m, uint32_t uart_idx) {
     esp8266_device_t *hw = esp8266_hw(m);
-    return (hw && uart_idx < 2u) ? esp_fifo_pop(&hw->uart_tx[uart_idx]) : -1;
+    if (!hw || uart_idx >= 2u) return -1;
+    int32_t byte = esp_fifo_pop(&hw->uart_tx[uart_idx]);
+    if (byte >= 0) esp8266_uart_update(hw, uart_idx);
+    return byte;
 }
 
 emu_result_t emu_esp8266_set_adc_mv(emu_machine_t *m, uint32_t mv) {
@@ -141,16 +157,21 @@ emu_result_t emu_esp8266_set_iq_source(emu_machine_t *m, const int16_t *interlea
     if (hw->iq_ticks_left) return EMU_BUSY;
 
     int32_t sum[2] = {0, 0};
+    int64_t products[3] = {0, 0, 0};
     for (uint32_t i = 0; i < pairs; ++i) {
         const int16_t in_phase = interleaved[2u * i], quadrature = interleaved[2u * i + 1u];
         if (in_phase < -512 || in_phase > 511 || quadrature < -512 || quadrature > 511) return EMU_INVALID;
         sum[0] += in_phase;
         sum[1] += quadrature;
+        products[0] += in_phase * in_phase;
+        products[1] += in_phase * quadrature;
+        products[2] += quadrature * quadrature;
     }
     if (pairs) memcpy(hw->iq_source, interleaved, pairs * sizeof(hw->iq_source[0]));
     hw->iq_source_count = pairs;
     hw->iq_period_sum[0] = sum[0];
     hw->iq_period_sum[1] = sum[1];
+    memcpy(hw->iq_period_products, products, sizeof(products));
     hw->iq_source_epoch = m->time;
     return EMU_OK;
 }

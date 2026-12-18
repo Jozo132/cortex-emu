@@ -733,6 +733,10 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
         if (bootFromRom) {
             m.loadEsp8266Rom(fs.readFileSync(options.esp8266RomPath));
             m.loadEsp8266Flash(0, firmwareBytes);
+            if (options.esp8266IdentityPath) {
+                const { otp, flashJedecId } = JSON.parse(fs.readFileSync(options.esp8266IdentityPath, 'utf8'));
+                m.esp8266SetIdentity(otp, flashJedecId);
+            }
             entry = Number(m.readRegister(0, 16));
         } else if (elf) {
             const info = m.loadElf(new Uint8Array(firmwareBytes), archCode);
@@ -759,9 +763,16 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
 
         let totalFaults = 0;
         let firstBootFault = null;
+        const bootUart = [];
         const targetTime = BigInt(maxCycles);
         while (m.time() < targetTime) {
             const ev = m.step();
+            if (bootFromRom) {
+                for (let byte; (byte = m.esp8266UartPopTx(0)) >= 0;) {
+                    if (bootUart.length < 16384) bootUart.push(byte);
+                }
+                while (m.esp8266UartPopTx(1) >= 0) { /* Drain the second UART as well. */ }
+            }
             if (ev.outcome === 4 || (bootFromRom && ev.fault)) { // EMU_EXCEPTION or backend fault
                 totalFaults++;
                 if (bootFromRom) {
@@ -842,7 +853,7 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
         const profEdges = prof.edges();
         const profOverflows = prof.overflows();
         if (profOverflows > 0) {
-            validationErrors.push(`profiler-capacity-exceeded: ${profOverflows} profiling events were dropped`);
+            validationErrors.push({ kind: "profiler-capacity-exceeded", detail: `${profOverflows} profiling events were dropped` });
         }
         const dynamicEdges = profEdges.map(e => ({ core: e.core ?? 0, srcPcNum: e.srcPc >>> 0, dstPcNum: e.dstPc >>> 0, count: e.count }));
         const measuredLoopsByCore = new Map();
@@ -1005,7 +1016,11 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
             cyclesExecuted: totalCyclesExecuted,
             deadlineUs,
             faults: totalFaults,
-            ...(bootFromRom ? { boot: { entry: '0x' + entry.toString(16), firstFault: firstBootFault } } : {}),
+            ...(bootFromRom ? { boot: {
+                entry: '0x' + entry.toString(16),
+                firstFault: firstBootFault,
+                uart0: Buffer.from(bootUart).toString('latin1'),
+            } } : {}),
             activeVtor: '0x' + mtvec.toString(16),
             activeVtors,
             vectorsDetected: vectors.length,
@@ -1042,6 +1057,9 @@ async function analyzeFirmware(options) {
     const mcu = loadMcuDescriptor(options.mcu || 'stm32c011');
     if (options.esp8266RomPath != null && mcu.id !== 'esp8266') {
         throw new Error('ESP8266 ROM boot requires --mcu esp8266');
+    }
+    if (options.esp8266IdentityPath && !options.esp8266RomPath) {
+        throw new Error('ESP8266 identity requires --esp8266-rom');
     }
     const maxCycles = options.cycles ?? 200000;
     const clockHz = options.clockHz || mcu.memory.resetClockHz;
@@ -1730,7 +1748,7 @@ if (require.main === module) {
         const args = process.argv.slice(2);
         const firmwarePath = args.find(a => !a.startsWith('-'));
         if (!firmwarePath) {
-            console.error('Usage: node scripts/wcet.cjs <firmware.elf|firmware.bin> [--symbols <file.elf>] [--mcu stm32c011] [--esp8266-rom <rom.bin>] [--cycles 200000] [--clock 48000000] [--deadline-us 500] [--sweep] [--stress-func <name|0xaddr>] [--model <file.json>] [--loop-safety 1.0] [--strict] [--json] [--check]');
+            console.error('Usage: node scripts/wcet.cjs <firmware.elf|firmware.bin> [--symbols <file.elf>] [--mcu stm32c011] [--esp8266-rom <rom.bin>] [--esp8266-identity <identity.json>] [--cycles 200000] [--clock 48000000] [--deadline-us 500] [--sweep] [--stress-func <name|0xaddr>] [--model <file.json>] [--loop-safety 1.0] [--strict] [--json] [--check]');
             process.exit(1);
         }
         let model = {};
@@ -1741,10 +1759,15 @@ if (require.main === module) {
         if (args.includes('--esp8266-rom') && (!esp8266RomPath || esp8266RomPath.startsWith('-'))) {
             throw new Error('--esp8266-rom requires a ROM image path');
         }
+        const esp8266IdentityPath = parseArg(args, '--esp8266-identity', null);
+        if (args.includes('--esp8266-identity') && (!esp8266IdentityPath || esp8266IdentityPath.startsWith('-'))) {
+            throw new Error('--esp8266-identity requires an identity JSON path');
+        }
         const report = await analyzeFirmware({
             firmwarePath: path.resolve(firmwarePath),
             symbolsElfPath: symbolsPath ? path.resolve(symbolsPath) : undefined,
             esp8266RomPath,
+            esp8266IdentityPath,
             mcu: parseArg(args, '--mcu', model.mcu || 'stm32c011'),
             cycles: Number(parseArg(args, '--cycles', String(model.cycles || 200000))),
             clockHz: Number(parseArg(args, '--clock', String(model.clockHz || 0))) || undefined,

@@ -7,7 +7,7 @@
   "calibration": "datasheet-estimated",
   "memoryMap": [
     { "name": "DPORT", "base": "0x3FF00000", "size": 256, "status": "implemented" },
-    { "name": "WIFI_MAC", "base": "0x3FF20000", "size": 4096, "status": "virtual_interface_not_rf", "notes": "Wi-Fi only; explicit 0x80000000 status when unattached; no Bluetooth on ESP8266" },
+    { "name": "WIFI_MAC", "base": "0x3FF20000", "size": 65536, "status": "virtual_interface_not_rf", "notes": "Register state for vendor SDK startup and a separate virtual packet interface. No RF or MAC packet timing." },
     { "name": "DRAM", "base": "0x3FFE8000", "size": 98304, "status": "implemented" },
     { "name": "ROM", "base": "0x40000000", "size": 65536, "status": "implemented", "notes": "Explicit rom_missing fault when ROM image is not loaded" },
     { "name": "IRAM", "base": "0x40100000", "size": 65536, "status": "implemented" },
@@ -16,14 +16,15 @@
   ],
   "peripherals": [
     { "name": "UART0/UART1", "status": "implemented", "notes": "TX/RX FIFOs, status, IRQ delivery, host push/pop hooks" },
-    { "name": "SPI0/SPI1 (HSPI)", "status": "partial", "notes": "Control and W0..W15 buffer register subset" },
+    { "name": "SPI0/SPI1 (HSPI)", "status": "partial", "notes": "SPI0 boot read, JEDEC ID, status, write enable, program, sector erase and physical-address aliasing. HSPI register subset. SPI timing is estimated." },
     { "name": "GPIO/IOMUX", "status": "implemented", "notes": "16 pins, set/clear/enable, edge/level interrupts, external pin hooks" },
     { "name": "FRC1/FRC2 Timers", "status": "implemented", "notes": "23-bit down-counter with auto-reload (FRC1), 32-bit up-counter with alarm (FRC2), IRQs" },
-    { "name": "WDT", "status": "partial", "notes": "Control/feed register model" },
-    { "name": "RTC & RTC_MEM", "status": "implemented", "notes": "768-byte RTC memory, RTC GPIO, ADC readout (0..1000 mV)" },
+    { "name": "WDT", "status": "partial", "notes": "Control and feed with duration selector. Reset escalation remains partial." },
+    { "name": "RTC & RTC_MEM", "status": "implemented", "notes": "768-byte RTC memory, backup register window, RTC GPIO, ADC readout (0..1000 mV)" },
     { "name": "SLC/I2S", "status": "partial", "notes": "Configuration and interrupt status register subset" },
-    { "name": "Wi-Fi receive I/Q estimator", "status": "partial", "notes": "Timed control and signed I/Q sums with a periodic synthetic 40 MHz input. Control and window-duration slope checked on ESP-01. Power, RF response and calibrated WCET remain unmodeled." },
+    { "name": "Wi-Fi receive I/Q estimator", "status": "partial", "notes": "Timed signed I/Q sums, modeled power and second-order products with a periodic synthetic 40 MHz input. Only control and window-duration slope are checked on silicon." },
     { "name": "Wi-Fi", "status": "virtual_interface_not_rf", "notes": "Virtual attach/status interface; no RF/PHY simulation" },
-    { "name": "Hardware PWM / I2C / Bluetooth", "status": "absent", "notes": "Not present in ESP8266EX silicon; unmapped accesses fault with EMU_FAULT" }
+    { "name": "Internal analog bus and PHY startup", "status": "partial", "notes": "Analog bus command state, PHY register backing, representative SAR samples, PLL busy model and MAC microsecond counter. Original AT fixture boots with its measured identity." },
+    { "name": "Hardware PWM / GPIO I2C / Bluetooth", "status": "absent", "notes": "Not present in ESP8266EX silicon; unmapped accesses fault with EMU_FAULT" }
   ]
 }

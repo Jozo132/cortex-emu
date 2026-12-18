@@ -10,12 +10,15 @@ instead transfers a series of sample words to SRAM.
 | `0x6000057c` | Control. Bit 0 and mode bit 18 read back. A rising START on bit 1 begins a window of bits 2–16 plus one samples. READY on bit 31 is read-only. Holding START high leaves an acquisition or completed result in place. Clearing START clears READY and cancels any in-flight acquisition. |
 | `0x600005dc` | Read-only signed 32-bit I sum scaled by 64. |
 | `0x600005e0` | Read-only signed 32-bit Q sum scaled by 64. |
+| `0x600005e4` | Modeled sum of I² and Q² for the window. |
+| `0x60000580` through `0x6000058c` | Modeled I², I×Q, Q×I and Q² window sums. Both cross-products use the same sample pair. |
 
 The result words latch together at completion. They retain the previous
 completed result while another window is pending. MMIO uses aligned
-32-bit accesses. Other registers in the block, including power at
-`0x600005e4` and second-order results at `0x60000580` through
-`0x6000058c`, report a bus fault.
+32-bit accesses. The power and second-order products saturate to signed
+32-bit range. Their scaling and cross-product phase have unit coverage
+and were exercised during AT firmware startup. They require silicon
+calibration.
 
 ## Supplying samples
 
