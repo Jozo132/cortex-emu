@@ -10,6 +10,20 @@ const ROOT = path.resolve(__dirname, '..');
 const COV = path.join(ROOT, 'coverage');
 const OUT = path.join(COV, 'unified-support-matrix.json');
 const README = path.join(ROOT, 'README.md');
+const REPORT = path.join(COV, 'offline-test-report.md');
+const cortexOfflineScopes = {
+    stm32c011: 'RTC, GPIO, power, SPI, USART and bus timing cases',
+    stm32f103c8: 'Timer output, ADC, GPIO, RTC and backup-register cases',
+    stm32f401rc: 'SYSCFG and EXTI cases. WASM regressions cover selected FPU, DMA, CRC, SPI, UART and timer modes',
+    mm32f0010: 'Device-specific native peripheral and timing cases',
+    rp2350a: 'Dual-core startup, flash fetch, watchdog, PIO/DMA and timer alarm cases',
+    stm32h743vit6: 'Clock and power readiness, GPIO readback and IRQ dispatch',
+    stm32h723vgt6: 'IRQ dispatch',
+    stm32wb55cg: 'Clock readiness',
+    air105: 'Clock divisors, GPIO, UART status and IRQ dispatch',
+    stm32n657x0: 'CPUID, clock and power readiness, GPIO readback and IRQ dispatch',
+    ra8m1: 'CPUID, protected clocks, ICU, GPIO, SCI status and IRQ dispatch',
+};
 
 function readJson(file) {
     return JSON.parse(fs.readFileSync(path.join(COV, file), 'utf8'));
@@ -58,6 +72,7 @@ function buildUnifiedMatrix() {
         architectures: [
             {
                 id: 'cortex-m',
+                offlineSuite: 'tests/test_basic.c',
                 backend: 'src/backend_cortex_m.c',
                 instructionInventory: 'coverage/instructions.json',
                 instructionEntries: Array.isArray(cortexInsns.entries) ? cortexInsns.entries.length : 0,
@@ -68,6 +83,7 @@ function buildUnifiedMatrix() {
             },
             {
                 id: 'riscv32',
+                offlineSuite: 'tests/test_riscv.c',
                 backend: 'src/backend_riscv.c',
                 instructionInventory: 'coverage/riscv-instructions.json',
                 instructionEntries: riscvInstructionCount,
@@ -79,6 +95,7 @@ function buildUnifiedMatrix() {
             },
             {
                 id: 'xtensa',
+                offlineSuite: 'tests/test_xtensa.c',
                 backend: 'src/backend_xtensa.c',
                 instructionInventory: 'coverage/xtensa-instructions.json',
                 instructionGroups: Array.isArray(xtensaInsns.instructionGroups) ? xtensaInsns.instructionGroups.length : 0,
@@ -95,6 +112,9 @@ function buildUnifiedMatrix() {
                 architecture: 'cortex-m',
                 core: m.core || m.coreEnum,
                 cpuInventory: summarize(m.cpuFeatures),
+                offlineSuite: 'tests/test_basic.c',
+                offlineScope: cortexOfflineScopes[m.id] ?? 'Profile selection and inventory checks',
+                offlineAdditional: m.id === 'stm32f401rc' ? 'tests/regression.test.cjs' : undefined,
                 ...deviceInventories(m),
                 inventory: 'coverage/mcu-matrix.json',
                 peripheralStatus: m.status || 'implemented',
@@ -108,6 +128,7 @@ function buildUnifiedMatrix() {
                 name: 'RP2350 (Hazard3)',
                 cpuInventory: riscvCpu('hazard3'),
                 offlineSuite: 'tests/riscv-rp2350.test.cjs',
+                offlineScope: 'Hazard3 execution, ELF/UF2 boot, peripherals and dual-core synchronization',
                 siliconQualification: riscvInsns.processorModels.hazard3.siliconQualification,
                 architecture: 'riscv32',
                 core: 'Hazard3 RV32IMAC + Zba/Zbb/Zbs/Zbkb/Zcb/Zcmp/Xh3bextm (dual-core)',
@@ -121,6 +142,7 @@ function buildUnifiedMatrix() {
                 name: ch32v003.name,
                 cpuInventory: riscvCpu(ch32v003.processorModel),
                 offlineSuite: ch32v003.benchQualification.offlineSuite,
+                offlineScope: 'QingKe V2A ISA, PFIC, peripherals, flash aliasing and snapshot cases',
                 architecture: ch32v003.architecture,
                 core: 'QingKe V2A (RV32EC + Xwchc)',
                 inventory: 'coverage/ch32v003-matrix.json',
@@ -136,6 +158,7 @@ function buildUnifiedMatrix() {
                 name: ch32v307.name,
                 cpuInventory: riscvCpu(ch32v307.processorModel),
                 offlineSuite: 'tests/ch32v307.test.cjs',
+                offlineScope: 'QingKe V4F execution and device peripheral cases',
                 ...deviceInventories(ch32v307),
                 siliconQualification: ch32v307.siliconQualification,
                 architecture: 'riscv32',
@@ -150,6 +173,7 @@ function buildUnifiedMatrix() {
                 name: esp32c3.name,
                 cpuInventory: riscvCpu(esp32c3.processorModel),
                 offlineSuite: 'tests/esp32c3.test.cjs',
+                offlineScope: 'RISC-V execution, peripheral state and image loading',
                 ...deviceInventories(esp32c3),
                 siliconQualification: esp32c3.siliconQualification,
                 architecture: 'riscv32',
@@ -164,6 +188,7 @@ function buildUnifiedMatrix() {
                 name: esp8266.family,
                 cpuInventory: xtensaCpu('lx106'),
                 offlineSuite: 'tests/esp8266.test.cjs',
+                offlineScope: 'LX106 execution, ROM boot and virtual peripheral cases',
                 siliconEvidence: 'docs/esp8266-iq-estimator.md#silicon-evidence',
                 ...deviceInventories(esp8266),
                 architecture: 'xtensa',
@@ -178,6 +203,7 @@ function buildUnifiedMatrix() {
                 name: esp32.family,
                 cpuInventory: xtensaCpu('lx6'),
                 offlineSuite: 'tests/esp32.test.cjs',
+                offlineScope: 'LX6 execution, boot, peripheral and multicore cases',
                 ...deviceInventories(esp32),
                 architecture: 'xtensa',
                 core: esp32.core,
@@ -225,7 +251,8 @@ function renderDeviceCoverage(matrix, linkBase = '') {
             `[${cpuCount} ${cpu.unit}](${linkBase}${architecture.instructionInventory})` : fraction(cpu);
         const core = device.core.replace(/^CORTEX_EMU_CORE_/, '').replace('PLUS', '+');
         const gaps = peripheral ? peripheral.partial + peripheral.unimplemented : '—';
-        const offline = device.offlineSuite ? `[Suite](${linkBase}${device.offlineSuite})` : '—';
+        const offline = device.offlineSuite ?
+            `[${device.architecture === 'cortex-m' ? 'Native' : 'Suite'}](${linkBase}coverage/offline-test-report.md#${device.id})` : '—';
         const silicon = bench ? `[Partial comparison](${bench.report})`
             : device.siliconEvidence ? `[Recorded cases](${linkBase}${device.siliconEvidence})` : '—';
         const name = device.name.replaceAll('|', '&#124;');
@@ -250,22 +277,50 @@ function updateReadmeMatrix(readme, matrix) {
     return replaceReadmeBlock(readme, '<!-- unified-support:start -->', '<!-- unified-support:end -->', lines.join('\n'));
 }
 
+function renderOfflineReport(matrix) {
+    const source = file => {
+        assert(file.startsWith('tests/') && fs.existsSync(path.join(ROOT, file)), `Missing offline suite: ${file}`);
+        return `[${path.basename(file)}](../${file})`;
+    };
+    const lines = [
+        '# Offline test coverage',
+        '',
+        'Generated by `node scripts/unified-matrix.cjs --generate` from the device and architecture inventories.',
+        'Entries identify suite scope. They record neither a current execution result nor silicon qualification.',
+        '',
+        'Build and run native tests with `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure`.',
+        'Run the WASM suite with `npm test` from the Cortex-emu root. Compiler-dependent cases require the compiler named in their suite.',
+    ];
+    for (const architecture of matrix.architectures) {
+        lines.push('', `## ${architecture.id}`, '', `Core suite: ${source(architecture.offlineSuite)}.`);
+        for (const device of matrix.devices.filter(device => device.architecture === architecture.id)) {
+            const suites = [device.offlineSuite, device.offlineAdditional].filter(Boolean).map(source);
+            lines.push('', `<a id="${device.id}"></a>`, `### ${device.name}`, '',
+                suites.length ? `${device.offlineScope}. ${suites.join(' · ')}` : 'Offline suite unrecorded.');
+        }
+    }
+    return lines.join('\n') + '\n';
+}
+
 if (require.main === module) {
     const matrix = buildUnifiedMatrix();
     const serialized = JSON.stringify(matrix, null, 2) + '\n';
     const readme = fs.readFileSync(README, 'utf8');
     const next = updateReadmeMatrix(readme, matrix);
+    const report = renderOfflineReport(matrix);
     if (process.argv.includes('--check')) {
-        if (!fs.existsSync(OUT) || fs.readFileSync(OUT, 'utf8').replaceAll('\r\n', '\n') !== serialized || next !== readme) {
-            console.error('Unified matrix or README is out of date. Run node scripts/unified-matrix.cjs --generate.');
+        const stale = (file, expected) => !fs.existsSync(file) || fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n') !== expected;
+        if (stale(OUT, serialized) || stale(REPORT, report) || next !== readme) {
+            console.error('Unified matrix, README, or offline report is out of date. Run node scripts/unified-matrix.cjs --generate.');
             process.exit(1);
         }
         console.log(`OK unified-support-matrix.json and README (${matrix.architectures.length} architectures, ${matrix.devices.length} devices)`);
     } else {
         fs.writeFileSync(OUT, serialized, 'utf8');
         if (next !== readme) fs.writeFileSync(README, next, 'utf8');
+        fs.writeFileSync(REPORT, report, 'utf8');
         console.log(`Generated ${path.relative(ROOT, OUT)} and README (${matrix.architectures.length} architectures, ${matrix.devices.length} devices)`);
     }
 }
 
-module.exports = {buildUnifiedMatrix, renderDeviceCoverage, updateReadmeMatrix};
+module.exports = {buildUnifiedMatrix, renderDeviceCoverage, renderOfflineReport, updateReadmeMatrix};

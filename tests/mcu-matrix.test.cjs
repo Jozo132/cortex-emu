@@ -90,7 +90,7 @@ test('every architecture shares one device table with auditable AF and gap count
     assert.equal(output.match(/\| Target \| Architecture \| Core \| CPU features \| Peripherals \| AF routes \| Peripheral gaps \|/g).length, 1);
     for (const device of matrix.devices) {
         assert.ok(output.includes(`[${device.name}](pinned/${device.inventory})`));
-        if (device.offlineSuite) assert.ok(output.includes(`[Suite](pinned/${device.offlineSuite})`));
+        if (device.offlineSuite) assert.ok(output.includes(`(pinned/coverage/offline-test-report.md#${device.id})`));
     }
 
     const esp8266 = matrix.devices.find(device => device.id === 'esp8266');
@@ -102,4 +102,19 @@ test('every architecture shares one device table with auditable AF and gap count
 
     matrix.devices.push({...esp8266, id: 'new-xtensa', name: 'New Xtensa', alternateFunctionInventory: {ready:1, total:2}});
     assert.match(renderDeviceCoverage(matrix), /New Xtensa.*\| 4\/10 \| 1\/2 \| 6 \|/);
+});
+
+test('every architecture and target has linked offline coverage with honest smoke-test scope', () => {
+    const {buildUnifiedMatrix, renderOfflineReport, renderDeviceCoverage} = require('../scripts/unified-matrix.cjs');
+    const matrix = buildUnifiedMatrix();
+    const report = renderOfflineReport(matrix);
+    const overview = renderDeviceCoverage(matrix);
+    for (const device of matrix.devices) {
+        assert.ok(report.includes(`<a id="${device.id}"></a>`));
+        assert.ok(overview.includes(`coverage/offline-test-report.md#${device.id}`));
+    }
+    for (const architecture of matrix.architectures) assert.ok(report.includes(`## ${architecture.id}\n`));
+    assert.match(report, /STM32G431CB\n\nProfile selection and inventory checks/);
+    assert.match(report, /STM32F401RC\n\nSYSCFG and EXTI cases/);
+    assert.match(overview, /STM32C011F6.*\[Native\]/);
 });

@@ -4,6 +4,7 @@
   "architectures": [
     {
       "id": "cortex-m",
+      "offlineSuite": "tests/test_basic.c",
       "backend": "src/backend_cortex_m.c",
       "instructionInventory": "coverage/instructions.json",
       "instructionEntries": 103,
@@ -14,6 +15,7 @@
     },
     {
       "id": "riscv32",
+      "offlineSuite": "tests/test_riscv.c",
       "backend": "src/backend_riscv.c",
       "instructionInventory": "coverage/riscv-instructions.json",
       "instructionEntries": 195,
@@ -25,6 +27,7 @@
     },
     {
       "id": "xtensa",
+      "offlineSuite": "tests/test_xtensa.c",
       "backend": "src/backend_xtensa.c",
       "instructionInventory": "coverage/xtensa-instructions.json",
       "instructionGroups": 14,
@@ -48,6 +51,8 @@
         "unimplemented": 0,
         "ready": 7
       },
+      "offlineSuite": "tests/test_basic.c",
+      "offlineScope": "RTC, GPIO, power, SPI, USART and bus timing cases",
       "peripheralInventory": {
         "total": 24,
         "verified": 20,
@@ -83,6 +88,8 @@
         "unimplemented": 0,
         "ready": 6
       },
+      "offlineSuite": "tests/test_basic.c",
+      "offlineScope": "Timer output, ADC, GPIO, RTC and backup-register cases",
       "peripheralInventory": {
         "total": 30,
         "verified": 15,
@@ -118,6 +125,9 @@
         "unimplemented": 1,
         "ready": 4
       },
+      "offlineSuite": "tests/test_basic.c",
+      "offlineScope": "SYSCFG and EXTI cases. WASM regressions cover selected FPU, DMA, CRC, SPI, UART and timer modes",
+      "offlineAdditional": "tests/regression.test.cjs",
       "peripheralInventory": {
         "total": 37,
         "verified": 3,
@@ -153,6 +163,8 @@
         "unimplemented": 0,
         "ready": 4
       },
+      "offlineSuite": "tests/test_basic.c",
+      "offlineScope": "Device-specific native peripheral and timing cases",
       "peripheralInventory": {
         "total": 17,
         "verified": 11,
@@ -188,6 +200,8 @@
         "unimplemented": 1,
         "ready": 1
       },
+      "offlineSuite": "tests/test_basic.c",
+      "offlineScope": "Dual-core startup, flash fetch, watchdog, PIO/DMA and timer alarm cases",
       "peripheralInventory": {
         "total": 27,
         "verified": 0,
@@ -222,6 +236,8 @@
         "unimplemented": 1,
         "ready": 4
       },
+      "offlineSuite": "tests/test_basic.c",
+      "offlineScope": "Clock and power readiness, GPIO readback and IRQ dispatch",
       "peripheralInventory": {
         "total": 34,
         "verified": 0,
@@ -256,6 +272,8 @@
         "unimplemented": 1,
         "ready": 4
       },
+      "offlineSuite": "tests/test_basic.c",
+      "offlineScope": "IRQ dispatch",
       "peripheralInventory": {
         "total": 31,
         "verified": 0,
@@ -290,6 +308,8 @@
         "unimplemented": 0,
         "ready": 4
       },
+      "offlineSuite": "tests/test_basic.c",
+      "offlineScope": "Profile selection and inventory checks",
       "peripheralInventory": {
         "total": 35,
         "verified": 0,
@@ -324,6 +344,8 @@
         "unimplemented": 1,
         "ready": 4
       },
+      "offlineSuite": "tests/test_basic.c",
+      "offlineScope": "Clock readiness",
       "peripheralInventory": {
         "total": 29,
         "verified": 0,
@@ -358,6 +380,8 @@
         "unimplemented": 0,
         "ready": 5
       },
+      "offlineSuite": "tests/test_basic.c",
+      "offlineScope": "Clock divisors, GPIO, UART status and IRQ dispatch",
       "peripheralInventory": {
         "total": 31,
         "verified": 0,
@@ -392,6 +416,8 @@
         "unimplemented": 2,
         "ready": 4
       },
+      "offlineSuite": "tests/test_basic.c",
+      "offlineScope": "CPUID, clock and power readiness, GPIO readback and IRQ dispatch",
       "peripheralInventory": {
         "total": 28,
         "verified": 0,
@@ -426,6 +452,8 @@
         "unimplemented": 3,
         "ready": 4
       },
+      "offlineSuite": "tests/test_basic.c",
+      "offlineScope": "CPUID, protected clocks, ICU, GPIO, SCI status and IRQ dispatch",
       "peripheralInventory": {
         "total": 29,
         "verified": 0,
@@ -455,6 +483,7 @@
         "ready": 18
       },
       "offlineSuite": "tests/riscv-rp2350.test.cjs",
+      "offlineScope": "Hazard3 execution, ELF/UF2 boot, peripherals and dual-core synchronization",
       "siliconQualification": "offline-verified-pending-physical-probe",
       "architecture": "riscv32",
       "core": "Hazard3 RV32IMAC + Zba/Zbb/Zbs/Zbkb/Zcb/Zcmp/Xh3bextm (dual-core)",
@@ -471,6 +500,7 @@
         "ready": 5
       },
       "offlineSuite": "tests/ch32v003.test.cjs",
+      "offlineScope": "QingKe V2A ISA, PFIC, peripherals, flash aliasing and snapshot cases",
       "architecture": "riscv32",
       "core": "QingKe V2A (RV32EC + Xwchc)",
       "inventory": "coverage/ch32v003-matrix.json",
@@ -502,6 +532,7 @@
         "ready": 9
       },
       "offlineSuite": "tests/ch32v307.test.cjs",
+      "offlineScope": "QingKe V4F execution and device peripheral cases",
       "peripheralInventory": {
         "total": 25,
         "verified": 0,
@@ -526,6 +557,7 @@
         "ready": 7
       },
       "offlineSuite": "tests/esp32c3.test.cjs",
+      "offlineScope": "RISC-V execution, peripheral state and image loading",
       "peripheralInventory": {
         "total": 29,
         "verified": 0,
@@ -555,6 +587,7 @@
         "ready": 5
       },
       "offlineSuite": "tests/esp8266.test.cjs",
+      "offlineScope": "LX106 execution, ROM boot and virtual peripheral cases",
       "siliconEvidence": "docs/esp8266-iq-estimator.md#silicon-evidence",
       "peripheralInventory": {
         "total": 10,
@@ -584,6 +617,7 @@
         "ready": 13
       },
       "offlineSuite": "tests/esp32.test.cjs",
+      "offlineScope": "LX6 execution, boot, peripheral and multicore cases",
       "peripheralInventory": {
         "total": 11,
         "verified": 0,

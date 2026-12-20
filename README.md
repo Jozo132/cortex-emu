@@ -82,24 +82,24 @@ Fractions count applicable inventory entries marked `implemented` or `verified`.
 
 | Target | Architecture | Core | CPU features | Peripherals | AF routes | Peripheral gaps | Offline tests | Silicon agreement | Model timing |
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- |
-| [STM32C011F6](coverage/mcu-matrix.json) | cortex-m | M0+ | 7/7 | 20/24 | 9/19 | 4 | — | [Recorded cases](README.md#recorded-cortex-m-calibration) | silicon-calibrated-recorded |
-| [STM32F103C8](coverage/mcu-matrix.json) | cortex-m | M3 | 6/7 | 18/30 | 18/24 | 12 | — | [Recorded cases](README.md#recorded-cortex-m-calibration) | silicon-calibrated-recorded |
-| [STM32F401RC](coverage/mcu-matrix.json) | cortex-m | M4 | 4/7 | 5/37 | 1/14 | 32 | — | [Recorded cases](README.md#recorded-cortex-m-calibration) | datasheet-estimated |
-| [MM32F0010](coverage/mcu-matrix.json) | cortex-m | M0 | 4/5 | 12/17 | 24/27 | 5 | — | [Recorded cases](README.md#recorded-cortex-m-calibration) | silicon-calibrated-recorded |
-| [RP2350A](coverage/mcu-matrix.json) | cortex-m | M33 | 1/7 | 14/27 | 4/12 | 13 | — | — | datasheet-estimated |
-| [STM32H743VIT6](coverage/mcu-matrix.json) | cortex-m | M7 | 4/7 | 8/34 | 0/12 | 26 | — | — | datasheet-estimated |
-| [STM32H723VGT6](coverage/mcu-matrix.json) | cortex-m | M7 | 4/7 | 8/31 | 0/10 | 23 | — | — | datasheet-estimated |
-| [STM32G431CB](coverage/mcu-matrix.json) | cortex-m | M4 | 4/6 | 7/35 | 0/12 | 28 | — | — | datasheet-estimated |
-| [STM32WB55CG](coverage/mcu-matrix.json) | cortex-m | M4 | 4/7 | 8/29 | 0/10 | 21 | — | — | datasheet-estimated |
-| [Air105 (MH1903S)](coverage/mcu-matrix.json) | cortex-m | M4 | 5/7 | 4/31 | 0/22 | 27 | — | — | datasheet-estimated |
-| [STM32N657X0](coverage/mcu-matrix.json) | cortex-m | M55 | 4/8 | 8/28 | 0/10 | 20 | — | — | datasheet-estimated |
-| [Renesas RA8M1 (R7FA8M1AF)](coverage/mcu-matrix.json) | cortex-m | M85 | 4/9 | 4/29 | 0/11 | 25 | — | — | datasheet-estimated |
-| [RP2350 (Hazard3)](coverage/riscv-instructions.json) | riscv32 | Hazard3 RV32IMAC + Zba/Zbb/Zbs/Zbkb/Zcb/Zcmp/Xh3bextm (dual-core) | [18 configured extensions](coverage/riscv-instructions.json) | — | — | — | [Suite](tests/riscv-rp2350.test.cjs) | — | datasheet-estimated |
-| [WCH CH32V003](coverage/ch32v003-matrix.json) | riscv32 | QingKe V2A (RV32EC + Xwchc) | [5 configured extensions](coverage/riscv-instructions.json) | 21/21 | — | 0 | [Suite](tests/ch32v003.test.cjs) | [Partial comparison](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) | datasheet-estimated |
-| [WCH CH32V307VCT6](coverage/ch32v307-matrix.json) | riscv32 | QingKe V4F (RV32IMACF + Xwchc) | [9 configured extensions](coverage/riscv-instructions.json) | 15/25 | — | 10 | [Suite](tests/ch32v307.test.cjs) | — | datasheet-estimated |
-| [Espressif ESP32-C3](coverage/esp32c3-matrix.json) | riscv32 | ESP32-C3 (RV32IMC + Zicsr + Zifencei + PMP + INTC) | [7 configured extensions](coverage/riscv-instructions.json) | 20/29 | — | 9 | [Suite](tests/esp32c3.test.cjs) | — | datasheet-estimated |
-| [Espressif ESP8266EX](coverage/esp8266-matrix.json) | xtensa | Xtensa LX106 (CALL0 ABI, 16 ARs) | [5/8 instruction groups](coverage/xtensa-instructions.json) | 4/10 | — | 6 | [Suite](tests/esp8266.test.cjs) | [Recorded cases](docs/esp8266-iq-estimator.md#silicon-evidence) | datasheet-estimated |
-| [Espressif ESP32 (Original)](coverage/esp32-matrix.json) | xtensa | Single/Dual-Core Xtensa LX6 (Windowed ABI, 64 ARs, FPU, MAC16, S32C1I) | [13/13 instruction groups](coverage/xtensa-instructions.json) | 9/11 | — | 2 | [Suite](tests/esp32.test.cjs) | — | datasheet-estimated |
+| [STM32C011F6](coverage/mcu-matrix.json) | cortex-m | M0+ | 7/7 | 20/24 | 9/19 | 4 | [Native](coverage/offline-test-report.md#stm32c011) | [Recorded cases](README.md#recorded-cortex-m-calibration) | silicon-calibrated-recorded |
+| [STM32F103C8](coverage/mcu-matrix.json) | cortex-m | M3 | 6/7 | 18/30 | 18/24 | 12 | [Native](coverage/offline-test-report.md#stm32f103c8) | [Recorded cases](README.md#recorded-cortex-m-calibration) | silicon-calibrated-recorded |
+| [STM32F401RC](coverage/mcu-matrix.json) | cortex-m | M4 | 4/7 | 5/37 | 1/14 | 32 | [Native](coverage/offline-test-report.md#stm32f401rc) | [Recorded cases](README.md#recorded-cortex-m-calibration) | datasheet-estimated |
+| [MM32F0010](coverage/mcu-matrix.json) | cortex-m | M0 | 4/5 | 12/17 | 24/27 | 5 | [Native](coverage/offline-test-report.md#mm32f0010) | [Recorded cases](README.md#recorded-cortex-m-calibration) | silicon-calibrated-recorded |
+| [RP2350A](coverage/mcu-matrix.json) | cortex-m | M33 | 1/7 | 14/27 | 4/12 | 13 | [Native](coverage/offline-test-report.md#rp2350a) | — | datasheet-estimated |
+| [STM32H743VIT6](coverage/mcu-matrix.json) | cortex-m | M7 | 4/7 | 8/34 | 0/12 | 26 | [Native](coverage/offline-test-report.md#stm32h743vit6) | — | datasheet-estimated |
+| [STM32H723VGT6](coverage/mcu-matrix.json) | cortex-m | M7 | 4/7 | 8/31 | 0/10 | 23 | [Native](coverage/offline-test-report.md#stm32h723vgt6) | — | datasheet-estimated |
+| [STM32G431CB](coverage/mcu-matrix.json) | cortex-m | M4 | 4/6 | 7/35 | 0/12 | 28 | [Native](coverage/offline-test-report.md#stm32g431cb) | — | datasheet-estimated |
+| [STM32WB55CG](coverage/mcu-matrix.json) | cortex-m | M4 | 4/7 | 8/29 | 0/10 | 21 | [Native](coverage/offline-test-report.md#stm32wb55cg) | — | datasheet-estimated |
+| [Air105 (MH1903S)](coverage/mcu-matrix.json) | cortex-m | M4 | 5/7 | 4/31 | 0/22 | 27 | [Native](coverage/offline-test-report.md#air105) | — | datasheet-estimated |
+| [STM32N657X0](coverage/mcu-matrix.json) | cortex-m | M55 | 4/8 | 8/28 | 0/10 | 20 | [Native](coverage/offline-test-report.md#stm32n657x0) | — | datasheet-estimated |
+| [Renesas RA8M1 (R7FA8M1AF)](coverage/mcu-matrix.json) | cortex-m | M85 | 4/9 | 4/29 | 0/11 | 25 | [Native](coverage/offline-test-report.md#ra8m1) | — | datasheet-estimated |
+| [RP2350 (Hazard3)](coverage/riscv-instructions.json) | riscv32 | Hazard3 RV32IMAC + Zba/Zbb/Zbs/Zbkb/Zcb/Zcmp/Xh3bextm (dual-core) | [18 configured extensions](coverage/riscv-instructions.json) | — | — | — | [Suite](coverage/offline-test-report.md#rp2350-rv) | — | datasheet-estimated |
+| [WCH CH32V003](coverage/ch32v003-matrix.json) | riscv32 | QingKe V2A (RV32EC + Xwchc) | [5 configured extensions](coverage/riscv-instructions.json) | 21/21 | — | 0 | [Suite](coverage/offline-test-report.md#ch32v003) | [Partial comparison](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) | datasheet-estimated |
+| [WCH CH32V307VCT6](coverage/ch32v307-matrix.json) | riscv32 | QingKe V4F (RV32IMACF + Xwchc) | [9 configured extensions](coverage/riscv-instructions.json) | 15/25 | — | 10 | [Suite](coverage/offline-test-report.md#ch32v307vct6) | — | datasheet-estimated |
+| [Espressif ESP32-C3](coverage/esp32c3-matrix.json) | riscv32 | ESP32-C3 (RV32IMC + Zicsr + Zifencei + PMP + INTC) | [7 configured extensions](coverage/riscv-instructions.json) | 20/29 | — | 9 | [Suite](coverage/offline-test-report.md#esp32c3) | — | datasheet-estimated |
+| [Espressif ESP8266EX](coverage/esp8266-matrix.json) | xtensa | Xtensa LX106 (CALL0 ABI, 16 ARs) | [5/8 instruction groups](coverage/xtensa-instructions.json) | 4/10 | — | 6 | [Suite](coverage/offline-test-report.md#esp8266) | [Recorded cases](docs/esp8266-iq-estimator.md#silicon-evidence) | datasheet-estimated |
+| [Espressif ESP32 (Original)](coverage/esp32-matrix.json) | xtensa | Single/Dual-Core Xtensa LX6 (Windowed ABI, 64 ARs, FPU, MAC16, S32C1I) | [13/13 instruction groups](coverage/xtensa-instructions.json) | 9/11 | — | 2 | [Suite](coverage/offline-test-report.md#esp32) | — | datasheet-estimated |
 
 **WCH CH32V003 silicon comparison.** Same-image GPIO readback, software EXTI/PFIC, SRAM DMA and I²C configuration. Measured CPU, GPIO and PWM timing. Branch loop 512 vs. 384 HCLK ticks and SRAM-load loop 768 vs. 512 (silicon vs. emulator). [Report](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md)
 
