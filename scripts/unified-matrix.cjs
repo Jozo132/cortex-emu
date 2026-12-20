@@ -165,7 +165,7 @@ function buildUnifiedMatrix() {
                 cpuInventory: riscvCpu(ch32v003.processorModel),
                 offlineTests: {
                     'native-c': deviceCases('tests/test_riscv.c', 'RV32E registers, CHIPID, flash aliasing, Xwchc and missing boot ROM behavior'),
-                    wasm: deviceCases(ch32v003.benchQualification.offlineSuite, 'QingKe V2A ISA, PFIC, peripherals, flash aliasing and snapshot cases'),
+                    wasm: deviceCases(ch32v003.benchQualification.offlineSuite, 'QingKe V2A ISA, PFIC, flash aliasing, snapshots, and seeded timer AF, ADC timing and serial cases'),
                 },
                 architecture: ch32v003.architecture,
                 core: 'QingKe V2A',

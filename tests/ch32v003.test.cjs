@@ -816,3 +816,195 @@ test('CH32V003 closure: fail-closed decodeMeta, unmapped peripheral faults, and 
         m.destroy();
     }
 });
+
+test('CH32V003 RCC reset and seeded TIM1/TIM2 PWM alternate-function routes', async () => {
+    const { ex, EmuMachine } = await getWasm();
+    // WCH RM tables 7-8 and 7-9, including the corrected TIM2 partial-1 CH3 on PD2.
+    const routes = [
+        ['D2 A1 C3 C4 D0 A2 D1', 'C6 C7 C0 D3 C3 C4 D1',
+         'D2 A1 C3 C4 D0 A2 D1', 'C4 C7 C5 D4 C3 D2 C6'],
+        ['D4 D3 C0 D7', 'C5 C2 D2 C1', 'C1 D3 C0 D7', 'C1 C7 D6 D5'],
+    ];
+    const packages = [[6, 255, 255], [6, 255, 255], [6, 255, 0x71], [6, 0x16, 0x72]];
+    const ports = ['A', 'C', 'D'];
+    const bases = [0x40010800, 0x40011000, 0x40011400];
+    const gpioSelectors = [0, 2, 3];
+    let seed = 0x92e5a041;
+    function random() {
+        seed ^= seed << 13;
+        seed ^= seed >>> 17;
+        seed ^= seed << 5;
+        return seed >>> 0;
+    }
+    for (const [pkg, masks] of packages.entries()) {
+        const m = EmuMachine.createCh32v003(ex, pkg, 0);
+        const write = (address, value) => assert.equal(m.write(0, address, 4, BigInt(value)), 0);
+        try {
+            assert.equal(m.read(0, 0x40021004, 4), 0x20n);
+            write(0x40021018, 1 << 11);
+            write(0x4002101c, 1);
+            // Set the ODR low and select alternate push-pull on all bonded pins.
+            for (const base of bases) write(base, 0xbbbbbbbb);
+            for (const [instance, remaps] of routes.entries()) {
+                const timer = instance === 0 ? 0x40012c00 : 0x40000000;
+                write(0x40012c20, 0);
+                write(0x40000020, 0);
+                if (instance === 0) write(timer + 0x44, 0x8000);
+                for (const [remap, pads] of remaps.entries()) {
+                    write(0x40010004, remap << (instance === 0 ? 6 : 8));
+                    const pins = pads.split(' ');
+                    for (let trial = 0; trial < 48; ++trial) {
+                        const arr = 15 + (random() & 511);
+                        const count = random() % (arr + 1);
+                        const phase = random() & 15;
+                        const polarity = random() & 15;
+                        const compares = Array.from({length: 4}, () => random() % (arr + 2));
+                        const expected = [0, 0, 0];
+                        let enables = 0;
+                        let control = 0;
+                        for (let ch = 0; ch < 4; ++ch) {
+                            const invert = (polarity >> ch) & 1;
+                            const pwm2 = (phase >> ch) & 1;
+                            control |= (6 + pwm2) << (4 + 8 * ch);
+                            enables |= (1 | (invert << 1) | (instance === 0 && ch < 3 ? 4 : 0)) << (4 * ch);
+                            write(timer + 0x34 + 4 * ch, compares[ch]);
+                            const high = Number(count < compares[ch]) ^ pwm2;
+                            for (const [index, level] of [[ch, high ^ invert], [ch + 4, high ^ 1]]) {
+                                if (!pins[index] || !level) continue;
+                                const port = ports.indexOf(pins[index][0]);
+                                expected[port] |= 1 << Number(pins[index][1]);
+                            }
+                        }
+                        write(timer + 0x18, control & 0xffff);
+                        write(timer + 0x1c, control >>> 16);
+                        write(timer + 0x2c, arr);
+                        write(timer + 0x20, enables);
+                        write(timer + 0x24, count);
+                        for (const [port, selector] of gpioSelectors.entries()) {
+                            const label = `package ${pkg}, TIM${instance + 1}, remap ${remap}, seed 0x${(seed >>> 0).toString(16)}, P${ports[port]}`;
+                            assert.equal(m.getCh32GpioOutput(selector), expected[port] & masks[port], label);
+                        }
+                    }
+                }
+            }
+        } finally {
+            m.destroy();
+        }
+    }
+});
+
+test('CH32V003 seeded ADC regular conversions across every prescaler, sample time and alignment', async () => {
+    const { ex, EmuMachine } = await getWasm();
+    const m = EmuMachine.createCh32v003(ex, 0, 0);
+    const adc = 0x40012400;
+    const write = (address, value) => assert.equal(m.write(0, address, 4, BigInt(value)), 0);
+    const read = address => Number(m.read(0, address, 4));
+    const divisor = [2, 2, 2, 2, 4, 8, 16, 32, 4, 4, 4, 4, 8, 16, 32, 64,
+        6, 6, 6, 6, 12, 24, 48, 96, 8, 8, 8, 8, 16, 32, 64, 128];
+    const sampleCycles = [3, 9, 15, 30, 43, 57, 73, 241];
+    let seed = 0x516f1a37;
+    const random = () => {
+        seed ^= seed << 13;
+        seed ^= seed >>> 17;
+        seed ^= seed << 5;
+        return seed >>> 0;
+    };
+    try {
+        m.loadCh32Flash(0, Uint8Array.of(0x01, 0xa0)); // c.j .
+        write(adc + 8, 1);
+        write(adc + 8, 9); // RSTCAL must not be interpreted as a second ADON start.
+        write(adc + 8, 5); // CAL
+        for (let i = 0; i < 64; ++i) m.step();
+        assert.equal(read(adc) & 0x12, 0);
+        const enable = (1 << 20) | (7 << 17) | 1;
+        write(adc + 8, enable);
+
+        for (const [prescaler, scale] of divisor.entries()) {
+            write(0x40021004, prescaler << 11);
+            for (const [sample, cycles] of sampleCycles.entries()) {
+                for (const left of [0, 1]) {
+                    const channel = random() & 7;
+                    const mv = random() % 3301;
+                    const label = `ADCPRE ${prescaler}, SMP ${sample}, ALIGN ${left}, seed 0x${(seed >>> 0).toString(16)}`;
+                    m.setCh32AdcChannel(channel, mv);
+                    write(adc + 0x34, channel);
+                    write(adc + 0x10, sample << (channel * 3));
+                    const expected = (cycles + 11) * scale;
+                    write(adc + 8, enable | (left << 11) | (1 << 22));
+                    let elapsed = 0;
+                    while (elapsed < expected) {
+                        assert.equal(read(adc) & 2, 0, label);
+                        elapsed += Number(m.step().cycles);
+                    }
+                    assert.equal(read(adc) & 2, 2, label);
+                    assert.equal(read(adc + 0x4c), Math.round(mv * 1023 / 3300) << (left ? 6 : 0), label);
+                    assert.equal(read(adc) & 2, 0, label);
+                }
+            }
+        }
+    } finally {
+        m.destroy();
+    }
+});
+
+test('CH32V003 seeded serial peripheral byte sequences through virtual peers', async () => {
+    const { ex, EmuMachine } = await getWasm();
+    const m = EmuMachine.createCh32v003(ex, 0, 0);
+    const uart = 0x40013800, spi = 0x40013000, i2c = 0x40005400;
+    let seed = 0xc903f621;
+    const random = () => {
+        seed ^= seed << 13;
+        seed ^= seed >>> 17;
+        seed ^= seed << 5;
+        return seed >>> 0;
+    };
+    const write = (address, value) => assert.equal(m.write(0, address, 4, BigInt(value)), 0);
+    const read = address => Number(m.read(0, address, 4));
+    try {
+        for (let trial = 0; trial < 256; ++trial) {
+            const address = 8 + random() % 112;
+            const tx = Uint8Array.from({ length: 1 + (random() & 15) }, () => random() & 255);
+            const rx = Uint8Array.from(tx, () => random() & 255);
+            const label = `trial ${trial}, seed 0x${(seed >>> 0).toString(16)}`;
+            write(uart + 8, 16 + (random() & 1023));
+            write(uart + 0x0c, 0x200c);
+            write(spi, 0x44 | (trial & 3) | (((trial >> 2) & 7) << 3));
+            for (const byte of rx) assert.equal(m.uartPushRx(byte), 0);
+            for (let i = 0; i < tx.length; ++i) {
+                write(uart + 4, tx[i]);
+                assert.equal(m.uartPopTx(), tx[i], label);
+                assert.ok(read(uart) & 32, label);
+                assert.equal(read(uart + 4), rx[i], label);
+                assert.equal(m.spiPushRx(rx[i]), 0);
+                write(spi + 0x0c, tx[i]);
+                assert.equal(m.spiPopTx(), tx[i], label);
+                assert.ok(read(spi + 8) & 1, label);
+                assert.equal(read(spi + 0x0c), rx[i], label);
+            }
+            assert.equal(read(uart) & 32, 0, label);
+            assert.equal(read(spi + 8) & 1, 0, label);
+
+            assert.equal(m.i2cSetSlaveResponse(address, rx), 0);
+            write(i2c, 0x101);
+            write(i2c + 0x10, address << 1);
+            assert.equal(read(i2c + 0x14) & 2, 2, label);
+            assert.equal(read(i2c + 0x18) & 7, 7, label);
+            for (const byte of tx) {
+                write(i2c + 0x10, byte);
+                assert.equal(m.i2cPopTx(), byte, label);
+            }
+            write(i2c, 0x101);
+            write(i2c + 0x10, (address << 1) | 1);
+            assert.equal(read(i2c + 0x14) & 2, 2, label);
+            assert.equal(read(i2c + 0x18) & 7, 3, label);
+            for (const byte of rx) {
+                assert.equal(read(i2c + 0x14) & 64, 64, label);
+                assert.equal(read(i2c + 0x10), byte, label);
+            }
+            write(i2c, 0x201);
+            assert.equal(read(i2c + 0x18) & 7, 0, label);
+        }
+    } finally {
+        m.destroy();
+    }
+});

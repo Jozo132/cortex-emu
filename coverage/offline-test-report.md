@@ -142,7 +142,7 @@ QingKe V2A (RV32EC + Xwchc)
 **Native C.** RV32E registers, CHIPID, flash aliasing, Xwchc and missing boot ROM behavior. [test_riscv.c](../tests/test_riscv.c)
 
 <a id="ch32v003-wasm"></a>
-**WASM.** QingKe V2A ISA, PFIC, peripherals, flash aliasing and snapshot cases. [ch32v003.test.cjs](../tests/ch32v003.test.cjs)
+**WASM.** QingKe V2A ISA, PFIC, flash aliasing, snapshots, and seeded timer AF, ADC timing and serial cases. [ch32v003.test.cjs](../tests/ch32v003.test.cjs)
 
 <a id="ch32v307vct6"></a>
 ### WCH CH32V307VCT6

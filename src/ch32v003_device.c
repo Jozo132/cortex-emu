@@ -126,7 +126,7 @@ void ch32v003_device_init(ch32v003_device_t *hw, uint32_t package_variant, uint3
 void ch32v003_device_reset(ch32v003_device_t *hw, uint32_t reset_flags) {
     /* Preserve flash, boot_rom, opt_bytes, package_variant, boot_mode, external pin/ADC stimuli */
     hw->rcc_ctlr = 0x00000083u;  /* HSION=1, HSIRDY=1, HSITRIM=0x10 */
-    hw->rcc_cfgr0 = 0x00000050u; /* HPRE=0x5 (/3 -> 8 MHz default SYSCLK from 24 MHz HSI) */
+    hw->rcc_cfgr0 = 0x00000020u; /* HPRE=2: 24 MHz HSI divided by 3. */
     hw->rcc_intr = 0u;
     hw->rcc_apb2prstr = 0u;
     hw->rcc_apb1prstr = 0u;
@@ -255,6 +255,47 @@ static void ch32_trigger_system_reset(ch32v003_device_t *hw, uint32_t reset_flag
 
 /* ── GPIO + EXTI ──────────────────────────────────────────────────────── */
 
+/* Timer output routes, indexed by AFIO remap and output bit. Port order is A, C, D. */
+#define PA(n) (n)
+#define PC(n) (8u + (n))
+#define PD(n) (16u + (n))
+static const uint8_t tim1_output_pads[4][7] = {
+    {PD(2), PA(1), PC(3), PC(4), PD(0), PA(2), PD(1)},
+    {PC(6), PC(7), PC(0), PD(3), PC(3), PC(4), PD(1)},
+    {PD(2), PA(1), PC(3), PC(4), PD(0), PA(2), PD(1)},
+    {PC(4), PC(7), PC(5), PD(4), PC(3), PD(2), PC(6)},
+};
+static const uint8_t tim2_output_pads[4][4] = {
+    {PD(4), PD(3), PC(0), PD(7)},
+    {PC(5), PC(2), PD(2), PC(1)},
+    {PC(1), PD(3), PC(0), PD(7)},
+    {PC(1), PC(7), PD(6), PD(5)},
+};
+#undef PA
+#undef PC
+#undef PD
+
+static int ch32_timer_pad_level(const ch32v003_device_t *hw, unsigned pad) {
+    for (unsigned index = 0u; index < 2u; ++index) {
+        const ch32v003_tim_t *timer = &hw->tim[index];
+        const int advanced = index == 0u;
+        const uint32_t clock_enable = advanced ? hw->rcc_apb2pcenr & (1u << 11) : hw->rcc_apb1pcenr & 1u;
+        if (!clock_enable || (advanced && !(timer->bdtr & (1u << 15)))) continue;
+        const unsigned remap = (hw->afio_pcfr1 >> (advanced ? 6u : 8u)) & 3u;
+        const uint8_t *pads = advanced ? tim1_output_pads[remap] : tim2_output_pads[remap];
+        for (unsigned output = 0u; output < (advanced ? 7u : 4u); ++output) {
+            if (pads[output] != pad) continue;
+            const unsigned channel = output & 3u;
+            if (advanced && output == 0u && (hw->afio_pcfr1 & (1u << 23))) continue; /* CH1 mapped to LSI */
+            const unsigned enable_bit = channel * 4u + (output < 4u ? 0u : 2u);
+            const uint32_t control = channel < 2u ? timer->chctlr1 : timer->chctlr2;
+            if ((control >> ((channel & 1u) * 8u)) & 3u) continue; /* input capture */
+            if (timer->ccer & (1u << enable_bit)) return (timer->out_levels >> output) & 1u;
+        }
+    }
+    return -1;
+}
+
 uint32_t ch32v003_gpio_read_indr(const ch32v003_device_t *hw, unsigned port_idx) {
     const ch32v003_gpio_t *g = &hw->gpio[port_idx];
     uint32_t indr = 0u;
@@ -266,11 +307,9 @@ uint32_t ch32v003_gpio_read_indr(const ch32v003_device_t *hw, unsigned port_idx)
         uint32_t cnf = (cfg >> 2) & 3u;
         int lvl = 0;
         if (mode != 0u) {
-            /* Output mode (push-pull or open-drain) */
-            if ((cnf & 1u) && (g->outdr & bit) && (g->ext_mask & bit))
-                lvl = (g->ext_levels & bit) != 0u;
-            else
-                lvl = (g->outdr & bit) != 0u;
+            lvl = (cnf & 2u) ? ch32_timer_pad_level(hw, port_idx * 8u + pin) : -1;
+            if (lvl < 0) lvl = (g->outdr & bit) != 0u;
+            if ((cnf & 1u) && lvl && (g->ext_mask & bit)) lvl = (g->ext_levels & bit) != 0u;
         } else if (g->ext_mask & bit) {
             lvl = (g->ext_levels & bit) != 0u;
         } else if (cnf == 2u) {
@@ -434,6 +473,17 @@ static unsigned ch32_adc_regular_ch(const ch32v003_device_t *hw, unsigned seq_po
     return (hw->adc_rsqr[0] >> ((seq_pos - 12u) * 5u)) & 0x1Fu;
 }
 
+static uint32_t ch32_adc_regular_ticks(const ch32v003_device_t *hw) {
+    static const uint16_t sample_cycles[8] = {3, 9, 15, 30, 43, 57, 73, 241};
+    const unsigned prescaler = (hw->rcc_cfgr0 >> 11) & 31u;
+    const unsigned base_divisor = 2u * ((prescaler >> 3u) + 1u);
+    const unsigned selector = prescaler & 7u;
+    const unsigned divisor = selector < 4u ? base_divisor : base_divisor << (selector - 3u);
+    const unsigned channel = ch32_adc_regular_ch(hw, hw->adc_seq_idx);
+    const unsigned sample = channel < 10u ? (hw->adc_samptr2 >> (3u * channel)) & 7u : 0u;
+    return (sample_cycles[sample] + 11u) * divisor;
+}
+
 static void ch32_adc_complete_conversion(ch32v003_device_t *hw) {
     unsigned seq_len = ((hw->adc_rsqr[0] >> 20) & 0xFu) + 1u;
     int scan = (hw->adc_ctlr1 & (1u << 8)) != 0u;
@@ -452,14 +502,14 @@ static void ch32_adc_complete_conversion(ch32v003_device_t *hw) {
         if (hw->adc_seq_idx >= seq_len) {
             hw->adc_seq_idx = 0u;
             if (hw->adc_ctlr2 & (1u << 1))
-                hw->adc_conv_ticks = 14u;
+                hw->adc_conv_ticks = ch32_adc_regular_ticks(hw);
             else
                 hw->adc_statr &= ~(1u << 4); /* STRT */
         } else {
-            hw->adc_conv_ticks = 14u;
+            hw->adc_conv_ticks = ch32_adc_regular_ticks(hw);
         }
     } else if (hw->adc_ctlr2 & (1u << 1)) {
-        hw->adc_conv_ticks = 14u;
+        hw->adc_conv_ticks = ch32_adc_regular_ticks(hw);
     } else {
         hw->adc_statr &= ~(1u << 4);
     }
@@ -1247,11 +1297,14 @@ static emu_result_t ch32_access_periph(ch32v003_device_t *hw, emu_access_t op, u
                 int was_on = (hw->adc_ctlr2 & 1u) != 0u;
                 /* RSTCAL (bit 3) and CAL (bit 2) self-clear immediately */
                 hw->adc_ctlr2 = wv & ~((1u << 2) | (1u << 3) | (1u << 21) | (1u << 22));
-                if ((wv & (1u << 22)) || (was_on && (wv & 1u) && !(wv & (1u << 20)))) {
+                if (!(wv & 1u)) {
+                    hw->adc_conv_ticks = 0u;
+                    hw->adc_statr &= ~(1u << 4);
+                } else if (!(wv & ((1u << 2) | (1u << 3))) && ((wv & (1u << 22)) || (was_on && !(wv & (1u << 20))))) {
                     /* SWSTART or second ADON write starts conversion */
                     hw->adc_statr |= (1u << 4);
                     hw->adc_seq_idx = 0u;
-                    hw->adc_conv_ticks = 14u;
+                    hw->adc_conv_ticks = ch32_adc_regular_ticks(hw);
                 }
                 if (wv & (1u << 21)) { /* JSWSTART: injected conversion */
                     unsigned jlen = ((hw->adc_isqr >> 20) & 3u) + 1u;

@@ -597,7 +597,7 @@
         },
         "wasm": {
           "suite": "tests/ch32v003.test.cjs",
-          "scope": "QingKe V2A ISA, PFIC, peripherals, flash aliasing and snapshot cases",
+          "scope": "QingKe V2A ISA, PFIC, flash aliasing, snapshots, and seeded timer AF, ADC timing and serial cases",
           "label": "Device cases"
         }
       },
@@ -613,6 +613,14 @@
         "partial": 0,
         "unimplemented": 0,
         "ready": 21
+      },
+      "alternateFunctionInventory": {
+        "total": 97,
+        "verified": 0,
+        "implemented": 44,
+        "partial": 0,
+        "unimplemented": 53,
+        "ready": 44
       },
       "timingCalibration": "datasheet-estimated",
       "siliconQualification": "partial",

@@ -99,7 +99,13 @@ test('every architecture shares one device table with auditable AF and gap count
     const groups = require('../coverage/xtensa-instructions.json').instructionGroups;
     assert.equal(esp8266.cpuInventory.total, groups.filter(group => group.lx106 !== 'unsupported_traps').length);
     assert.match(output, /ESP8266.*instruction groups.*\| 4\/10 \| — \| 6 \|.*Recorded cases/);
-    assert.match(output, /CH32V003.*configured extensions.*\| 21\/21 \| — \| 0 \|/);
+    const ch32 = matrix.devices.find(device => device.id === 'ch32v003');
+    const routes = require('../coverage/ch32v003-matrix.json').alternateFunctions;
+    assert.equal(new Set(routes.map(route => `${route.peripheral}/${route.signal}/${route.remap}`)).size, routes.length);
+    const {ready, total} = ch32.alternateFunctionInventory;
+    assert.equal(total, routes.length);
+    assert.equal(ready, routes.filter(route => route.status === 'implemented').length);
+    assert.ok(output.split('\n').some(row => row.includes('CH32V003') && row.includes(`| 21/21 | ${ready}/${total} | 0 |`)));
     assert.match(output, /RP2350.*configured extensions.*\| — \| — \| — \|/);
 
     matrix.devices.push({...esp8266, id: 'new-xtensa', name: 'New Xtensa', alternateFunctionInventory: {ready:1, total:2}});
