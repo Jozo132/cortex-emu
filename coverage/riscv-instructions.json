@@ -40,7 +40,7 @@
       "vtfChannels": 2,
       "pipelineStages": 2,
       "timingCalibration": "datasheet-estimated",
-      "siliconQualification": "offline-verified-pending-physical-probe"
+      "siliconQualification": "partial"
     },
     "qingke-v4f": {
       "modelId": 4,

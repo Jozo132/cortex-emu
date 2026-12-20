@@ -145,6 +145,13 @@
     },
     {
       "id": "rp2350-rv",
+      "name": "RP2350 (Hazard3)",
+      "cpuInventory": {
+        "unit": "configured extensions",
+        "ready": 18
+      },
+      "offlineSuite": "tests/riscv-rp2350.test.cjs",
+      "siliconQualification": "offline-verified-pending-physical-probe",
       "architecture": "riscv32",
       "core": "Hazard3 RV32IMAC + Zba/Zbb/Zbs/Zbkb/Zcb/Zcmp/Xh3bextm (dual-core)",
       "inventory": "coverage/riscv-instructions.json",
@@ -155,6 +162,11 @@
     {
       "id": "ch32v003",
       "name": "WCH CH32V003",
+      "cpuInventory": {
+        "unit": "configured extensions",
+        "ready": 5
+      },
+      "offlineSuite": "tests/ch32v003.test.cjs",
       "architecture": "riscv32",
       "core": "QingKe V2A (RV32EC + Xwchc)",
       "inventory": "coverage/ch32v003-matrix.json",
@@ -180,6 +192,21 @@
     },
     {
       "id": "ch32v307vct6",
+      "name": "WCH CH32V307VCT6",
+      "cpuInventory": {
+        "unit": "configured extensions",
+        "ready": 9
+      },
+      "offlineSuite": "tests/ch32v307.test.cjs",
+      "peripheralInventory": {
+        "total": 25,
+        "verified": 0,
+        "implemented": 15,
+        "partial": 10,
+        "unimplemented": 0,
+        "ready": 15
+      },
+      "siliconQualification": "offline-verified-pending-physical-probe",
       "architecture": "riscv32",
       "core": "QingKe V4F (RV32IMACF + Xwchc)",
       "inventory": "coverage/ch32v307-matrix.json",
@@ -189,6 +216,21 @@
     },
     {
       "id": "esp32c3",
+      "name": "Espressif ESP32-C3",
+      "cpuInventory": {
+        "unit": "configured extensions",
+        "ready": 7
+      },
+      "offlineSuite": "tests/esp32c3.test.cjs",
+      "peripheralInventory": {
+        "total": 29,
+        "verified": 0,
+        "implemented": 20,
+        "partial": 8,
+        "unimplemented": 1,
+        "ready": 20
+      },
+      "siliconQualification": "offline-verified-pending-physical-probe",
       "architecture": "riscv32",
       "core": "ESP32-C3 (RV32IMC + Zicsr + Zifencei + PMP + INTC)",
       "inventory": "coverage/esp32c3-matrix.json",
@@ -198,6 +240,27 @@
     },
     {
       "id": "esp8266",
+      "name": "Espressif ESP8266EX",
+      "cpuInventory": {
+        "unit": "instruction groups",
+        "total": 8,
+        "verified": 0,
+        "implemented": 5,
+        "partial": 3,
+        "unimplemented": 0,
+        "ready": 5
+      },
+      "offlineSuite": "tests/esp8266.test.cjs",
+      "peripheralInventory": {
+        "total": 11,
+        "verified": 0,
+        "implemented": 4,
+        "partial": 5,
+        "unimplemented": 0,
+        "virtual_interface_not_rf": null,
+        "absent": null,
+        "ready": 4
+      },
       "architecture": "xtensa",
       "core": "Xtensa LX106 (CALL0 ABI, 16 ARs)",
       "inventory": "coverage/esp8266-matrix.json",
@@ -207,6 +270,27 @@
     },
     {
       "id": "esp32",
+      "name": "Espressif ESP32 (Original)",
+      "cpuInventory": {
+        "unit": "instruction groups",
+        "total": 13,
+        "verified": 0,
+        "implemented": 13,
+        "partial": 0,
+        "unimplemented": 0,
+        "ready": 13
+      },
+      "offlineSuite": "tests/esp32.test.cjs",
+      "peripheralInventory": {
+        "total": 12,
+        "verified": 0,
+        "implemented": 9,
+        "partial": 1,
+        "unimplemented": 0,
+        "virtual_interface_not_rf": null,
+        "absent": null,
+        "ready": 9
+      },
       "architecture": "xtensa",
       "core": "Single/Dual-Core Xtensa LX6 (Windowed ABI, 64 ARs, FPU, MAC16, S32C1I)",
       "inventory": "coverage/esp32-matrix.json",

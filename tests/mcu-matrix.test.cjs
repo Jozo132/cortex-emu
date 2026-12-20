@@ -81,3 +81,26 @@ test('CH32V003 bench measurements appear in the generated unified inventory and 
     assert.ok(generated.includes(inventory.benchQualification.timingEvidence));
     assert.equal(updateReadmeMatrix(generated, matrix), generated);
 });
+
+test('all non-Cortex device profiles render with their own inventory units', () => {
+    const {buildUnifiedMatrix, renderNonCortexDevices} = require('../scripts/unified-matrix.cjs');
+    const matrix = buildUnifiedMatrix();
+    const devices = matrix.devices.filter(device => device.architecture !== 'cortex-m');
+    const output = renderNonCortexDevices(matrix, 'pinned/');
+    assert.equal(output.split('\n').length - 2, devices.length);
+    for (const device of devices) {
+        assert.ok(output.includes(`[${device.name}](pinned/${device.inventory})`));
+        assert.ok(output.includes(`[Suite](pinned/${device.offlineSuite})`));
+    }
+
+    const esp8266 = devices.find(device => device.id === 'esp8266');
+    const inventory = require('../coverage/esp8266-matrix.json');
+    assert.equal(esp8266.peripheralInventory.total, inventory.peripherals.length);
+    const groups = require('../coverage/xtensa-instructions.json').instructionGroups;
+    assert.equal(esp8266.cpuInventory.total, groups.filter(group => group.lx106 !== 'unsupported_traps').length);
+    assert.match(output, /ESP8266.*instruction groups.*Unrecorded/);
+    assert.match(output, /RP2350.*configured extensions.*Inventory unavailable/);
+
+    matrix.devices.push({...esp8266, id: 'new-xtensa', name: 'New Xtensa'});
+    assert.match(renderNonCortexDevices(matrix), /New Xtensa.*Unrecorded/);
+});

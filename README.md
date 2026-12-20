@@ -101,13 +101,22 @@ Regenerate with `node scripts/mcu-matrix.cjs --generate`.
 
 <!-- unified-support:start -->
 
+### RISC-V and Xtensa device coverage
+
 [Unified support matrix](coverage/unified-support-matrix.json) · 3 architectures and 18 device profiles
 
-Peripheral counts track inventory entries marked `implemented` or `verified`. Silicon agreement and timing refer to the recorded bench cases.
+Peripheral fractions count listed blocks marked `implemented` or `verified`. RISC-V CPU counts are configured extensions. Xtensa fractions count implemented or verified instruction groups among the groups applicable to each variant.
 
-| Target | Core | Peripheral blocks | Offline tests | Silicon agreement | Timing evidence |
-| --- | --- | ---: | --- | --- | --- |
-| [WCH CH32V003](coverage/ch32v003-matrix.json) | QingKe V2A (RV32EC + Xwchc) | 21/21 | [Suite](tests/ch32v003.test.cjs) | Same-image GPIO readback, software EXTI/PFIC, SRAM DMA and I²C configuration. [Report](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) | Measured CPU, GPIO and PWM timing. Branch loop 512 vs. 384 HCLK ticks and SRAM-load loop 768 vs. 512 (silicon vs. emulator). |
+| Target | Architecture | Core | CPU inventory | Peripheral blocks | Offline tests | Silicon agreement | Model timing |
+| --- | --- | --- | ---: | ---: | --- | --- | --- |
+| [RP2350 (Hazard3)](coverage/riscv-instructions.json) | riscv32 | Hazard3 RV32IMAC + Zba/Zbb/Zbs/Zbkb/Zcb/Zcmp/Xh3bextm (dual-core) | [18 configured extensions](coverage/riscv-instructions.json) | Inventory unavailable | [Suite](tests/riscv-rp2350.test.cjs) | Unrecorded | datasheet-estimated |
+| [WCH CH32V003](coverage/ch32v003-matrix.json) | riscv32 | QingKe V2A (RV32EC + Xwchc) | [5 configured extensions](coverage/riscv-instructions.json) | 21/21 | [Suite](tests/ch32v003.test.cjs) | [Partial comparison](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) | datasheet-estimated |
+| [WCH CH32V307VCT6](coverage/ch32v307-matrix.json) | riscv32 | QingKe V4F (RV32IMACF + Xwchc) | [9 configured extensions](coverage/riscv-instructions.json) | 15/25 | [Suite](tests/ch32v307.test.cjs) | Unrecorded | datasheet-estimated |
+| [Espressif ESP32-C3](coverage/esp32c3-matrix.json) | riscv32 | ESP32-C3 (RV32IMC + Zicsr + Zifencei + PMP + INTC) | [7 configured extensions](coverage/riscv-instructions.json) | 20/29 | [Suite](tests/esp32c3.test.cjs) | Unrecorded | datasheet-estimated |
+| [Espressif ESP8266EX](coverage/esp8266-matrix.json) | xtensa | Xtensa LX106 (CALL0 ABI, 16 ARs) | [5/8 instruction groups](coverage/xtensa-instructions.json) | 4/11 | [Suite](tests/esp8266.test.cjs) | Unrecorded | datasheet-estimated |
+| [Espressif ESP32 (Original)](coverage/esp32-matrix.json) | xtensa | Single/Dual-Core Xtensa LX6 (Windowed ABI, 64 ARs, FPU, MAC16, S32C1I) | [13/13 instruction groups](coverage/xtensa-instructions.json) | 9/12 | [Suite](tests/esp32.test.cjs) | Unrecorded | datasheet-estimated |
+
+**WCH CH32V003 silicon comparison.** Same-image GPIO readback, software EXTI/PFIC, SRAM DMA and I²C configuration. Measured CPU, GPIO and PWM timing. Branch loop 512 vs. 384 HCLK ticks and SRAM-load loop 768 vs. 512 (silicon vs. emulator). [Report](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md)
 
 Regenerate with `node scripts/unified-matrix.cjs --generate`.
 
