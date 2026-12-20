@@ -90,7 +90,9 @@ test('every architecture shares one device table with auditable AF and gap count
     assert.equal(output.match(/\| Target \| Architecture \| Core \| CPU features \| Peripherals \| AF routes \| Peripheral gaps \|/g).length, 1);
     for (const device of matrix.devices) {
         assert.ok(output.includes(`[${device.name}](pinned/${device.inventory})`));
-        if (device.offlineSuite) assert.ok(output.includes(`(pinned/coverage/offline-test-report.md#${device.id})`));
+        for (const [backend, coverage] of Object.entries(device.offlineTests)) {
+            if (coverage) assert.ok(output.includes(`(pinned/coverage/offline-test-report.md#${device.id}-${backend})`));
+        }
     }
 
     const esp8266 = matrix.devices.find(device => device.id === 'esp8266');
@@ -111,10 +113,15 @@ test('every architecture and target has linked offline coverage with honest smok
     const overview = renderDeviceCoverage(matrix);
     for (const device of matrix.devices) {
         assert.ok(report.includes(`<a id="${device.id}"></a>`));
-        assert.ok(overview.includes(`coverage/offline-test-report.md#${device.id}`));
+        assert.ok(overview.includes(`coverage/offline-test-report.md#${device.id}-native-c`));
+        assert.ok(report.includes(`<a id="${device.id}-wasm"></a>`));
     }
     for (const architecture of matrix.architectures) assert.ok(report.includes(`## ${architecture.id}\n`));
-    assert.match(report, /STM32G431CB\n\nProfile selection and inventory checks/);
-    assert.match(report, /STM32F401RC\n\nSYSCFG and EXTI cases/);
-    assert.match(overview, /STM32C011F6.*\[Native\]/);
+    assert.match(report, /STM32G431CB\n\n<a id="stm32g431cb-native-c"><\/a>\n\*\*Native C\.\*\* Profile selection and inventory checks/);
+    assert.match(report, /\*\*Native C\.\*\* SYSCFG and EXTI cases/);
+    assert.match(overview, /\| Native C \| WASM \| Silicon agreement \|/);
+    assert.match(overview, /STM32C011F6.*#stm32c011-native-c\).*#stm32c011-wasm\)/);
+    assert.match(overview, /STM32H743VIT6.*#stm32h743vit6-native-c\) \| — \|/);
+    assert.match(overview, /CH32V003.*\| riscv32 \| QingKe V2A \|/);
+    assert.match(overview, /ESP32 \(Original\).*\| xtensa \| LX6 \|.*Core cases.*Device cases/);
 });

@@ -14,7 +14,7 @@ const REPORT = path.join(COV, 'offline-test-report.md');
 const cortexOfflineScopes = {
     stm32c011: 'RTC, GPIO, power, SPI, USART and bus timing cases',
     stm32f103c8: 'Timer output, ADC, GPIO, RTC and backup-register cases',
-    stm32f401rc: 'SYSCFG and EXTI cases. WASM regressions cover selected FPU, DMA, CRC, SPI, UART and timer modes',
+    stm32f401rc: 'SYSCFG and EXTI cases',
     mm32f0010: 'Device-specific native peripheral and timing cases',
     rp2350a: 'Dual-core startup, flash fetch, watchdog, PIO/DMA and timer alarm cases',
     stm32h743vit6: 'Clock and power readiness, GPIO readback and IRQ dispatch',
@@ -24,6 +24,22 @@ const cortexOfflineScopes = {
     stm32n657x0: 'CPUID, clock and power readiness, GPIO readback and IRQ dispatch',
     ra8m1: 'CPUID, protected clocks, ICU, GPIO, SCI status and IRQ dispatch',
 };
+
+const cortexWasmTests = {
+    stm32c011: deviceCases('scripts/test.js', 'Clock, flash, ADC and DMA register behavior'),
+    stm32f103c8: deviceCases('tests/regression.test.cjs', 'Device selection, DMA profile isolation and pin-serial USART cases'),
+    stm32f401rc: deviceCases('tests/regression.test.cjs', 'Selected FPU, DMA, CRC, SPI, UART and timer modes'),
+    mm32f0010: deviceCases('scripts/test.js', 'Clock and IRQ behavior, TIM14 and instruction trace parity'),
+};
+const testBackends = {'native-c': 'Native C', wasm: 'WASM'};
+
+function deviceCases(suite, scope) {
+    return {suite, scope, label: 'Device cases'};
+}
+
+function coreCases(suite, scope) {
+    return {suite, scope, label: 'Core cases'};
+}
 
 function readJson(file) {
     return JSON.parse(fs.readFileSync(path.join(COV, file), 'utf8'));
@@ -112,9 +128,12 @@ function buildUnifiedMatrix() {
                 architecture: 'cortex-m',
                 core: m.core || m.coreEnum,
                 cpuInventory: summarize(m.cpuFeatures),
-                offlineSuite: 'tests/test_basic.c',
-                offlineScope: cortexOfflineScopes[m.id] ?? 'Profile selection and inventory checks',
-                offlineAdditional: m.id === 'stm32f401rc' ? 'tests/regression.test.cjs' : undefined,
+                offlineTests: {
+                    'native-c': cortexOfflineScopes[m.id] ?
+                        deviceCases('tests/test_basic.c', cortexOfflineScopes[m.id]) :
+                        {suite: 'tests/test_basic.c', scope: 'Profile selection and inventory checks', label: 'Profile checks'},
+                    wasm: cortexWasmTests[m.id],
+                },
                 ...deviceInventories(m),
                 inventory: 'coverage/mcu-matrix.json',
                 peripheralStatus: m.status || 'implemented',
@@ -127,11 +146,14 @@ function buildUnifiedMatrix() {
                 id: 'rp2350-rv',
                 name: 'RP2350 (Hazard3)',
                 cpuInventory: riscvCpu('hazard3'),
-                offlineSuite: 'tests/riscv-rp2350.test.cjs',
-                offlineScope: 'Hazard3 execution, ELF/UF2 boot, peripherals and dual-core synchronization',
+                offlineTests: {
+                    'native-c': coreCases('tests/test_riscv.c', 'Hazard3 instruction execution, atomics and interrupt handling'),
+                    wasm: deviceCases('tests/riscv-rp2350.test.cjs', 'Hazard3 execution, ELF/UF2 boot, peripherals and dual-core synchronization'),
+                },
                 siliconQualification: riscvInsns.processorModels.hazard3.siliconQualification,
                 architecture: 'riscv32',
-                core: 'Hazard3 RV32IMAC + Zba/Zbb/Zbs/Zbkb/Zcb/Zcmp/Xh3bextm (dual-core)',
+                core: 'Hazard3',
+                coreDetails: 'Hazard3 RV32IMAC + Zba/Zbb/Zbs/Zbkb/Zcb/Zcmp/Xh3bextm (dual-core)',
                 inventory: 'coverage/riscv-instructions.json',
                 peripheralStatus: 'implemented',
                 timingCalibration: 'datasheet-estimated',
@@ -141,10 +163,13 @@ function buildUnifiedMatrix() {
                 id: ch32v003.id,
                 name: ch32v003.name,
                 cpuInventory: riscvCpu(ch32v003.processorModel),
-                offlineSuite: ch32v003.benchQualification.offlineSuite,
-                offlineScope: 'QingKe V2A ISA, PFIC, peripherals, flash aliasing and snapshot cases',
+                offlineTests: {
+                    'native-c': deviceCases('tests/test_riscv.c', 'RV32E registers, CHIPID, flash aliasing, Xwchc and missing boot ROM behavior'),
+                    wasm: deviceCases(ch32v003.benchQualification.offlineSuite, 'QingKe V2A ISA, PFIC, peripherals, flash aliasing and snapshot cases'),
+                },
                 architecture: ch32v003.architecture,
-                core: 'QingKe V2A (RV32EC + Xwchc)',
+                core: 'QingKe V2A',
+                coreDetails: 'QingKe V2A (RV32EC + Xwchc)',
                 inventory: 'coverage/ch32v003-matrix.json',
                 peripheralStatus: 'implemented',
                 ...deviceInventories(ch32v003),
@@ -157,12 +182,15 @@ function buildUnifiedMatrix() {
                 id: ch32v307.id,
                 name: ch32v307.name,
                 cpuInventory: riscvCpu(ch32v307.processorModel),
-                offlineSuite: 'tests/ch32v307.test.cjs',
-                offlineScope: 'QingKe V4F execution and device peripheral cases',
+                offlineTests: {
+                    'native-c': deviceCases('tests/test_riscv.c', 'Register file, CHIPID, illegal instruction handling and unmapped access faults'),
+                    wasm: deviceCases('tests/ch32v307.test.cjs', 'QingKe V4F execution and device peripheral cases'),
+                },
                 ...deviceInventories(ch32v307),
                 siliconQualification: ch32v307.siliconQualification,
                 architecture: 'riscv32',
-                core: ch32v307.core || 'QingKe V4F (RV32IMACF + Xwchc)',
+                core: 'QingKe V4F',
+                coreDetails: ch32v307.core || 'QingKe V4F (RV32IMACF + Xwchc)',
                 inventory: 'coverage/ch32v307-matrix.json',
                 peripheralStatus: 'implemented-with-partial-hs-bus',
                 timingCalibration: 'datasheet-estimated',
@@ -172,12 +200,15 @@ function buildUnifiedMatrix() {
                 id: esp32c3.id,
                 name: esp32c3.name,
                 cpuInventory: riscvCpu(esp32c3.processorModel),
-                offlineSuite: 'tests/esp32c3.test.cjs',
-                offlineScope: 'RISC-V execution, peripheral state and image loading',
+                offlineTests: {
+                    'native-c': deviceCases('tests/test_riscv.c', 'IRAM and DRAM aliasing, missing ROM and unmapped access faults'),
+                    wasm: deviceCases('tests/esp32c3.test.cjs', 'RISC-V execution, peripheral state and image loading'),
+                },
                 ...deviceInventories(esp32c3),
                 siliconQualification: esp32c3.siliconQualification,
                 architecture: 'riscv32',
-                core: esp32c3.core || 'ESP32-C3 (RV32IMC + Zicsr + Zifencei + PMP + INTC)',
+                core: 'RV32IMC',
+                coreDetails: esp32c3.core || 'ESP32-C3 (RV32IMC + Zicsr + Zifencei + PMP + INTC)',
                 inventory: 'coverage/esp32c3-matrix.json',
                 peripheralStatus: 'implemented-rsa-aes-sha-hmac-ds-unimplemented',
                 timingCalibration: 'datasheet-estimated',
@@ -187,12 +218,15 @@ function buildUnifiedMatrix() {
                 id: esp8266.mcu,
                 name: esp8266.family,
                 cpuInventory: xtensaCpu('lx106'),
-                offlineSuite: 'tests/esp8266.test.cjs',
-                offlineScope: 'LX106 execution, ROM boot and virtual peripheral cases',
+                offlineTests: {
+                    'native-c': coreCases('tests/test_xtensa.c', 'LX106 instruction density, feature gating and region protection'),
+                    wasm: deviceCases('tests/esp8266.test.cjs', 'LX106 execution, ROM boot and virtual peripheral cases'),
+                },
                 siliconEvidence: 'docs/esp8266-iq-estimator.md#silicon-evidence',
                 ...deviceInventories(esp8266),
                 architecture: 'xtensa',
-                core: esp8266.core,
+                core: 'LX106',
+                coreDetails: esp8266.core,
                 inventory: 'coverage/esp8266-matrix.json',
                 peripheralStatus: 'implemented-with-virtual-wifi-no-rf',
                 timingCalibration: 'datasheet-estimated',
@@ -202,11 +236,14 @@ function buildUnifiedMatrix() {
                 id: esp32.mcu,
                 name: esp32.family,
                 cpuInventory: xtensaCpu('lx6'),
-                offlineSuite: 'tests/esp32.test.cjs',
-                offlineScope: 'LX6 execution, boot, peripheral and multicore cases',
+                offlineTests: {
+                    'native-c': coreCases('tests/test_xtensa.c', 'LX6 register windows, loops, floating point and atomic operations'),
+                    wasm: deviceCases('tests/esp32.test.cjs', 'LX6 execution, boot, peripheral and multicore cases'),
+                },
                 ...deviceInventories(esp32),
                 architecture: 'xtensa',
-                core: esp32.core,
+                core: 'LX6',
+                coreDetails: esp32.core,
                 inventory: 'coverage/esp32-matrix.json',
                 peripheralStatus: 'implemented-rsa-aes-sha-ledc-mcpwm-rmt-pcnt-i2c-virtual-wifi',
                 timingCalibration: 'datasheet-estimated',
@@ -232,16 +269,23 @@ function replaceReadmeBlock(readme, readmeStart, readmeEnd, body) {
     return readme.slice(0, start + readmeStart.length) + block.replaceAll('\n', newline) + readme.slice(end);
 }
 
+function offlineTestLink(device, backend, linkBase = '', label) {
+    const coverage = device.offlineTests?.[backend];
+    return coverage ? `[${label ?? coverage.label}](${linkBase}coverage/offline-test-report.md#${device.id}-${backend})` : '—';
+}
+
 function renderDeviceCoverage(matrix, linkBase = '') {
     assert.equal(matrix.schemaVersion, 1);
     assert.equal(new Set(matrix.devices.map(device => device.id)).size, matrix.devices.length, 'Duplicate device in unified inventory');
     const architectures = new Map(matrix.architectures.map(architecture => [architecture.id, architecture]));
     const fraction = inventory => inventory ? `${inventory.ready}/${inventory.total}` : '—';
     const lines = [
-        'Fractions count applicable inventory entries marked `implemented` or `verified`. Peripheral gaps count partial or unimplemented entries, including virtual interfaces with limited coverage. RISC-V CPU features count configured extensions. Xtensa CPU features count applicable instruction groups. A dash marks an unlisted inventory or evidence link.',
+        'Fractions count applicable inventory entries marked `implemented` or `verified`. Peripheral gaps count partial or unimplemented entries, including virtual interfaces with limited coverage. RISC-V CPU features count configured extensions. Xtensa CPU features count applicable instruction groups.',
         '',
-        '| Target | Architecture | Core | CPU features | Peripherals | AF routes | Peripheral gaps | Offline tests | Silicon agreement | Model timing |',
-        '| --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- |',
+        '**Native C** and **WASM** link to offline scope. **Core cases** exercise the processor model. **Profile checks** exercise device selection and inventory. **Device cases** exercise target behavior. **Silicon agreement** links to physical observations. A dash marks an unlisted inventory or evidence link.',
+        '',
+        '| Target | Architecture | Core | CPU features | Peripherals | AF routes | Peripheral gaps | Native C | WASM | Silicon agreement | Model timing |',
+        '| --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- | --- |',
     ];
     for (const device of matrix.devices) {
         const architecture = architectures.get(device.architecture);
@@ -251,13 +295,12 @@ function renderDeviceCoverage(matrix, linkBase = '') {
             `[${cpuCount} ${cpu.unit}](${linkBase}${architecture.instructionInventory})` : fraction(cpu);
         const core = device.core.replace(/^CORTEX_EMU_CORE_/, '').replace('PLUS', '+');
         const gaps = peripheral ? peripheral.partial + peripheral.unimplemented : '—';
-        const offline = device.offlineSuite ?
-            `[${device.architecture === 'cortex-m' ? 'Native' : 'Suite'}](${linkBase}coverage/offline-test-report.md#${device.id})` : '—';
+        const offline = Object.keys(testBackends).map(backend => offlineTestLink(device, backend, linkBase));
         const silicon = bench ? `[Partial comparison](${bench.report})`
             : device.siliconEvidence ? `[Recorded cases](${linkBase}${device.siliconEvidence})` : '—';
         const name = device.name.replaceAll('|', '&#124;');
         lines.push(`| [${name}](${linkBase}${device.inventory}) | ${device.architecture} | ${core} | ` +
-            `${cpuCell} | ${fraction(peripheral)} | ${fraction(device.alternateFunctionInventory)} | ${gaps} | ${offline} | ${silicon} | ${device.timingCalibration} |`);
+            `${cpuCell} | ${fraction(peripheral)} | ${fraction(device.alternateFunctionInventory)} | ${gaps} | ${offline.join(' | ')} | ${silicon} | ${device.timingCalibration} |`);
     }
     return lines.join('\n');
 }
@@ -279,14 +322,14 @@ function updateReadmeMatrix(readme, matrix) {
 
 function renderOfflineReport(matrix) {
     const source = file => {
-        assert(file.startsWith('tests/') && fs.existsSync(path.join(ROOT, file)), `Missing offline suite: ${file}`);
+        assert(/^(tests|scripts)\//.test(file) && fs.existsSync(path.join(ROOT, file)), `Missing offline suite: ${file}`);
         return `[${path.basename(file)}](../${file})`;
     };
     const lines = [
         '# Offline test coverage',
         '',
         'Generated by `node scripts/unified-matrix.cjs --generate` from the device and architecture inventories.',
-        'Entries identify suite scope. They record neither a current execution result nor silicon qualification.',
+        'Native C executes the compiled emulator on the host. WASM exercises its WebAssembly build. Entries identify suite scope. Silicon qualification appears separately in the support matrix.',
         '',
         'Build and run native tests with `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure`.',
         'Run the WASM suite with `npm test` from the Cortex-emu root. Compiler-dependent cases require the compiler named in their suite.',
@@ -294,9 +337,13 @@ function renderOfflineReport(matrix) {
     for (const architecture of matrix.architectures) {
         lines.push('', `## ${architecture.id}`, '', `Core suite: ${source(architecture.offlineSuite)}.`);
         for (const device of matrix.devices.filter(device => device.architecture === architecture.id)) {
-            const suites = [device.offlineSuite, device.offlineAdditional].filter(Boolean).map(source);
-            lines.push('', `<a id="${device.id}"></a>`, `### ${device.name}`, '',
-                suites.length ? `${device.offlineScope}. ${suites.join(' · ')}` : 'Offline suite unrecorded.');
+            lines.push('', `<a id="${device.id}"></a>`, `### ${device.name}`);
+            if (device.coreDetails) lines.push('', device.coreDetails);
+            for (const [backend, name] of Object.entries(testBackends)) {
+                const coverage = device.offlineTests?.[backend];
+                lines.push('', `<a id="${device.id}-${backend}"></a>`,
+                    `**${name}.** ${coverage ? `${coverage.scope}. ${source(coverage.suite)}` : 'Device coverage unrecorded.'}`);
+            }
         }
     }
     return lines.join('\n') + '\n';
@@ -323,4 +370,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = {buildUnifiedMatrix, renderDeviceCoverage, renderOfflineReport, updateReadmeMatrix};
+module.exports = {buildUnifiedMatrix, renderDeviceCoverage, offlineTestLink, renderOfflineReport, updateReadmeMatrix};
