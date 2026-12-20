@@ -153,9 +153,9 @@
                 { "id": "TIM1", "base": "0x40012C00", "size": "0x0400", "irqs": [24, 25, 26, 27], "status": "verified", "notes": "Complementary PWM, preload, BDTR, encoder. Seeded PSC/ARR/CCR1 readback and sustained APB2 word timing at divide-by-one and divide-by-four checked on silicon." },
                 { "id": "SPI1", "base": "0x40013000", "size": "0x0400", "irqs": [35], "status": "verified", "notes": "Selected Profile A routes" },
                 { "id": "USART1", "base": "0x40013800", "size": "0x0400", "irqs": [37], "status": "verified", "notes": "TX/RX/SR/BRR" },
-                { "id": "DMA1", "base": "0x40020000", "size": "0x0400", "irqs": [11, 12, 13, 14, 15, 16, 17], "status": "verified", "notes": "8 MHz SRAM mem2mem timing calibrated. 1,536 seeded SRAM copies at 8/16/32-bit width matched Profile A2 silicon. Concurrent CPU SRAM timing and peripheral DMA service remain open." },
+                { "id": "DMA1", "base": "0x40020000", "size": "0x0400", "irqs": [11, 12, 13, 14, 15, 16, 17], "status": "verified", "notes": "8 MHz SRAM mem2mem timing calibrated. 1,536 seeded SRAM copies at 8/16/32-bit width matched Profile A2 silicon. Concurrent SRAM fetch and word-load stalls checked at 8 and 64 MHz. Store contention, mixed traffic and peripheral DMA timing remain partial." },
                 { "id": "RCC", "base": "0x40021000", "size": "0x0400", "irqs": [5], "status": "verified", "notes": "APB1/APB2/AHB gates and clock tree" },
-                { "id": "FLASH", "base": "0x40022000", "size": "0x0400", "irqs": [4], "status": "partial", "notes": "ACR wait states and aligned instruction fetch with and without prefetch checked on silicon; erase/program open" },
+                { "id": "FLASH", "base": "0x40022000", "size": "0x0400", "irqs": [4], "status": "partial", "notes": "ACR wait states, sequential prefetch and aligned/unaligned forward refills checked on silicon; erase/program open" },
                 { "id": "CRC", "base": "0x40023000", "size": "0x0400", "irqs": [], "status": "implemented", "notes": "32-bit CRC unit" }
             ],
             "alternateFunctions": [

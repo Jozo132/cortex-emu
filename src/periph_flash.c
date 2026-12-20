@@ -32,6 +32,7 @@ void emu_flash_reset(cortex_emu_t *emu) {
     emu->flash_fetch_last_pc = 0xFFFFFFFFu;
     emu->flash_fetch_last_word = 0xFFFFFFFFu;
     emu->f103_flash_next_line_ready = 0;
+    emu->f103_flash_busy_lines = 0;
     emu->flash_icache_valid = 0u;
     emu->flash_icache_next = 0u;
     emu->flash_busy_cycles = 0u;
@@ -228,6 +229,7 @@ void emu_flash_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && ((emu->flash_acr ^ val) & 0x17u)) {
             emu->flash_fetch_last_word = UINT32_MAX;
             emu->f103_flash_next_line_ready = 0;
+            emu->f103_flash_busy_lines = 0;
         }
         if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && (val & 0x0800u)) {
             emu->flash_icache_valid = 0u;

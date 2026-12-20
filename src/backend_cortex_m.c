@@ -376,7 +376,7 @@ static void snapshot_word(uint8_t *bytes, size_t *offset, uint32_t *value, int r
 }
 static size_t snapshot(cortex_emu_t *e, uint8_t *bytes, int reading) {
     size_t offset = 0;
-    uint32_t magic = 0x4d435031u, version = e->device_type == CORTEX_EMU_DEVICE_STM32F103 ? 2u : 1u;
+    uint32_t magic = 0x4d435031u, version = e->device_type == CORTEX_EMU_DEVICE_STM32F103 ? 3u : 1u;
     uint32_t model = e->core_type, features = e->cpu_features;
     snapshot_word(bytes, &offset, &magic, reading);
     snapshot_word(bytes, &offset, &version, reading);
@@ -452,7 +452,7 @@ static size_t snapshot(cortex_emu_t *e, uint8_t *bytes, int reading) {
     }
     WORD(exception_return_penalty);
     WORD(flash_fetch_last_pc);
-    if (version == 2u) {
+    if (version >= 2u) {
         WORD(flash_fetch_last_word);
         uint32_t lo = (uint32_t)e->f103_flash_next_line_ready, hi = (uint32_t)(e->f103_flash_next_line_ready >> 32);
         snapshot_word(bytes, &offset, &lo, reading);
@@ -461,6 +461,15 @@ static size_t snapshot(cortex_emu_t *e, uint8_t *bytes, int reading) {
     } else if (reading && e->device_type == CORTEX_EMU_DEVICE_STM32F103) {
         e->flash_fetch_last_word = UINT32_MAX;
         e->f103_flash_next_line_ready = 0;
+    }
+    if (version >= 3u) {
+        WORD(f103_flash_busy_lines);
+        WORD(f103_sram_next_pc);
+        WORD(f103_sram_pipeline);
+    } else if (reading && e->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+        e->f103_flash_busy_lines = 0;
+        e->f103_sram_next_pc = 0;
+        e->f103_sram_pipeline = 0;
     }
 #undef ARRAY
 #undef WORD
@@ -487,8 +496,9 @@ static emu_result_t restore(void *ptr, const void *buf, size_t size) {
     snapshot_word((uint8_t *)(uintptr_t)buf, &offset, &version, 1);
     size_t expected = snapshot(s->emu, NULL, 0);
     int f103 = s->emu->device_type == CORTEX_EMU_DEVICE_STM32F103;
-    if (version == 1u && f103) expected -= 12u;
-    if ((version != 1u && !(version == 2u && f103)) || size != expected) return EMU_INVALID;
+    if (version == 1u && f103) expected -= 24u;
+    if (version == 2u && f103) expected -= 12u;
+    if ((version != 1u && !((version == 2u || version == 3u) && f103)) || size != expected) return EMU_INVALID;
     /* snapshot validates the header before modifying any state. */
     return snapshot(s->emu, (uint8_t *)(uintptr_t)buf, 1) ? EMU_OK : EMU_INVALID;
 }

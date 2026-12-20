@@ -393,6 +393,11 @@ struct cortex_emu {
     uint8_t f103_sram_word_reads;
     uint8_t f103_sram_word_writes;
     uint8_t f103_flash_word_reads;
+    uint8_t f103_sram_read;
+    uint8_t f103_sram_write;
+    uint8_t f103_dma_write_recovery;
+    uint32_t f103_sram_next_pc;
+    uint32_t f103_sram_pipeline;
     uint64_t apb_write_free_cycle;
     uint64_t apb_dma_free_cycle;
     uint64_t sram_dma_start_cycle;
@@ -591,6 +596,7 @@ struct cortex_emu {
     uint32_t flash_fetch_last_pc;
     uint32_t flash_fetch_last_word;
     uint64_t f103_flash_next_line_ready;
+    uint32_t f103_flash_busy_lines;
     uint32_t flash_icache_tags[4];
     uint8_t flash_icache_valid;
     uint8_t flash_icache_next;
@@ -833,6 +839,13 @@ void emu_timer_exception_return(cortex_emu_t *emu, int32_t exception);
 uint32_t emu_dma_read(cortex_emu_t *emu, uint32_t addr);
 void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_dma_tick(cortex_emu_t *emu);
+typedef enum {
+    F103_SRAM_NO_RESTART,
+    F103_SRAM_LOAD_RESTART,
+    F103_SRAM_STORE_RESTART,
+} f103_sram_restart_t;
+uint32_t emu_f103_dma_advance(cortex_emu_t *emu, uint32_t cycles, uint32_t sram_request_cycles,
+                            int data_request, f103_sram_restart_t restart);
 int32_t emu_uart_index(const cortex_emu_t *emu, uint32_t addr);
 uint32_t emu_uart_read(cortex_emu_t *emu, uint32_t addr);
 void emu_uart_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);

@@ -2316,17 +2316,19 @@ static void test_stm32f103_flash_prefetch_snapshot(void) {
     if (cortex_emu_set_device(emu, CORTEX_EMU_DEVICE_STM32F103) != 0) die("STM32F103 prefetch device select");
     cortex_emu_load_flash(emu, 0, 0x20005000u);
     cortex_emu_load_flash(emu, 4, 0x08000009u);
-    for (uint32_t offset = 8; offset < 24; offset += 4) {
+    for (uint32_t offset = 8; offset < 56; offset += 4) {
         cortex_emu_load_flash(emu, offset, 0x8000f3afu); /* NOP.W */
     }
     cortex_emu_reset(emu);
     cortex_emu_write32(emu, 0x40022000u, 0x12u);
-    if (cortex_emu_step(emu) != 3u) die("STM32F103 cold Flash line fill");
+    const unsigned draws[] = {3, 1, 2, 1, 2, 1, 2, 1, 3, 1, 2, 1};
+    for (unsigned i = 0; i < 6; i++)
+        if (cortex_emu_step(emu) != draws[i]) die("STM32F103 initial Flash prefetch timing");
     cortex_emu_snapshot_t *snapshot = NULL;
     if (cortex_emu_snapshot_create(emu, &snapshot) != EMU_OK) die("STM32F103 Flash prefetch snapshot");
     for (int pass = 0; pass < 2; pass++) {
-        if (cortex_emu_step(emu) != 1u || cortex_emu_step(emu) != 2u || cortex_emu_step(emu) != 1u)
-            die("STM32F103 Flash prefetch timing across a line boundary");
+        for (unsigned i = 6; i < sizeof(draws) / sizeof(draws[0]); i++)
+            if (cortex_emu_step(emu) != draws[i]) die("STM32F103 Flash prefetch timing across consecutive line fills");
         if (pass == 0 && cortex_emu_snapshot_restore(emu, snapshot) != EMU_OK)
             die("STM32F103 Flash prefetch snapshot restore");
     }

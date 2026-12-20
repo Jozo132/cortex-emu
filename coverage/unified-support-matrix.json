@@ -106,7 +106,7 @@
         },
         "wasm": {
           "suite": "tests/regression.test.cjs",
-          "scope": "Flash fetch and timer APB timing, seeded DMA1 SRAM copies, device isolation and pin-serial USART",
+          "scope": "Flash fetch and timer APB timing, DMA1 SRAM copies and contention, device isolation and pin-serial USART",
           "label": "Device cases"
         }
       },

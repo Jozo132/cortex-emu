@@ -57,10 +57,20 @@ The Flash model distinguishes sequential fetch, branch refill, and
 aligned data reads. The STM32F103 Flash interface uses 64-bit prefetch
 blocks, with instruction and data reads sharing the Flash interface.
 Aligned NOP and forward-branch replay matched the measured slopes at
-all three clock settings with prefetch disabled. Prefetch-enabled wide
-instructions and branches that cross a line still show undercounts.
-For 72 additional stride-eight branches, the emulator reported
-143 cycles against 161 at 32 MHz and 214 against 230 at 64 MHz.
+all three clock settings with prefetch disabled.
+
+A follow-up collected 348 prefetch-phase windows at one and two wait
+states and 216 repeated windows of mixed-width code, unaligned wide
+instructions, and branch strides from 8 to 20 bytes. On consecutive
+demand-limited line fills the replay now accounts for one additional
+cycle per four fills. It also accounts for the crossing after a
+forward redirect into the upper word of a later line. The aligned
+72-branch window now replays at 161 cycles against 161 on silicon at
+32 MHz, and 232 against 230 at 64 MHz. The full set of new Flash
+windows replayed within three cycles. The fixture retains representative
+phase windows and each mixed-placement comparison, including branches that move
+by one line while retaining the same offset within the line.
+The comparison covers forward-branch and straight-line patterns.
 [STM32F10xxx reference manual, memory and bus architecture](https://www.st.com/resource/en/reference_manual/rm0008-.pdf#page=59)
 
 The exception tests placed the vector table, stack and both handlers in
@@ -73,44 +83,52 @@ placements and peripheral IRQ phase still need hardware timing evidence.
 
 ## Mixed workloads and DMA contention
 
-Four original and eight held-out seeds matched CPU, APB1, APB2, SRAM and
-DMA signatures on silicon and in WASM. Across the 12 seeds the payload
-ran 49,152 vectors per CPU or bus group and 1,536 DMA transfers. The
-original four previously undercounted by about 18% after the APB-only
-calibration. The updated emulator undercounted by 1.461–1.475% across
-all 12 runs.
+The original and held-out workload signatures continue to agree.
+A live rerun of the eight held-out seeds matched CPU, APB1, APB2, SRAM
+and DMA signatures, covering 32,768 vectors per CPU or bus group and
+1,024 DMA transfers. Whole-workload WASM cycle counts were
+1.526–1.547% below silicon, compared with about 1.5% undercount before
+this change. The improved concurrent DMA windows have a narrower scope
+than the mixed workload.
 
-The concurrent DMA case copied 512 words between distinct SRAM ranges
-while SRAM code executed NOPs, read SRAM or read TIM2. Five repetitions
-per case checked the copied contents and observed the following DWT
-windows:
+The DMA model advances SRAM-to-SRAM elements on HCLK deadlines even
+between CPU instruction boundaries. Each element uses SRAM grants for
+the read and write. CPU requests that overlap those grants can wait,
+and CPU data traffic also delays the next DMA element. A 50-window
+store sweep resolved an additional cycle on the first DMA grant and
+every fifth grant after it in a sustained SRAM store stream. The model
+accounts for overlapping independent narrow SRAM word loads, stalls
+dependent loads and includes the sustained store timing observed in
+the idle-DMA sweep. The reference manual describes round-robin bus
+arbitration. The exact grant timing here is derived from DWT windows.
+[STM32F10xxx reference manual, DMA controller](https://www.st.com/resource/en/reference_manual/rm0008-stm32f103xx-stm32f101xx-stm32f102xx-stm32f105xx-and-stm32f107xx-advanced-armbased-32bit-mcus-stmicroelectronics.pdf#page=276)
 
-| CPU operation | Silicon idle DMA | Silicon active DMA | WASM idle / active |
+The rerun collected 200 DWT windows at 8 and 64 MHz with DMA idle or
+copying 8, 32 or 128 elements at byte, halfword and word widths.
+Silicon and WASM copied the expected data. The following windows
+show the 128-element case at either clock, with the original 64 MHz
+silicon results reproduced.
+
+| CPU operation | Silicon idle / active | WASM idle / active | Elements remaining, silicon / WASM |
 | --- | ---: | ---: | ---: |
-| SRAM NOP | 139 | 203 | 134 / 134 |
-| SRAM word read | 202 | 297 | 262 / 262 |
-| TIM2 word read | 775–776 | 777–778 | 774 / 774 |
+| SRAM NOP | 139 / 203 | 134 / 198 | 95 / 95 |
+| Independent SRAM word load | 202 / 297 | 198 / 294 | 95 / 95 |
+| Dependent SRAM word load | 266 / 394 | 262 / 390 | 84 / 84 |
+| SRAM word store | 282 / 371 | 278 / 366 | 86 / 87 |
+| TIM2 word read | 775–776 / 777–778 | 774 / 774 | 0 / 0 |
 
-DMA made progress in all active cases. The emulator does not yet charge
-the CPU for DMA contention on SRAM. A follow-up recorded 100 more
-windows at 64 MHz. It ran 128 CPU instructions with DMA idle or copying
-8, 32 or 128 elements at byte, halfword and word widths. The SRAM
-results repeated exactly at all three DMA widths.
-
-| CPU operation | Silicon idle DMA | Extra cycles for 8 / 32 / 128 elements |
-| --- | ---: | ---: |
-| SRAM NOP | 139 | 16 / 64 / 64 |
-| Independent SRAM word load | 202 | 24 / 95 / 95 |
-| Dependent SRAM word load | 266 | 24 / 96 / 128 |
-| SRAM word store | 282 | 18 / 71 / 89 |
-| TIM2 word read | 776 | −1 to 0 / −1 to 0 / 1 to 2 |
-
-With 128 elements configured, the DWT window ended after 33 DMA beats
-for the NOP and independent load, 44 for the dependent load, and 42
-for the store. A model needs to account for DMA progress during the
-window as well as which CPU operations lose cycles. The fixture
-includes the remaining count at the end of each window for validating
-both effects.
+An additional 60 mixed-instruction windows exercised load/store/NOP,
+load/dependent ALU/wide NOP and subword traffic. Transfer contents
+agreed. Across the mixed cases, WASM overcounted CPU windows by up to
+33 cycles and had up to seven fewer DMA elements remaining in the
+window. The saturated word-store case undercounts by five cycles. A 32-window
+sweep separating loads, ALU instructions, stores and wide fetch found
+errors in both directions. For example, the active-DMA dependent
+load/ALU/narrow-NOP window measured 205 cycles on silicon and 173
+in WASM. Mixed instruction pipeline timing, shared-buffer ordering,
+multi-channel contention and peripheral DMA timing remain outside the
+verified cycle-level scope. The timing fixture records silicon extrema and
+WASM results separately.
 
 ## WCET interpretation
 
@@ -119,7 +137,7 @@ Static analysis uses a two-cycle floor for 32-bit Thumb instructions in
 SRAM and an 18-cycle entry plus a 12-cycle exit allowance for exceptions.
 It applies an 8-cycle MMIO penalty on top of the two-cycle word-access
 base for unresolved memory addresses, the largest measured timer cost
-through APB divide-by-four. Flash timings, concurrent bus traffic and
+through APB divide-by-four. Unmeasured Flash paths, residual SRAM/DMA timing differences and
 unmeasured exception paths limit the scope of the estimate. The default
 produces an estimated bound and the `--require-calibrated` check rejects
 it. Both timing fixture paths are included in WCET reports.

@@ -100,9 +100,77 @@ test('STM32F103 aligned Flash fetch replay matches the measured instruction wind
         let cycles = 0
         for (let instruction = count; instruction < long[6]; instruction++) cycles += step()
         assert.ok(Math.abs(cycles - (long[9] - replay)) <= latency, label)
-        // Prefetched wide instructions and branches over a whole line have measured residuals.
-        const allowance = prefetch && (kind === 'nop32' || kind === 'branch8') ? 18 + latency : latency
+        // The abbreviated instruction stream omits the DWT framing and can begin on a different fill phase.
+        const allowance = prefetch ? 4 : latency
         assert.ok(cycles >= long[7] - high - allowance && cycles <= long[8] - low + allowance, label)
+    }
+})
+
+test('STM32F103 prefetched branch refills follow the target alignment', async context => {
+    const { emu, handle, load, write, step } = await create(context, 2, 4)
+    const flash = 0x0800e000
+    const layouts = {
+        branch8_upper: [8, 4],
+        branch12_shift: [12, 2],
+        branch20: [20, 0],
+    }
+    const windows = stm32f103Execution.arbitrationFollowup.flashBranchPlacement
+    for (const [hz, latency, kind, count, short] of windows.filter(row => row[3] === 12)) {
+        const [stride, offset] = layouts[kind]
+        const [, , , limit, long] = windows.find(row => row[0] === hz && row[2] === kind && row[3] === 48)
+        const code = Buffer.alloc(limit * stride + 4)
+        for (let address = 0; address < code.length; address += 2) code.writeUInt16LE(0xbf00, address)
+        for (let address = offset; address < limit * stride; address += stride) {
+            code.writeUInt16LE(0xe000 | ((stride - 4) >> 1), address)
+        }
+        emu.cortex_emu_reset(handle)
+        write(0x40022000, latency | 16)
+        for (let address = 0; address < code.length; address += 4) {
+            load(flash - 0x08000000 + address, code.readUInt32LE(address))
+        }
+        emu.cortex_emu_set_reg(handle, 15, flash + offset)
+        for (let instruction = 0; instruction < count; instruction++) step()
+        let cycles = 0
+        for (let instruction = count; instruction < limit; instruction++) cycles += step()
+        assert.ok(Math.abs(cycles - (long - short)) <= 4, `${hz} Hz, ${kind}, ${cycles} cycles`)
+    }
+})
+
+test('STM32F103 active SRAM DMA slows fetch, dependent loads and sustained stores', async context => {
+    const { emu, handle, read, write, step } = await create(context, 2, 4)
+    const entry = 0x20000800
+    const pointer = 0x20002000
+    const source = 0x20002400
+    const destination = 0x20002800
+
+    const patterns = [
+        { opcode: 0xbf00, baseline: 128, perGrant: 2, siliconCompleted: 33 },
+        { opcode: 0x6800, baseline: 256, perGrant: 3, siliconCompleted: 44 },
+        { opcode: 0x6001, baseline: 272, perGrant: 2, siliconCompleted: 42, writeRecovery: true },
+    ]
+    for (const { opcode, baseline, perGrant, siliconCompleted, writeRecovery } of patterns) {
+        for (const count of [0, 8, 128]) {
+            emu.cortex_emu_reset(handle)
+            for (let offset = 0; offset < 256; offset += 4) write(entry + offset, (opcode << 16) | opcode)
+            write(pointer, pointer) // LDR r0,[r0] makes the following load wait for its result.
+            write(source, 0x31415926)
+            write(destination, 0)
+            write(0x40021014, 1)
+            write(0x4002000c, count)
+            write(0x40020010, source)
+            write(0x40020014, destination)
+            write(0x40020008, 0x4ac1)
+            emu.cortex_emu_set_reg(handle, 0, pointer)
+            emu.cortex_emu_set_reg(handle, 15, entry)
+            let cycles = 0
+            for (let instruction = 0; instruction < 128; instruction++) cycles += step()
+            const completed = count - read(0x4002000c)
+            const recovery = writeRecovery ? Math.ceil(completed / 5) : 0
+            assert.ok(Math.abs(cycles - baseline - completed * perGrant - recovery) <= perGrant)
+            if (count === 8) assert.equal(completed, 8)
+            if (count === 128) assert.ok(Math.abs(completed - siliconCompleted) <= 2)
+            if (count) assert.equal(read(destination), 0x31415926)
+        }
     }
 })
 

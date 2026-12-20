@@ -53,7 +53,7 @@ const MCU_TIMING_MODELS = {
     stm32f103c8: {
         calibration: 'partial-silicon-calibration',
         calibrationEvidence: 'coverage/stm32f103-timing.json',
-        calibrationNotes: 'DWT evidence covers selected SRAM instructions, flash fetch at 0–2 wait states, SRAM exceptions, and TIM1/TIM2 aligned word access through APB divide-by-four. Static analysis uses the largest measured timer penalty for unresolved data addresses. Peripheral contention, memory placement, bus clock changes and unmeasured paths can change the bound.',
+        calibrationNotes: 'DWT evidence covers selected SRAM instructions, Flash prefetch and forward refills, SRAM exceptions, concurrent SRAM-to-SRAM DMA, and TIM1/TIM2 aligned word access through APB divide-by-four. The static estimate uses the largest measured timer penalty for unresolved data addresses. Mixed SRAM traffic, store contention, peripheral DMA and unmeasured paths still limit the bound.',
         executionTimingEvidence: 'coverage/stm32f103-execution-timing.json',
         flashWaitStates: 2,
         memoryRegions: [{ start: 0x20000000, end: 0x20005000, fetchWaitStates: 0, thumb32MinCycles: 2 }],

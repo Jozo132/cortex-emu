@@ -27,7 +27,7 @@ const cortexOfflineScopes = {
 
 const cortexWasmTests = {
     stm32c011: deviceCases('scripts/test.js', 'Clock, flash, ADC and DMA register behavior'),
-    stm32f103c8: deviceCases('tests/regression.test.cjs', 'Flash fetch and timer APB timing, seeded DMA1 SRAM copies, device isolation and pin-serial USART'),
+    stm32f103c8: deviceCases('tests/regression.test.cjs', 'Flash fetch and timer APB timing, DMA1 SRAM copies and contention, device isolation and pin-serial USART'),
     stm32f401rc: deviceCases('tests/regression.test.cjs', 'Selected FPU, DMA, CRC, SPI, UART and timer modes'),
     mm32f0010: deviceCases('scripts/test.js', 'Clock and IRQ behavior, TIM14 and instruction trace parity'),
 };

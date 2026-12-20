@@ -8,6 +8,12 @@ typedef struct {
     dma_request_mode_t request_mode;
 } dma_channel_profile_t;
 
+enum {
+    F103_DMA_ELEMENT_CYCLES = 6,
+    F103_DMA_SRAM_GRANT_CYCLES = 2,
+    F103_DMA_DATA_TURNAROUND_CYCLES = 3,
+};
+
 static dma_channel_profile_t dma_channel_profile(const cortex_emu_t *emu) {
     switch (emu->device_type) {
         case CORTEX_EMU_DEVICE_STM32F103: return (dma_channel_profile_t){7, 7, DMA_REQUEST_FIXED};
@@ -185,7 +191,7 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
                 if (profile.request_mode != DMA_REQUEST_NONE && (val & 1u) && !(emu->dma_ccr[ch] & 1u)) {
                     emu->dma_initial_count[ch] = emu->dma_cndtr[ch];
                     emu->dma_progress[ch] = 0u;
-                    emu->dma_next_cycle[ch] = emu->total_cycles + 6u;
+                    emu->dma_next_cycle[ch] = emu->total_cycles + F103_DMA_ELEMENT_CYCLES;
                 }
                 emu->dma_ccr[ch] = val;
                 if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && !(val & 1u) &&
@@ -213,11 +219,12 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     }
 }
 
-static int dma_request_ready(const cortex_emu_t *emu, dma_request_mode_t mode, uint32_t channel) {
+static int dma_request_ready(const cortex_emu_t *emu, dma_request_mode_t mode, uint32_t channel, uint64_t now) {
     uint32_t control = emu->dma_ccr[channel];
     if (!(control & 1u) || !emu->dma_cndtr[channel]) return 0;
     if (control & 0x4000u) {
-        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && emu->total_cycles < emu->dma_next_cycle[channel]) return 0;
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 &&
+            (now < emu->dma_next_cycle[channel] || now < emu->dma_bus_free_cycle)) return 0;
         return 1;
     }
     if (mode == DMA_REQUEST_FIXED)
@@ -236,7 +243,7 @@ static int dma_request_ready(const cortex_emu_t *emu, dma_request_mode_t mode, u
 
 static int dma_apb_range(uint32_t address) { return address >= 0x40000000u && address < 0x40020000u; }
 
-void emu_dma_tick(cortex_emu_t *emu) {
+static void dma_tick_at(cortex_emu_t *emu, uint64_t now, int memory_only) {
     dma_channel_profile_t profile = dma_channel_profile(emu);
     if (profile.request_mode != DMA_REQUEST_NONE) {
         if (!(emu->rcc_ahbenr & 1u)) return;
@@ -247,8 +254,9 @@ void emu_dma_tick(cortex_emu_t *emu) {
             uint32_t selected = channels;
             uint32_t selected_priority = 0u;
             for (uint32_t channel = 0u; channel < channels; channel++) {
+                if (memory_only && !(emu->dma_ccr[channel] & 0x4000u)) continue;
                 uint32_t priority = (emu->dma_ccr[channel] >> 12) & 3u;
-                int ready = dma_request_ready(emu, profile.request_mode, channel);
+                int ready = dma_request_ready(emu, profile.request_mode, channel, now);
                 if (ready && is_c0 && emu->dma_progress[channel] > 0u && emu->dma_bus_free_cycle > emu->total_cycles) ready = 0;
                 if (ready && (selected == channels || priority > selected_priority)) {
                     selected = channel;
@@ -330,7 +338,12 @@ void emu_dma_tick(cortex_emu_t *emu) {
                     emu->dma_bus_free_cycle = start + beat_cycles;
                 }
                 if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (control & 0x4000u)) {
-                    emu->dma_next_cycle[channel] += 6u + (((emu->dma_progress[channel] & 3u) == 0u) ? 1u : 0u);
+                    emu->dma_bus_free_cycle = now + F103_DMA_ELEMENT_CYCLES;
+                    emu->sram_dma_start_cycle = now;
+                    emu->sram_dma_free_cycle = now + F103_DMA_SRAM_GRANT_CYCLES;
+                    /* A sustained CPU store stream loses a write-buffer
+                       slot on the first grant and every fifth thereafter. */
+                    emu->f103_dma_write_recovery = emu->dma_progress[channel] % 5u == 1u;
                 }
                 if (count == emu->dma_initial_count[channel] / 2u) flags |= 4u;
                 if (!count) {
@@ -444,4 +457,54 @@ void emu_dma_tick(cortex_emu_t *emu) {
             }
         }
     }
+}
+
+/* Advance the single DMA1 master in HCLK time, including deadlines between
+   CPU instructions. A successful SRAM copy element arbitrates for a read
+   and a write. CPU requests that overlap those grants can lose SRAM clocks. */
+uint32_t emu_f103_dma_advance(cortex_emu_t *emu, uint32_t cycles, uint32_t sram_request_cycles,
+                            int data_request, f103_sram_restart_t restart) {
+    if (!(emu->rcc_ahbenr & 1u)) return cycles;
+    uint64_t end = emu->total_cycles + cycles;
+    uint64_t request_end = emu->total_cycles + sram_request_cycles;
+    unsigned channels = dma_channel_profile(emu).transfer_channels;
+    if (sram_request_cycles && emu->total_cycles < emu->sram_dma_free_cycle) {
+        unsigned restart_cycles = restart == F103_SRAM_LOAD_RESTART ||
+                                  (restart == F103_SRAM_STORE_RESTART && emu->f103_dma_write_recovery);
+        uint32_t wait = (uint32_t)(emu->sram_dma_free_cycle - emu->total_cycles) + restart_cycles;
+        end += wait;
+        request_end += wait;
+        if (data_request) emu->dma_bus_free_cycle += F103_DMA_DATA_TURNAROUND_CYCLES;
+        emu->sram_dma_free_cycle = emu->total_cycles;
+    }
+    for (;;) {
+        uint64_t event = UINT64_MAX;
+        for (unsigned channel = 0; channel < channels; channel++) {
+            if ((emu->dma_ccr[channel] & 0x4001u) != 0x4001u || !emu->dma_cndtr[channel]) continue;
+            uint64_t ready = emu->dma_next_cycle[channel];
+            if (ready < emu->total_cycles) ready = emu->total_cycles;
+            if (ready < emu->dma_bus_free_cycle) ready = emu->dma_bus_free_cycle;
+            if (ready < event) event = ready;
+        }
+        if (event > end) break;
+        dma_tick_at(emu, event, 1);
+        if (sram_request_cycles && event < request_end && emu->sram_dma_free_cycle == event + F103_DMA_SRAM_GRANT_CYCLES) {
+            unsigned restart_cycles = restart == F103_SRAM_LOAD_RESTART ||
+                                      (restart == F103_SRAM_STORE_RESTART && emu->f103_dma_write_recovery);
+            uint32_t wait = F103_DMA_SRAM_GRANT_CYCLES + restart_cycles;
+            end += wait;
+            request_end += wait;
+            /* The CPU's data phase also takes grants from DMA. On a
+               saturated SRAM data stream the next element takes nine HCLK
+               rather than the six HCLK seen with instruction fetch alone. */
+            if (data_request) emu->dma_bus_free_cycle += F103_DMA_DATA_TURNAROUND_CYCLES;
+            /* This instruction already waited for the grant. */
+            emu->sram_dma_free_cycle = event;
+        }
+    }
+    return (uint32_t)(end - emu->total_cycles);
+}
+
+void emu_dma_tick(cortex_emu_t *emu) {
+    dma_tick_at(emu, emu->total_cycles, 0);
 }
