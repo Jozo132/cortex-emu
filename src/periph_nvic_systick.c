@@ -93,6 +93,7 @@ void emu_nvic_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (reg >= 0x400 && reg < 0x400 + ((count + 0x03u) & ~0x03u)) {
         uint32_t idx = (reg - 0x400) >> 2;
         if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) val &= 0xC0C0C0C0u;
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) val &= 0xf0f0f0f0u;
         emu->nvic_ipr[idx] = val & nvic_low_bits((count - idx * 4) * 8);
     }
 }
