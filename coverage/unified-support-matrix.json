@@ -101,12 +101,12 @@
       "offlineTests": {
         "native-c": {
           "suite": "tests/test_basic.c",
-          "scope": "Timer output and APB word timing, ADC, GPIO, RTC and backup-register cases",
+          "scope": "SRAM fetch and exception timing, Flash prefetch snapshot, timer output and APB timing, ADC, GPIO, RTC and backup registers",
           "label": "Device cases"
         },
         "wasm": {
           "suite": "tests/regression.test.cjs",
-          "scope": "Timer APB timing, seeded DMA1 SRAM copies, device isolation and pin-serial USART cases",
+          "scope": "Flash fetch and timer APB timing, seeded DMA1 SRAM copies, device isolation and pin-serial USART",
           "label": "Device cases"
         }
       },

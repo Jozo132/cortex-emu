@@ -29,29 +29,81 @@ preserves the observed minimum and maximum for each window.
 The timer model uses integer core cycles, rounding fractional
 throughput upward and allowing the measured phase spread when
 comparing windows. It uses each timer's own APB divider. Larger
-dividers use an extrapolation. Subword access, short bursts, posted
-write overlap, mixed traffic and DMA arbitration still need timing
-evidence. The SRAM data-access model is unchanged. The DWT sweep
-found about 1.50 cycles per consecutive word read and 2.13 per word
-write at this SRAM code placement, with the current emulator charging
-2 cycles for either. Those throughput samples alone cannot identify
-the costs of isolated accesses or code running from flash.
+dividers use an extrapolation. For code in Flash, sustained TIM2 word
+accesses at APB divide-by-two measured about 4 cycles each. Subword
+access, short bursts and posted-write overlap still need timing evidence.
 
-On the original four-seed payload the functional signatures still
-match. The model now reports 887,411–891,939 cycles, versus
-739,955–744,483 before and 1,077,626–1,082,372 on silicon.
-The aggregate undercount shrank from about 31% to about 18%.
+## Instruction fetch, data access and exceptions
+
+The Profile A2 bench recorded 1,220 DWT windows. Instruction and
+data-access windows ran at 8, 32 and 64 MHz, with the corresponding
+Flash wait states 0, 1 and 2, prefetch off and on, and code in SRAM
+and Flash. Each throughput case used 24, 57 and 96 instructions with
+three repeats. The fixture retains the observed 24- and 96-instruction
+extrema and the WASM replay. Reported slopes use the difference between
+these lengths to cancel most of the fixed DWT framing.
+[Execution timing fixture](../coverage/stm32f103-execution-timing.json)
+
+SRAM fetch costs one cycle for a narrow NOP and two for a wide NOP.
+The timed direct taken branches cost four and UMULL costs three.
+For aligned SRAM transfers from SRAM code, wide LDM costs the register
+count plus two cycles and wide STM the count plus three. The model
+rounds narrow LDM throughput up to an integer. The separate SRAM data
+windows show about 1.50 cycles per consecutive word load, 2.13 per
+word store and 2 for the dependent word load. Individual SRAM
+accesses still use an integer instruction cost.
+
+The Flash model distinguishes sequential fetch, branch refill, and
+aligned data reads. The STM32F103 Flash interface uses 64-bit prefetch
+blocks, with instruction and data reads sharing the Flash interface.
+Aligned NOP and forward-branch replay matched the measured slopes at
+all three clock settings with prefetch disabled. Prefetch-enabled wide
+instructions and branches that cross a line still show undercounts.
+For 72 additional stride-eight branches, the emulator reported
+143 cycles against 161 at 32 MHz and 214 against 230 at 64 MHz.
+[STM32F10xxx reference manual, memory and bus architecture](https://www.st.com/resource/en/reference_manual/rm0008-.pdf#page=59)
+
+The exception tests placed the vector table, stack and both handlers in
+SRAM and recorded DWT markers before and after each return. SVC,
+software-pended external IRQ and same-priority tail-chain replay matched
+the measured markers within three cycles. Native assertions cover the
+shared stacked frame and restoration of the interrupted PC and SP.
+Nested and late-arriving IRQs, PSP returns, Flash vector and handler
+placements and peripheral IRQ phase still need hardware timing evidence.
+
+## Mixed workloads and DMA contention
+
+Four original and eight held-out seeds matched CPU, APB1, APB2, SRAM and
+DMA signatures on silicon and in WASM. Across the 12 seeds the payload
+ran 49,152 vectors per CPU or bus group and 1,536 DMA transfers. The
+original four previously undercounted by about 18% after the APB-only
+calibration. The updated emulator undercounted by 1.461–1.475% across
+all 12 runs.
+
+The concurrent DMA case copied 512 words between distinct SRAM ranges
+while SRAM code executed NOPs, read SRAM or read TIM2. Five repetitions
+per case checked the copied contents and observed the following DWT
+windows:
+
+| CPU operation | Silicon idle DMA | Silicon active DMA | WASM idle / active |
+| --- | ---: | ---: | ---: |
+| SRAM NOP | 139 | 203 | 134 / 134 |
+| SRAM word read | 202 | 297 | 262 / 262 |
+| TIM2 word read | 775–776 | 777–778 | 774 / 774 |
+
+DMA made progress in all active cases. The emulator does not yet charge
+the CPU for DMA contention on SRAM. The 95-cycle load-window increase
+needs a bus arbitration model validated against access width, traffic
+dependency, placement, DMA configuration and the phase of each master.
 
 ## WCET interpretation
 
 The default F103 timing model is marked `partial-silicon-calibration`.
-It applies zero extra instruction-fetch wait states for code in SRAM.
-Static analysis uses an 8-cycle MMIO penalty on top of the two-cycle
-word-access base, the largest measured timer cost through APB ÷4.
-The CFG model applies that penalty when memory operations have unresolved
-data addresses. Firmware using slower APB clocks, unmeasured peripherals,
-or additional bus contention needs its own timing assumptions.
-The default yields an estimated bound. The `--require-calibrated`
-check rejects this classification. Cortex-emu reports cycle estimates
-alongside the timing scope and fixture link. The four-seed workload
-timings are validation observations for the model.
+Static analysis uses a two-cycle floor for 32-bit Thumb instructions in
+SRAM and an 18-cycle entry plus a 12-cycle exit allowance for exceptions.
+It applies an 8-cycle MMIO penalty on top of the two-cycle word-access
+base for unresolved memory addresses, the largest measured timer cost
+through APB divide-by-four. Flash timings, concurrent bus traffic and
+unmeasured exception paths limit the scope of the estimate. The default
+produces an estimated bound and the `--require-calibrated` check rejects
+it. Both timing fixture paths are included in WCET reports.

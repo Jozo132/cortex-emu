@@ -13,7 +13,7 @@ const README = path.join(ROOT, 'README.md');
 const REPORT = path.join(COV, 'offline-test-report.md');
 const cortexOfflineScopes = {
     stm32c011: 'RTC, GPIO, power, SPI, USART and bus timing cases',
-    stm32f103c8: 'Timer output and APB word timing, ADC, GPIO, RTC and backup-register cases',
+    stm32f103c8: 'SRAM fetch and exception timing, Flash prefetch snapshot, timer output and APB timing, ADC, GPIO, RTC and backup registers',
     stm32f401rc: 'SYSCFG and EXTI cases',
     mm32f0010: 'Device-specific native peripheral and timing cases',
     rp2350a: 'Dual-core startup, flash fetch, watchdog, PIO/DMA and timer alarm cases',
@@ -27,7 +27,7 @@ const cortexOfflineScopes = {
 
 const cortexWasmTests = {
     stm32c011: deviceCases('scripts/test.js', 'Clock, flash, ADC and DMA register behavior'),
-    stm32f103c8: deviceCases('tests/regression.test.cjs', 'Timer APB timing, seeded DMA1 SRAM copies, device isolation and pin-serial USART cases'),
+    stm32f103c8: deviceCases('tests/regression.test.cjs', 'Flash fetch and timer APB timing, seeded DMA1 SRAM copies, device isolation and pin-serial USART'),
     stm32f401rc: deviceCases('tests/regression.test.cjs', 'Selected FPU, DMA, CRC, SPI, UART and timer modes'),
     mm32f0010: deviceCases('scripts/test.js', 'Clock and IRQ behavior, TIM14 and instruction trace parity'),
 };

@@ -390,6 +390,9 @@ struct cortex_emu {
     uint32_t systick_pending;
     uint32_t systick_clock_phase;
     int32_t instruction_bus_cycles;
+    uint8_t f103_sram_word_reads;
+    uint8_t f103_sram_word_writes;
+    uint8_t f103_flash_word_reads;
     uint64_t apb_write_free_cycle;
     uint64_t apb_dma_free_cycle;
     uint64_t sram_dma_start_cycle;
@@ -587,6 +590,7 @@ struct cortex_emu {
     uint32_t exti_exticr[4];
     uint32_t flash_fetch_last_pc;
     uint32_t flash_fetch_last_word;
+    uint64_t f103_flash_next_line_ready;
     uint32_t flash_icache_tags[4];
     uint8_t flash_icache_valid;
     uint8_t flash_icache_next;

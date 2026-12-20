@@ -138,16 +138,6 @@ function effectiveIcachePenalty(timing) {
     return pen;
 }
 
-function regionFetchLatency(pc, timing) {
-    if (Array.isArray(timing.memoryRegions)) {
-        for (const reg of timing.memoryRegions) {
-            if (pc >= reg.start && pc < reg.end) return reg.fetchWaitStates || 0;
-        }
-    }
-    const mult = timing.fetchWaitMultiplier != null ? timing.fetchWaitMultiplier : 1;
-    return mult * (timing.flashWaitStates || 0);
-}
-
 function validateTimingModel(timing) {
     const errors = [];
     const nonNegFields = [
@@ -187,8 +177,8 @@ function validateTimingModel(timing) {
                 const reg = timing.memoryRegions[i];
                 if (!reg || typeof reg !== 'object' || typeof reg.start !== 'number' || typeof reg.end !== 'number' ||
                     !Number.isFinite(reg.start) || !Number.isFinite(reg.end) || reg.start < 0 || reg.end <= reg.start ||
-                    (reg.fetchWaitStates != null && (typeof reg.fetchWaitStates !== 'number' || !Number.isFinite(reg.fetchWaitStates) || reg.fetchWaitStates < 0))) {
-                    errors.push({ kind: 'invalid-timing-parameter', field: `memoryRegions[${i}]`, value: reg, detail: `memoryRegions[${i}] must have 0 <= start < end and nonnegative finite fetchWaitStates` });
+                    [reg.fetchWaitStates, reg.thumb32MinCycles].some(value => value != null && (!Number.isFinite(value) || value < 0))) {
+                    errors.push({ kind: 'invalid-timing-parameter', field: `memoryRegions[${i}]`, value: reg, detail: `memoryRegions[${i}] must have 0 <= start < end and nonnegative finite timing values` });
                 }
             }
         }
@@ -258,9 +248,10 @@ function evaluateInsnTiming(meta, timing) {
     }
     const icache = effectiveIcachePenalty(timing);
     const memContention = effectiveMemContention(timing);
-    const fetchExtra = regionFetchLatency(meta.pc, timing);
+    const region = Array.isArray(timing.memoryRegions) ? timing.memoryRegions.find(reg => meta.pc >= reg.start && meta.pc < reg.end) : null;
+    const fetchExtra = region ? region.fetchWaitStates || 0 : (timing.fetchWaitMultiplier ?? 1) * (timing.flashWaitStates || 0);
     const memOps = meta.memOps || 0;
-    const base = meta.baseCycles || 1;
+    const base = Math.max(meta.baseCycles || 1, meta.size === 4 ? region?.thumb32MinCycles || 0 : 0);
 
     switch (meta.kind) {
         case 'branch':
@@ -437,6 +428,9 @@ function decodeThumbMeta(readMem, pc) {
     }
 
     const hw2 = readMem((pc + 2) >>> 0, 2) & 0xffff;
+    if (hw === 0xf3af && hw2 === 0x8000) { // NOP.W
+        return { pc, size, kind: 'system', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
+    }
     if ((hw & 0xf800) === 0xf000 && (hw2 & 0xd000) === 0xd000) {
         const s = (hw >> 10) & 1, j1 = (hw2 >> 13) & 1, j2 = (hw2 >> 11) & 1;
         const i1 = ~(j1 ^ s) & 1, i2 = ~(j2 ^ s) & 1;

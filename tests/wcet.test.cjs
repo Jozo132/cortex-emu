@@ -121,10 +121,15 @@ test('STM32F103 WCET uses the measured timer envelope and keeps partial timing e
     const timing = getTimingModel('stm32f103c8');
     assert.equal(timing.calibration, 'partial-silicon-calibration');
     assert.equal(timing.mmioWaitStates, 8);
+    assert.equal(timing.irqEntryCycles, 18);
+    assert.equal(timing.irqExitCycles, 12);
     assert.equal(engine.classifyWcetBound({ calibration: timing.calibration }), 'estimated-bound');
     const instruction = engine.decodeThumbMeta(() => 0x6801, 0x20000800); // LDR r1,[r0]
     assert.equal(engine.evaluateInsnTiming(instruction, timing).cycles, 10);
     assert.equal(engine.evaluateInsnTiming({ ...instruction, pc: 0x08000000 }, timing).cycles, 12);
+    const wide = engine.decodeThumbMeta(address => address === 0x20000800 ? 0xf3af : 0x8000, 0x20000800);
+    assert.equal(wide.size, 4);
+    assert.equal(engine.evaluateInsnTiming(wide, timing).cycles, 2);
     assert.equal(getTimingModel('stm32f103c8', { mmioWaitStates: 16 }).mmioWaitStates, 16);
 });
 

@@ -195,6 +195,11 @@ static emu_result_t decode_meta(const void *ptr, const emu_bus_t *bus, uint64_t 
     if (r != EMU_OK) return r;
     uint32_t hw2 = (uint32_t)raw2 & 0xFFFFu;
 
+    if (hw == 0xF3AFu && hw2 == 0x8000u) { /* NOP.W */
+        out->kind = EMU_INSN_SYSTEM;
+        return EMU_OK;
+    }
+
     if ((hw & 0xF800u) == 0xF000u && (hw2 & 0xD000u) == 0xD000u) {
         uint32_t sv = (hw >> 10) & 1u, j1 = (hw2 >> 13) & 1u, j2 = (hw2 >> 11) & 1u;
         uint32_t i1 = (~(j1 ^ sv)) & 1u, i2 = (~(j2 ^ sv)) & 1u;
@@ -371,12 +376,13 @@ static void snapshot_word(uint8_t *bytes, size_t *offset, uint32_t *value, int r
 }
 static size_t snapshot(cortex_emu_t *e, uint8_t *bytes, int reading) {
     size_t offset = 0;
-    uint32_t magic = 0x4d435031u, version = 1, model = e->core_type, features = e->cpu_features;
+    uint32_t magic = 0x4d435031u, version = e->device_type == CORTEX_EMU_DEVICE_STM32F103 ? 2u : 1u;
+    uint32_t model = e->core_type, features = e->cpu_features;
     snapshot_word(bytes, &offset, &magic, reading);
     snapshot_word(bytes, &offset, &version, reading);
     snapshot_word(bytes, &offset, &model, reading);
     snapshot_word(bytes, &offset, &features, reading);
-    if (reading && (magic != 0x4d435031u || version != 1 || model != e->core_type || features != e->cpu_features)) return 0;
+    if (reading && (magic != 0x4d435031u || model != e->core_type || features != e->cpu_features)) return 0;
 #define WORD(field)                                                                                                                        \
     do {                                                                                                                                   \
         uint32_t v = (uint32_t)e->field;                                                                                                   \
@@ -446,6 +452,16 @@ static size_t snapshot(cortex_emu_t *e, uint8_t *bytes, int reading) {
     }
     WORD(exception_return_penalty);
     WORD(flash_fetch_last_pc);
+    if (version == 2u) {
+        WORD(flash_fetch_last_word);
+        uint32_t lo = (uint32_t)e->f103_flash_next_line_ready, hi = (uint32_t)(e->f103_flash_next_line_ready >> 32);
+        snapshot_word(bytes, &offset, &lo, reading);
+        snapshot_word(bytes, &offset, &hi, reading);
+        if (reading) e->f103_flash_next_line_ready = (uint64_t)hi << 32 | lo;
+    } else if (reading && e->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+        e->flash_fetch_last_word = UINT32_MAX;
+        e->f103_flash_next_line_ready = 0;
+    }
 #undef ARRAY
 #undef WORD
     return offset;
@@ -465,7 +481,14 @@ static emu_result_t save(const void *ptr, void *buf, size_t *size) {
 }
 static emu_result_t restore(void *ptr, const void *buf, size_t size) {
     cortex_backend_t *s = ptr;
-    if (!buf || size != snapshot(s->emu, NULL, 0)) return EMU_INVALID;
+    if (!buf || size < 8u) return EMU_INVALID;
+    size_t offset = 4;
+    uint32_t version;
+    snapshot_word((uint8_t *)(uintptr_t)buf, &offset, &version, 1);
+    size_t expected = snapshot(s->emu, NULL, 0);
+    int f103 = s->emu->device_type == CORTEX_EMU_DEVICE_STM32F103;
+    if (version == 1u && f103) expected -= 12u;
+    if ((version != 1u && !(version == 2u && f103)) || size != expected) return EMU_INVALID;
     /* snapshot validates the header before modifying any state. */
     return snapshot(s->emu, (uint8_t *)(uintptr_t)buf, 1) ? EMU_OK : EMU_INVALID;
 }

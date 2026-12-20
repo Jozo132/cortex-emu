@@ -1495,7 +1495,86 @@ static inline void stm32f103_account_timer_word(cortex_emu_t *emu, uint32_t addr
     /* Rounded-up sustained cycles for aligned timer words issued from SRAM.
        Dividers 1, 2 and 4 were measured. Larger dividers extrapolate the bridge. */
     unsigned access_cycles = divider == 1u ? (write ? 4u : 5u) : 2u * divider + (write ? 1u : 2u);
+    if (shift == 8u && divider == 2u &&
+        (emu->last_pc - emu->flash_base < emu->flash_size || emu->last_pc < emu->flash_size))
+        access_cycles = 4;
     emu->instruction_bus_cycles += (int32_t)(access_cycles - 2u);
+}
+
+static int stm32f103_direct_branch_taken(cortex_emu_t *emu, uint32_t pc, uint32_t hw, uint32_t hw2, int wide) {
+    if (wide) {
+        if ((hw & 0xf800u) != 0xf000u) return 0;
+        if ((hw2 & 0xd000u) == 0x9000u) return 1;
+        uint32_t condition = (hw >> 6) & 0xfu;
+        return (hw2 & 0xd000u) == 0x8000u && condition < 14u && emu_evaluate_condition(emu, condition);
+    }
+    if ((hw & 0xf800u) == 0xe000u) return 1;
+    if ((hw & 0xf000u) == 0xd000u) {
+        uint32_t condition = (hw >> 8) & 0xfu;
+        return condition < 14u && emu_evaluate_condition(emu, condition);
+    }
+    return (hw & 0xf500u) == 0xb100u && emu->regs[15] != pc + 2u;
+}
+
+static uint32_t stm32f103_sram_insn_cycles(const cortex_emu_t *emu, uint32_t hw, int wide, int taken, uint32_t cycles) {
+    if (taken) return 4u;
+    if (!wide && (hw & 0xf000u) == 0xc000u) {
+        if (emu->f103_sram_word_reads) return emu->f103_sram_word_reads + 2u;
+        if (emu->f103_sram_word_writes) return emu->f103_sram_word_writes + 2u;
+    }
+    if (!wide) return cycles;
+    if ((hw & 0xffd0u) == 0xe890u && emu->f103_sram_word_reads)
+        return emu->f103_sram_word_reads + 2u;
+    if ((hw & 0xffd0u) == 0xe880u && emu->f103_sram_word_writes)
+        return emu->f103_sram_word_writes + 3u;
+    if (((hw & 0xfff0u) == 0xf8c0u && emu->f103_sram_word_writes) || (hw & 0xfff0u) == 0xfba0u)
+        return 3u;
+    return cycles < 2u ? 2u : cycles;
+}
+
+static uint32_t stm32f103_flash_insn_cycles(cortex_emu_t *emu, uint32_t offset, int wide, int taken, uint32_t cycles) {
+    unsigned wait = emu->flash_acr & 7u;
+    if (!(emu->flash_acr & 0x10u)) {
+        emu->flash_fetch_last_word = UINT32_MAX;
+        if (taken) return 2u + 2u * wait;
+        /* Without prefetch, two consecutive narrow instructions share a fetched word. */
+        unsigned word_cost = wide ? wait + 1u : ((offset & 2u) || wait < 2u ? 1u : wait);
+        return cycles > word_cost ? cycles : word_cost;
+    }
+
+    /* One active 64-bit line and a sequential fill in flight. Its latency
+       can hide behind instruction execution when the next line is reached. */
+    uint32_t first = offset >> 3;
+    uint32_t last = (offset + (wide ? 3u : 1u)) >> 3;
+    uint64_t now = emu->total_cycles;
+    for (uint32_t line = first; line <= last; ++line) {
+        if (line == emu->flash_fetch_last_word) continue;
+        if (emu->flash_fetch_last_word != UINT32_MAX && line == emu->flash_fetch_last_word + 1u) {
+            if (emu->f103_flash_next_line_ready > now) now = emu->f103_flash_next_line_ready;
+        } else {
+            now += wait;
+        }
+        emu->flash_fetch_last_word = line;
+        emu->f103_flash_next_line_ready = now + wait + 1u;
+    }
+    if (taken) cycles = 2u;
+    return cycles + (uint32_t)(now - emu->total_cycles);
+}
+
+static uint32_t stm32f103_exception_entry_cycles(const cortex_emu_t *emu, uint32_t interrupted_pc) {
+    if (interrupted_pc - emu->sram_base < emu->sram_size && emu->regs[15] - emu->sram_base < emu->sram_size &&
+        emu->scb_vtor - emu->sram_base < emu->sram_size && emu->regs[13] - emu->sram_base < emu->sram_size)
+        return 18u;
+    return 12u + (emu->flash_acr & 7u);
+}
+
+static uint32_t stm32f103_flash_data_cycles(const cortex_emu_t *emu, int code_in_flash) {
+    unsigned wait = emu->flash_acr & 7u;
+    if (!code_in_flash) return wait + 1u;
+    /* Sustained aligned DCode reads contend with instruction fetches on the array. */
+    static const uint8_t without_prefetch[] = {2u, 4u, 7u};
+    static const uint8_t with_prefetch[] = {2u, 3u, 5u};
+    return wait <= 2u ? (emu->flash_acr & 0x10u ? with_prefetch : without_prefetch)[wait] : 3u * (wait + 1u);
 }
 
 uint32_t cortex_emu_read8(cortex_emu_t *emu, uint32_t addr) {
@@ -1615,6 +1694,12 @@ uint32_t cortex_emu_read16(cortex_emu_t *emu, uint32_t addr) {
 uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
     if (emu_mpu_reject_data(emu, addr, 4, 0)) return 0;
     stm32f103_account_timer_word(emu, addr, 0);
+    if (emu->in_cpu_exec && emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && !(addr & 3u)) {
+        if (addr - emu->sram_base < emu->sram_size)
+            ++emu->f103_sram_word_reads;
+        else if (addr - emu->flash_base < emu->flash_size || addr < emu->flash_size)
+            ++emu->f103_flash_word_reads;
+    }
     if (addr < 0x40000000u && !emu->machine_watch && !emu->profile_active) {
         uint32_t off = addr - emu->sram_base;
         if (off < emu->sram_size && 4u <= emu->sram_size - off) {
@@ -1854,6 +1939,9 @@ void cortex_emu_write16(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
 void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu_mpu_reject_data(emu, addr, 4, 1)) return;
     stm32f103_account_timer_word(emu, addr, 1);
+    if (emu->in_cpu_exec && emu->device_type == CORTEX_EMU_DEVICE_STM32F103 &&
+        !(addr & 3u) && addr - emu->sram_base < emu->sram_size)
+        ++emu->f103_sram_word_writes;
     if (addr < 0x40000000u && !emu->machine_watch && !emu->watch_enabled && !emu->profile_active &&
         emu->device_type != CORTEX_EMU_DEVICE_RP2350) {
         uint32_t off = addr - emu->sram_base;
@@ -2425,17 +2513,20 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
          (emu->nvic_pending_ext[0] & emu->nvic_enabled_ext[0]) || (emu->nvic_pending_ext[1] & emu->nvic_enabled_ext[1]) ||
          (emu->nvic_pending_ext[2] & emu->nvic_enabled_ext[2]))) {
         int32_t exception_before = emu->active_exception;
+        uint32_t interrupted_pc = emu->regs[15];
         emu_check_pending_interrupts(emu);
-        if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0 || emu->device_type == CORTEX_EMU_DEVICE_RP2350) &&
+        if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0 || emu->device_type == CORTEX_EMU_DEVICE_RP2350 ||
+             emu->device_type == CORTEX_EMU_DEVICE_STM32F103) &&
             emu->active_exception != exception_before) {
-            const uint32_t entry_cycles = 16u;
+            const uint32_t entry_cycles = emu->device_type == CORTEX_EMU_DEVICE_STM32F103
+                                               ? stm32f103_exception_entry_cycles(emu, interrupted_pc) : 16u;
             if ((emu->systick_ctrl & 1u) || emu->device_type == CORTEX_EMU_DEVICE_STM32C0) emu_systick_tick(emu, entry_cycles);
             if (emu->tim_active_mask) emu_timer_tick(emu, entry_cycles);
             if (emu->uart_cr1[0] | emu->uart_cr1[1] | emu->uart_rx_wave_active) emu_uart_tick(emu, entry_cycles);
             if (emu->spi_tx_remaining) emu_spi_tick(emu, entry_cycles);
             if (emu->adc_conversion_cycles) emu_adc_tick(emu, entry_cycles);
-            if (emu->rcc_ahbenr & 1u) emu_dma_tick(emu);
             emu->total_cycles += entry_cycles;
+            if (emu->rcc_ahbenr & 1u) emu_dma_tick(emu);
             if (emu->profile_active) profile_lifecycle(emu, CORTEX_EMU_CUSTOM_TICK, entry_cycles);
             return entry_cycles;
         }
@@ -2456,6 +2547,9 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
 
     /* Validate PC and fetch first halfword */
     emu->instruction_bus_cycles = 0;
+    emu->f103_sram_word_reads = 0;
+    emu->f103_sram_word_writes = 0;
+    emu->f103_flash_word_reads = 0;
     uint32_t hw = 0;
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
         const uint8_t *instruction = extended_ptr(emu, pc, 2, 0);
@@ -2512,6 +2606,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
     uint32_t cycles;
     uint32_t hw2 = 0;
     int is_thumb32 = (hw >> 11) >= 0x1D;
+    int32_t exception_before_insn = emu->active_exception;
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && emu->halted) return 0;
     emu->pending_bus_fault = 0;
     emu->pending_mem_fault = 0;
@@ -2586,7 +2681,26 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         cycles = adjusted > 1 ? (uint32_t)adjusted : 1u;
         emu->exception_return_penalty = 0;
     }
-    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) cycles += (uint32_t)emu->instruction_bus_cycles;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+        int taken = stm32f103_direct_branch_taken(emu, pc, hw, hw2, is_thumb32);
+        uint32_t offset = pc >= emu->flash_base ? pc - emu->flash_base : pc;
+        int code_in_flash = offset < emu->flash_size;
+        if (code_in_flash)
+            cycles = stm32f103_flash_insn_cycles(emu, offset, is_thumb32, taken, cycles);
+        else {
+            emu->flash_fetch_last_word = UINT32_MAX;
+            if (pc - emu->sram_base < emu->sram_size)
+                cycles = stm32f103_sram_insn_cycles(emu, hw, is_thumb32, taken, cycles);
+        }
+        if (emu->f103_flash_word_reads) {
+            uint32_t data_cycles = emu->f103_flash_word_reads * stm32f103_flash_data_cycles(emu, code_in_flash);
+            if (cycles < data_cycles) cycles = data_cycles;
+        }
+        if (!is_thumb32 && (hw & 0xff00u) == 0xdf00u && emu->active_exception != exception_before_insn)
+            cycles += stm32f103_exception_entry_cycles(emu, pc) - 1u;
+        cycles += (uint32_t)emu->instruction_bus_cycles + emu->exception_return_penalty;
+        emu->exception_return_penalty = 0u;
+    }
     if ((emu->systick_ctrl & 1u) || emu->device_type == CORTEX_EMU_DEVICE_STM32C0) emu_systick_tick(emu, cycles);
     if (emu->tim_active_mask) emu_timer_tick(emu, cycles);
     if (emu->uart_cr1[0] | emu->uart_cr1[1] | emu->uart_rx_wave_active) emu_uart_tick(emu, cycles);

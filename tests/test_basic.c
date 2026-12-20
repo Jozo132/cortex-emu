@@ -2273,6 +2273,67 @@ static void test_stm32f103_timer_bus_timing(void) {
     cortex_emu_destroy(emu);
 }
 
+static void test_stm32f103_sram_frontend_and_irq(void) {
+    const uint32_t vtor = 0x20000400u;
+    const uint32_t entry = 0x20000800u;
+    const uint32_t top = 0x20005000u;
+    cortex_emu_t *emu = cortex_emu_create();
+    if (!emu) die("STM32F103 timing allocation");
+    cortex_emu_configure(emu, CORTEX_EMU_CORE_M3, 0x08000000u, 65536u, 0x20000000u, 20480u, 64000000u);
+    if (cortex_emu_set_device(emu, CORTEX_EMU_DEVICE_STM32F103) != 0) die("STM32F103 timing device select");
+    cortex_emu_load_flash(emu, 0, top);
+    cortex_emu_load_flash(emu, 4, entry | 1u);
+    cortex_emu_reset(emu);
+    cortex_emu_write32(emu, entry, 0x8000f3afu);       /* NOP.W */
+    cortex_emu_write32(emu, entry + 4, 0xbf00e000u);   /* B over NOP */
+    if (cortex_emu_step(emu) != 2u || cortex_emu_step(emu) != 4u ||
+        cortex_emu_get_reg(emu, 15) != entry + 8)
+        die("STM32F103 SRAM instruction fetch and taken branch");
+
+    cortex_emu_write32(emu, vtor + 22 * 4, (entry + 0x20) | 1u);
+    cortex_emu_write32(emu, vtor + 23 * 4, (entry + 0x40) | 1u);
+    cortex_emu_write32(emu, entry + 0x20, 0xbf004770u); /* BX LR */
+    cortex_emu_write32(emu, entry + 0x40, 0xbf004770u);
+    cortex_emu_write32(emu, 0xe000ed08u, vtor);
+    cortex_emu_write32(emu, 0xe000e100u, 0xc0);
+    cortex_emu_write32(emu, 0xe000e200u, 0xc0);
+    if (cortex_emu_step(emu) != 18u || cortex_emu_get_active_exception(emu) != 22 ||
+        cortex_emu_get_reg(emu, 13) != top - 32)
+        die("STM32F103 SRAM exception entry and stacked frame");
+    if (cortex_emu_step(emu) != 13u || cortex_emu_get_active_exception(emu) != 23 ||
+        cortex_emu_get_reg(emu, 13) != top - 32)
+        die("STM32F103 SRAM tail chain reuses the stacked frame");
+    if (cortex_emu_step(emu) != 12u || cortex_emu_get_active_exception(emu) != 0 ||
+        cortex_emu_get_reg(emu, 13) != top || cortex_emu_get_reg(emu, 15) != entry + 8)
+        die("STM32F103 SRAM exception return");
+    cortex_emu_destroy(emu);
+}
+
+static void test_stm32f103_flash_prefetch_snapshot(void) {
+    cortex_emu_t *emu = cortex_emu_create();
+    if (!emu) die("STM32F103 prefetch allocation");
+    cortex_emu_configure(emu, CORTEX_EMU_CORE_M3, 0x08000000u, 65536u, 0x20000000u, 20480u, 64000000u);
+    if (cortex_emu_set_device(emu, CORTEX_EMU_DEVICE_STM32F103) != 0) die("STM32F103 prefetch device select");
+    cortex_emu_load_flash(emu, 0, 0x20005000u);
+    cortex_emu_load_flash(emu, 4, 0x08000009u);
+    for (uint32_t offset = 8; offset < 24; offset += 4) {
+        cortex_emu_load_flash(emu, offset, 0x8000f3afu); /* NOP.W */
+    }
+    cortex_emu_reset(emu);
+    cortex_emu_write32(emu, 0x40022000u, 0x12u);
+    if (cortex_emu_step(emu) != 3u) die("STM32F103 cold Flash line fill");
+    cortex_emu_snapshot_t *snapshot = NULL;
+    if (cortex_emu_snapshot_create(emu, &snapshot) != EMU_OK) die("STM32F103 Flash prefetch snapshot");
+    for (int pass = 0; pass < 2; pass++) {
+        if (cortex_emu_step(emu) != 1u || cortex_emu_step(emu) != 2u || cortex_emu_step(emu) != 1u)
+            die("STM32F103 Flash prefetch timing across a line boundary");
+        if (pass == 0 && cortex_emu_snapshot_restore(emu, snapshot) != EMU_OK)
+            die("STM32F103 Flash prefetch snapshot restore");
+    }
+    cortex_emu_snapshot_destroy(snapshot);
+    cortex_emu_destroy(emu);
+}
+
 static void test_stm32c0_buffered_apb_writes(void) {
     cortex_emu_t *emu = cortex_emu_create();
     if (!emu) die("STM32C0 APB write test allocation");
@@ -2454,6 +2515,8 @@ int main(int argc, char **argv) {
     test_rtc_bkp_syscfg_and_custom_cores();
     test_stm32c0_uart_fifo();
     test_stm32f103_timer_bus_timing();
+    test_stm32f103_sram_frontend_and_irq();
+    test_stm32f103_flash_prefetch_snapshot();
     test_stm32c0_buffered_apb_writes();
     test_stm32c0_ioport_and_dma_contention();
     if (argc == 3) {

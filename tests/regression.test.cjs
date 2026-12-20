@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const { readFile } = require('node:fs/promises')
 const path = require('node:path')
 const stm32f103Timing = require('../coverage/stm32f103-timing.json')
+const stm32f103Execution = require('../coverage/stm32f103-execution-timing.json')
 const { describe, test } = require('node:test')
 
 const wasmPath = path.join(__dirname, '..', 'wasm', 'dist', 'cortex_emu.wasm')
@@ -72,12 +73,45 @@ test('STM32F103 timer word costs match the rounded silicon DWT throughput', asyn
     }
 })
 
+test('STM32F103 aligned Flash fetch replay matches the measured instruction window deltas', async context => {
+    const { emu, handle, write, load, step } = await create(context, 2, 4)
+    const entry = 0x0800e000
+    const patterns = {
+        nop16: { words: [0xbf00bf00], instructions: 2 },
+        nop32: { words: [0x8000f3af], instructions: 1 },
+        branch4: { words: [0xbf00e000], instructions: 1 },
+        branch8: { words: [0xbf00e002, 0xbf00bf00], instructions: 1 },
+    }
+
+    const cases = stm32f103Execution.throughput.timing.filter(row => row[3] === 'flash' && patterns[row[4]])
+    assert.equal(cases.length, 48)
+    for (let index = 0; index < cases.length; index += 2) {
+        const [short, long] = cases.slice(index, index + 2)
+        const [hz, latency, prefetch, , kind, , count, low, high, replay] = short
+        const { words, instructions } = patterns[kind]
+        const label = `${hz} Hz, ${kind}, prefetch ${prefetch}`
+        emu.cortex_emu_reset(handle)
+        write(0x40022000, latency | (prefetch ? 16 : 0))
+        for (let offset = 0; offset < long[6] / instructions * words.length; offset++) {
+            load(entry - 0x08000000 + 4 * offset, words[offset % words.length])
+        }
+        emu.cortex_emu_set_reg(handle, 15, entry)
+        for (let instruction = 0; instruction < count; instruction++) step()
+        let cycles = 0
+        for (let instruction = count; instruction < long[6]; instruction++) cycles += step()
+        assert.ok(Math.abs(cycles - (long[9] - replay)) <= latency, label)
+        // Prefetched wide instructions and branches over a whole line have measured residuals.
+        const allowance = prefetch && (kind === 'nop32' || kind === 'branch8') ? 18 + latency : latency
+        assert.ok(cycles >= long[7] - high - allowance && cycles <= long[8] - low + allowance, label)
+    }
+})
+
 test('STM32F103 DMA1 copies seeded SRAM ranges at all three silicon-tested widths', async context => {
     const { read, write, run } = await create(context, 2, 4)
     const source = 0x20004000
     const destination = 0x20004200
     write(0x40021014, 1)
-    for (const { seed, dma } of stm32f103Timing.mixedStress.signatures) {
+    for (const { seed, dma } of stm32f103Execution.stress) {
         let state = seed
         const next = () => {
             state ^= state << 13
