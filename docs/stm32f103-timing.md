@@ -92,9 +92,25 @@ windows:
 | TIM2 word read | 775–776 | 777–778 | 774 / 774 |
 
 DMA made progress in all active cases. The emulator does not yet charge
-the CPU for DMA contention on SRAM. The 95-cycle load-window increase
-needs a bus arbitration model validated against access width, traffic
-dependency, placement, DMA configuration and the phase of each master.
+the CPU for DMA contention on SRAM. A follow-up recorded 100 more
+windows at 64 MHz. It ran 128 CPU instructions with DMA idle or copying
+8, 32 or 128 elements at byte, halfword and word widths. The SRAM
+results repeated exactly at all three DMA widths.
+
+| CPU operation | Silicon idle DMA | Extra cycles for 8 / 32 / 128 elements |
+| --- | ---: | ---: |
+| SRAM NOP | 139 | 16 / 64 / 64 |
+| Independent SRAM word load | 202 | 24 / 95 / 95 |
+| Dependent SRAM word load | 266 | 24 / 96 / 128 |
+| SRAM word store | 282 | 18 / 71 / 89 |
+| TIM2 word read | 776 | −1 to 0 / −1 to 0 / 1 to 2 |
+
+With 128 elements configured, the DWT window ended after 33 DMA beats
+for the NOP and independent load, 44 for the dependent load, and 42
+for the store. A model needs to account for DMA progress during the
+window as well as which CPU operations lose cycles. The fixture
+includes the remaining count at the end of each window for validating
+both effects.
 
 ## WCET interpretation
 
