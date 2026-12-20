@@ -37,44 +37,173 @@
   "devices": [
     {
       "id": "stm32c011",
+      "name": "STM32C011F6",
       "architecture": "cortex-m",
       "core": "CORTEX_EMU_CORE_M0PLUS",
+      "cpuInventory": {
+        "total": 7,
+        "verified": 6,
+        "implemented": 1,
+        "partial": 0,
+        "unimplemented": 0,
+        "ready": 7
+      },
+      "peripheralInventory": {
+        "total": 24,
+        "verified": 20,
+        "implemented": 0,
+        "partial": 4,
+        "unimplemented": 0,
+        "ready": 20
+      },
+      "alternateFunctionInventory": {
+        "total": 19,
+        "verified": 7,
+        "implemented": 2,
+        "partial": 5,
+        "unimplemented": 5,
+        "ready": 9
+      },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
+      "siliconEvidence": "README.md#recorded-cortex-m-calibration",
       "timingCalibration": "silicon-calibrated-recorded",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
     {
       "id": "stm32f103c8",
+      "name": "STM32F103C8",
       "architecture": "cortex-m",
       "core": "CORTEX_EMU_CORE_M3",
+      "cpuInventory": {
+        "total": 7,
+        "verified": 1,
+        "implemented": 5,
+        "partial": 1,
+        "unimplemented": 0,
+        "ready": 6
+      },
+      "peripheralInventory": {
+        "total": 30,
+        "verified": 15,
+        "implemented": 3,
+        "partial": 8,
+        "unimplemented": 4,
+        "ready": 18
+      },
+      "alternateFunctionInventory": {
+        "total": 24,
+        "verified": 18,
+        "implemented": 0,
+        "partial": 4,
+        "unimplemented": 2,
+        "ready": 18
+      },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
-      "timingCalibration": "datasheet-estimated",
+      "siliconEvidence": "README.md#recorded-cortex-m-calibration",
+      "timingCalibration": "silicon-calibrated-recorded",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
     {
       "id": "stm32f401rc",
+      "name": "STM32F401RC",
       "architecture": "cortex-m",
       "core": "CORTEX_EMU_CORE_M4",
+      "cpuInventory": {
+        "total": 7,
+        "verified": 0,
+        "implemented": 4,
+        "partial": 2,
+        "unimplemented": 1,
+        "ready": 4
+      },
+      "peripheralInventory": {
+        "total": 37,
+        "verified": 3,
+        "implemented": 2,
+        "partial": 10,
+        "unimplemented": 22,
+        "ready": 5
+      },
+      "alternateFunctionInventory": {
+        "total": 14,
+        "verified": 1,
+        "implemented": 0,
+        "partial": 4,
+        "unimplemented": 9,
+        "ready": 1
+      },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
+      "siliconEvidence": "README.md#recorded-cortex-m-calibration",
       "timingCalibration": "datasheet-estimated",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
     {
       "id": "mm32f0010",
+      "name": "MM32F0010",
       "architecture": "cortex-m",
       "core": "CORTEX_EMU_CORE_M0",
+      "cpuInventory": {
+        "total": 5,
+        "verified": 4,
+        "implemented": 0,
+        "partial": 1,
+        "unimplemented": 0,
+        "ready": 4
+      },
+      "peripheralInventory": {
+        "total": 17,
+        "verified": 11,
+        "implemented": 1,
+        "partial": 5,
+        "unimplemented": 0,
+        "ready": 12
+      },
+      "alternateFunctionInventory": {
+        "total": 27,
+        "verified": 23,
+        "implemented": 1,
+        "partial": 3,
+        "unimplemented": 0,
+        "ready": 24
+      },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
-      "timingCalibration": "datasheet-estimated",
+      "siliconEvidence": "README.md#recorded-cortex-m-calibration",
+      "timingCalibration": "silicon-calibrated-recorded",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
     {
       "id": "rp2350a",
+      "name": "RP2350A",
       "architecture": "cortex-m",
       "core": "CORTEX_EMU_CORE_M33",
+      "cpuInventory": {
+        "total": 7,
+        "verified": 0,
+        "implemented": 1,
+        "partial": 5,
+        "unimplemented": 1,
+        "ready": 1
+      },
+      "peripheralInventory": {
+        "total": 27,
+        "verified": 0,
+        "implemented": 14,
+        "partial": 2,
+        "unimplemented": 11,
+        "ready": 14
+      },
+      "alternateFunctionInventory": {
+        "total": 12,
+        "verified": 0,
+        "implemented": 4,
+        "partial": 0,
+        "unimplemented": 8,
+        "ready": 4
+      },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
       "timingCalibration": "datasheet-estimated",
@@ -82,8 +211,33 @@
     },
     {
       "id": "stm32h743vit6",
+      "name": "STM32H743VIT6",
       "architecture": "cortex-m",
       "core": "CORTEX_EMU_CORE_M7",
+      "cpuInventory": {
+        "total": 7,
+        "verified": 0,
+        "implemented": 4,
+        "partial": 2,
+        "unimplemented": 1,
+        "ready": 4
+      },
+      "peripheralInventory": {
+        "total": 34,
+        "verified": 0,
+        "implemented": 8,
+        "partial": 12,
+        "unimplemented": 14,
+        "ready": 8
+      },
+      "alternateFunctionInventory": {
+        "total": 12,
+        "verified": 0,
+        "implemented": 0,
+        "partial": 7,
+        "unimplemented": 5,
+        "ready": 0
+      },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
       "timingCalibration": "datasheet-estimated",
@@ -91,8 +245,33 @@
     },
     {
       "id": "stm32h723vgt6",
+      "name": "STM32H723VGT6",
       "architecture": "cortex-m",
       "core": "CORTEX_EMU_CORE_M7",
+      "cpuInventory": {
+        "total": 7,
+        "verified": 0,
+        "implemented": 4,
+        "partial": 2,
+        "unimplemented": 1,
+        "ready": 4
+      },
+      "peripheralInventory": {
+        "total": 31,
+        "verified": 0,
+        "implemented": 8,
+        "partial": 12,
+        "unimplemented": 11,
+        "ready": 8
+      },
+      "alternateFunctionInventory": {
+        "total": 10,
+        "verified": 0,
+        "implemented": 0,
+        "partial": 7,
+        "unimplemented": 3,
+        "ready": 0
+      },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
       "timingCalibration": "datasheet-estimated",
@@ -100,8 +279,33 @@
     },
     {
       "id": "stm32g431cb",
+      "name": "STM32G431CB",
       "architecture": "cortex-m",
       "core": "CORTEX_EMU_CORE_M4",
+      "cpuInventory": {
+        "total": 6,
+        "verified": 0,
+        "implemented": 4,
+        "partial": 2,
+        "unimplemented": 0,
+        "ready": 4
+      },
+      "peripheralInventory": {
+        "total": 35,
+        "verified": 0,
+        "implemented": 7,
+        "partial": 15,
+        "unimplemented": 13,
+        "ready": 7
+      },
+      "alternateFunctionInventory": {
+        "total": 12,
+        "verified": 0,
+        "implemented": 0,
+        "partial": 10,
+        "unimplemented": 2,
+        "ready": 0
+      },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
       "timingCalibration": "datasheet-estimated",
@@ -109,8 +313,33 @@
     },
     {
       "id": "stm32wb55cg",
+      "name": "STM32WB55CG",
       "architecture": "cortex-m",
       "core": "CORTEX_EMU_CORE_M4",
+      "cpuInventory": {
+        "total": 7,
+        "verified": 0,
+        "implemented": 4,
+        "partial": 2,
+        "unimplemented": 1,
+        "ready": 4
+      },
+      "peripheralInventory": {
+        "total": 29,
+        "verified": 0,
+        "implemented": 8,
+        "partial": 12,
+        "unimplemented": 9,
+        "ready": 8
+      },
+      "alternateFunctionInventory": {
+        "total": 10,
+        "verified": 0,
+        "implemented": 0,
+        "partial": 7,
+        "unimplemented": 3,
+        "ready": 0
+      },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
       "timingCalibration": "datasheet-estimated",
@@ -118,8 +347,33 @@
     },
     {
       "id": "air105",
+      "name": "Air105 (MH1903S)",
       "architecture": "cortex-m",
       "core": "CORTEX_EMU_CORE_M4",
+      "cpuInventory": {
+        "total": 7,
+        "verified": 0,
+        "implemented": 5,
+        "partial": 2,
+        "unimplemented": 0,
+        "ready": 5
+      },
+      "peripheralInventory": {
+        "total": 31,
+        "verified": 0,
+        "implemented": 4,
+        "partial": 4,
+        "unimplemented": 23,
+        "ready": 4
+      },
+      "alternateFunctionInventory": {
+        "total": 22,
+        "verified": 0,
+        "implemented": 0,
+        "partial": 2,
+        "unimplemented": 20,
+        "ready": 0
+      },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
       "timingCalibration": "datasheet-estimated",
@@ -127,8 +381,33 @@
     },
     {
       "id": "stm32n657x0",
+      "name": "STM32N657X0",
       "architecture": "cortex-m",
       "core": "CORTEX_EMU_CORE_M55",
+      "cpuInventory": {
+        "total": 8,
+        "verified": 0,
+        "implemented": 4,
+        "partial": 2,
+        "unimplemented": 2,
+        "ready": 4
+      },
+      "peripheralInventory": {
+        "total": 28,
+        "verified": 0,
+        "implemented": 8,
+        "partial": 9,
+        "unimplemented": 11,
+        "ready": 8
+      },
+      "alternateFunctionInventory": {
+        "total": 10,
+        "verified": 0,
+        "implemented": 0,
+        "partial": 7,
+        "unimplemented": 3,
+        "ready": 0
+      },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
       "timingCalibration": "datasheet-estimated",
@@ -136,8 +415,33 @@
     },
     {
       "id": "ra8m1",
+      "name": "Renesas RA8M1 (R7FA8M1AF)",
       "architecture": "cortex-m",
       "core": "CORTEX_EMU_CORE_M85",
+      "cpuInventory": {
+        "total": 9,
+        "verified": 0,
+        "implemented": 4,
+        "partial": 2,
+        "unimplemented": 3,
+        "ready": 4
+      },
+      "peripheralInventory": {
+        "total": 29,
+        "verified": 0,
+        "implemented": 4,
+        "partial": 2,
+        "unimplemented": 23,
+        "ready": 4
+      },
+      "alternateFunctionInventory": {
+        "total": 11,
+        "verified": 0,
+        "implemented": 0,
+        "partial": 4,
+        "unimplemented": 7,
+        "ready": 0
+      },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
       "timingCalibration": "datasheet-estimated",
@@ -251,14 +555,13 @@
         "ready": 5
       },
       "offlineSuite": "tests/esp8266.test.cjs",
+      "siliconEvidence": "docs/esp8266-iq-estimator.md#silicon-evidence",
       "peripheralInventory": {
-        "total": 11,
+        "total": 10,
         "verified": 0,
         "implemented": 4,
-        "partial": 5,
+        "partial": 6,
         "unimplemented": 0,
-        "virtual_interface_not_rf": null,
-        "absent": null,
         "ready": 4
       },
       "architecture": "xtensa",
@@ -282,13 +585,11 @@
       },
       "offlineSuite": "tests/esp32.test.cjs",
       "peripheralInventory": {
-        "total": 12,
+        "total": 11,
         "verified": 0,
         "implemented": 9,
-        "partial": 1,
+        "partial": 2,
         "unimplemented": 0,
-        "virtual_interface_not_rf": null,
-        "absent": null,
         "ready": 9
       },
       "architecture": "xtensa",

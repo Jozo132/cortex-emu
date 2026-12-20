@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const matrix = require('../coverage/mcu-matrix.json');
-const { validate, generateHeader, updateReadmeMatrix } = require('../scripts/mcu-matrix.cjs');
+const { validate, generateHeader } = require('../scripts/mcu-matrix.cjs');
 
 test('MCU support matrix validates and rejects invalid coverage entries', () => {
     assert.doesNotThrow(() => validate(matrix));
@@ -25,21 +25,21 @@ test('MCU support matrix validates and rejects invalid coverage entries', () => 
     }
 });
 
-test('README matrix counts implemented and verified entries and preserves surrounding text', () => {
-    const entries = ['verified', 'implemented', 'partial', 'unimplemented'].map(status => ({status}));
-    const data = {mcus: [{
+test('unified README counts implemented and verified entries and preserves surrounding text', () => {
+    const {buildUnifiedMatrix, updateReadmeMatrix} = require('../scripts/unified-matrix.cjs');
+    const data = buildUnifiedMatrix();
+    data.devices[0] = {
+        ...data.devices[0],
         name: 'Test MCU',
-        coreEnum: 'CORTEX_EMU_CORE_M0PLUS',
-        cpuFeatures: entries,
-        peripherals: entries,
-        alternateFunctions: entries.slice(1),
-    }]};
-    const start = '<!-- mcu-support:start -->';
-    const end = '<!-- mcu-support:end -->';
+        cpuInventory: {ready: 2, total: 4},
+        peripheralInventory: {ready: 2, total: 4, partial: 1, unimplemented: 1},
+        alternateFunctionInventory: {ready: 1, total: 3},
+    };
+    const start = '<!-- unified-support:start -->';
+    const end = '<!-- unified-support:end -->';
     const original = 'before\r\n' + start + '\r\nstale\r\n' + end + '\r\nafter';
     const generated = updateReadmeMatrix(original, data);
-    assert.notEqual(generated, original);
-    assert.match(generated, /\| Test MCU \| M0\+ \| 2\/4 \| 2\/4 \| 1\/3 \| 2 \|/);
+    assert.match(generated, /Test MCU.* M0\+ \| 2\/4 \| 2\/4 \| 1\/3 \| 2 \|/);
     assert.equal(updateReadmeMatrix(generated, data), generated);
     assert.ok(generated.startsWith('before\r\n' + start + '\r\n'));
     assert.ok(generated.endsWith('\r\n' + end + '\r\nafter'));
@@ -82,25 +82,24 @@ test('CH32V003 bench measurements appear in the generated unified inventory and 
     assert.equal(updateReadmeMatrix(generated, matrix), generated);
 });
 
-test('all non-Cortex device profiles render with their own inventory units', () => {
-    const {buildUnifiedMatrix, renderNonCortexDevices} = require('../scripts/unified-matrix.cjs');
+test('every architecture shares one device table with auditable AF and gap counts', () => {
+    const {buildUnifiedMatrix, renderDeviceCoverage} = require('../scripts/unified-matrix.cjs');
     const matrix = buildUnifiedMatrix();
-    const devices = matrix.devices.filter(device => device.architecture !== 'cortex-m');
-    const output = renderNonCortexDevices(matrix, 'pinned/');
-    assert.equal(output.split('\n').length - 2, devices.length);
-    for (const device of devices) {
+    const output = renderDeviceCoverage(matrix, 'pinned/');
+    assert.equal(output.split('\n').filter(line => line.startsWith('| [')).length, matrix.devices.length);
+    assert.equal(output.match(/\| Target \| Architecture \| Core \| CPU features \| Peripherals \| AF routes \| Peripheral gaps \|/g).length, 1);
+    for (const device of matrix.devices) {
         assert.ok(output.includes(`[${device.name}](pinned/${device.inventory})`));
-        assert.ok(output.includes(`[Suite](pinned/${device.offlineSuite})`));
+        if (device.offlineSuite) assert.ok(output.includes(`[Suite](pinned/${device.offlineSuite})`));
     }
 
-    const esp8266 = devices.find(device => device.id === 'esp8266');
-    const inventory = require('../coverage/esp8266-matrix.json');
-    assert.equal(esp8266.peripheralInventory.total, inventory.peripherals.length);
+    const esp8266 = matrix.devices.find(device => device.id === 'esp8266');
     const groups = require('../coverage/xtensa-instructions.json').instructionGroups;
     assert.equal(esp8266.cpuInventory.total, groups.filter(group => group.lx106 !== 'unsupported_traps').length);
-    assert.match(output, /ESP8266.*instruction groups.*Unrecorded/);
-    assert.match(output, /RP2350.*configured extensions.*Inventory unavailable/);
+    assert.match(output, /ESP8266.*instruction groups.*\| 4\/10 \| — \| 6 \|.*Recorded cases/);
+    assert.match(output, /CH32V003.*configured extensions.*\| 21\/21 \| — \| 0 \|/);
+    assert.match(output, /RP2350.*configured extensions.*\| — \| — \| — \|/);
 
-    matrix.devices.push({...esp8266, id: 'new-xtensa', name: 'New Xtensa'});
-    assert.match(renderNonCortexDevices(matrix), /New Xtensa.*Unrecorded/);
+    matrix.devices.push({...esp8266, id: 'new-xtensa', name: 'New Xtensa', alternateFunctionInventory: {ready:1, total:2}});
+    assert.match(renderDeviceCoverage(matrix), /New Xtensa.*\| 4\/10 \| 1\/2 \| 6 \|/);
 });

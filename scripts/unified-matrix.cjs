@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const {replaceReadmeBlock, summarize} = require('./mcu-matrix.cjs');
+const {summarize} = require('./mcu-matrix.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const COV = path.join(ROOT, 'coverage');
@@ -13,6 +13,15 @@ const README = path.join(ROOT, 'README.md');
 
 function readJson(file) {
     return JSON.parse(fs.readFileSync(path.join(COV, file), 'utf8'));
+}
+
+function deviceInventories(device) {
+    const peripherals = device.peripherals.filter(entry => entry.status !== 'absent')
+        .map(entry => ({status: entry.status === 'virtual_interface_not_rf' ? 'partial' : entry.status}));
+    return {
+        peripheralInventory: summarize(peripherals),
+        alternateFunctionInventory: device.alternateFunctions && summarize(device.alternateFunctions),
+    };
 }
 
 function buildUnifiedMatrix() {
@@ -25,6 +34,7 @@ function buildUnifiedMatrix() {
     const esp32c3 = readJson('esp32c3-matrix.json');
     const esp8266 = readJson('esp8266-matrix.json');
     const esp32 = readJson('esp32-matrix.json');
+    const cortexCalibration = new Set(['stm32c011', 'stm32f103c8', 'mm32f0010']);
 
     const riscvExtensionList = Object.values(riscvInsns.extensions || {});
     const riscvInstructionCount = riscvExtensionList.reduce(
@@ -81,11 +91,16 @@ function buildUnifiedMatrix() {
         devices: [
             ...cortexMcu.mcus.map((m) => ({
                 id: m.id,
+                name: m.name,
                 architecture: 'cortex-m',
                 core: m.core || m.coreEnum,
+                cpuInventory: summarize(m.cpuFeatures),
+                ...deviceInventories(m),
                 inventory: 'coverage/mcu-matrix.json',
                 peripheralStatus: m.status || 'implemented',
-                timingCalibration: (m.id === 'stm32f103' || m.id === 'stm32c011') ? 'silicon-calibrated-recorded' : 'datasheet-estimated',
+                siliconEvidence: cortexCalibration.has(m.id) || m.id === 'stm32f401rc'
+                    ? 'README.md#recorded-cortex-m-calibration' : undefined,
+                timingCalibration: cortexCalibration.has(m.id) ? 'silicon-calibrated-recorded' : 'datasheet-estimated',
                 sdkCompatibility: 'standalone-c-arm-none-eabi-gcc-verified',
             })),
             {
@@ -110,7 +125,7 @@ function buildUnifiedMatrix() {
                 core: 'QingKe V2A (RV32EC + Xwchc)',
                 inventory: 'coverage/ch32v003-matrix.json',
                 peripheralStatus: 'implemented',
-                peripheralInventory: summarize(ch32v003.peripherals),
+                ...deviceInventories(ch32v003),
                 timingCalibration: ch32v003.timingCalibration,
                 siliconQualification: ch32v003.siliconQualification,
                 benchQualification: ch32v003.benchQualification,
@@ -121,7 +136,7 @@ function buildUnifiedMatrix() {
                 name: ch32v307.name,
                 cpuInventory: riscvCpu(ch32v307.processorModel),
                 offlineSuite: 'tests/ch32v307.test.cjs',
-                peripheralInventory: summarize(ch32v307.peripherals),
+                ...deviceInventories(ch32v307),
                 siliconQualification: ch32v307.siliconQualification,
                 architecture: 'riscv32',
                 core: ch32v307.core || 'QingKe V4F (RV32IMACF + Xwchc)',
@@ -135,7 +150,7 @@ function buildUnifiedMatrix() {
                 name: esp32c3.name,
                 cpuInventory: riscvCpu(esp32c3.processorModel),
                 offlineSuite: 'tests/esp32c3.test.cjs',
-                peripheralInventory: summarize(esp32c3.peripherals),
+                ...deviceInventories(esp32c3),
                 siliconQualification: esp32c3.siliconQualification,
                 architecture: 'riscv32',
                 core: esp32c3.core || 'ESP32-C3 (RV32IMC + Zicsr + Zifencei + PMP + INTC)',
@@ -149,7 +164,8 @@ function buildUnifiedMatrix() {
                 name: esp8266.family,
                 cpuInventory: xtensaCpu('lx106'),
                 offlineSuite: 'tests/esp8266.test.cjs',
-                peripheralInventory: summarize(esp8266.peripherals),
+                siliconEvidence: 'docs/esp8266-iq-estimator.md#silicon-evidence',
+                ...deviceInventories(esp8266),
                 architecture: 'xtensa',
                 core: esp8266.core,
                 inventory: 'coverage/esp8266-matrix.json',
@@ -162,7 +178,7 @@ function buildUnifiedMatrix() {
                 name: esp32.family,
                 cpuInventory: xtensaCpu('lx6'),
                 offlineSuite: 'tests/esp32.test.cjs',
-                peripheralInventory: summarize(esp32.peripherals),
+                ...deviceInventories(esp32),
                 architecture: 'xtensa',
                 core: esp32.core,
                 inventory: 'coverage/esp32-matrix.json',
@@ -180,38 +196,51 @@ function buildUnifiedMatrix() {
     };
 }
 
-function renderNonCortexDevices(matrix, linkBase = '') {
+function replaceReadmeBlock(readme, readmeStart, readmeEnd, body) {
+    const start = readme.indexOf(readmeStart);
+    const end = readme.indexOf(readmeEnd);
+    assert(start >= 0 && end > start && start === readme.lastIndexOf(readmeStart) &&
+        end === readme.lastIndexOf(readmeEnd), 'Expected one ordered support marker pair');
+    const block = '\n\n' + body + '\n\n';
+    const newline = readme.includes('\r\n') ? '\r\n' : '\n';
+    return readme.slice(0, start + readmeStart.length) + block.replaceAll('\n', newline) + readme.slice(end);
+}
+
+function renderDeviceCoverage(matrix, linkBase = '') {
     assert.equal(matrix.schemaVersion, 1);
+    assert.equal(new Set(matrix.devices.map(device => device.id)).size, matrix.devices.length, 'Duplicate device in unified inventory');
     const architectures = new Map(matrix.architectures.map(architecture => [architecture.id, architecture]));
+    const fraction = inventory => inventory ? `${inventory.ready}/${inventory.total}` : '—';
     const lines = [
-        '| Target | Architecture | Core | CPU inventory | Peripheral blocks | Offline tests | Silicon agreement | Model timing |',
-        '| --- | --- | --- | ---: | ---: | --- | --- | --- |',
+        'Fractions count applicable inventory entries marked `implemented` or `verified`. Peripheral gaps count partial or unimplemented entries, including virtual interfaces with limited coverage. RISC-V CPU features count configured extensions. Xtensa CPU features count applicable instruction groups. A dash marks an unlisted inventory or evidence link.',
+        '',
+        '| Target | Architecture | Core | CPU features | Peripherals | AF routes | Peripheral gaps | Offline tests | Silicon agreement | Model timing |',
+        '| --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- |',
     ];
-    for (const device of matrix.devices.filter(device => device.architecture !== 'cortex-m')) {
+    for (const device of matrix.devices) {
         const architecture = architectures.get(device.architecture);
-        const cpu = device.cpuInventory;
-        const peripheral = device.peripheralInventory;
-        const bench = device.benchQualification;
-        const cpuCount = cpu.total === undefined ? cpu.ready : `${cpu.ready}/${cpu.total}`;
-        const cpuCell = `[${cpuCount} ${cpu.unit}](${linkBase}${architecture.instructionInventory})`;
-        const peripheralCell = peripheral ? `${peripheral.ready}/${peripheral.total}` : 'Inventory unavailable';
-        const silicon = bench ? `[Partial comparison](${bench.report})` : 'Unrecorded';
-        lines.push(`| [${device.name}](${linkBase}${device.inventory}) | ${device.architecture} | ${device.core} | ` +
-            `${cpuCell} | ${peripheralCell} | [Suite](${linkBase}${device.offlineSuite}) | ${silicon} | ${device.timingCalibration} |`);
+        const {cpuInventory: cpu, peripheralInventory: peripheral, benchQualification: bench} = device;
+        const cpuCount = cpu?.total === undefined ? cpu?.ready : fraction(cpu);
+        const cpuCell = cpu?.unit ?
+            `[${cpuCount} ${cpu.unit}](${linkBase}${architecture.instructionInventory})` : fraction(cpu);
+        const core = device.core.replace(/^CORTEX_EMU_CORE_/, '').replace('PLUS', '+');
+        const gaps = peripheral ? peripheral.partial + peripheral.unimplemented : '—';
+        const offline = device.offlineSuite ? `[Suite](${linkBase}${device.offlineSuite})` : '—';
+        const silicon = bench ? `[Partial comparison](${bench.report})`
+            : device.siliconEvidence ? `[Recorded cases](${linkBase}${device.siliconEvidence})` : '—';
+        const name = device.name.replaceAll('|', '&#124;');
+        lines.push(`| [${name}](${linkBase}${device.inventory}) | ${device.architecture} | ${core} | ` +
+            `${cpuCell} | ${fraction(peripheral)} | ${fraction(device.alternateFunctionInventory)} | ${gaps} | ${offline} | ${silicon} | ${device.timingCalibration} |`);
     }
     return lines.join('\n');
 }
 
 function updateReadmeMatrix(readme, matrix) {
     const lines = [
-        '### RISC-V and Xtensa device coverage',
-        '',
         '[Unified support matrix](coverage/unified-support-matrix.json) · ' +
             `${matrix.architectures.length} architectures and ${matrix.devices.length} device profiles`,
         '',
-        'Peripheral fractions count listed blocks marked `implemented` or `verified`. RISC-V CPU counts are configured extensions. Xtensa fractions count implemented or verified instruction groups among the groups applicable to each variant.',
-        '',
-        renderNonCortexDevices(matrix),
+        renderDeviceCoverage(matrix),
     ];
     for (const device of matrix.devices.filter(device => device.benchQualification)) {
         const bench = device.benchQualification;
@@ -239,4 +268,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = {buildUnifiedMatrix, renderNonCortexDevices, updateReadmeMatrix};
+module.exports = {buildUnifiedMatrix, renderDeviceCoverage, updateReadmeMatrix};
