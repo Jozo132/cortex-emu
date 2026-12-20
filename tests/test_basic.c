@@ -2258,18 +2258,15 @@ static void test_stm32f103_timer_bus_timing(void) {
     cortex_emu_set_reg(emu, 2, 63u);
 
     cortex_emu_set_reg(emu, 0, 0x40000028u);
-    if (cortex_emu_step(emu) != 6u || cortex_emu_step(emu) != 5u ||
-        cortex_emu_read32(emu, 0x40000028u) != 63u)
+    if (cortex_emu_step(emu) != 6u || cortex_emu_step(emu) != 5u || cortex_emu_read32(emu, 0x40000028u) != 63u)
         die("STM32F103 APB1 TIM2 word timing at divide-by-two");
     cortex_emu_set_reg(emu, 15, 0x20000800u);
     cortex_emu_set_reg(emu, 0, 0x40012c28u);
-    if (cortex_emu_step(emu) != 10u || cortex_emu_step(emu) != 9u ||
-        cortex_emu_read32(emu, 0x40012c28u) != 63u)
+    if (cortex_emu_step(emu) != 10u || cortex_emu_step(emu) != 9u || cortex_emu_read32(emu, 0x40012c28u) != 63u)
         die("STM32F103 APB2 TIM1 word timing at divide-by-four");
     cortex_emu_set_reg(emu, 15, 0x20000800u);
     cortex_emu_set_reg(emu, 0, 0x20000880u);
-    if (cortex_emu_step(emu) != 2u || cortex_emu_step(emu) != 2u)
-        die("STM32F103 timer bus penalty must not affect SRAM");
+    if (cortex_emu_step(emu) != 2u || cortex_emu_step(emu) != 2u) die("STM32F103 timer bus penalty must not affect SRAM");
     cortex_emu_destroy(emu);
 }
 
@@ -2284,10 +2281,9 @@ static void test_stm32f103_sram_frontend_and_irq(void) {
     cortex_emu_load_flash(emu, 0, top);
     cortex_emu_load_flash(emu, 4, entry | 1u);
     cortex_emu_reset(emu);
-    cortex_emu_write32(emu, entry, 0x8000f3afu);       /* NOP.W */
-    cortex_emu_write32(emu, entry + 4, 0xbf00e000u);   /* B over NOP */
-    if (cortex_emu_step(emu) != 2u || cortex_emu_step(emu) != 4u ||
-        cortex_emu_get_reg(emu, 15) != entry + 8)
+    cortex_emu_write32(emu, entry, 0x8000f3afu);     /* NOP.W */
+    cortex_emu_write32(emu, entry + 4, 0xbf00e000u); /* B over NOP */
+    if (cortex_emu_step(emu) != 2u || cortex_emu_step(emu) != 4u || cortex_emu_get_reg(emu, 15) != entry + 8)
         die("STM32F103 SRAM instruction fetch and taken branch");
 
     cortex_emu_write32(emu, vtor + 22 * 4, (entry + 0x20) | 1u);
@@ -2297,14 +2293,12 @@ static void test_stm32f103_sram_frontend_and_irq(void) {
     cortex_emu_write32(emu, 0xe000ed08u, vtor);
     cortex_emu_write32(emu, 0xe000e100u, 0xc0);
     cortex_emu_write32(emu, 0xe000e200u, 0xc0);
-    if (cortex_emu_step(emu) != 18u || cortex_emu_get_active_exception(emu) != 22 ||
-        cortex_emu_get_reg(emu, 13) != top - 32)
+    if (cortex_emu_step(emu) != 18u || cortex_emu_get_active_exception(emu) != 22 || cortex_emu_get_reg(emu, 13) != top - 32)
         die("STM32F103 SRAM exception entry and stacked frame");
-    if (cortex_emu_step(emu) != 13u || cortex_emu_get_active_exception(emu) != 23 ||
-        cortex_emu_get_reg(emu, 13) != top - 32)
+    if (cortex_emu_step(emu) != 13u || cortex_emu_get_active_exception(emu) != 23 || cortex_emu_get_reg(emu, 13) != top - 32)
         die("STM32F103 SRAM tail chain reuses the stacked frame");
-    if (cortex_emu_step(emu) != 12u || cortex_emu_get_active_exception(emu) != 0 ||
-        cortex_emu_get_reg(emu, 13) != top || cortex_emu_get_reg(emu, 15) != entry + 8)
+    if (cortex_emu_step(emu) != 12u || cortex_emu_get_active_exception(emu) != 0 || cortex_emu_get_reg(emu, 13) != top ||
+        cortex_emu_get_reg(emu, 15) != entry + 8)
         die("STM32F103 SRAM exception return");
     cortex_emu_destroy(emu);
 }
@@ -2329,8 +2323,7 @@ static void test_stm32f103_flash_prefetch_snapshot(void) {
     for (int pass = 0; pass < 2; pass++) {
         for (unsigned i = 6; i < sizeof(draws) / sizeof(draws[0]); i++)
             if (cortex_emu_step(emu) != draws[i]) die("STM32F103 Flash prefetch timing across consecutive line fills");
-        if (pass == 0 && cortex_emu_snapshot_restore(emu, snapshot) != EMU_OK)
-            die("STM32F103 Flash prefetch snapshot restore");
+        if (pass == 0 && cortex_emu_snapshot_restore(emu, snapshot) != EMU_OK) die("STM32F103 Flash prefetch snapshot restore");
     }
     cortex_emu_snapshot_destroy(snapshot);
     cortex_emu_destroy(emu);

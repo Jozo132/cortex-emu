@@ -174,6 +174,145 @@ test('STM32F103 active SRAM DMA slows fetch, dependent loads and sustained store
     }
 })
 
+test('STM32F103 NVIC priority lane writes preserve neighboring priorities', async context => {
+    const { emu, handle, read, write } = await create(context, 2, 4)
+    const reg = 0xe000e41c
+    write(reg, 0x40302010)
+    emu.cortex_emu_write8(handle, reg + 1, 0x8f)
+    assert.equal(read(reg), 0x40308010)
+    emu.cortex_emu_write16(handle, reg + 2, 0x6759)
+    assert.equal(read(reg), 0x60508010)
+    assert.equal(emu.cortex_emu_read8(handle, reg + 1), 0x80)
+    assert.equal(emu.cortex_emu_read16(handle, reg + 2), 0x6050)
+})
+
+test('STM32F103 timer interrupt cleared in its handler does not re-pend on every clock', async context => {
+    const { emu, handle, read, write, step, active } = await create(context, 2, 4)
+    const code = 0x20000800
+    const vtor = 0x20000400
+    const timer = 0x40000000
+    const irq = 28
+    write(vtor + (16 + irq) * 4, code + 0x11)
+    write(code, 0xbf00e7fe)      // Idle loop
+    write(code + 0x10, 0x6001bf00) // NOP; STR r1,[r0] clears TIM2_SR
+    write(code + 0x14, 0xbf004770) // BX LR
+    emu.cortex_emu_set_reg(handle, 15, code)
+    emu.cortex_emu_set_reg(handle, 0, timer + 0x10)
+    emu.cortex_emu_set_reg(handle, 1, 0)
+    write(0xe000ed08, vtor)
+    write(0xe000e100, 1 << irq)
+    write(0x4002101c, 1)
+    write(timer + 0x2c, 96)
+    write(timer + 0x0c, 1)
+    write(timer, 1)
+    for (let i = 0; i < 128 && !active(); i++) step()
+    assert.equal(active(), 16 + irq)
+    assert.equal(read(timer + 0x10) & 1, 1)
+    step() // The handler spends time before acknowledging the timer.
+    step()
+    assert.equal(read(timer + 0x10) & 1, 0)
+    step()
+    assert.equal(active(), 0)
+    assert.equal(read(0xe000e200) & (1 << irq), 0)
+})
+
+test('STM32F103 SPI2 master clocks independent transfers with APB gating', async context => {
+    const { emu, handle, read, write, step } = await create(context, 2, 4)
+    const spi = 0x40003800
+    write(0x4002101c, 1 << 14)
+    assert.equal(read(spi + 8), 2)
+    write(spi, 0x344)
+    write(spi + 12, 0xa5)
+    assert.equal(read(spi + 8) & 0x82, 0x82)
+    write(spi + 12, 0x3c)
+    assert.equal(read(spi + 8) & 0x82, 0x80)
+    for (let index = 0; index < 64; index++) step()
+    assert.equal(read(spi + 8) & 0x82, 2)
+    assert.equal(read(spi + 8) & 1, 1)
+    assert.equal(read(spi + 8) & 0x40, 0x40)
+    read(spi + 12)
+    assert.equal(read(spi + 8) & 0x40, 0x40)
+    assert.equal(read(spi + 8) & 0x40, 0)
+    write(0x40021010, 1 << 14)
+    assert.equal(read(spi + 8), 0)
+    write(0x40021010, 0)
+    assert.equal(read(spi + 8), 2)
+    write(0x4002101c, 0)
+    assert.equal(read(spi + 8), 0)
+})
+
+test('STM32F103 SPI2 shifts MSB-first on PB13 and PB15 and samples PB14', async context => {
+    const { emu, handle, read, write, step } = await create(context, 2, 4)
+    const spi = 0x40003800
+    const entry = 0x20000800
+    write(0x4002101c, 1 << 14)
+    write(0x40010c04, 0xa0a00000)
+    for (let offset = 0; offset < 32; offset += 4) write(entry + offset, 0xbf00bf00)
+    emu.cortex_emu_set_reg(handle, 15, entry)
+    emu.cortex_emu_set_gpio_input(handle, 1, 1 << 14)
+    write(spi, 0x344)
+    write(spi + 12, 0xa5)
+    for (let bit = 7; bit >= 0; bit--) {
+        const output = emu.cortex_emu_get_gpio_output(handle, 1)
+        assert.equal((output >>> 13) & 1, 0)
+        assert.equal((output >>> 15) & 1, (0xa5 >>> bit) & 1)
+        step()
+        assert.equal((emu.cortex_emu_get_gpio_output(handle, 1) >>> 13) & 1, 1)
+        step()
+    }
+    assert.equal(read(spi + 8) & 0x83, 3)
+    assert.equal(read(spi + 12), 0xff)
+    assert.equal(read(spi + 8) & 1, 0)
+})
+
+test('STM32F103 SPI2 profile rejects unsupported master modes', async context => {
+    const { emu, handle, read, write } = await create(context, 2, 4)
+    const spi = 0x40003800
+    assert.equal(emu.cortex_emu_load_device_profile(handle), 0)
+    write(0x4002101c, 1 << 14)
+    assert.equal(read(spi + 8), 2)
+    write(spi, 0x345)
+    write(spi + 12, 0x55)
+    assert.equal(emu.cortex_emu_is_halted(handle), 1)
+    assert.equal(emu.cortex_emu_get_unhandled_peripheral(handle) >>> 0, spi + 12)
+})
+
+test('STM32F103 SPI2 pauses its divided clock during APB gating', async context => {
+    const { emu, handle, write, step } = await create(context, 2, 4)
+    const spi = 0x40003800
+    const entry = 0x20000800
+    write(0x40021004, 4 << 8)
+    write(0x4002101c, 1 << 14)
+    write(0x40010c04, 0xa0a00000)
+    for (let offset = 0; offset < 32; offset += 4) write(entry + offset, 0xbf00bf00)
+    emu.cortex_emu_set_reg(handle, 15, entry)
+    write(spi, 0x34c)
+    write(spi + 12, 0x55)
+    step()
+    step()
+    write(0x4002101c, 0)
+    for (let index = 0; index < 5; index++) step()
+    write(0x4002101c, 1 << 14)
+    assert.equal((emu.cortex_emu_get_gpio_output(handle, 1) >>> 13) & 1, 0)
+    step()
+    assert.equal((emu.cortex_emu_get_gpio_output(handle, 1) >>> 13) & 1, 0)
+    step()
+    assert.equal((emu.cortex_emu_get_gpio_output(handle, 1) >>> 13) & 1, 1)
+})
+
+test('STM32F103 SRAM DSB and DMB throughput differs from NOP.W', async context => {
+    const { emu, handle, write, step } = await create(context, 2, 4)
+    const entry = 0x20000800
+    for (const [instruction, expected] of [[0x8f4ff3bf, 4], [0x8f5ff3bf, 4], [0x8000f3af, 2]]) {
+        emu.cortex_emu_reset(handle)
+        for (let index = 0; index < 24; index++) write(entry + index * 4, instruction)
+        emu.cortex_emu_set_reg(handle, 15, entry)
+        let cycles = 0
+        for (let index = 0; index < 24; index++) cycles += step()
+        assert.equal(cycles, 24 * expected)
+    }
+})
+
 test('STM32F103 mixed load and ALU DMA grants account for code residency and start phase', async context => {
     const { emu, handle, load, read, write, step } = await create(context, 2, 4)
     for (const [entry, pad, expectedCycles, expectedGrants] of [

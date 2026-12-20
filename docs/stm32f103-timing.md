@@ -152,7 +152,18 @@ show an 83-cycle DMA penalty.
 | Additional test at 8 MHz with active DMA | Silicon DWT window | WASM DWT window | DMA elements remaining, silicon / WASM |
 | --- | ---: | ---: | ---: |
 | Flash-resident image | 148 | 148 | 59 / 58 |
-| SRAM-resident image | 154 | 173 | 58 / 58 |
+| SRAM-resident image | 154 | 152 | 58 / 57 |
+
+A same-width barrier control on the SRAM image replaced the post-loop
+DSB with DMB or NOP.W. With DMA idle, silicon measured 102 cycles for
+DSB and DMB and 99 for NOP.W; with DMA active, it measured 154 and 149.
+For 24 repeated instructions with DMA idle, silicon measured 124 cycles
+for DSB or DMB and 76 for NOP.W. The SRAM model now assigns four cycles
+to DSB and DMB, compared with two for NOP.W. Its corresponding windows
+measure 125 and 77 cycles. Each control is one observation; the active
+DSB measurement was repeated eight times. The paired active-DMA replay
+still differs by two cycles and one DMA element; barrier and bus phase
+timing remain partially characterized.
 
 These eight repeated measurements per placement used byte-identical
 code with separate, correctly linked ELF images. In the 360-window
@@ -173,6 +184,49 @@ at 8 MHz, analyzed both qualification ELFs without faults or unresolved
 control flow. The hybrid estimates were 542 cycles for Flash and 376
 for SRAM. Both runs reported `UNCALIBRATED TIMING MODEL` because those
 estimates lack validated coverage of the remaining timing paths.
+
+## DMA grant phase and interrupt stress
+
+The SRAM length sweep shortened the same load/ALU body from 24 groups
+to zero. After startup, active-DMA windows grew by six cycles per group
+on silicon and seven in the previous replay. Relocating the entire
+image by 4–28 bytes did not change the result. Entering the body by
+sequential fetch instead of a call changed the measured active window
+from 154 to 177 cycles, with 58 DMA elements remaining in both cases.
+Retaining the installed application clock settings did not change
+either result.
+
+The model now distinguishes a grant that blocks the instruction fetch
+from one that interrupts the load's SRAM data phase. The DMA enable
+write also tracks whether the SRAM fetch pipeline has just refilled.
+The call-entry SRAM window improved from 173 to 150 cycles against
+154 on silicon. The sequential-entry replay measured 171 against 177.
+The Flash window remained at 148 cycles in both runs. These are
+end-to-end DWT windows. A small startup and measurement offset remains.
+[Grant-phase and paired-residency evidence](../coverage/stm32f103-residency-timing.json)
+
+The next campaign ran eight seeds in each of three configurations:
+DMA and IRQs, SPI1 plus USART1/2, and SPI1/2 plus USART1/2. Every run
+issued 192 batches to the NVIC across two pending banks while three
+periodic timer handlers performed blocking work and higher-priority
+IRQs preempted them. SRAM DMA transferred 98,304 words per run.
+Each enabled protocol transmitted 2,048 bytes. All 24 silicon runs
+completed and checked data and IRQ signatures. The four-lane runs
+observed 4,541 polls with DMA active and multiple transmitters busy.
+The fixture checks the transmit submissions and completion flags.
+[Silicon avalanche fixture](../tests/hardware/stm32f103-avalanche-observations.json)
+
+The avalanche exposed two functional emulator defects. Byte and
+halfword writes to the NVIC priority registers now preserve adjacent
+priorities. An asserted timer line no longer re-pends on every timer
+tick before its handler acknowledges the source. With the partial
+SPI2 master model, WASM completed all 24 cases with matching submission
+counts and signatures, zero spurious timer entries, and concurrent
+protocol and DMA activity in the four-lane cases. These signatures do
+not verify signals on the physical pins. WASM still undercounts wall
+time in the three- and four-lane cases. Coincident protocol activity,
+blocking interrupt timing and unqualified SPI2 pin timing limit the
+calibration scope.
 
 ## WCET interpretation
 

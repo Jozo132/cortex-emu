@@ -555,6 +555,9 @@ struct cortex_emu {
     uint32_t spi_slave_rx_shift;
     uint8_t spi_slave_rx_bits;
     uint32_t spi_tx_remaining;
+    uint32_t spi2_cr1, spi2_cr2, spi2_sr, spi2_dr, spi2_rx_data;
+    uint32_t spi2_half_cycles, spi2_countdown, spi2_tx_shift, spi2_rx_shift;
+    uint8_t spi2_bits, spi2_sck, spi2_mosi, spi2_tx_pending, spi2_overrun_read;
 
     /* ── I2C ────────────────────────────────────────────────────────── */
     uint32_t i2c_cr1;
@@ -839,13 +842,15 @@ void emu_timer_exception_return(cortex_emu_t *emu, int32_t exception);
 uint32_t emu_dma_read(cortex_emu_t *emu, uint32_t addr);
 void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_dma_tick(cortex_emu_t *emu);
+enum { F103_SRAM_REFILL = 128 };
 typedef enum {
     F103_SRAM_NO_RESTART,
     F103_SRAM_LOAD_RESTART,
+    F103_SRAM_FETCH_THEN_LOAD,
     F103_SRAM_STORE_RESTART,
 } f103_sram_restart_t;
-uint32_t emu_f103_dma_advance(cortex_emu_t *emu, uint32_t cycles, uint32_t sram_request_cycles,
-                            unsigned turnaround, f103_sram_restart_t restart);
+uint32_t emu_f103_dma_advance(cortex_emu_t *emu, uint32_t cycles, uint32_t sram_request_cycles, unsigned turnaround,
+                              f103_sram_restart_t restart);
 int32_t emu_uart_index(const cortex_emu_t *emu, uint32_t addr);
 uint32_t emu_uart_read(cortex_emu_t *emu, uint32_t addr);
 void emu_uart_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
@@ -855,6 +860,7 @@ void emu_uart_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint3
 uint32_t emu_spi_read(cortex_emu_t *emu, uint32_t addr);
 void emu_spi_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_spi_reset(cortex_emu_t *emu);
+void emu_spi2_reset(cortex_emu_t *emu);
 void emu_spi_tick(cortex_emu_t *emu, uint32_t cycles);
 void emu_spi_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint32_t pins);
 uint32_t emu_i2c_read(cortex_emu_t *emu, uint32_t addr);

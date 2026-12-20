@@ -133,6 +133,63 @@ async function replayTimingCalibration() {
     console.log('KNOWN GAP STM32C011 timing: absolute instruction/bus sample offsets are diagnostic only');
 }
 
+async function replayF103Avalanche() {
+    const fixture = JSON.parse(fs.readFileSync(path.join(root, 'tests/hardware/stm32f103-avalanche-observations.json'), 'utf8'));
+    const digest = data => crypto.createHash('sha256').update(data).digest('hex');
+    const image = Buffer.from(fixture.probe.imageBase64, 'base64');
+    assert.equal(digest(image), fixture.probe.imageSha256);
+    for (const component of ['source', 'linker']) {
+        const text = fs.readFileSync(path.join(root, fixture.probe[component]), 'utf8').replaceAll('\r\n', '\n');
+        const expected = component === 'source' ? fixture.formattedSourceSha256 : fixture.probe[component + 'Sha256'];
+        assert.equal(digest(text), expected, 'Recapture hardware after changing the F103 probe ' + component);
+    }
+
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(root, 'wasm/dist/cortex_emu.wasm')), {
+        env: { cortex_emu_custom_v1: () => 0 },
+    });
+    const api = instance.exports;
+    api.initialize();
+    const entry = 0x20000800;
+    const report = 0x20000200;
+    const complete = 0xa2f033ee;
+    let passed = 0;
+    for (const [seed, mask, , sent, tx, timers, , irqCount, irq] of fixture.silicon) {
+        const machine = api.cortex_emu_create();
+        try {
+            api.cortex_emu_configure(machine, 2, 0x08000000, 65536, 0x20000000, 20480, fixture.hclkHz);
+            assert.equal(api.cortex_emu_set_device(machine, 4), 0);
+            api.cortex_emu_load_flash(machine, 0, 0x20004ff0);
+            api.cortex_emu_load_flash(machine, 4, entry | 1);
+            api.cortex_emu_reset(machine);
+            for (let offset = 0; offset < image.length; offset += 4) {
+                api.cortex_emu_write32(machine, entry + offset, image.readUInt32LE(offset));
+            }
+            api.cortex_emu_write32(machine, report, seed);
+            api.cortex_emu_write32(machine, report + 4, mask);
+            const word = index => api.cortex_emu_read32(machine, report + index * 4) >>> 0;
+            for (let budget = 0; budget < 14000000 && word(2) !== complete; budget += 10000) {
+                assert.ok(api.cortex_emu_run(machine, 10000), 'F103 avalanche halted for seed ' + seed);
+            }
+            assert.equal(word(2), complete);
+            assert.equal(word(5), fixture.rounds);
+            assert.deepEqual([word(14), word(15), word(16)], timers);
+            assert.ok(word(17) > 0, 'timer handlers must be preempted');
+            assert.equal(word(18), irqCount);
+            assert.equal(word(20), irq);
+            assert.equal(word(25), 0, 'firmware fault');
+            assert.equal(word(27), 0, 'spurious timer interrupts');
+            for (let lane = 0; lane < sent.length; lane++) {
+                assert.equal(word(6 + lane), sent[lane]);
+                assert.equal(word(10 + lane), tx[lane]);
+            }
+            assert.equal(word(3), 0);
+            if (mask === 15) assert.ok(word(22) > 0, 'protocol lanes must overlap during DMA');
+            passed++;
+        } finally { api.cortex_emu_destroy(machine); }
+    }
+    console.log('PASS STM32F103 avalanche: ' + passed + ' complete replays');
+}
+
 async function replayFixture() {
     await replayFixtureFile('stm32c011-observations.json', 112);
     await replayFixtureFile('stm32c011-io-observations.json', 69);
@@ -141,6 +198,7 @@ async function replayFixture() {
     await replayFixtureFile('stm32c011-peripherals-observations.json', 82);
     console.log('PASS STM32C011 hardware total: 343 observations');
     await replayTimingCalibration();
+    await replayF103Avalanche();
 }
 
 module.exports = { buildProbe, parseReport, emulateProbe, replayFixture, replayTimingCalibration, reportAddress, reportSize };

@@ -13,7 +13,61 @@ static int spi_pins_disconnected(const cortex_emu_t *emu) {
     return 1;
 }
 
+static void spi2_start(cortex_emu_t *emu) {
+    uint32_t divider = (emu->rcc_cfgr >> 8) & 7u;
+    divider = divider < 4u ? 1u : 1u << (divider - 3u);
+    emu->spi2_half_cycles = divider << ((emu->spi2_cr1 >> 3) & 7u);
+    emu->spi2_countdown = emu->spi2_half_cycles;
+    emu->spi2_tx_shift = emu->spi2_dr & 0xffu;
+    emu->spi2_rx_shift = 0;
+    emu->spi2_bits = 0;
+    emu->spi2_sck = 0;
+    emu->spi2_mosi = (emu->spi2_tx_shift >> ((emu->spi2_cr1 & 0x80u) ? 0u : 7u)) & 1u;
+    emu->spi2_tx_pending = 0;
+    emu->spi2_sr |= 0x82u;
+}
+
+static uint32_t spi2_read(cortex_emu_t *emu, uint32_t addr) {
+    if (!(emu->rcc_apb1enr & (1u << 14)) || (emu->rcc_apb1rstr & (1u << 14))) return 0;
+    switch (addr - 0x40003800u) {
+        case 0x00: return emu->spi2_cr1;
+        case 0x04: return emu->spi2_cr2;
+        case 0x08: {
+            uint32_t status = emu->spi2_sr;
+            if (emu->spi2_overrun_read) emu->spi2_sr &= ~(1u << 6);
+            emu->spi2_overrun_read = 0;
+            return status;
+        }
+        case 0x0c:
+            emu->spi2_sr &= ~1u;
+            emu->spi2_overrun_read = (emu->spi2_sr & (1u << 6)) != 0;
+            return emu->spi2_rx_data;
+        default: return 0;
+    }
+}
+
+static void spi2_write(cortex_emu_t *emu, uint32_t addr, uint32_t value) {
+    if (!(emu->rcc_apb1enr & (1u << 14)) || (emu->rcc_apb1rstr & (1u << 14))) return;
+    switch (addr - 0x40003800u) {
+        case 0x00: emu->spi2_cr1 = value; return;
+        case 0x04: emu->spi2_cr2 = value; return;
+        case 0x0c:
+            if ((emu->spi2_cr1 & 0x344u) != 0x344u || (emu->spi2_cr1 & 0xfc03u) || emu->spi2_cr2 || !(emu->spi2_sr & 2u)) {
+                emu->unhandled_peripheral = addr;
+                emu->halted = 1;
+                return;
+            }
+            emu->spi2_dr = value & 0xffu;
+            emu->spi2_sr &= ~2u;
+            emu->spi2_tx_pending = 1;
+            if (!emu->spi2_countdown) spi2_start(emu);
+            return;
+        default: return;
+    }
+}
+
 uint32_t emu_spi_read(cortex_emu_t *emu, uint32_t addr) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && addr >= 0x40003800u && addr < 0x40003c00u) return spi2_read(emu, addr);
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu_reg_offset_t reg = addr - 0x40013000u;
         if (reg == 0x00) return emu->spi_cr1;
@@ -62,6 +116,10 @@ uint32_t emu_spi_read(cortex_emu_t *emu, uint32_t addr) {
 }
 
 void emu_spi_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && addr >= 0x40003800u && addr < 0x40003c00u) {
+        spi2_write(emu, addr, val);
+        return;
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu_reg_offset_t reg = addr - 0x40013000u;
         if (reg == 0x00) {
@@ -193,7 +251,16 @@ void emu_spi_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint32
     emu->spi_slave_rx_shift = 0;
 }
 
+void emu_spi2_reset(cortex_emu_t *emu) {
+    emu->spi2_cr1 = emu->spi2_cr2 = emu->spi2_dr = emu->spi2_rx_data = 0;
+    emu->spi2_half_cycles = emu->spi2_countdown = emu->spi2_tx_shift = emu->spi2_rx_shift = 0;
+    emu->spi2_bits = emu->spi2_sck = emu->spi2_mosi = emu->spi2_tx_pending = 0;
+    emu->spi2_overrun_read = 0;
+    emu->spi2_sr = 2u;
+}
+
 void emu_spi_reset(cortex_emu_t *emu) {
+    emu_spi2_reset(emu);
     emu->spi_slave_rx_bits = 0;
     emu->spi_slave_rx_shift = 0;
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
@@ -223,6 +290,33 @@ void emu_spi_reset(cortex_emu_t *emu) {
 }
 
 void emu_spi_tick(cortex_emu_t *emu, uint32_t cycles) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+        if (!(emu->rcc_apb1enr & (1u << 14))) return;
+        while (emu->spi2_countdown && cycles >= emu->spi2_countdown) {
+            cycles -= emu->spi2_countdown;
+            emu->spi2_countdown = emu->spi2_half_cycles;
+            emu->spi2_sck ^= 1u;
+            if (emu->spi2_sck) {
+                unsigned position = (emu->spi2_cr1 & 0x80u) ? emu->spi2_bits : 7u - emu->spi2_bits;
+                emu->spi2_rx_shift |= ((emu->gpio_idr[1] >> 14) & 1u) << position;
+            } else if (++emu->spi2_bits == 8u) {
+                if (emu->spi2_sr & 1u)
+                    emu->spi2_sr |= 1u << 6;
+                else {
+                    emu->spi2_rx_data = emu->spi2_rx_shift;
+                    emu->spi2_sr |= 1u;
+                }
+                emu->spi2_countdown = 0;
+                emu->spi2_sr &= ~0x80u;
+                if (emu->spi2_tx_pending) spi2_start(emu);
+            } else {
+                unsigned position = (emu->spi2_cr1 & 0x80u) ? emu->spi2_bits : 7u - emu->spi2_bits;
+                emu->spi2_mosi = (emu->spi2_tx_shift >> position) & 1u;
+            }
+        }
+        if (emu->spi2_countdown) emu->spi2_countdown -= cycles;
+        return;
+    }
     if (emu->device_type != CORTEX_EMU_DEVICE_STM32F401 || !(emu->rcc_apb2enr & 0x1000u) || !emu->spi_tx_remaining) return;
     if (!spi_pins_disconnected(emu)) {
         emu->unhandled_peripheral = 0x4001300cu;

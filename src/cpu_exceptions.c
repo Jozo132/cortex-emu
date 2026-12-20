@@ -390,8 +390,7 @@ void emu_exit_exception(cortex_emu_t *emu, uint32_t exc_return) {
         int next = exc_return == 0xfffffff9u ? emu_claim_pending_interrupt(emu, 1) : 0;
         if (next) {
             uint32_t vector = cortex_emu_read32(emu, emu->scb_vtor + (uint32_t)next * 4u);
-            int sram = emu->last_pc - emu->sram_base < emu->sram_size &&
-                       (vector & ~1u) - emu->sram_base < emu->sram_size &&
+            int sram = emu->last_pc - emu->sram_base < emu->sram_size && (vector & ~1u) - emu->sram_base < emu->sram_size &&
                        emu->scb_vtor - emu->sram_base < emu->sram_size;
             emu->exception_return_penalty += sram ? 10u : 3u;
             if (emu->wcet_enabled) emu_wcet_on_exception_exit(emu);

@@ -120,7 +120,7 @@
             "cpuFeatures": [
                 { "id": "thumb2_isa", "status": "partial", "notes": "Profile A2 silicon and WASM matched ADD flags, rotate and 32×32-to-64 multiply in 49,152 seeded vectors; selected aligned SRAM and Flash instruction timing checked" },
                 { "id": "vtor", "status": "verified", "notes": "VTOR relocation tested" },
-                { "id": "nvic_60_irq", "status": "implemented", "notes": "Multi-bank NVIC enable/pending/priority; SRAM SVC, external IRQ and tail-chain DWT cases" },
+                { "id": "nvic_60_irq", "status": "implemented", "notes": "Multi-bank enable/pending, byte and halfword priority fields, nested timer handlers and seeded NVIC avalanche checked" },
                 { "id": "bitband", "status": "implemented", "notes": "SRAM and peripheral bit-band aliases" },
                 { "id": "configurable_faults", "status": "implemented", "notes": "SHPR1/SHCSR/CFSR/HFSR/MMFAR/BFAR + precise SRAM BusFault" },
                 { "id": "basepri_max", "status": "implemented", "notes": "BASEPRI and BASEPRI_MAX priority masking" },
@@ -133,7 +133,7 @@
                 { "id": "RTC", "base": "0x40002800", "size": "0x0400", "irqs": [3, 41], "status": "implemented", "notes": "CNF-gated PRL/CNT/ALR and CRH/CRL registers" },
                 { "id": "WWDG", "base": "0x40002C00", "size": "0x0400", "irqs": [0], "status": "partial", "notes": "Register subset" },
                 { "id": "IWDG", "base": "0x40003000", "size": "0x0400", "irqs": [], "status": "partial", "notes": "Key/prescaler/reload subset" },
-                { "id": "SPI2", "base": "0x40003800", "size": "0x0400", "irqs": [36], "status": "partial", "notes": "Selected Profile A routes" },
+                { "id": "SPI2", "base": "0x40003800", "size": "0x0400", "irqs": [36], "status": "partial", "notes": "8-bit mode-0 software-NSS master, buffered TX and sampled RX; other modes, IRQ and DMA unsupported. Pin timing not silicon-qualified; parallel-traffic firmware replay completes." },
                 { "id": "USART2", "base": "0x40004400", "size": "0x0400", "irqs": [38], "status": "verified", "notes": "TX/RX/SR/BRR" },
                 { "id": "USART3", "base": "0x40004800", "size": "0x0400", "irqs": [39], "status": "partial", "notes": "Basic UART instance" },
                 { "id": "I2C1", "base": "0x40005400", "size": "0x0400", "irqs": [31, 32], "status": "partial", "notes": "Two Profile A routes inconclusive" },

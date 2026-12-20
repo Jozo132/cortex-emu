@@ -190,7 +190,15 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
                 if (profile.request_mode != DMA_REQUEST_NONE && (val & 1u) && !(emu->dma_ccr[ch] & 1u)) {
                     emu->dma_initial_count[ch] = emu->dma_cndtr[ch];
                     emu->dma_progress[ch] = 0u;
-                    emu->dma_next_cycle[ch] = emu->total_cycles + F103_DMA_ELEMENT_CYCLES;
+                    unsigned first_grant = F103_DMA_ELEMENT_CYCLES;
+                    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && emu->in_cpu_exec &&
+                        emu->last_pc - emu->sram_base < emu->sram_size && emu->last_pc == emu->f103_sram_next_pc &&
+                        !(emu->f103_sram_pipeline & F103_SRAM_REFILL)) {
+                        /* Sequential SRAM fetch queues ahead of the DMA
+                           enable write. A recent pipeline refill does not. */
+                        ++first_grant;
+                    }
+                    emu->dma_next_cycle[ch] = emu->total_cycles + first_grant;
                 }
                 emu->dma_ccr[ch] = val;
                 if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && !(val & 1u) &&
@@ -222,8 +230,8 @@ static int dma_request_ready(const cortex_emu_t *emu, dma_request_mode_t mode, u
     uint32_t control = emu->dma_ccr[channel];
     if (!(control & 1u) || !emu->dma_cndtr[channel]) return 0;
     if (control & 0x4000u) {
-        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 &&
-            (now < emu->dma_next_cycle[channel] || now < emu->dma_bus_free_cycle)) return 0;
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (now < emu->dma_next_cycle[channel] || now < emu->dma_bus_free_cycle))
+            return 0;
         return 1;
     }
     if (mode == DMA_REQUEST_FIXED)
@@ -461,19 +469,20 @@ static void dma_tick_at(cortex_emu_t *emu, uint64_t now, int memory_only) {
 /* Advance the single DMA1 master in HCLK time, including deadlines between
    CPU instructions. A successful SRAM copy element arbitrates for a read
    and a write. CPU requests that overlap those grants can lose SRAM clocks. */
-uint32_t emu_f103_dma_advance(cortex_emu_t *emu, uint32_t cycles, uint32_t sram_request_cycles,
-                            unsigned turnaround, f103_sram_restart_t restart) {
+uint32_t emu_f103_dma_advance(cortex_emu_t *emu, uint32_t cycles, uint32_t sram_request_cycles, unsigned turnaround,
+                              f103_sram_restart_t restart) {
     if (!(emu->rcc_ahbenr & 1u)) return cycles;
     uint64_t end = emu->total_cycles + cycles;
     uint64_t request_end = emu->total_cycles + sram_request_cycles;
     unsigned channels = dma_channel_profile(emu).transfer_channels;
     if (sram_request_cycles && emu->total_cycles < emu->sram_dma_free_cycle) {
-        unsigned restart_cycles = restart == F103_SRAM_LOAD_RESTART ||
-                                  (restart == F103_SRAM_STORE_RESTART && emu->f103_dma_write_recovery);
+        unsigned restart_cycles = restart == F103_SRAM_LOAD_RESTART || (restart == F103_SRAM_STORE_RESTART && emu->f103_dma_write_recovery);
         uint32_t wait = (uint32_t)(emu->sram_dma_free_cycle - emu->total_cycles) + restart_cycles;
         end += wait;
         request_end += wait;
-        emu->dma_bus_free_cycle += turnaround;
+        /* An isolated load executes its fetch before requesting data on
+           the SRAM slave. A busy grant at issue delays only that fetch. */
+        if (restart != F103_SRAM_FETCH_THEN_LOAD) emu->dma_bus_free_cycle += turnaround;
         emu->sram_dma_free_cycle = emu->total_cycles;
     }
     for (;;) {
@@ -488,14 +497,15 @@ uint32_t emu_f103_dma_advance(cortex_emu_t *emu, uint32_t cycles, uint32_t sram_
         if (event > end) break;
         dma_tick_at(emu, event, 1);
         if (sram_request_cycles && event < request_end && emu->sram_dma_free_cycle == event + F103_DMA_SRAM_GRANT_CYCLES) {
-            unsigned restart_cycles = restart == F103_SRAM_LOAD_RESTART ||
+            int during_fetch = restart == F103_SRAM_FETCH_THEN_LOAD && event == emu->total_cycles;
+            unsigned restart_cycles = restart == F103_SRAM_LOAD_RESTART || (restart == F103_SRAM_FETCH_THEN_LOAD && !during_fetch) ||
                                       (restart == F103_SRAM_STORE_RESTART && emu->f103_dma_write_recovery);
             uint32_t wait = F103_DMA_SRAM_GRANT_CYCLES + restart_cycles;
             end += wait;
             request_end += wait;
             /* The CPU can keep the SRAM slave across overlapping data
                phases, in addition to the single isolated transaction. */
-            emu->dma_bus_free_cycle += turnaround;
+            if (!during_fetch) emu->dma_bus_free_cycle += turnaround;
             /* This instruction already waited for the grant. */
             emu->sram_dma_free_cycle = event;
         }
@@ -503,6 +513,4 @@ uint32_t emu_f103_dma_advance(cortex_emu_t *emu, uint32_t cycles, uint32_t sram_
     return (uint32_t)(end - emu->total_cycles);
 }
 
-void emu_dma_tick(cortex_emu_t *emu) {
-    dma_tick_at(emu, emu->total_cycles, 0);
-}
+void emu_dma_tick(cortex_emu_t *emu) { dma_tick_at(emu, emu->total_cycles, 0); }
