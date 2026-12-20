@@ -53,8 +53,9 @@ const MCU_TIMING_MODELS = {
     stm32f103c8: {
         calibration: 'partial-silicon-calibration',
         calibrationEvidence: 'coverage/stm32f103-timing.json',
-        calibrationNotes: 'DWT evidence covers selected SRAM instructions, Flash prefetch and forward refills, SRAM exceptions, concurrent SRAM-to-SRAM DMA, and TIM1/TIM2 aligned word access through APB divide-by-four. The static estimate uses the largest measured timer penalty for unresolved data addresses. Mixed SRAM traffic, store contention, peripheral DMA and unmeasured paths still limit the bound.',
+        calibrationNotes: 'DWT evidence covers selected SRAM instructions, Flash prefetch and forward refills, SRAM exceptions, mixed SRAM and Flash execution during SRAM-to-SRAM DMA, and TIM1/TIM2 aligned word access through APB divide-by-four. The static estimate uses the largest measured timer penalty for unresolved data addresses. Mixed instruction timing, peripheral DMA and unmeasured paths still limit the bound.',
         executionTimingEvidence: 'coverage/stm32f103-execution-timing.json',
+        residencyTimingEvidence: 'coverage/stm32f103-residency-timing.json',
         flashWaitStates: 2,
         memoryRegions: [{ start: 0x20000000, end: 0x20005000, fetchWaitStates: 0, thumb32MinCycles: 2 }],
         mmioWaitStates: Math.max(...stm32f103Timing.cases.map(item => item.modeledCycles)) - 2,
@@ -397,8 +398,9 @@ function parseElf32(buffer) {
         const vaddr = buffer.readUInt32LE(off + 8);
         const paddr = buffer.readUInt32LE(off + 12);
         const filesz = buffer.readUInt32LE(off + 16);
-        if (filesz === 0 || fileOff + filesz > buffer.length) continue;
-        segments.push({ addr: paddr || vaddr, data: buffer.subarray(fileOff, fileOff + filesz) });
+        const memsz = buffer.readUInt32LE(off + 20);
+        if (filesz > memsz || fileOff + filesz > buffer.length || memsz === 0) continue;
+        segments.push({ addr: paddr || vaddr, data: buffer.subarray(fileOff, fileOff + filesz), memorySize: memsz });
     }
 
     const sections = [];
@@ -1109,8 +1111,14 @@ async function analyzeFirmware(options) {
         const symElf = parseElf32(symBytes);
         if (symElf && symElf.symbols.length > 0) symbols = symElf.symbols;
     }
+    const sramSegments = [];
     if (elf) {
         for (const seg of elf.segments) {
+            const memorySize = seg.memorySize ?? seg.data.length;
+            if (seg.addr >= sramBase && seg.addr + memorySize <= sramBase + mcu.memory.sramSize) {
+                sramSegments.push(seg);
+                continue;
+            }
             if (seg.addr < flashBase || seg.addr + seg.data.length > flashBase + mcu.memory.flashSize) continue;
             const baseOff = seg.addr - flashBase;
             for (let i = 0; i < seg.data.length; i += 4) {
@@ -1131,9 +1139,40 @@ async function analyzeFirmware(options) {
     const loopBounds = options.loopBounds || {};
     const loopSafetyFactor = options.loopSafetyFactor ?? 1.0;
 
-    const bootVectors = discoverVectors(ex, handle, flashBase, flashBase, mcu.memory.flashSize, sramBase, mcu.memory.sramSize, mcu.memory.irqCount);
-    const vectorTables = new Map([[flashBase, bootVectors]]);
-    let activeVtor = flashBase;
+    function loadSramSegments() {
+        for (const segment of sramSegments) {
+            const memorySize = segment.memorySize ?? segment.data.length;
+            for (let i = 0; i < memorySize; i++) {
+                ex.cortex_emu_write8(handle, segment.addr + i, segment.data[i] ?? 0);
+            }
+        }
+    }
+
+    // A standalone SRAM image needs a usable vector table and stack just
+    // like a Flash image. Only select the SRAM table when no Flash image
+    // was supplied and the vector targets belong to the loaded image.
+    const sramVectors = sramSegments.find(seg => seg.addr === sramBase && seg.data.length >= 8);
+    const hasFlashImage = elf && elf.segments.some(seg => seg.addr >= flashBase && seg.addr < flashBase + mcu.memory.flashSize);
+    const initialSp = sramVectors?.data.readUInt32LE(0);
+    const resetVector = sramVectors?.data.readUInt32LE(4);
+    const startInSram = !hasFlashImage && sramVectors && initialSp > sramBase &&
+        initialSp <= sramBase + mcu.memory.sramSize && (initialSp & 7) === 0 && (resetVector & 1) !== 0 &&
+        sramSegments.some(seg => resetVector - 1 >= seg.addr && resetVector - 1 < seg.addr + seg.data.length);
+    function resetFirmware() {
+        ex.cortex_emu_reset(handle);
+        loadSramSegments();
+        if (startInSram) {
+            ex.cortex_emu_write32(handle, 0xe000ed08, sramBase);
+            ex.cortex_emu_set_reg(handle, 13, initialSp);
+            ex.cortex_emu_set_reg(handle, 15, resetVector & ~1);
+            ex.cortex_emu_set_reg(handle, 16, 0x01000000);
+        }
+    }
+    loadSramSegments();
+    const bootVtor = startInSram ? sramBase : flashBase;
+    const bootVectors = discoverVectors(ex, handle, bootVtor, flashBase, mcu.memory.flashSize, sramBase, mcu.memory.sramSize, mcu.memory.irqCount);
+    const vectorTables = new Map([[bootVtor, bootVectors]]);
+    let activeVtor = bootVtor;
 
     const routineMap = new Map();
     const loopMap = new Map();
@@ -1226,7 +1265,7 @@ async function analyzeFirmware(options) {
     const tickInterval = Math.max(1, options.tickIntervalCycles ?? 1000);
 
     for (const profile of profiles) {
-        ex.cortex_emu_reset(handle);
+        resetFirmware();
         const faultsBefore = ex.cortex_emu_get_fault_count(handle) >>> 0;
         ex.cortex_emu_set_wcet_enabled(handle, 1);
         if (profile) {
@@ -1294,7 +1333,7 @@ async function analyzeFirmware(options) {
         const stressBudget = options.stressBudget || Math.min(maxCycles, 50000);
         const sentinelPc = (flashBase + 4) >>> 0; // Reset vector slot (never executed as code)
         for (const tuple of stressArgs) {
-            ex.cortex_emu_reset(handle);
+            resetFirmware();
             const faultsBefore = ex.cortex_emu_get_fault_count(handle) >>> 0;
             ex.cortex_emu_set_wcet_enabled(handle, 1);
             if (typeof options.beforeRun === 'function') options.beforeRun(ex, handle, { name: 'stress', tuple });
@@ -1703,6 +1742,7 @@ function formatWcetReport(report) {
             `- MMIO estimate: +${report.timingModel.mmioWaitStates} cycles per memory operation. Evidence: \`${report.timingModel.calibrationEvidence}\`.`,
         ] : []),
         ...(report.timingModel.executionTimingEvidence ? [`- Execution timing evidence: \`${report.timingModel.executionTimingEvidence}\`.`] : []),
+        ...(report.timingModel.residencyTimingEvidence ? [`- Code residency timing evidence: \`${report.timingModel.residencyTimingEvidence}\`.`] : []),
         `- Active VTOR: \`${report.activeVtor}\`, Vectors: ${report.vectorsDetected}, Routines: ${report.routines.length}, Loops: ${report.loops.length}, Unbounded loops: ${report.unboundedLoops.length}, Indirect edges: ${report.indirectEdges.length}, Faults: ${report.faults}`,
         ...(report.boot ? [`- ROM boot entry: \`${report.boot.entry}\``] : []),
         ...(report.boot?.firstFault ? [`- First boot fault: \`${report.boot.firstFault.pc}\` (opcode \`${report.boot.firstFault.opcode}\`, cause ${report.boot.firstFault.exception}, EXCVADDR \`${report.boot.firstFault.excvaddr}\`)`] : []),

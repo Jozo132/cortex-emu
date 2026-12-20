@@ -276,6 +276,55 @@ function buildMinimalSectionOnlyElf({ progbitsAddr, progbitsData, symbols }) {
     return out;
 }
 
+test('STM32F103 WCET loads Flash and SRAM images at their link addresses on every pass', async () => {
+    for (const base of [0x08000000, 0x20000000]) {
+        const image = Buffer.alloc(0x70);
+        image.writeUInt32LE(0x20005000, 0);
+        image.writeUInt32LE(base + 0x41, 4);
+        image.writeUInt32LE(0xf80ef000, 0x40); // BL to base + 0x60
+        image.writeUInt16LE(0xe7fe, 0x44);     // B .
+        image.writeUInt32LE(0x8000f3af, 0x60); // NOP.W
+        image.writeUInt16LE(0x4770, 0x64);     // BX LR
+        let firmware = buildMinimalSectionOnlyElf({
+            progbitsAddr: base,
+            progbitsData: image,
+            symbols: [{ name: 'routine', addr: base + 0x60, size: 6 }],
+        });
+        if (base === 0x20000000) {
+            const phoff = firmware.length;
+            firmware = Buffer.concat([firmware, Buffer.alloc(32)]);
+            firmware.writeUInt32LE(phoff, 28);
+            firmware.writeUInt16LE(32, 42);
+            firmware.writeUInt16LE(1, 44);
+            firmware.writeUInt32LE(1, phoff);
+            firmware.writeUInt32LE(64, phoff + 4);
+            firmware.writeUInt32LE(base, phoff + 8);
+            firmware.writeUInt32LE(base, phoff + 12);
+            firmware.writeUInt32LE(image.length, phoff + 16);
+            firmware.writeUInt32LE(image.length + 4, phoff + 20);
+            firmware.writeUInt32LE(5, phoff + 24);
+        }
+        const report = await analyzeFirmware({
+            firmware,
+            mcu: 'stm32f103c8',
+            cycles: 90,
+            sweep: true,
+            beforeRun(ex, handle) {
+                if (base === 0x20000000) {
+                    assert.equal(ex.cortex_emu_read32(handle, base + image.length), 0);
+                    ex.cortex_emu_write32(handle, base + image.length, 0xdeadbeef);
+                }
+            },
+        });
+        assert.equal(report.faults, 0);
+        assert.equal(report.activeVtor, '0x' + base.toString(16));
+        const routine = report.routines.find(item => item.name === 'routine');
+        assert.equal(routine.calls, 4);
+        assert.ok(routine.hybridWcetCycles >= routine.wcetCycles);
+        assert.equal(verifyWcetReport(report, { strict: true, requireCalibratedTiming: true }).ok, false);
+    }
+});
+
 test('WCET prevents false loop inflation on shared epilogues, tail-calls, section-only ELFs, VTOR, RTA, and onTick', async () => {
     // Shared epilogue & tail-call test:
     //   0x40 (main): calls 0x60 10 times in a loop, then B .

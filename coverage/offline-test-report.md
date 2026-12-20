@@ -26,7 +26,7 @@ Core suite: [test_basic.c](../tests/test_basic.c).
 **Native C.** SRAM fetch and exception timing, Flash prefetch snapshot, timer output and APB timing, ADC, GPIO, RTC and backup registers. [test_basic.c](../tests/test_basic.c)
 
 <a id="stm32f103c8-wasm"></a>
-**WASM.** Flash fetch and timer APB timing, DMA1 SRAM copies and contention, device isolation and pin-serial USART. [regression.test.cjs](../tests/regression.test.cjs)
+**WASM.** SRAM and Flash ELF execution, Flash fetch and timer APB timing, DMA1 SRAM copies and contention, device isolation and pin-serial USART. [regression.test.cjs](../tests/regression.test.cjs)
 
 <a id="stm32f401rc"></a>
 ### STM32F401RC

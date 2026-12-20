@@ -130,6 +130,50 @@ multi-channel contention and peripheral DMA timing remain outside the
 verified cycle-level scope. The timing fixture records silicon extrema and
 WASM results separately.
 
+## SRAM and Flash code residency
+
+The residency campaign ran 360 paired DWT windows. It varied immediate
+versus delayed load consumers, narrow and wide instructions, three
+starting phases, idle versus active DMA, and three HCLK settings.
+Flash cases covered prefetch enabled and disabled. All active cases
+verified the copied bytes. The silicon results for the dependent and
+independent ADD controls agreed under the same phase at 64 MHz.
+[Residency timing fixture](../coverage/stm32f103-residency-timing.json)
+
+The replay distinguishes an isolated CPU SRAM data grant from
+consecutive SRAM data grants. Flash instruction fetch uses a separate
+path and no longer adds the SRAM instruction/data turnaround to DMA.
+SRAM word loads can overlap a following NOP on the measured upper
+halfword alignment. The original 205-cycle mixed SRAM load/ALU window
+now replays in 201 cycles, with 54 DMA elements remaining in both.
+Its idle control replays in 118 cycles against 122 on silicon, so both
+show an 83-cycle DMA penalty.
+
+| Additional test at 8 MHz with active DMA | Silicon DWT window | WASM DWT window | DMA elements remaining, silicon / WASM |
+| --- | ---: | ---: | ---: |
+| Flash-resident image | 148 | 148 | 59 / 58 |
+| SRAM-resident image | 154 | 173 | 58 / 58 |
+
+These eight repeated measurements per placement used byte-identical
+code with separate, correctly linked ELF images. In the 360-window
+campaign, the mean absolute active-DMA error for Flash with prefetch
+enabled dropped from 20.75 to 5.73 cycles. The corresponding SRAM
+error moved from 10.71 to 11.00 cycles. Flash code with prefetch
+disabled and sequences that separate a load from its consumer still
+show substantial residuals. The 12 live stress seeds all matched
+their functional signatures. Whole-workload WASM cycle counts were
+1.526–1.552% below silicon.
+
+The standalone Cortex-M WCET loader now initializes SRAM ELF segments
+before each profiling pass. A standalone SRAM image can boot from its
+own vector table and stack. Flash-resident payloads with a Flash load
+address still execute their firmware startup and copy code to SRAM
+when required. The same strict check, with an explicit 100 µs deadline
+at 8 MHz, analyzed both qualification ELFs without faults or unresolved
+control flow. The hybrid estimates were 542 cycles for Flash and 376
+for SRAM. Both runs reported `UNCALIBRATED TIMING MODEL` because those
+estimates lack validated coverage of the remaining timing paths.
+
 ## WCET interpretation
 
 The default F103 timing model is marked `partial-silicon-calibration`.
@@ -140,4 +184,4 @@ base for unresolved memory addresses, the largest measured timer cost
 through APB divide-by-four. Unmeasured Flash paths, residual SRAM/DMA timing differences and
 unmeasured exception paths limit the scope of the estimate. The default
 produces an estimated bound and the `--require-calibrated` check rejects
-it. Both timing fixture paths are included in WCET reports.
+it. The APB, execution, and residency evidence paths are included in WCET reports.
