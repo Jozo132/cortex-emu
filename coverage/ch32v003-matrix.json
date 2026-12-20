@@ -52,5 +52,12 @@
     { "id": "SDI_DM",  "base": "0xE0000000", "size": "0x0100", "irqs": [],               "status": "implemented", "notes": "Single-wire debug module DMDATA0/DMDATA1/DMCONTROL/DMSTATUS" }
   ],
   "timingCalibration": "datasheet-estimated",
-  "siliconQualification": "offline-verified-pending-physical-probe"
+  "siliconQualification": "partial",
+  "benchQualification": {
+    "emulatorRevision": "cf89b4a15e46923c52ad911a7c5f99fc61788f3c",
+    "offlineSuite": "tests/ch32v003.test.cjs",
+    "siliconAgreement": "Same-image GPIO readback, software EXTI/PFIC, SRAM DMA and I²C configuration",
+    "timingEvidence": "Measured CPU, GPIO and PWM timing. Branch loop 512 vs. 384 HCLK ticks and SRAM-load loop 768 vs. 512 (silicon vs. emulator).",
+    "report": "https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md"
+  }
 }

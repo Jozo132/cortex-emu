@@ -3,10 +3,12 @@
 
 const fs = require('fs');
 const path = require('path');
+const {replaceReadmeBlock, summarize} = require('./mcu-matrix.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const COV = path.join(ROOT, 'coverage');
 const OUT = path.join(COV, 'unified-support-matrix.json');
+const README = path.join(ROOT, 'README.md');
 
 function readJson(file) {
     return JSON.parse(fs.readFileSync(path.join(COV, file), 'utf8'));
@@ -85,12 +87,16 @@ function buildUnifiedMatrix() {
                 sdkCompatibility: 'standalone-c-clang-rv32-verified (ELF+UF2)',
             },
             {
-                id: ch32v003.mcu || 'ch32v003',
-                architecture: 'riscv32',
-                core: ch32v003.core || 'QingKe V2A (RV32EC + Xwchc)',
+                id: ch32v003.id,
+                name: ch32v003.name,
+                architecture: ch32v003.architecture,
+                core: 'QingKe V2A (RV32EC + Xwchc)',
                 inventory: 'coverage/ch32v003-matrix.json',
                 peripheralStatus: 'implemented',
-                timingCalibration: 'datasheet-estimated',
+                peripheralInventory: summarize(ch32v003.peripherals),
+                timingCalibration: ch32v003.timingCalibration,
+                siliconQualification: ch32v003.siliconQualification,
+                benchQualification: ch32v003.benchQualification,
                 sdkCompatibility: 'standalone-c-clang-rv32ec-xwchc-verified',
             },
             {
@@ -134,26 +140,47 @@ function buildUnifiedMatrix() {
             'qemu-system-arm, qemu-system-riscv32, qemu-system-xtensa, spike, and sail_riscv_sim are not installed in this environment',
             'xtensa-lx106-elf-gcc and xtensa-esp32-elf-gcc toolchains are not installed in this environment',
             'Upstream vendor SDK repositories (STM32Cube, Pico SDK, WCH EVT, ch32fun, ESP-IDF, ESP8266 RTOS SDK, FreeRTOS, Zephyr) are not checked out locally',
-            'Physical hardware silicon calibration for RISC-V and Xtensa is explicitly out of scope for Milestone 6',
+            'CH32V003 has a recorded silicon comparison. Broader RISC-V and Xtensa silicon timing calibration remains open.',
         ],
     };
 }
 
-const matrix = buildUnifiedMatrix();
-const serialized = JSON.stringify(matrix, null, 2) + '\n';
-
-if (process.argv.includes('--check')) {
-    if (!fs.existsSync(OUT)) {
-        console.error(`Missing ${path.relative(ROOT, OUT)}; run: node scripts/unified-matrix.cjs --generate`);
-        process.exit(1);
+function updateReadmeMatrix(readme, matrix) {
+    const lines = [
+        '[Unified support matrix](coverage/unified-support-matrix.json) · ' +
+            `${matrix.architectures.length} architectures and ${matrix.devices.length} device profiles`,
+        '',
+        'Peripheral counts track inventory entries marked `implemented` or `verified`. Silicon agreement and timing refer to the recorded bench cases.',
+        '',
+        '| Target | Core | Peripheral blocks | Offline tests | Silicon agreement | Timing evidence |',
+        '| --- | --- | ---: | --- | --- | --- |',
+    ];
+    for (const device of matrix.devices.filter(device => device.benchQualification)) {
+        const {ready, total} = device.peripheralInventory;
+        const bench = device.benchQualification;
+        lines.push(`| [${device.name}](${device.inventory}) | ${device.core} | ${ready}/${total} | ` +
+            `[Suite](${bench.offlineSuite}) | ${bench.siliconAgreement}. [Report](${bench.report}) | ${bench.timingEvidence} |`);
     }
-    const existing = fs.readFileSync(OUT, 'utf8');
-    if (existing !== serialized) {
-        console.error(`${path.relative(ROOT, OUT)} is out of date; run: node scripts/unified-matrix.cjs --generate`);
-        process.exit(1);
-    }
-    console.log(`OK unified-support-matrix.json (${matrix.architectures.length} architectures, ${matrix.devices.length} devices)`);
-} else {
-    fs.writeFileSync(OUT, serialized, 'utf8');
-    console.log(`Generated ${path.relative(ROOT, OUT)} (${matrix.architectures.length} architectures, ${matrix.devices.length} devices)`);
+    lines.push('', 'Regenerate with `node scripts/unified-matrix.cjs --generate`.');
+    return replaceReadmeBlock(readme, '<!-- unified-support:start -->', '<!-- unified-support:end -->', lines.join('\n'));
 }
+
+if (require.main === module) {
+    const matrix = buildUnifiedMatrix();
+    const serialized = JSON.stringify(matrix, null, 2) + '\n';
+    const readme = fs.readFileSync(README, 'utf8');
+    const next = updateReadmeMatrix(readme, matrix);
+    if (process.argv.includes('--check')) {
+        if (!fs.existsSync(OUT) || fs.readFileSync(OUT, 'utf8').replaceAll('\r\n', '\n') !== serialized || next !== readme) {
+            console.error('Unified matrix or README is out of date. Run node scripts/unified-matrix.cjs --generate.');
+            process.exit(1);
+        }
+        console.log(`OK unified-support-matrix.json and README (${matrix.architectures.length} architectures, ${matrix.devices.length} devices)`);
+    } else {
+        fs.writeFileSync(OUT, serialized, 'utf8');
+        if (next !== readme) fs.writeFileSync(README, next, 'utf8');
+        console.log(`Generated ${path.relative(ROOT, OUT)} and README (${matrix.architectures.length} architectures, ${matrix.devices.length} devices)`);
+    }
+}
+
+module.exports = {buildUnifiedMatrix, updateReadmeMatrix};

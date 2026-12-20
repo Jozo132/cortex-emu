@@ -65,3 +65,19 @@ test('RISC-V instruction and device coverage matrices (CH32V003, ESP32-C3, CH32V
         }
     }
 });
+
+test('CH32V003 bench measurements appear in the generated unified inventory and README', () => {
+    const {buildUnifiedMatrix, updateReadmeMatrix} = require('../scripts/unified-matrix.cjs');
+    const inventory = require('../coverage/ch32v003-matrix.json');
+    const matrix = buildUnifiedMatrix();
+    const device = matrix.devices.find(({id}) => id === inventory.id);
+    assert.equal(device.peripheralInventory.total, inventory.peripherals.length);
+    assert.equal(device.siliconQualification, 'partial');
+    assert.equal(device.timingCalibration, 'datasheet-estimated');
+    assert.deepEqual(device.benchQualification, inventory.benchQualification);
+
+    const generated = updateReadmeMatrix('<!-- unified-support:start -->\n<!-- unified-support:end -->', matrix);
+    assert.match(generated, /\[WCH CH32V003\]\(coverage\/ch32v003-matrix\.json\)/);
+    assert.ok(generated.includes(inventory.benchQualification.timingEvidence));
+    assert.equal(updateReadmeMatrix(generated, matrix), generated);
+});

@@ -76,7 +76,7 @@ For a regression test, give the firmware an observable result: a completion word
 
 <!-- mcu-support:start -->
 
-**12 MCU profiles** · [MCU inventory](coverage/mcu-matrix.json)
+**12 Cortex-M profiles** · [MCU inventory](coverage/mcu-matrix.json)
 
 Each fraction counts entries marked `implemented` or `verified` out of the entries listed in the inventory. Peripheral gaps count entries marked `partial` or `unimplemented`. Silicon evidence is described in the calibration notes below.
 
@@ -98,6 +98,20 @@ Each fraction counts entries marked `implemented` or `verified` out of the entri
 Regenerate with `node scripts/mcu-matrix.cjs --generate`.
 
 <!-- mcu-support:end -->
+
+<!-- unified-support:start -->
+
+[Unified support matrix](coverage/unified-support-matrix.json) · 3 architectures and 18 device profiles
+
+Peripheral counts track inventory entries marked `implemented` or `verified`. Silicon agreement and timing refer to the recorded bench cases.
+
+| Target | Core | Peripheral blocks | Offline tests | Silicon agreement | Timing evidence |
+| --- | --- | ---: | --- | --- | --- |
+| [WCH CH32V003](coverage/ch32v003-matrix.json) | QingKe V2A (RV32EC + Xwchc) | 21/21 | [Suite](tests/ch32v003.test.cjs) | Same-image GPIO readback, software EXTI/PFIC, SRAM DMA and I²C configuration. [Report](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) | Measured CPU, GPIO and PWM timing. Branch loop 512 vs. 384 HCLK ticks and SRAM-load loop 768 vs. 512 (silicon vs. emulator). |
+
+Regenerate with `node scripts/unified-matrix.cjs --generate`.
+
+<!-- unified-support:end -->
 
 Cortex-emu has Cortex-M0, M0+, M3, M4, M7 and M33 core selectors, plus an experimental RP2350A execution path. Support depends on the selected device and the operations the firmware uses. M7 execution is partial; cache, TCM, optional double-precision FPU and M7-specific timing are not modeled.
 

@@ -106,10 +106,12 @@ this checkpoint.
   IAP aliasing, missing boot ROM handling, snapshot/restore, dynamic WCET
   profiling, and `discoverQingkeVectors` static analysis.
 - **Timing, analog, and physical silicon limitations**:
-  - QingKe V2A timing (2-stage pipeline, 0/1-WS flash, APB latency, HPE/VTF
-    interrupt latency) is classified as `datasheet-estimated` until physical
-    CH32V003 silicon probes (via Cortex-Probe / WCH-Link / minichlink SDI)
-    calibrate exact branch, DMA contention, and wait-state cycle bounds.
+  - The same-image CH32V003 bench replay measured 512 silicon versus 384
+    simulated HCLK ticks for a branch loop and 768 versus 512 for a loop
+    with an SRAM load. The timing model remains `datasheet-estimated`.
+    The campaign also records a reset clock divider mismatch and ADC
+    trigger-sequence differences.
+    [CH32V003 probe qualification](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md)
   - Analog blocks (10-bit ADC SAR quantization, OPA/comparator routing) use
     idealized digital transfer models; analog nonlinearity, sample-and-hold
     impedance, and supply brown-out dynamics are not modeled.

@@ -154,11 +154,28 @@
     },
     {
       "id": "ch32v003",
+      "name": "WCH CH32V003",
       "architecture": "riscv32",
       "core": "QingKe V2A (RV32EC + Xwchc)",
       "inventory": "coverage/ch32v003-matrix.json",
       "peripheralStatus": "implemented",
+      "peripheralInventory": {
+        "total": 21,
+        "verified": 0,
+        "implemented": 21,
+        "partial": 0,
+        "unimplemented": 0,
+        "ready": 21
+      },
       "timingCalibration": "datasheet-estimated",
+      "siliconQualification": "partial",
+      "benchQualification": {
+        "emulatorRevision": "cf89b4a15e46923c52ad911a7c5f99fc61788f3c",
+        "offlineSuite": "tests/ch32v003.test.cjs",
+        "siliconAgreement": "Same-image GPIO readback, software EXTI/PFIC, SRAM DMA and I²C configuration",
+        "timingEvidence": "Measured CPU, GPIO and PWM timing. Branch loop 512 vs. 384 HCLK ticks and SRAM-load loop 768 vs. 512 (silicon vs. emulator).",
+        "report": "https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md"
+      },
       "sdkCompatibility": "standalone-c-clang-rv32ec-xwchc-verified"
     },
     {
@@ -202,6 +219,6 @@
     "qemu-system-arm, qemu-system-riscv32, qemu-system-xtensa, spike, and sail_riscv_sim are not installed in this environment",
     "xtensa-lx106-elf-gcc and xtensa-esp32-elf-gcc toolchains are not installed in this environment",
     "Upstream vendor SDK repositories (STM32Cube, Pico SDK, WCH EVT, ch32fun, ESP-IDF, ESP8266 RTOS SDK, FreeRTOS, Zephyr) are not checked out locally",
-    "Physical hardware silicon calibration for RISC-V and Xtensa is explicitly out of scope for Milestone 6"
+    "CH32V003 has a recorded silicon comparison. Broader RISC-V and Xtensa silicon timing calibration remains open."
   ]
 }

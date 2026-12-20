@@ -280,7 +280,7 @@ const readmeEnd = '<!-- mcu-support:end -->';
 
 function renderReadmeMatrix(data) {
     const lines = [
-        '**' + data.mcus.length + ' MCU profiles** · [MCU inventory](coverage/mcu-matrix.json)',
+        '**' + data.mcus.length + ' Cortex-M profiles** · [MCU inventory](coverage/mcu-matrix.json)',
         '',
         'Each fraction counts entries marked `implemented` or `verified` out of the entries listed in the inventory. Peripheral gaps count entries marked `partial` or `unimplemented`. Silicon evidence is described in the calibration notes below.',
         '',
@@ -299,14 +299,18 @@ function renderReadmeMatrix(data) {
     return lines.join('\n');
 }
 
-function updateReadmeMatrix(readme, data) {
+function replaceReadmeBlock(readme, readmeStart, readmeEnd, body) {
     const start = readme.indexOf(readmeStart);
     const end = readme.indexOf(readmeEnd);
     assert(start >= 0 && end > start && start === readme.lastIndexOf(readmeStart) &&
-        end === readme.lastIndexOf(readmeEnd), 'Expected one ordered MCU support marker pair');
-    const block = '\n\n' + renderReadmeMatrix(data) + '\n\n';
+        end === readme.lastIndexOf(readmeEnd), 'Expected one ordered support marker pair');
+    const block = '\n\n' + body + '\n\n';
     const newline = readme.includes('\r\n') ? '\r\n' : '\n';
     return readme.slice(0, start + readmeStart.length) + block.replaceAll('\n', newline) + readme.slice(end);
+}
+
+function updateReadmeMatrix(readme, data) {
+    return replaceReadmeBlock(readme, readmeStart, readmeEnd, renderReadmeMatrix(data));
 }
 
 if (require.main === module) {
@@ -331,4 +335,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { validate, generateHeader, summarize, formatReport, updateReadmeMatrix };
+module.exports = { validate, generateHeader, summarize, formatReport, replaceReadmeBlock, updateReadmeMatrix };
