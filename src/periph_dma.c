@@ -11,7 +11,6 @@ typedef struct {
 enum {
     F103_DMA_ELEMENT_CYCLES = 6,
     F103_DMA_SRAM_GRANT_CYCLES = 2,
-    F103_DMA_DATA_TURNAROUND_CYCLES = 3,
 };
 
 static dma_channel_profile_t dma_channel_profile(const cortex_emu_t *emu) {
@@ -463,7 +462,7 @@ static void dma_tick_at(cortex_emu_t *emu, uint64_t now, int memory_only) {
    CPU instructions. A successful SRAM copy element arbitrates for a read
    and a write. CPU requests that overlap those grants can lose SRAM clocks. */
 uint32_t emu_f103_dma_advance(cortex_emu_t *emu, uint32_t cycles, uint32_t sram_request_cycles,
-                            int data_request, f103_sram_restart_t restart) {
+                            unsigned turnaround, f103_sram_restart_t restart) {
     if (!(emu->rcc_ahbenr & 1u)) return cycles;
     uint64_t end = emu->total_cycles + cycles;
     uint64_t request_end = emu->total_cycles + sram_request_cycles;
@@ -474,7 +473,7 @@ uint32_t emu_f103_dma_advance(cortex_emu_t *emu, uint32_t cycles, uint32_t sram_
         uint32_t wait = (uint32_t)(emu->sram_dma_free_cycle - emu->total_cycles) + restart_cycles;
         end += wait;
         request_end += wait;
-        if (data_request) emu->dma_bus_free_cycle += F103_DMA_DATA_TURNAROUND_CYCLES;
+        emu->dma_bus_free_cycle += turnaround;
         emu->sram_dma_free_cycle = emu->total_cycles;
     }
     for (;;) {
@@ -494,10 +493,9 @@ uint32_t emu_f103_dma_advance(cortex_emu_t *emu, uint32_t cycles, uint32_t sram_
             uint32_t wait = F103_DMA_SRAM_GRANT_CYCLES + restart_cycles;
             end += wait;
             request_end += wait;
-            /* The CPU's data phase also takes grants from DMA. On a
-               saturated SRAM data stream the next element takes nine HCLK
-               rather than the six HCLK seen with instruction fetch alone. */
-            if (data_request) emu->dma_bus_free_cycle += F103_DMA_DATA_TURNAROUND_CYCLES;
+            /* The CPU can keep the SRAM slave across overlapping data
+               phases, in addition to the single isolated transaction. */
+            emu->dma_bus_free_cycle += turnaround;
             /* This instruction already waited for the grant. */
             emu->sram_dma_free_cycle = event;
         }

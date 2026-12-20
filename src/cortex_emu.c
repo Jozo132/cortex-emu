@@ -1519,25 +1519,27 @@ static int stm32f103_direct_branch_taken(cortex_emu_t *emu, uint32_t pc, uint32_
     return (hw & 0xf500u) == 0xb100u && emu->regs[15] != pc + 2u;
 }
 
+enum { F103_SRAM_LOAD = 16, F103_SRAM_LOAD_OVERLAPPED = 8, F103_SRAM_STORE = 32, F103_SRAM_DATA = 64 };
+
 static uint32_t stm32f103_sram_insn_cycles(cortex_emu_t *emu, uint32_t pc, uint32_t hw, int wide, int taken, uint32_t cycles,
                                          f103_sram_restart_t *restart) {
     /* Aligned narrow word loads can overlap by one cycle in pairs. A read
        of the preceding load's destination as the base must wait for it. */
-    enum { LOAD = 16, LOAD_OVERLAPPED = 8, STORE = 32 };
     uint32_t previous = pc == emu->f103_sram_next_pc ? emu->f103_sram_pipeline : 0;
     emu->f103_sram_next_pc = pc + (wide ? 4u : 2u);
-    emu->f103_sram_pipeline = 0;
+    emu->f103_sram_pipeline = emu->f103_sram_read || emu->f103_sram_write ? F103_SRAM_DATA : 0;
     if (!wide && (hw & 0xf800u) == 0x6800u && emu->f103_sram_word_reads == 1) {
-        int overlap = (previous & (LOAD | LOAD_OVERLAPPED)) == LOAD && ((hw >> 3) & 7u) != (previous & 7u);
-        emu->f103_sram_pipeline = LOAD | (overlap ? LOAD_OVERLAPPED : 0) | (hw & 7u);
+        int overlap = (previous & (F103_SRAM_LOAD | F103_SRAM_LOAD_OVERLAPPED)) == F103_SRAM_LOAD &&
+                      ((hw >> 3) & 7u) != (previous & 7u);
+        emu->f103_sram_pipeline |= F103_SRAM_LOAD | (overlap ? F103_SRAM_LOAD_OVERLAPPED : 0) | (hw & 7u);
         return overlap ? 1u : 2u;
     }
     if (!wide && (hw & 0xf800u) == 0x6000u && emu->f103_sram_word_writes == 1) {
         /* Sustained stores fill the write pipeline. DWT resolves one
            additional cycle per eight aligned word stores. */
-        uint32_t phase = ((previous & STORE ? previous & 7u : 0u) + 1u) & 7u;
-        if (previous & STORE) *restart = F103_SRAM_STORE_RESTART;
-        emu->f103_sram_pipeline = STORE | phase;
+        uint32_t phase = ((previous & F103_SRAM_STORE ? previous & 7u : 0u) + 1u) & 7u;
+        if (previous & F103_SRAM_STORE) *restart = F103_SRAM_STORE_RESTART;
+        emu->f103_sram_pipeline |= F103_SRAM_STORE | phase;
         return phase ? 2u : 3u;
     }
     if (taken) return 4u;
@@ -2758,15 +2760,25 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         uint32_t offset = pc >= emu->flash_base ? pc - emu->flash_base : pc;
         int code_in_flash = offset < emu->flash_size;
         int code_in_sram = pc - emu->sram_base < emu->sram_size;
-        f103_sram_restart_t restart = code_in_sram && emu->f103_sram_read ? F103_SRAM_LOAD_RESTART : F103_SRAM_NO_RESTART;
+        int data_request = emu->f103_sram_read || emu->f103_sram_write;
+        uint32_t next_hw;
+        int load_before_nop = code_in_sram && !is_thumb32 && emu->f103_sram_read && !emu->f103_sram_write &&
+                              emu->regs[15] == pc + 2u && emu_fetch16_fast(emu, pc + 2u, &next_hw) && next_hw == 0xbf00u;
+        int consecutive = pc == emu->f103_sram_next_pc && (emu->f103_sram_pipeline & F103_SRAM_DATA);
+        unsigned dma_turnaround = code_in_sram && data_request ? (consecutive ? 3u : 1u) : 0u;
+        f103_sram_restart_t restart = emu->f103_sram_read ? F103_SRAM_LOAD_RESTART : F103_SRAM_NO_RESTART;
         if (code_in_flash) {
             cycles = stm32f103_flash_insn_cycles(emu, offset, is_thumb32, taken, cycles);
             emu->f103_sram_pipeline = 0;
         } else {
             emu->flash_fetch_last_word = UINT32_MAX;
             emu->f103_flash_busy_lines = 0;
-            if (code_in_sram)
+            if (code_in_sram) {
                 cycles = stm32f103_sram_insn_cycles(emu, pc, hw, is_thumb32, taken, cycles, &restart);
+                /* The upper halfword load can overlap its following NOP
+                   with the sequential SRAM instruction fetch. */
+                if (load_before_nop && (pc & 2u) && cycles == 2u) --cycles;
+            }
         }
         if (emu->f103_flash_word_reads) {
             uint32_t data_cycles = emu->f103_flash_word_reads * stm32f103_flash_data_cycles(emu, code_in_flash);
@@ -2774,10 +2786,11 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         }
         if (!is_thumb32 && (hw & 0xff00u) == 0xdf00u && emu->active_exception != exception_before_insn)
             cycles += stm32f103_exception_entry_cycles(emu, pc) - 1u;
-        int data_request = emu->f103_sram_read || emu->f103_sram_write;
         uint32_t sram_request = data_request ? cycles : (unsigned)code_in_sram;
         cycles += (uint32_t)emu->instruction_bus_cycles + emu->exception_return_penalty;
-        cycles = emu_f103_dma_advance(emu, cycles, sram_request, data_request, restart);
+        /* Only the shared SRAM instruction/data path adds DMA turnaround.
+           A Flash fetch does not use the SRAM slave. */
+        cycles = emu_f103_dma_advance(emu, cycles, sram_request, dma_turnaround, restart);
         emu->exception_return_penalty = 0u;
     }
     if ((emu->systick_ctrl & 1u) || emu->device_type == CORTEX_EMU_DEVICE_STM32C0) emu_systick_tick(emu, cycles);

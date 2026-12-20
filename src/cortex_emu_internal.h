@@ -845,7 +845,7 @@ typedef enum {
     F103_SRAM_STORE_RESTART,
 } f103_sram_restart_t;
 uint32_t emu_f103_dma_advance(cortex_emu_t *emu, uint32_t cycles, uint32_t sram_request_cycles,
-                            int data_request, f103_sram_restart_t restart);
+                            unsigned turnaround, f103_sram_restart_t restart);
 int32_t emu_uart_index(const cortex_emu_t *emu, uint32_t addr);
 uint32_t emu_uart_read(cortex_emu_t *emu, uint32_t addr);
 void emu_uart_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);

@@ -174,6 +174,40 @@ test('STM32F103 active SRAM DMA slows fetch, dependent loads and sustained store
     }
 })
 
+test('STM32F103 mixed load and ALU DMA grants account for code residency and start phase', async context => {
+    const { emu, handle, load, read, write, step } = await create(context, 2, 4)
+    for (const [entry, pad, expectedCycles, expectedGrants] of [
+        [0x0800e000, 0, 145, 24],
+        [0x0800e000, 1, 145, 24],
+        [0x20000800, 0, 142, 23],
+        [0x20000800, 1, 166, 23],
+    ]) {
+        const code = [...Array(pad).fill(0xbf00)]
+        for (let i = 0; i < 24; i++) code.push(0x6807, 0x1c7a, 0xbf00) // LDR r7,[r0]; ADDS r2,r7,#1; NOP
+        if (code.length & 1) code.push(0xbf00)
+        emu.cortex_emu_reset(handle)
+        for (let i = 0; i < code.length; i += 2) {
+            const word = code[i] | code[i + 1] << 16
+            if (entry < 0x20000000) load(entry - 0x08000000 + 2 * i, word)
+            else write(entry + 2 * i, word)
+        }
+        write(0x40022000, 0x12)
+        write(0x40021014, 1)
+        write(0x4002000c, 83)
+        write(0x40020010, 0x20002000)
+        write(0x40020014, 0x20002400)
+        write(0x20004000, 7)
+        emu.cortex_emu_set_reg(handle, 0, 0x20004000)
+        emu.cortex_emu_set_reg(handle, 15, entry)
+        write(0x40020008, 0x4ac1)
+        let cycles = 0
+        for (let i = 0; i < 72 + pad; i++) cycles += step()
+        assert.equal(cycles, expectedCycles)
+        assert.equal(83 - read(0x4002000c), expectedGrants)
+        assert.equal(emu.cortex_emu_get_reg(handle, 2), 8)
+    }
+})
+
 test('STM32F103 DMA1 copies seeded SRAM ranges at all three silicon-tested widths', async context => {
     const { read, write, run } = await create(context, 2, 4)
     const source = 0x20004000
