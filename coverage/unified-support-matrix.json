@@ -10,7 +10,7 @@
       "instructionEntries": 103,
       "implementation": "implemented",
       "independentConformance": "compiler-differential-arm-none-eabi-gcc (qemu-system-arm not provisioned locally)",
-      "timingCalibration": "silicon-calibrated (stm32f103/stm32c011 recorded datasets); datasheet-estimated for other Cortex-M",
+      "timingCalibration": "Scope-specific silicon calibration for STM32C011, STM32F103 and MM32F0010",
       "nativeAndWasmParity": "verified"
     },
     {
@@ -101,12 +101,12 @@
       "offlineTests": {
         "native-c": {
           "suite": "tests/test_basic.c",
-          "scope": "Timer output, ADC, GPIO, RTC and backup-register cases",
+          "scope": "Timer output and APB word timing, ADC, GPIO, RTC and backup-register cases",
           "label": "Device cases"
         },
         "wasm": {
           "suite": "tests/regression.test.cjs",
-          "scope": "Device selection, DMA profile isolation and pin-serial USART cases",
+          "scope": "Timer APB timing, seeded DMA1 SRAM copies, device isolation and pin-serial USART cases",
           "label": "Device cases"
         }
       },
@@ -128,8 +128,8 @@
       },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
-      "siliconEvidence": "README.md#recorded-cortex-m-calibration",
-      "timingCalibration": "silicon-calibrated-recorded",
+      "siliconEvidence": "docs/stm32f103-timing.md",
+      "timingCalibration": "partial-silicon-calibration",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
     {

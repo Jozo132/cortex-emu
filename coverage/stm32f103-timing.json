@@ -1,0 +1,169 @@
+{
+  "partId": "0x20036410",
+  "cpuid": "0x411fc231",
+  "hclkHz": 64000000,
+  "workload": "SRAM instruction fetch, consecutive aligned 32-bit accesses, interrupts masked, DMA idle",
+  "source": "docs/stm32f103-timing.md",
+  "repeats": 3,
+  "cases": [
+    {
+      "timer": "TIM1",
+      "register": "PSC",
+      "divider": 1,
+      "operation": "read",
+      "modeledCycles": 5,
+      "windows": [
+        { "accesses": 32, "minimum": 149, "maximum": 149 },
+        { "accesses": 65, "minimum": 300, "maximum": 300 },
+        { "accesses": 128, "minimum": 581, "maximum": 581 }
+      ]
+    },
+    {
+      "timer": "TIM1",
+      "register": "PSC",
+      "divider": 1,
+      "operation": "write",
+      "modeledCycles": 4,
+      "windows": [
+        { "accesses": 32, "minimum": 114, "maximum": 114 },
+        { "accesses": 65, "minimum": 226, "maximum": 226 },
+        { "accesses": 128, "minimum": 438, "maximum": 438 }
+      ]
+    },
+    {
+      "timer": "TIM2",
+      "register": "PSC",
+      "divider": 2,
+      "operation": "read",
+      "modeledCycles": 6,
+      "windows": [
+        { "accesses": 32, "minimum": 197, "maximum": 197 },
+        { "accesses": 65, "minimum": 397, "maximum": 398 },
+        { "accesses": 128, "minimum": 773, "maximum": 774 }
+      ]
+    },
+    {
+      "timer": "TIM2",
+      "register": "PSC",
+      "divider": 2,
+      "operation": "write",
+      "modeledCycles": 5,
+      "windows": [
+        { "accesses": 32, "minimum": 163, "maximum": 163 },
+        { "accesses": 65, "minimum": 330, "maximum": 330 },
+        { "accesses": 128, "minimum": 644, "maximum": 644 }
+      ]
+    },
+    {
+      "timer": "TIM1",
+      "register": "PSC",
+      "divider": 4,
+      "operation": "read",
+      "modeledCycles": 10,
+      "windows": [
+        { "accesses": 32, "minimum": 326, "maximum": 326 },
+        { "accesses": 65, "minimum": 657, "maximum": 660 },
+        { "accesses": 128, "minimum": 1286, "maximum": 1287 }
+      ]
+    },
+    {
+      "timer": "TIM1",
+      "register": "PSC",
+      "divider": 4,
+      "operation": "write",
+      "modeledCycles": 9,
+      "windows": [
+        { "accesses": 32, "minimum": 273, "maximum": 274 },
+        { "accesses": 65, "minimum": 556, "maximum": 558 },
+        { "accesses": 128, "minimum": 1089, "maximum": 1090 }
+      ]
+    },
+    {
+      "timer": "TIM2",
+      "register": "PSC",
+      "divider": 4,
+      "operation": "read",
+      "modeledCycles": 10,
+      "windows": [
+        { "accesses": 32, "minimum": 325, "maximum": 326 },
+        { "accesses": 65, "minimum": 657, "maximum": 660 },
+        { "accesses": 128, "minimum": 1285, "maximum": 1287 }
+      ]
+    },
+    {
+      "timer": "TIM2",
+      "register": "PSC",
+      "divider": 4,
+      "operation": "write",
+      "modeledCycles": 9,
+      "windows": [
+        { "accesses": 32, "minimum": 271, "maximum": 273 },
+        { "accesses": 65, "minimum": 555, "maximum": 558 },
+        { "accesses": 128, "minimum": 1087, "maximum": 1090 }
+      ]
+    }
+  ],
+  "mixedStress": {
+    "imageSha256": "410b6d2dc4a0865cc71993663a4e38b70eca5b52cc581053d8ddbc459340107a",
+    "vectorsPerSeed": 4096,
+    "dmaTransfersPerSeed": 128,
+    "signatures": [
+      {
+        "seed": 1,
+        "cpu": 3756063153,
+        "apb1": 2403931685,
+        "apb2": 1404666201,
+        "ahb": 232068621,
+        "dma": 3674884483,
+        "dmaErrors": 0,
+        "cycles": {
+          "silicon": 1082372,
+          "wasmBefore": 744483,
+          "wasmAfter": 891939
+        }
+      },
+      {
+        "seed": 3735928559,
+        "cpu": 163312132,
+        "apb1": 2124842169,
+        "apb2": 2624824065,
+        "ahb": 1957166307,
+        "dma": 2811461301,
+        "dmaErrors": 0,
+        "cycles": {
+          "silicon": 1081781,
+          "wasmBefore": 743867,
+          "wasmAfter": 891323
+        }
+      },
+      {
+        "seed": 2464522305,
+        "cpu": 1041819612,
+        "apb1": 4002136129,
+        "apb2": 2301342217,
+        "ahb": 174570756,
+        "dma": 3741318564,
+        "dmaErrors": 0,
+        "cycles": {
+          "silicon": 1077626,
+          "wasmBefore": 739955,
+          "wasmAfter": 887411
+        }
+      },
+      {
+        "seed": 3237998098,
+        "cpu": 1551827203,
+        "apb1": 846457505,
+        "apb2": 1454216493,
+        "ahb": 765250171,
+        "dma": 4288963702,
+        "dmaErrors": 0,
+        "cycles": {
+          "silicon": 1080040,
+          "wasmBefore": 742235,
+          "wasmAfter": 889691
+        }
+      }
+    ]
+  }
+}

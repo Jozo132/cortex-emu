@@ -2241,6 +2241,38 @@ static void test_stm32c0_uart_fifo(void) {
     cortex_emu_destroy(emu);
 }
 
+static void test_stm32f103_timer_bus_timing(void) {
+    cortex_emu_t *emu = cortex_emu_create();
+    if (!emu) die("STM32F103 timer bus allocation");
+    cortex_emu_configure(emu, CORTEX_EMU_CORE_M3, 0x08000000u, 65536u, 0x20000000u, 20480u, 8000000u);
+    if (cortex_emu_set_device(emu, CORTEX_EMU_DEVICE_STM32F103) != 0) die("STM32F103 timer bus device select");
+    cortex_emu_load_flash(emu, 0, 0x20005000u);
+    cortex_emu_load_flash(emu, 4, 0x20000801u);
+
+    /* LDR r1,[r0]; STR r2,[r0], from SRAM. Give APB1 and APB2 different dividers. */
+    cortex_emu_reset(emu);
+    cortex_emu_write32(emu, 0x20000800u, 0x60026801u);
+    cortex_emu_write32(emu, 0x40021004u, (4u << 8) | (5u << 11));
+    cortex_emu_write32(emu, 0x40021018u, 1u << 11);
+    cortex_emu_write32(emu, 0x4002101cu, 1u);
+    cortex_emu_set_reg(emu, 2, 63u);
+
+    cortex_emu_set_reg(emu, 0, 0x40000028u);
+    if (cortex_emu_step(emu) != 6u || cortex_emu_step(emu) != 5u ||
+        cortex_emu_read32(emu, 0x40000028u) != 63u)
+        die("STM32F103 APB1 TIM2 word timing at divide-by-two");
+    cortex_emu_set_reg(emu, 15, 0x20000800u);
+    cortex_emu_set_reg(emu, 0, 0x40012c28u);
+    if (cortex_emu_step(emu) != 10u || cortex_emu_step(emu) != 9u ||
+        cortex_emu_read32(emu, 0x40012c28u) != 63u)
+        die("STM32F103 APB2 TIM1 word timing at divide-by-four");
+    cortex_emu_set_reg(emu, 15, 0x20000800u);
+    cortex_emu_set_reg(emu, 0, 0x20000880u);
+    if (cortex_emu_step(emu) != 2u || cortex_emu_step(emu) != 2u)
+        die("STM32F103 timer bus penalty must not affect SRAM");
+    cortex_emu_destroy(emu);
+}
+
 static void test_stm32c0_buffered_apb_writes(void) {
     cortex_emu_t *emu = cortex_emu_create();
     if (!emu) die("STM32C0 APB write test allocation");
@@ -2421,6 +2453,7 @@ int main(int argc, char **argv) {
     test_mpu_enforcement();
     test_rtc_bkp_syscfg_and_custom_cores();
     test_stm32c0_uart_fifo();
+    test_stm32f103_timer_bus_timing();
     test_stm32c0_buffered_apb_writes();
     test_stm32c0_ioport_and_dma_contention();
     if (argc == 3) {

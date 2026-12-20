@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict')
 const { readFile } = require('node:fs/promises')
 const path = require('node:path')
+const stm32f103Timing = require('../coverage/stm32f103-timing.json')
 const { describe, test } = require('node:test')
 
 const wasmPath = path.join(__dirname, '..', 'wasm', 'dist', 'cortex_emu.wasm')
@@ -38,6 +39,78 @@ const create = async (context, core = 3, device = 0) => {
     emu.cortex_emu_reset(handle)
     return { emu, handle, write, read, load, step, run, active }
 }
+
+test('STM32F103 timer word costs match the rounded silicon DWT throughput', async context => {
+    const { emu, handle, write, step } = await create(context, 2, 4)
+    const entry = 0x20000800
+    for (const { timer, divider, operation, modeledCycles, windows } of stm32f103Timing.cases) {
+        const [short, intermediate, long] = windows
+        const addr = timer === 'TIM1' ? 0x40012c28 : 0x40000028
+        const opcode = operation === 'read' ? 0x6801 : 0x6002 // LDR r1,[r0] or STR r2,[r0]
+        const ppre = divider === 1 ? 0 : divider === 2 ? 4 : 5
+        write(0x40021004, ppre << (timer === 'TIM1' ? 11 : 8))
+        write(0x40021018, 1 << 11)
+        write(0x4002101c, 1)
+        emu.cortex_emu_set_reg(handle, 0, addr)
+        emu.cortex_emu_set_reg(handle, 2, 63)
+        for (let offset = 0; offset < long.accesses * 2; offset += 4) {
+            write(entry + offset, (opcode << 16) | opcode)
+        }
+        emu.cortex_emu_set_reg(handle, 15, entry)
+        for (let index = 0; index < short.accesses; index++) step()
+        let index = short.accesses
+        let cycles = 0
+        const phaseAllowance = divider + 1
+        for (const window of [intermediate, long]) {
+            for (; index < window.accesses; index++) cycles += step()
+            const count = window.accesses - short.accesses
+            assert.equal(cycles, count * modeledCycles, `${timer} / ${divider} ${operation}`)
+            // Compare deltas to cancel DWT framing, allowing bridge phase and instruction alignment.
+            assert(cycles >= window.maximum - short.minimum - phaseAllowance)
+            assert(cycles < window.minimum - short.maximum + count + phaseAllowance)
+        }
+    }
+})
+
+test('STM32F103 DMA1 copies seeded SRAM ranges at all three silicon-tested widths', async context => {
+    const { read, write, run } = await create(context, 2, 4)
+    const source = 0x20004000
+    const destination = 0x20004200
+    write(0x40021014, 1)
+    for (const { seed, dma } of stm32f103Timing.mixedStress.signatures) {
+        let state = seed
+        const next = () => {
+            state ^= state << 13
+            state ^= state >>> 17
+            state ^= state << 5
+            return state >>> 0
+        }
+        // The silicon payload drew one input pair per CPU vector before DMA.
+        for (let i = 0; i < stm32f103Timing.mixedStress.vectorsPerSeed * 2; i++) next()
+        let signature = 2166136261
+        for (let i = 0; i < stm32f103Timing.mixedStress.dmaTransfersPerSeed; i++) {
+            const width = i % 3
+            const count = 1 + (next() & 63)
+            for (let offset = 0; offset < 256; offset += 4) {
+                write(source + offset, next())
+                write(destination + offset, 0x3569beef)
+            }
+            write(0x40020008, 0)
+            write(0x40020004, 15)
+            write(0x4002000c, count)
+            write(0x40020010, source)
+            write(0x40020014, destination)
+            write(0x40020008, 0x40c1 | width << 8 | width << 10)
+            run(512)
+            assert.equal(read(0x4002000c), 0)
+            assert.equal(read(0x40020000) & 10, 2)
+            for (let offset = 0; offset < 256; offset += 4) {
+                signature = Math.imul(signature ^ read(destination + offset), 16777619) >>> 0
+            }
+        }
+        assert.equal(signature, dma, `silicon DMA digest for seed 0x${seed.toString(16)}`)
+    }
+})
 
 describe('behavior: device profile selection', () => {
     test('one WASM artifact loads family defaults and explicit runtime device overrides', async context => {

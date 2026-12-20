@@ -1480,6 +1480,24 @@ static void mm32_account_flash_read(cortex_emu_t *emu, uint32_t address) {
         emu->instruction_bus_cycles += (int32_t)(1u + (emu->flash_acr & 7u));
 }
 
+static inline void stm32f103_account_timer_word(cortex_emu_t *emu, uint32_t addr, int write) {
+    if (!emu->in_cpu_exec || emu->device_type != CORTEX_EMU_DEVICE_STM32F103 || (addr & 3u)) return;
+    unsigned shift;
+    if (addr - 0x40000000u < 0x400u)
+        shift = 8; /* TIM2 on APB1 */
+    else if (addr - 0x40012c00u < 0x400u)
+        shift = 11; /* TIM1 on APB2 */
+    else
+        return;
+
+    unsigned ppre = (emu->rcc_cfgr >> shift) & 7u;
+    unsigned divider = ppre < 4u ? 1u : 1u << (ppre - 3u);
+    /* Rounded-up sustained cycles for aligned timer words issued from SRAM.
+       Dividers 1, 2 and 4 were measured. Larger dividers extrapolate the bridge. */
+    unsigned access_cycles = divider == 1u ? (write ? 4u : 5u) : 2u * divider + (write ? 1u : 2u);
+    emu->instruction_bus_cycles += (int32_t)(access_cycles - 2u);
+}
+
 uint32_t cortex_emu_read8(cortex_emu_t *emu, uint32_t addr) {
     if (emu_mpu_reject_data(emu, addr, 1, 0)) return 0;
     if (addr < 0x40000000u && !emu->machine_watch && !emu->profile_active) {
@@ -1596,6 +1614,7 @@ uint32_t cortex_emu_read16(cortex_emu_t *emu, uint32_t addr) {
 
 uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
     if (emu_mpu_reject_data(emu, addr, 4, 0)) return 0;
+    stm32f103_account_timer_word(emu, addr, 0);
     if (addr < 0x40000000u && !emu->machine_watch && !emu->profile_active) {
         uint32_t off = addr - emu->sram_base;
         if (off < emu->sram_size && 4u <= emu->sram_size - off) {
@@ -1834,6 +1853,7 @@ void cortex_emu_write16(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
 
 void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu_mpu_reject_data(emu, addr, 4, 1)) return;
+    stm32f103_account_timer_word(emu, addr, 1);
     if (addr < 0x40000000u && !emu->machine_watch && !emu->watch_enabled && !emu->profile_active &&
         emu->device_type != CORTEX_EMU_DEVICE_RP2350) {
         uint32_t off = addr - emu->sram_base;
@@ -2566,6 +2586,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         cycles = adjusted > 1 ? (uint32_t)adjusted : 1u;
         emu->exception_return_penalty = 0;
     }
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) cycles += (uint32_t)emu->instruction_bus_cycles;
     if ((emu->systick_ctrl & 1u) || emu->device_type == CORTEX_EMU_DEVICE_STM32C0) emu_systick_tick(emu, cycles);
     if (emu->tim_active_mask) emu_timer_tick(emu, cycles);
     if (emu->uart_cr1[0] | emu->uart_cr1[1] | emu->uart_rx_wave_active) emu_uart_tick(emu, cycles);

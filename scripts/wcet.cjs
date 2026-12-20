@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const engine = require('./wcet-engine.cjs');
 const absInt = require('./wcet-absint.cjs');
+const stm32f103Timing = require('../coverage/stm32f103-timing.json');
 
 const ROOT = path.resolve(__dirname, '..');
 const DEFAULT_WASM = path.join(ROOT, 'wasm', 'dist', 'cortex_emu.wasm');
@@ -50,8 +51,12 @@ const MCU_TIMING_MODELS = {
         cacheMissProbability: 0,
     },
     stm32f103c8: {
-        calibration: 'silicon-calibrated',
+        calibration: 'partial-silicon-calibration',
+        calibrationEvidence: 'coverage/stm32f103-timing.json',
+        calibrationNotes: 'TIM1/TIM2 aligned word accesses from SRAM, HCLK 64 MHz, APB dividers 1, 2 and 4, DMA idle. Static analysis uses the largest measured timer penalty for unresolved data addresses. Slower APB dividers, other peripherals, flash fetch and contention require separate timing assumptions.',
         flashWaitStates: 2,
+        memoryRegions: [{ start: 0x20000000, end: 0x20005000, fetchWaitStates: 0 }],
+        mmioWaitStates: Math.max(...stm32f103Timing.cases.map(item => item.modeledCycles)) - 2,
         takenBranchPenalty: 2,
         callPenalty: 2,
         irqEntryCycles: 12,
@@ -1692,6 +1697,10 @@ function formatWcetReport(report) {
         `# cortex-emu Hybrid WCET Analysis (${report.mcuName ?? report.mcu}, ${(report.clockHz / 1e6).toFixed(1)} MHz, ${report.cyclesExecuted.toLocaleString('en-US')} cycles, ${report.passesRun ?? 1} pass${(report.passesRun ?? 1) === 1 ? '' : 'es'})`,
         '',
         `- Timing model: \`${report.timingModel.calibration}\` (WS=${report.timingModel.flashWaitStates}, branch=+${report.timingModel.takenBranchPenalty}, call=+${report.timingModel.callPenalty}, IRQ=${report.timingModel.irqEntryCycles}+${report.timingModel.irqExitCycles})`,
+        ...(report.timingModel.calibrationNotes ? [
+            `- Timing scope: ${report.timingModel.calibrationNotes}`,
+            `- MMIO estimate: +${report.timingModel.mmioWaitStates} cycles per memory operation. Evidence: \`${report.timingModel.calibrationEvidence}\`.`,
+        ] : []),
         `- Active VTOR: \`${report.activeVtor}\`, Vectors: ${report.vectorsDetected}, Routines: ${report.routines.length}, Loops: ${report.loops.length}, Unbounded loops: ${report.unboundedLoops.length}, Indirect edges: ${report.indirectEdges.length}, Faults: ${report.faults}`,
         ...(report.boot ? [`- ROM boot entry: \`${report.boot.entry}\``] : []),
         ...(report.boot?.firstFault ? [`- First boot fault: \`${report.boot.firstFault.pc}\` (opcode \`${report.boot.firstFault.opcode}\`, cause ${report.boot.firstFault.exception}, EXCVADDR \`${report.boot.firstFault.excvaddr}\`)`] : []),

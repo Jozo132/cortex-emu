@@ -23,10 +23,10 @@ Core suite: [test_basic.c](../tests/test_basic.c).
 ### STM32F103C8
 
 <a id="stm32f103c8-native-c"></a>
-**Native C.** Timer output, ADC, GPIO, RTC and backup-register cases. [test_basic.c](../tests/test_basic.c)
+**Native C.** Timer output and APB word timing, ADC, GPIO, RTC and backup-register cases. [test_basic.c](../tests/test_basic.c)
 
 <a id="stm32f103c8-wasm"></a>
-**WASM.** Device selection, DMA profile isolation and pin-serial USART cases. [regression.test.cjs](../tests/regression.test.cjs)
+**WASM.** Timer APB timing, seeded DMA1 SRAM copies, device isolation and pin-serial USART cases. [regression.test.cjs](../tests/regression.test.cjs)
 
 <a id="stm32f401rc"></a>
 ### STM32F401RC

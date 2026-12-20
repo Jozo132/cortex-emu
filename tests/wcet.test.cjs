@@ -116,6 +116,18 @@ test('Response-Time Analysis computes exact fixed-priority preemption bounds', (
     assert.ok(rta.every(t => t.schedulable));
 });
 
+test('STM32F103 WCET uses the measured timer envelope and keeps partial timing explicit', () => {
+    const engine = require('../scripts/wcet-engine.cjs');
+    const timing = getTimingModel('stm32f103c8');
+    assert.equal(timing.calibration, 'partial-silicon-calibration');
+    assert.equal(timing.mmioWaitStates, 8);
+    assert.equal(engine.classifyWcetBound({ calibration: timing.calibration }), 'estimated-bound');
+    const instruction = engine.decodeThumbMeta(() => 0x6801, 0x20000800); // LDR r1,[r0]
+    assert.equal(engine.evaluateInsnTiming(instruction, timing).cycles, 10);
+    assert.equal(engine.evaluateInsnTiming({ ...instruction, pc: 0x08000000 }, timing).cycles, 12);
+    assert.equal(getTimingModel('stm32f103c8', { mmioWaitStates: 16 }).mmioWaitStates, 16);
+});
+
 test('Hybrid CFG detects unexercised static loops, applies timing calibration, and supports stress sweeps', async () => {
     // Function at 0x80:
     //   CMP R0, #0 (2800); BEQ 0x90 (D006)

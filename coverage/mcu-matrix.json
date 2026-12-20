@@ -118,7 +118,7 @@
                 }
             ],
             "cpuFeatures": [
-                { "id": "thumb2_isa", "status": "partial", "notes": "Core Thumb-2 subset implemented; inventory incomplete" },
+                { "id": "thumb2_isa", "status": "partial", "notes": "Profile A2 silicon and WASM matched ADD flags, rotate and 32×32-to-64 multiply in 16,384 seeded vectors; broader instruction coverage remains open" },
                 { "id": "vtor", "status": "verified", "notes": "VTOR relocation tested" },
                 { "id": "nvic_60_irq", "status": "implemented", "notes": "Multi-bank NVIC enable/pending/priority" },
                 { "id": "bitband", "status": "implemented", "notes": "SRAM and peripheral bit-band aliases" },
@@ -127,7 +127,7 @@
                 { "id": "mpu", "status": "implemented", "notes": "8-region PMSAv7 MPU with XN/AP/PRIVDEFENA and MemManage faults" }
             ],
             "peripherals": [
-                { "id": "TIM2", "base": "0x40000000", "size": "0x0400", "irqs": [28], "status": "verified", "notes": "Output compare, input capture, encoder mode" },
+                { "id": "TIM2", "base": "0x40000000", "size": "0x0400", "irqs": [28], "status": "verified", "notes": "Output compare, input capture, encoder mode. Seeded PSC/ARR/CCR1 readback and sustained APB1 word timing at divide-by-two and divide-by-four checked on silicon." },
                 { "id": "TIM3", "base": "0x40000400", "size": "0x0400", "irqs": [29], "status": "verified", "notes": "Output compare, input capture, encoder mode" },
                 { "id": "TIM4", "base": "0x40000800", "size": "0x0400", "irqs": [30], "status": "verified", "notes": "Output compare, input capture, encoder mode" },
                 { "id": "RTC", "base": "0x40002800", "size": "0x0400", "irqs": [3, 41], "status": "implemented", "notes": "CNF-gated PRL/CNT/ALR and CRH/CRL registers" },
@@ -150,10 +150,10 @@
                 { "id": "GPIOD", "base": "0x40011400", "size": "0x0400", "irqs": [], "status": "partial", "notes": "PD0/PD1 OSC remap" },
                 { "id": "ADC1", "base": "0x40012400", "size": "0x0400", "irqs": [18], "status": "verified", "notes": "Scan mode and runtime profile handler" },
                 { "id": "ADC2", "base": "0x40012800", "size": "0x0400", "irqs": [18], "status": "unimplemented", "notes": "Dual-ADC slave/independent converter" },
-                { "id": "TIM1", "base": "0x40012C00", "size": "0x0400", "irqs": [24, 25, 26, 27], "status": "verified", "notes": "Complementary PWM, preload, BDTR, encoder" },
+                { "id": "TIM1", "base": "0x40012C00", "size": "0x0400", "irqs": [24, 25, 26, 27], "status": "verified", "notes": "Complementary PWM, preload, BDTR, encoder. Seeded PSC/ARR/CCR1 readback and sustained APB2 word timing at divide-by-one and divide-by-four checked on silicon." },
                 { "id": "SPI1", "base": "0x40013000", "size": "0x0400", "irqs": [35], "status": "verified", "notes": "Selected Profile A routes" },
                 { "id": "USART1", "base": "0x40013800", "size": "0x0400", "irqs": [37], "status": "verified", "notes": "TX/RX/SR/BRR" },
-                { "id": "DMA1", "base": "0x40020000", "size": "0x0400", "irqs": [11, 12, 13, 14, 15, 16, 17], "status": "verified", "notes": "8 MHz SRAM mem2mem calibrated; peripheral service time open" },
+                { "id": "DMA1", "base": "0x40020000", "size": "0x0400", "irqs": [11, 12, 13, 14, 15, 16, 17], "status": "verified", "notes": "8 MHz SRAM mem2mem timing calibrated. 512 seeded SRAM copies at 8/16/32-bit width matched Profile A2 silicon. Peripheral DMA service time and mixed bus contention remain open." },
                 { "id": "RCC", "base": "0x40021000", "size": "0x0400", "irqs": [5], "status": "verified", "notes": "APB1/APB2/AHB gates and clock tree" },
                 { "id": "FLASH", "base": "0x40022000", "size": "0x0400", "irqs": [4], "status": "partial", "notes": "ACR subset; erase/program open" },
                 { "id": "CRC", "base": "0x40023000", "size": "0x0400", "irqs": [], "status": "implemented", "notes": "32-bit CRC unit" }
