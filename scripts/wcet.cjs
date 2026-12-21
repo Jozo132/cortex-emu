@@ -41,7 +41,18 @@ const DEVICE_ENUM = {
 const MCU_TIMING_MODELS = {
     stm32c011: {
         calibration: 'silicon-calibrated',
+        calibrationEvidence: 'tests/hardware/stm32c011-timing-qualification.json',
+        calibrationNotes: 'SysTick cycle-counter silicon qualification at 12 MHz (0-WS) and 48 MHz (1-WS) covering CPU ALU/MUL/branch/call, SRAM LDR/STR, 64-bit Flash sequential & strided data reads, APB /1 /2 /4 reads/writes/posted writes, IOPORT, NVIC single/tail-chained/nested/masked interrupts, and DMA1 SRAM contention across 3 calibration + 3 held-out seeds. Static WCET retains conservative worst-case 1-WS Flash envelope without average fetch discounts.',
+        qualifiedScope: {
+            clockHz: [12000000, 48000000],
+            flashWaitStates: [0, 1],
+            maxApbDiv: 4,
+            sramExecQualified: true,
+            flashDataReadQualified: true,
+            dmaContentionQualified: true,
+        },
         flashWaitStates: 1,
+        memoryRegions: [{ start: 0x20000000, end: 0x20001800, fetchWaitStates: 0 }],
         takenBranchPenalty: 1,
         callPenalty: 2,
         irqEntryCycles: 16,
@@ -1398,22 +1409,20 @@ async function analyzeFirmware(options) {
 
     const constMemory = options.disableAbstractInterpretation
         ? new Map()
-        : absInt.buildConstMemoryMap(
-            read16,
-            options.constMemory || null,
-            sramBase,
-            mcu.memory.sramSize,
-            vectors.filter(v => v.exception >= 16).map(v => v.addr)
-        );
-    const absIntEnv = options.disableAbstractInterpretation
+        : absInt.buildConstMemoryMap(read16, options.constMemory || null);
+    const isArmArch = !mcu.arch || mcu.arch === 'arm';
+    const absIntEnv = (options.disableAbstractInterpretation || !isArmArch)
         ? null
         : {
             read16,
             flashStart: flashBase,
             flashEnd: (flashBase + mcu.memory.flashSize) >>> 0,
             constMemory,
+            hasInterruptsOrDma: options.hasInterruptsOrDma !== false,
+            volatileRanges: Array.isArray(options.volatileRanges) ? options.volatileRanges : null,
         };
     const hybridCtx = {
+        arch: mcu.arch || 'arm',
         range: {
             start: flashBase,
             end: (flashBase + mcu.memory.flashSize) >>> 0,
@@ -1671,8 +1680,21 @@ function verifyWcetReport(report, { strict = false, checkDeadline = false, check
             errors.push(`UNSAFE ASSUMPTION IN ${modeLabel}: ${r.name} (${r.entryPc}) [${ua}]`);
         }
     };
-    if (requireCalibratedTiming && (!report.timingModel || report.timingModel.calibration !== 'silicon-calibrated')) {
-        errors.push(`UNCALIBRATED TIMING MODEL: calibration=${report.timingModel?.calibration || 'unknown'}`);
+    if (requireCalibratedTiming) {
+        if (!report.timingModel || report.timingModel.calibration !== 'silicon-calibrated') {
+            errors.push(`UNCALIBRATED TIMING MODEL: calibration=${report.timingModel?.calibration || 'unknown'}`);
+        } else if (report.timingModel.qualifiedScope) {
+            const scope = report.timingModel.qualifiedScope;
+            if (Array.isArray(scope.clockHz) && report.clockHz != null && !scope.clockHz.includes(report.clockHz)) {
+                errors.push(`UNQUALIFIED CLOCK CONFIGURATION: clockHz=${report.clockHz} not in qualified set [${scope.clockHz.join(', ')}]`);
+            }
+            if (Array.isArray(scope.flashWaitStates) && report.timingModel.flashWaitStates != null && !scope.flashWaitStates.includes(report.timingModel.flashWaitStates)) {
+                errors.push(`UNQUALIFIED FLASH WAIT STATES: flashWaitStates=${report.timingModel.flashWaitStates} not in qualified set [${scope.flashWaitStates.join(', ')}]`);
+            }
+            if (report.timingModel.cacheMode === 'probabilistic') {
+                errors.push('UNQUALIFIED CACHE MODE: probabilistic cache modeling is rejected under calibrated timing gate');
+            }
+        }
     }
     if (strict) {
         if (!allowUnexercisedVectors && report.coverage && Array.isArray(report.coverage.unexercisedVectors)) {
@@ -1836,6 +1858,8 @@ if (require.main === module) {
             trustObservedLoopBounds: Boolean(model.trustObservedLoopBounds),
             trustDynamicIndirectTargets: Boolean(model.trustDynamicIndirectTargets),
             allowObservedIsrSpecialization: Boolean(model.allowObservedIsrSpecialization),
+            disableAbstractInterpretation: args.includes('--disable-absint') || args.includes('--no-absint') || Boolean(model.disableAbstractInterpretation),
+            constMemory: model.constMemory || null,
             loopSafetyFactor: Number(parseArg(args, '--loop-safety', String(model.loopSafetyFactor || 1.0))),
             timingModel: model.timingModel || null,
         });

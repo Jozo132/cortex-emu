@@ -1104,7 +1104,7 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
             cycles += inst.cycles;
             if (inst.kind === 'call') {
                 calls.push(inst.target);
-                callSites.push({ target: inst.target, extra: 0 });
+                callSites.push({ pc, target: inst.target, extra: 0 });
                 callTargetByPc.set(pc, inst.target);
             }
             if (inst.kind === 'indirect_call') indirectCalls.push(pc);
@@ -1444,47 +1444,40 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
     let isConditional = false;
 
     // Context-sensitive forward abstract interpretation over the function CFG
-    // (interval + constant propagation + infeasible-branch pruning).
-    const absCallArgs = new Map();   // blockAddr -> Map<calleePc, argRegs>
+    // (ARM Thumb-only: interval + constant propagation + infeasible-branch pruning).
+    // Uses monotone widening to guarantee sound post-fixpoint convergence; if the
+    // safety step budget is ever exceeded, fails closed by discarding all pruned
+    // edges and call-site argument specializations for this function.
+    const absCallArgs = new Map();    // blockAddr -> Map<callSitePc, argRegs>
     const absPrunedEdges = new Map(); // blockAddr -> Set<targetPc>
     const absPrunedCount = { count: 0 };
-    if (ctx.absInt && typeof ctx.absInt.read16 === 'function' && cfg.blocks.has(entryPc)) {
-        const joinState = (a, b) => {
-            const regs = new Array(13);
-            for (let i = 0; i < 13; i++) regs[i] = absInt.joinVal(a.regs[i], b.regs[i]);
-            const mem = new Map();
-            for (const [k, va] of a.mem.entries()) {
-                if (b.mem.has(k)) mem.set(k, absInt.joinVal(va, b.mem.get(k)));
-            }
-            return { regs, mem, cmp: null };
-        };
-        const stateChanged = (prev, next) => {
-            for (let i = 0; i < 13; i++) {
-                if (prev.regs[i].lo !== next.regs[i].lo || prev.regs[i].hi !== next.regs[i].hi || prev.regs[i].top !== next.regs[i].top) return true;
-            }
-            if (prev.mem.size !== next.mem.size) return true;
-            for (const [k, v] of prev.mem.entries()) {
-                const nv = next.mem.get(k);
-                if (!nv || nv.lo !== v.lo || nv.hi !== v.hi || nv.top !== v.top) return true;
-            }
-            return false;
-        };
-
+    const absArchOk = !ctx.arch || ctx.arch === 'arm';
+    if (absArchOk && ctx.absInt && typeof ctx.absInt.read16 === 'function' && cfg.blocks.has(entryPc)) {
+        if (ctx.absInt.constMemory && ctx.absInt.constMemory.size > 0) {
+            assumptions.add(`absint:explicit-const-memory(${ctx.absInt.constMemory.size})`);
+        }
         const inStates = new Map();
         const visits = new Map();
         const worklist = [entryPc];
         inStates.set(entryPc, absInt.createInitialState(entryArgs));
 
+        const maxSteps = Math.max(64, cfg.blocks.size * 32);
+        let steps = 0;
+        let converged = true;
+
         while (worklist.length > 0) {
+            if (++steps > maxSteps) {
+                converged = false;
+                break;
+            }
             const bAddr = worklist.shift();
             const vCount = (visits.get(bAddr) || 0) + 1;
-            if (vCount > 12) continue;
             visits.set(bAddr, vCount);
             const blk = cfg.blocks.get(bAddr);
             if (!blk) continue;
             const curSt = inStates.get(bAddr);
             const res = absInt.analyzeBlockAbstract(blk, ctx.absInt.read16, curSt, ctx.absInt);
-            absCallArgs.set(bAddr, res.callArgsByTarget);
+            absCallArgs.set(bAddr, res.callArgsByCallSite);
             absPrunedEdges.set(bAddr, res.prunedTargets);
 
             const allSuccs = [...blk.succs, ...blk.backEdges.map(be => ({ target: be.targetPc }))];
@@ -1496,16 +1489,23 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
                     worklist.push(s.target);
                 } else {
                     const prev = inStates.get(s.target);
+                    const succVisits = visits.get(s.target) || 0;
                     const isLoopHdr = Boolean(cfg.loopsByHeader && cfg.loopsByHeader.has(s.target));
-                    const joined = (isLoopHdr && (visits.get(s.target) || 0) >= 2)
-                        ? absInt.createInitialState(null)
-                        : joinState(prev, edgeSt);
-                    if (stateChanged(prev, joined)) {
+                    const useWiden = succVisits >= (isLoopHdr ? 2 : 3);
+                    const joined = absInt.joinState(prev, edgeSt, useWiden);
+                    if (absInt.stateChanged(prev, joined)) {
                         inStates.set(s.target, joined);
                         worklist.push(s.target);
                     }
                 }
             }
+        }
+
+        if (!converged) {
+            // Fail-closed: never retain a partial/unconverged abstract fixpoint
+            absCallArgs.clear();
+            absPrunedEdges.clear();
+            assumptions.add(`absint:fixpoint-fallback-top(${hexEntry})`);
         }
     }
 
@@ -1699,7 +1699,7 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
                 continue;
             }
             if (calleeBelongsToOtherIsr(callee)) continue;
-            const calleeArgs = absCallArgs.get(blockAddr)?.get(callee) || null;
+            const calleeArgs = (site.pc != null ? absCallArgs.get(blockAddr)?.get(site.pc) : null) || null;
             const sub = solveHybridFunctionWcet(decodeInsn, callee, ctx, callStack, callDepth, calleeArgs);
             cost = safeAdd(cost, safeAdd(site.extra || 0, sub.wcetCycles));
             for (const u of sub.unboundedLoops) unboundedLoops.push(u);

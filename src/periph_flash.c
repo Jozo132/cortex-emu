@@ -31,6 +31,7 @@ void emu_flash_reset(cortex_emu_t *emu) {
     emu->flash_pending_address = 0u;
     emu->flash_fetch_last_pc = 0xFFFFFFFFu;
     emu->flash_fetch_last_word = 0xFFFFFFFFu;
+    emu->flash_data_last_line = 0xFFFFFFFFu;
     emu->f103_flash_next_line_ready = 0;
     emu->f103_flash_busy_lines = 0;
     emu->flash_icache_valid = 0u;

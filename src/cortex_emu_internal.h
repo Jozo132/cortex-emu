@@ -598,6 +598,7 @@ struct cortex_emu {
     uint32_t exti_exticr[4];
     uint32_t flash_fetch_last_pc;
     uint32_t flash_fetch_last_word;
+    uint32_t flash_data_last_line;
     uint64_t f103_flash_next_line_ready;
     uint32_t f103_flash_busy_lines;
     uint32_t flash_icache_tags[4];

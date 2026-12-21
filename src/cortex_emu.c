@@ -1484,6 +1484,18 @@ static void mm32_account_flash_read(cortex_emu_t *emu, uint32_t address) {
         emu->instruction_bus_cycles += (int32_t)(1u + (emu->flash_acr & 7u));
 }
 
+static void stm32c0_account_flash_read(cortex_emu_t *emu, uint32_t address) {
+    if (!emu->in_cpu_exec || emu->device_type != CORTEX_EMU_DEVICE_STM32C0) return;
+    uint32_t wait_states = emu->flash_acr & 7u;
+    if (!wait_states) return;
+    if (address - emu->flash_base >= emu->flash_size && address >= emu->flash_size) return;
+    uint32_t line = address >> 3; /* 64-bit STM32C0 Flash read buffer */
+    if (line != emu->flash_data_last_line) {
+        emu->instruction_bus_cycles += (int32_t)wait_states;
+        emu->flash_data_last_line = line;
+    }
+}
+
 static inline void stm32f103_account_timer_word(cortex_emu_t *emu, uint32_t addr, int write) {
     if (!emu->in_cpu_exec || emu->device_type != CORTEX_EMU_DEVICE_STM32F103 || (addr & 3u)) return;
     unsigned shift;
@@ -1645,7 +1657,10 @@ uint32_t cortex_emu_read8(cortex_emu_t *emu, uint32_t addr) {
         }
         off = addr - emu->flash_base;
         if (off < emu->flash_size) {
-            if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) mm32_account_flash_read(emu, addr);
+            if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010)
+                mm32_account_flash_read(emu, addr);
+            else if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0)
+                stm32c0_account_flash_read(emu, addr);
             return (uint32_t)mem_load8(emu->flash_ptr, off);
         }
     }
@@ -1704,7 +1719,10 @@ uint32_t cortex_emu_read16(cortex_emu_t *emu, uint32_t addr) {
         }
         off = addr - emu->flash_base;
         if (off < emu->flash_size && 2u <= emu->flash_size - off) {
-            if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) mm32_account_flash_read(emu, addr);
+            if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010)
+                mm32_account_flash_read(emu, addr);
+            else if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0)
+                stm32c0_account_flash_read(emu, addr);
             return (uint32_t)mem_load16(emu->flash_ptr, off);
         }
     }
@@ -1769,7 +1787,10 @@ uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
         }
         off = addr - emu->flash_base;
         if (off < emu->flash_size && 4u <= emu->flash_size - off) {
-            if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) mm32_account_flash_read(emu, addr);
+            if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010)
+                mm32_account_flash_read(emu, addr);
+            else if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0)
+                stm32c0_account_flash_read(emu, addr);
             return mem_load32(emu->flash_ptr, off);
         }
     }

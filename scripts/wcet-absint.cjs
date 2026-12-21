@@ -4,16 +4,20 @@
  * General-purpose Context-Sensitive Abstract Interpretation for ARM Thumb-1/Thumb-2 WCET.
  *
  * Implements:
- *   1. 32-bit Interval + Constant abstract domain for r0..r12 and symbolic memory cells.
- *   2. Exact Flash literal-pool resolution (LDR rN, [pc, #imm]) and verified-immutable
- *      memory-cell lookup (e.g. initialized peripheral handle Instance pointers).
- *   3. Branch-condition evaluation (always-taken / never-taken / feasible) and
+ *   1. 32-bit Interval + Constant abstract domain for r0..r12, explicit APSR flags
+ *      (N, Z, C, V), and conservative overlapping-range memory invalidation.
+ *   2. Exact Flash literal-pool resolution (LDR rN, [pc, #imm]) and explicitly
+ *      declared immutable memory-cell lookup (no heuristic SRAM immutability).
+ *   3. Sound branch-condition evaluation (always-taken / never-taken / both) and
  *      path-sensitive edge refinement for infeasible-path elimination.
- *   4. Interprocedural argument propagation (r0..r3) across direct calls with
- *      compact context keys for context-sensitive memoization.
+ *   4. Interprocedural argument propagation (r0..r3) keyed by call-site PC so
+ *      multiple calls to the same callee in one basic block stay distinct.
+ *   5. Conservative invalidation for unsupported instructions, unknown pointers,
+ *      overlapping stores, indirect calls, and interrupt/DMA memory hazards.
  */
 
 const U32_MAX = 0xFFFFFFFF;
+const MMIO_START = 0x40000000;
 
 function topVal() {
     return { lo: 0, hi: U32_MAX, top: true, memKey: null };
@@ -43,6 +47,29 @@ function joinVal(a, b) {
     return intervalVal(lo, hi, memKey);
 }
 
+function widenVal(prev, next) {
+    if (!prev || !next || prev.top || next.top) return topVal();
+    const lo = next.lo < prev.lo ? 0 : prev.lo;
+    const hi = next.hi > prev.hi ? U32_MAX : prev.hi;
+    const memKey = prev.memKey && prev.memKey === next.memKey ? prev.memKey : null;
+    return intervalVal(lo, hi, memKey);
+}
+
+function topFlags() {
+    return { N: null, Z: null, C: null, V: null };
+}
+
+function joinFlags(a, b) {
+    const fa = a || topFlags();
+    const fb = b || topFlags();
+    return {
+        N: fa.N === fb.N ? fa.N : null,
+        Z: fa.Z === fb.Z ? fa.Z : null,
+        C: fa.C === fb.C ? fa.C : null,
+        V: fa.V === fb.V ? fa.V : null,
+    };
+}
+
 function createInitialState(argRegs = null) {
     const regs = new Array(13);
     for (let i = 0; i < 13; i++) regs[i] = topVal();
@@ -53,17 +80,63 @@ function createInitialState(argRegs = null) {
     }
     return {
         regs,
-        mem: new Map(), // symbolic memKey (e.g. "0x2000077c" or "r4+0") -> intervalVal
-        cmp: null,      // { lhs, rhs, lhsReg, rhsReg, lhsMemKey }
+        flags: topFlags(),
+        mem: new Map(), // key -> { addr: number|null, width: number, val: intervalVal }
+        cmp: null,      // { lhs, rhs, lhsReg, rhsReg, lhsMemKey } valid ONLY for CMP/SUBS
+        nzRel: null,    // { reg, memKey } valid ONLY for N/Z-setting ops (MOVS/TST/etc.)
     };
 }
 
 function cloneState(st) {
+    const mem = new Map();
+    for (const [k, cell] of st.mem.entries()) {
+        mem.set(k, { addr: cell.addr, width: cell.width, val: { ...cell.val } });
+    }
     return {
         regs: st.regs.map(r => ({ ...r })),
-        mem: new Map([...st.mem.entries()].map(([k, v]) => [k, { ...v }])),
+        flags: st.flags ? { ...st.flags } : topFlags(),
+        mem,
         cmp: st.cmp ? { ...st.cmp, lhs: { ...st.cmp.lhs }, rhs: { ...st.cmp.rhs } } : null,
+        nzRel: st.nzRel ? { ...st.nzRel } : null,
     };
+}
+
+function joinState(a, b, widen = false) {
+    const regs = new Array(13);
+    for (let i = 0; i < 13; i++) {
+        regs[i] = widen ? widenVal(a.regs[i], b.regs[i]) : joinVal(a.regs[i], b.regs[i]);
+    }
+    const mem = new Map();
+    for (const [k, ca] of a.mem.entries()) {
+        const cb = b.mem.get(k);
+        if (cb && ca.addr === cb.addr && ca.width === cb.width) {
+            const joined = widen ? widenVal(ca.val, cb.val) : joinVal(ca.val, cb.val);
+            if (!joined.top) mem.set(k, { addr: ca.addr, width: ca.width, val: joined });
+        }
+    }
+    return {
+        regs,
+        flags: joinFlags(a.flags, b.flags),
+        mem,
+        cmp: null,
+        nzRel: null,
+    };
+}
+
+function stateChanged(prev, next) {
+    for (let i = 0; i < 13; i++) {
+        if (prev.regs[i].lo !== next.regs[i].lo || prev.regs[i].hi !== next.regs[i].hi || prev.regs[i].top !== next.regs[i].top) return true;
+    }
+    const pf = prev.flags || topFlags();
+    const nf = next.flags || topFlags();
+    if (pf.N !== nf.N || pf.Z !== nf.Z || pf.C !== nf.C || pf.V !== nf.V) return true;
+    if (prev.mem.size !== next.mem.size) return true;
+    for (const [k, ca] of prev.mem.entries()) {
+        const cb = next.mem.get(k);
+        if (!cb || ca.addr !== cb.addr || ca.width !== cb.width ||
+            ca.val.lo !== cb.val.lo || ca.val.hi !== cb.val.hi || ca.val.top !== cb.val.top) return true;
+    }
+    return false;
 }
 
 function stateContextKey(argRegs) {
@@ -83,14 +156,88 @@ function toI32(u) {
 }
 
 /**
- * Evaluate ARM 4-bit condition code against last cmp (lhs - rhs).
- * Returns 'always', 'never', or 'both'.
+ * Signed interval bounds for an unsigned 32-bit interval, or null if the
+ * unsigned interval straddles the 0x7FFFFFFF -> 0x80000000 sign boundary.
  */
-function evaluateCondition(cond, cmp) {
+function signedRange(v) {
+    if (!v || v.top) return null;
+    if (v.hi <= 0x7FFFFFFF) return { lo: v.lo | 0, hi: v.hi | 0 };
+    if (v.lo >= 0x80000000) return { lo: v.lo | 0, hi: v.hi | 0 };
+    return null;
+}
+
+/**
+ * Evaluate ARM 4-bit condition code against abstract APSR flags and optional CMP relation.
+ * Returns 'always', 'never', or 'both'.
+ *
+ * Only returns 'always' or 'never' when conservatively guaranteed for ALL concrete
+ * states represented by (flags, cmp).
+ */
+function evaluateCondition(cond, cmpOrState, maybeCmp = null) {
+    let flags = null;
+    let cmp = null;
+    if (cmpOrState && ('flags' in cmpOrState || 'N' in cmpOrState)) {
+        if ('flags' in cmpOrState) {
+            flags = cmpOrState.flags;
+            cmp = cmpOrState.cmp;
+        } else {
+            flags = cmpOrState;
+            cmp = maybeCmp;
+        }
+    } else {
+        // Legacy call signature: evaluateCondition(cond, cmp)
+        cmp = cmpOrState;
+    }
+
+    // 1. Exact APSR flag evaluation (sound for all flag-setting instructions)
+    if (flags) {
+        const { N, Z, C, V } = flags;
+        switch (cond) {
+            case 0x0: if (Z !== null) return Z === 1 ? 'always' : 'never'; break; // EQ
+            case 0x1: if (Z !== null) return Z === 0 ? 'always' : 'never'; break; // NE
+            case 0x2: if (C !== null) return C === 1 ? 'always' : 'never'; break; // CS/HS
+            case 0x3: if (C !== null) return C === 0 ? 'always' : 'never'; break; // CC/LO
+            case 0x4: if (N !== null) return N === 1 ? 'always' : 'never'; break; // MI
+            case 0x5: if (N !== null) return N === 0 ? 'always' : 'never'; break; // PL
+            case 0x6: if (V !== null) return V === 1 ? 'always' : 'never'; break; // VS
+            case 0x7: if (V !== null) return V === 0 ? 'always' : 'never'; break; // VC
+            case 0x8: // HI: C==1 && Z==0
+                if (C === 1 && Z === 0) return 'always';
+                if (C === 0 || Z === 1) return 'never';
+                break;
+            case 0x9: // LS: C==0 || Z==1
+                if (C === 0 || Z === 1) return 'always';
+                if (C === 1 && Z === 0) return 'never';
+                break;
+            case 0xa: // GE: N == V
+                if (N !== null && V !== null) return N === V ? 'always' : 'never';
+                break;
+            case 0xb: // LT: N != V
+                if (N !== null && V !== null) return N !== V ? 'always' : 'never';
+                break;
+            case 0xc: // GT: Z==0 && N==V
+                if (Z === 1) return 'never';
+                if (N !== null && V !== null) {
+                    if (N !== V) return 'never';
+                    if (Z === 0) return 'always';
+                }
+                break;
+            case 0xd: // LE: Z==1 || N!=V
+                if (Z === 1) return 'always';
+                if (N !== null && V !== null) {
+                    if (N !== V) return 'always';
+                    if (Z === 0) return 'never';
+                }
+                break;
+            default:
+                return 'both';
+        }
+    }
+
+    // 2. Relational CMP/SUBS interval evaluation (only when cmp is still valid)
     if (!cmp || !cmp.lhs || !cmp.rhs) return 'both';
     const { lhs, rhs } = cmp;
 
-    // Exact constant evaluation
     if (isConst(lhs) && isConst(rhs)) {
         const a = lhs.lo >>> 0;
         const b = rhs.lo >>> 0;
@@ -104,6 +251,8 @@ function evaluateCondition(cond, cmp) {
             case 0x3: res = (a < b); break;         // CC/LO
             case 0x4: res = (((a - b) | 0) < 0); break;  // MI
             case 0x5: res = (((a - b) | 0) >= 0); break; // PL
+            case 0x6: res = ((((a ^ b) & (a ^ ((a - b) >>> 0))) >>> 31) === 1); break; // VS
+            case 0x7: res = ((((a ^ b) & (a ^ ((a - b) >>> 0))) >>> 31) === 0); break; // VC
             case 0x8: res = (a > b); break;         // HI
             case 0x9: res = (a <= b); break;        // LS
             case 0xa: res = (sa >= sb); break;      // GE
@@ -115,7 +264,6 @@ function evaluateCondition(cond, cmp) {
         return res ? 'always' : 'never';
     }
 
-    // Disjoint unsigned interval evaluation for EQ / NE / HI / LS / CS / CC
     if (!lhs.top && !rhs.top) {
         const disjoint = lhs.hi < rhs.lo || rhs.hi < lhs.lo;
         switch (cond) {
@@ -137,6 +285,28 @@ function evaluateCondition(cond, cmp) {
                 if (lhs.hi <= rhs.lo) return 'always';
                 if (lhs.lo > rhs.hi) return 'never';
                 return 'both';
+            case 0xa: // GE (signed)
+            case 0xb: // LT (signed)
+            case 0xc: // GT (signed)
+            case 0xd: { // LE (signed)
+                const sl = signedRange(lhs);
+                const sr = signedRange(rhs);
+                if (!sl || !sr) return 'both';
+                if (cond === 0xa) {
+                    if (sl.lo >= sr.hi) return 'always';
+                    if (sl.hi < sr.lo) return 'never';
+                } else if (cond === 0xb) {
+                    if (sl.hi < sr.lo) return 'always';
+                    if (sl.lo >= sr.hi) return 'never';
+                } else if (cond === 0xc) {
+                    if (sl.lo > sr.hi) return 'always';
+                    if (sl.hi <= sr.lo) return 'never';
+                } else {
+                    if (sl.hi <= sr.lo) return 'always';
+                    if (sl.lo > sr.hi) return 'never';
+                }
+                return 'both';
+            }
             default:
                 return 'both';
         }
@@ -150,20 +320,31 @@ function evaluateCondition(cond, cmp) {
  */
 function refineStateOnBranch(state, cond, taken) {
     const next = cloneState(state);
+    const effCond = taken ? cond : (cond ^ 1);
+
+    // Refine N/Z-only relation (e.g. after MOVS Rd, Rm) for EQ/NE 0 only
+    if (!next.cmp && next.nzRel && (effCond === 0x0 || effCond === 0x1)) {
+        const reg = next.nzRel.reg;
+        if (reg != null && reg >= 0 && reg < 13) {
+            const cur = next.regs[reg];
+            let narrowed = null;
+            if (effCond === 0x0) narrowed = constVal(0, next.nzRel.memKey);
+            else if (!cur.top && cur.lo === 0 && cur.hi > 0) narrowed = intervalVal(1, cur.hi, next.nzRel.memKey);
+            if (narrowed) next.regs[reg] = narrowed;
+        }
+        return next;
+    }
+
     const cmp = next.cmp;
     if (!cmp || !cmp.lhs || !cmp.rhs) return next;
 
-    // Effective condition along this edge
-    const effCond = taken ? cond : (cond ^ 1);
-
-    // Narrow lhs register and its backing symbolic memory cell when rhs is constant
+    // Narrow lhs register when rhs is constant (only if lhsReg was not overwritten since CMP)
     if (isConst(cmp.rhs)) {
         const c = cmp.rhs.lo >>> 0;
         let narrowed = null;
         if (effCond === 0x0) { // EQ: lhs == c
             narrowed = constVal(c, cmp.lhsMemKey);
         } else if (effCond === 0x1 && c === 0 && !cmp.lhs.top && cmp.lhs.lo === 0 && cmp.lhs.hi > 0) {
-            // NE 0 on [0, hi] -> [1, hi]
             narrowed = intervalVal(1, cmp.lhs.hi, cmp.lhsMemKey);
         } else if (effCond === 0x3 && c > 0) { // CC/LO: lhs < c
             const hi = Math.min(cmp.lhs.hi, (c - 1) >>> 0);
@@ -182,49 +363,206 @@ function refineStateOnBranch(state, cond, taken) {
             if (cmp.lhsReg != null && cmp.lhsReg >= 0 && cmp.lhsReg < 13) {
                 next.regs[cmp.lhsReg] = narrowed;
             }
-            if (cmp.lhsMemKey) {
-                next.mem.set(cmp.lhsMemKey, { ...narrowed, memKey: cmp.lhsMemKey });
+            if (cmp.lhsMemKey && next.mem.has(cmp.lhsMemKey)) {
+                const cell = next.mem.get(cmp.lhsMemKey);
+                next.mem.set(cmp.lhsMemKey, { ...cell, val: { ...narrowed, memKey: cmp.lhsMemKey } });
             }
         }
     }
     return next;
 }
 
+function writeReg(state, rd, val) {
+    if (rd < 0 || rd >= 13) return;
+    state.regs[rd] = val;
+    if (state.cmp) {
+        if (state.cmp.lhsReg === rd) state.cmp.lhsReg = null;
+        if (state.cmp.rhsReg === rd) state.cmp.rhsReg = null;
+    }
+    if (state.nzRel && state.nzRel.reg === rd) {
+        state.nzRel = null;
+    }
+}
+
+function setNZ(state, val, reg = null) {
+    if (isConst(val)) {
+        state.flags.N = (val.lo >>> 31) & 1;
+        state.flags.Z = val.lo === 0 ? 1 : 0;
+    } else if (!val.top) {
+        state.flags.N = val.hi < 0x80000000 ? 0 : (val.lo >= 0x80000000 ? 1 : null);
+        state.flags.Z = val.lo > 0 ? 0 : null;
+    } else {
+        state.flags.N = null;
+        state.flags.Z = null;
+    }
+    // Preserve C and V! Clear CMP relation since N/Z were overwritten.
+    state.cmp = null;
+    state.nzRel = reg != null ? { reg, memKey: val.memKey || null } : null;
+}
+
+function setNZCV_Sub(state, lhs, rhs, lhsReg = null, rhsReg = null, lhsMemKey = null) {
+    if (isConst(lhs) && isConst(rhs)) {
+        const ua = lhs.lo >>> 0;
+        const ub = rhs.lo >>> 0;
+        const res = (ua - ub) >>> 0;
+        state.flags.N = (res >>> 31) & 1;
+        state.flags.Z = res === 0 ? 1 : 0;
+        state.flags.C = ua >= ub ? 1 : 0;
+        state.flags.V = (((ua ^ ub) & (ua ^ res)) >>> 31) & 1;
+    } else {
+        state.flags.N = null;
+        state.flags.Z = (!lhs.top && !rhs.top && (lhs.hi < rhs.lo || rhs.hi < lhs.lo)) ? 0 : null;
+        state.flags.C = (!lhs.top && !rhs.top)
+            ? (lhs.lo >= rhs.hi ? 1 : (lhs.hi < rhs.lo ? 0 : null))
+            : null;
+        state.flags.V = null;
+    }
+    state.cmp = { lhs: { ...lhs }, rhs: { ...rhs }, lhsReg, rhsReg, lhsMemKey };
+    state.nzRel = null;
+}
+
+function setNZCV_Add(state, lhs, rhs) {
+    if (isConst(lhs) && isConst(rhs)) {
+        const ua = lhs.lo >>> 0;
+        const ub = rhs.lo >>> 0;
+        const sum = ua + ub;
+        const res = sum >>> 0;
+        state.flags.N = (res >>> 31) & 1;
+        state.flags.Z = res === 0 ? 1 : 0;
+        state.flags.C = sum > U32_MAX ? 1 : 0;
+        state.flags.V = ((~(ua ^ ub) & (ua ^ res)) >>> 31) & 1;
+    } else {
+        state.flags.N = null;
+        state.flags.Z = null;
+        state.flags.C = (!lhs.top && !rhs.top && (lhs.hi + rhs.hi) <= U32_MAX) ? 0 : null;
+        state.flags.V = null;
+    }
+    state.cmp = null;
+    state.nzRel = null;
+}
+
+function invalidateAllMutableMemory(state) {
+    state.mem.clear();
+    if (state.cmp) state.cmp.lhsMemKey = null;
+    if (state.nzRel) state.nzRel.memKey = null;
+}
+
+function invalidateAllState(state) {
+    for (let i = 0; i < 13; i++) state.regs[i] = topVal();
+    state.flags = topFlags();
+    state.cmp = null;
+    state.nzRel = null;
+    state.mem.clear();
+}
+
+function isVolatileAddress(addr, width, env) {
+    const start = addr >>> 0;
+    const end = start + width;
+    if (start >= MMIO_START) return true;
+    if (env.volatileRanges && Array.isArray(env.volatileRanges)) {
+        for (const r of env.volatileRanges) {
+            if (start < r.end && end > r.start) return true;
+        }
+    }
+    return false;
+}
+
+function invalidateOverlappingMemory(state, addr, width) {
+    const start = addr >>> 0;
+    const end = start + width;
+    for (const [k, cell] of [...state.mem.entries()]) {
+        if (cell.addr === null) {
+            // Symbolic address could alias any concrete store
+            state.mem.delete(k);
+        } else if (cell.addr < end && (cell.addr + cell.width) > start) {
+            state.mem.delete(k);
+            if (state.cmp && state.cmp.lhsMemKey === k) state.cmp.lhsMemKey = null;
+            if (state.nzRel && state.nzRel.memKey === k) state.nzRel.memKey = null;
+        }
+    }
+}
+
+function storeMemory(state, base, offset, width, val, env) {
+    if (isConst(base)) {
+        const addr = (base.lo + offset) >>> 0;
+        invalidateOverlappingMemory(state, addr, width);
+        // Never cache volatile/MMIO/DMA/ISR-hazard stores or stores overlapping explicit constMemory
+        if (env.hasInterruptsOrDma || isVolatileAddress(addr, width, env)) return;
+        if (env.constMemory && env.constMemory.has(addr)) return;
+        const key = '0x' + addr.toString(16);
+        let stored = { ...val, memKey: key };
+        if (width === 1) {
+            if (isConst(stored)) stored = constVal(stored.lo & 0xFF, key);
+            else stored = intervalVal(0, 0xFF, key);
+        } else if (width === 2) {
+            if (isConst(stored)) stored = constVal(stored.lo & 0xFFFF, key);
+            else stored = intervalVal(0, 0xFFFF, key);
+        }
+        state.mem.set(key, { addr, width, val: stored });
+    } else {
+        // Unknown pointer store: conservatively invalidate ALL mutable memory
+        invalidateAllMutableMemory(state);
+    }
+}
+
+function loadMemory(state, addr, width, signed, read16, inFlash, env) {
+    const uAddr = addr >>> 0;
+    const key = '0x' + uAddr.toString(16);
+    const signExt = (v) => {
+        if (!signed) return v >>> 0;
+        if (width === 1) return ((v << 24) >> 24) >>> 0;
+        if (width === 2) return ((v << 16) >> 16) >>> 0;
+        return v >>> 0;
+    };
+    const readBytesFlash = () => {
+        const raw = ((read16(uAddr) & 0xFFFF) | ((read16(uAddr + 2) & 0xFFFF) << 16)) >>> 0;
+        const masked = width === 1 ? (raw & 0xFF) : (width === 2 ? (raw & 0xFFFF) : raw);
+        return signExt(masked);
+    };
+    const fallbackRange = () => {
+        if (!signed && width === 1) return intervalVal(0, 0xFF, key);
+        if (!signed && width === 2) return intervalVal(0, 0xFFFF, key);
+        return { ...topVal(), memKey: key };
+    };
+
+    // 1. Flash ROM is always immutable
+    if (inFlash(uAddr) && inFlash((uAddr + width - 1) >>> 0)) {
+        return constVal(readBytesFlash(), key);
+    }
+
+    // 2. Explicitly declared immutable memory (auditable provenance)
+    if (env.constMemory && width === 4 && env.constMemory.has(uAddr)) {
+        return constVal(env.constMemory.get(uAddr) >>> 0, key);
+    }
+
+    // 3. Interrupt/DMA hazard or volatile address: cannot trust cached mutable SRAM
+    if (env.hasInterruptsOrDma || isVolatileAddress(uAddr, width, env)) {
+        return fallbackRange();
+    }
+
+    // 4. Cached mutable memory: only hit on exact address & width match
+    const cell = state.mem.get(key);
+    if (cell && cell.addr === uAddr && cell.width === width) {
+        if (signed && isConst(cell.val)) return constVal(signExt(cell.val.lo), key);
+        if (!signed) return { ...cell.val, memKey: key };
+    }
+    return fallbackRange();
+}
+
 /**
  * Abstractly execute one Thumb-16 or Thumb-32 instruction on `state`.
- * Returns { condBranch?: { cond, target, evalResult } } when instruction is a conditional branch.
+ * Returns { size, isCall?, callArgs?, condBranch? }.
  */
 function stepThumbAbstract(pc, read16, state, env = {}) {
     const hw = read16(pc) & 0xFFFF;
     const is32 = ((hw & 0xF800) === 0xE800 || (hw & 0xF800) === 0xF000 || (hw & 0xF800) === 0xF800);
-    const read32 = (addr) => ((read16(addr) & 0xFFFF) | ((read16(addr + 2) & 0xFFFF) << 16)) >>> 0;
     const inFlash = (addr) => env.flashStart != null && env.flashEnd != null && addr >= env.flashStart && addr < env.flashEnd;
-
-    const lookupMem = (addr, widthBytes) => {
-        const key = '0x' + (addr >>> 0).toString(16);
-        if (state.mem.has(key)) {
-            return { ...state.mem.get(key), memKey: key };
-        }
-        if (inFlash(addr)) {
-            let v = read32(addr);
-            if (widthBytes === 1) v &= 0xFF;
-            else if (widthBytes === 2) v &= 0xFFFF;
-            return constVal(v, key);
-        }
-        if (env.constMemory && env.constMemory.has(addr >>> 0)) {
-            let v = env.constMemory.get(addr >>> 0) >>> 0;
-            if (widthBytes === 1) v &= 0xFF;
-            else if (widthBytes === 2) v &= 0xFFFF;
-            return constVal(v, key);
-        }
-        if (widthBytes === 1) return intervalVal(0, 0xFF, key);
-        if (widthBytes === 2) return intervalVal(0, 0xFFFF, key);
-        return { ...topVal(), memKey: key };
-    };
+    const read32 = (addr) => ((read16(addr) & 0xFFFF) | ((read16(addr + 2) & 0xFFFF) << 16)) >>> 0;
 
     if (is32) {
         const hw2 = read16(pc + 2) & 0xFFFF;
-        // BL (direct call): clobber caller-saved r0..r3, r12; preserve callee-saved r4..r11
+
+        // BL (direct call): clobber caller-saved r0..r3, r12, flags, and all mutable memory
         if ((hw & 0xF800) === 0xF000 && (hw2 & 0xD000) === 0xD000) {
             const callArgs = [
                 { ...state.regs[0] },
@@ -232,20 +570,65 @@ function stepThumbAbstract(pc, read16, state, env = {}) {
                 { ...state.regs[2] },
                 { ...state.regs[3] },
             ];
-            for (let r = 0; r < 4; r++) state.regs[r] = topVal();
-            state.regs[12] = topVal();
+            for (let r = 0; r < 4; r++) writeReg(state, r, topVal());
+            writeReg(state, 12, topVal());
+            state.flags = topFlags();
             state.cmp = null;
-            // Conservative: drop non-immutable SRAM bindings across calls
-            for (const [k] of [...state.mem.entries()]) {
-                const num = Number.parseInt(k, 16);
-                if (!Number.isFinite(num) || !(env.constMemory && env.constMemory.has(num >>> 0))) {
-                    state.mem.delete(k);
-                }
-            }
+            state.nzRel = null;
+            invalidateAllMutableMemory(state);
             return { size: 4, isCall: true, callArgs };
         }
-        // Other 32-bit Thumb instructions: conservatively invalidate cmp
-        state.cmp = null;
+
+        // B.W (unconditional 32-bit branch): no state change
+        if ((hw & 0xF800) === 0xF000 && (hw2 & 0xD000) === 0x9000) {
+            return { size: 4 };
+        }
+
+        // B<cond>.W (conditional 32-bit branch, cond < 14)
+        if ((hw & 0xF800) === 0xF000 && (hw2 & 0xD000) === 0x8000) {
+            const cond = (hw >>> 6) & 0xF;
+            if (cond < 14) {
+                const s = (hw >>> 10) & 1;
+                const j1 = (hw2 >>> 13) & 1;
+                const j2 = (hw2 >>> 11) & 1;
+                let imm = (s << 20) | (j2 << 19) | (j1 << 18) | ((hw & 0x3F) << 12) | ((hw2 & 0x7FF) << 1);
+                if (s) imm |= 0xFFE00000;
+                const target = (pc + 4 + (imm | 0)) >>> 0;
+                const evalResult = evaluateCondition(cond, state);
+                return { size: 4, condBranch: { cond, target, evalResult } };
+            }
+        }
+
+        // MOVW Rd, #imm16 (T3 encoding: 11110 i 100100 imm4 | 0 imm3 Rd imm8)
+        if ((hw & 0xFBF0) === 0xF240 && (hw2 & 0x8000) === 0) {
+            const i = (hw >>> 10) & 1;
+            const imm4 = hw & 0xF;
+            const imm3 = (hw2 >>> 12) & 7;
+            const rd = (hw2 >>> 8) & 0xF;
+            const imm8 = hw2 & 0xFF;
+            const imm16 = (imm4 << 12) | (i << 11) | (imm3 << 8) | imm8;
+            writeReg(state, rd, constVal(imm16));
+            return { size: 4 };
+        }
+
+        // MOVT Rd, #imm16 (T1 encoding: 11110 i 101100 imm4 | 0 imm3 Rd imm8)
+        if ((hw & 0xFBF0) === 0xF2C0 && (hw2 & 0x8000) === 0) {
+            const i = (hw >>> 10) & 1;
+            const imm4 = hw & 0xF;
+            const imm3 = (hw2 >>> 12) & 7;
+            const rd = (hw2 >>> 8) & 0xF;
+            const imm8 = hw2 & 0xFF;
+            const imm16 = (imm4 << 12) | (i << 11) | (imm3 << 8) | imm8;
+            if (rd < 13 && isConst(state.regs[rd])) {
+                writeReg(state, rd, constVal((((imm16 << 16) | (state.regs[rd].lo & 0xFFFF)) >>> 0)));
+            } else {
+                writeReg(state, rd, topVal());
+            }
+            return { size: 4 };
+        }
+
+        // Any other Thumb-32 instruction: conservatively invalidate ALL registers, flags, and mutable memory
+        invalidateAllState(state);
         return { size: 4 };
     }
 
@@ -262,19 +645,42 @@ function stepThumbAbstract(pc, read16, state, env = {}) {
         const rd = hw & 7;
         const src = state.regs[rm];
         if (sub === 0 && imm5 === 0) {
-            // MOVS Rd, Rm
-            state.regs[rd] = { ...src };
-            state.cmp = { lhs: state.regs[rd], rhs: constVal(0), lhsReg: rd, rhsReg: null, lhsMemKey: src.memKey };
+            // MOVS Rd, Rm: sets N, Z; preserves C, V
+            const res = { ...src };
+            writeReg(state, rd, res);
+            setNZ(state, res, rd);
         } else if (isConst(src)) {
-            let v = src.lo >>> 0;
-            if (sub === 0) v = (v << imm5) >>> 0;
-            else if (sub === 1) v = (imm5 === 0 ? 0 : (v >>> imm5)) >>> 0;
-            else v = (imm5 === 0 ? ((v | 0) >> 31) : ((v | 0) >> imm5)) >>> 0;
-            state.regs[rd] = constVal(v);
-            state.cmp = { lhs: state.regs[rd], rhs: constVal(0), lhsReg: rd, rhsReg: null, lhsMemKey: null };
+            const u = src.lo >>> 0;
+            let v;
+            let carry;
+            if (sub === 0) {
+                v = (u << imm5) >>> 0;
+                carry = (u >>> (32 - imm5)) & 1;
+            } else if (sub === 1) {
+                const shift = imm5 === 0 ? 32 : imm5;
+                v = shift === 32 ? 0 : (u >>> shift) >>> 0;
+                carry = (u >>> (shift - 1)) & 1;
+            } else {
+                const shift = imm5 === 0 ? 32 : imm5;
+                v = (shift === 32 ? ((u | 0) >> 31) : ((u | 0) >> shift)) >>> 0;
+                carry = (u >>> (shift - 1)) & 1;
+            }
+            const res = constVal(v);
+            writeReg(state, rd, res);
+            setNZ(state, res, rd);
+            state.flags.C = carry; // shift > 0 updates C, preserves V
         } else {
-            state.regs[rd] = topVal();
-            state.cmp = null;
+            let res = topVal();
+            if (!src.top) {
+                if (sub === 0 && src.hi <= (U32_MAX >>> imm5)) {
+                    res = intervalVal((src.lo << imm5) >>> 0, (src.hi << imm5) >>> 0);
+                } else if (sub === 1) {
+                    res = imm5 === 0 ? constVal(0) : intervalVal(src.lo >>> imm5, src.hi >>> imm5);
+                }
+            }
+            writeReg(state, rd, res);
+            setNZ(state, res, rd);
+            state.flags.C = null; // shift > 0 clobbers C, preserves V
         }
         return { size: 2 };
     }
@@ -287,14 +693,19 @@ function stepThumbAbstract(pc, read16, state, env = {}) {
         const rd = hw & 7;
         const lhs = state.regs[rn];
         const rhs = isImm ? constVal((hw >>> 6) & 7) : state.regs[(hw >>> 6) & 7];
+        let res;
         if (isConst(lhs) && isConst(rhs)) {
-            const v = isSub ? ((lhs.lo - rhs.lo) >>> 0) : ((lhs.lo + rhs.lo) >>> 0);
-            state.regs[rd] = constVal(v);
-            state.cmp = { lhs: state.regs[rd], rhs: constVal(0), lhsReg: rd, rhsReg: null, lhsMemKey: null };
+            res = constVal(isSub ? ((lhs.lo - rhs.lo) >>> 0) : ((lhs.lo + rhs.lo) >>> 0));
+        } else if (!lhs.top && !rhs.top) {
+            if (isSub && lhs.lo >= rhs.hi) res = intervalVal(lhs.lo - rhs.hi, lhs.hi - rhs.lo);
+            else if (!isSub && (lhs.hi + rhs.hi) <= U32_MAX) res = intervalVal(lhs.lo + rhs.lo, lhs.hi + rhs.hi);
+            else res = topVal();
         } else {
-            state.regs[rd] = topVal();
-            state.cmp = null;
+            res = topVal();
         }
+        writeReg(state, rd, res);
+        if (isSub) setNZCV_Sub(state, lhs, rhs, null, null, null);
+        else setNZCV_Add(state, lhs, rhs);
         return { size: 2 };
     }
 
@@ -303,19 +714,31 @@ function stepThumbAbstract(pc, read16, state, env = {}) {
         const sub = (hw >>> 11) & 3;
         const reg = (hw >>> 8) & 7;
         const imm8 = hw & 0xFF;
-        if (sub === 0) { // MOVS Rd, #imm8
-            state.regs[reg] = constVal(imm8);
-            state.cmp = { lhs: state.regs[reg], rhs: constVal(0), lhsReg: reg, rhsReg: null, lhsMemKey: null };
+        if (sub === 0) { // MOVS Rd, #imm8: sets N, Z; PRESERVES C, V!
+            const res = constVal(imm8);
+            writeReg(state, reg, res);
+            setNZ(state, res, reg);
         } else if (sub === 1) { // CMP Rn, #imm8
-            state.cmp = { lhs: { ...state.regs[reg] }, rhs: constVal(imm8), lhsReg: reg, rhsReg: null, lhsMemKey: state.regs[reg].memKey };
+            const lhs = state.regs[reg];
+            setNZCV_Sub(state, lhs, constVal(imm8), reg, null, lhs.memKey);
         } else if (sub === 2) { // ADDS Rd, #imm8
-            if (isConst(state.regs[reg])) state.regs[reg] = constVal((state.regs[reg].lo + imm8) >>> 0);
-            else state.regs[reg] = topVal();
-            state.cmp = null;
+            const lhs = state.regs[reg];
+            const rhs = constVal(imm8);
+            let res;
+            if (isConst(lhs)) res = constVal((lhs.lo + imm8) >>> 0);
+            else if (!lhs.top && (lhs.hi + imm8) <= U32_MAX) res = intervalVal(lhs.lo + imm8, lhs.hi + imm8);
+            else res = topVal();
+            writeReg(state, reg, res);
+            setNZCV_Add(state, lhs, rhs);
         } else { // SUBS Rd, #imm8
-            if (isConst(state.regs[reg])) state.regs[reg] = constVal((state.regs[reg].lo - imm8) >>> 0);
-            else state.regs[reg] = topVal();
-            state.cmp = null;
+            const lhs = state.regs[reg];
+            const rhs = constVal(imm8);
+            let res;
+            if (isConst(lhs)) res = constVal((lhs.lo - imm8) >>> 0);
+            else if (!lhs.top && lhs.lo >= imm8) res = intervalVal(lhs.lo - imm8, lhs.hi - imm8);
+            else res = topVal();
+            writeReg(state, reg, res);
+            setNZCV_Sub(state, lhs, rhs, null, null, null);
         }
         return { size: 2 };
     }
@@ -327,27 +750,139 @@ function stepThumbAbstract(pc, read16, state, env = {}) {
         const rdn = hw & 7;
         const a = state.regs[rdn];
         const b = state.regs[rm];
-        if (aluOp === 0xA) { // CMP Rn, Rm
-            state.cmp = { lhs: { ...a }, rhs: { ...b }, lhsReg: rdn, rhsReg: rm, lhsMemKey: a.memKey };
-        } else if (aluOp === 0x8) { // TST Rn, Rm
-            if (isConst(a) && isConst(b)) {
-                state.cmp = { lhs: constVal((a.lo & b.lo) >>> 0), rhs: constVal(0), lhsReg: null, rhsReg: null, lhsMemKey: null };
-            } else {
-                state.cmp = null;
+        switch (aluOp) {
+            case 0x0: { // ANDS: N, Z; preserve C, V
+                let res = topVal();
+                if (isConst(a) && isConst(b)) res = constVal((a.lo & b.lo) >>> 0);
+                else if (isConst(b)) res = intervalVal(0, Math.min(a.hi, b.lo));
+                else if (isConst(a)) res = intervalVal(0, Math.min(b.hi, a.lo));
+                writeReg(state, rdn, res);
+                setNZ(state, res, rdn);
+                break;
             }
-        } else if (isConst(a) && isConst(b)) {
-            let v = null;
-            if (aluOp === 0x0) v = (a.lo & b.lo) >>> 0;       // ANDS
-            else if (aluOp === 0x1) v = (a.lo ^ b.lo) >>> 0;  // EORS
-            else if (aluOp === 0x9) v = (-b.lo) >>> 0;        // NEGS
-            else if (aluOp === 0xC) v = (a.lo | b.lo) >>> 0;  // ORRS
-            else if (aluOp === 0xE) v = (a.lo & ~b.lo) >>> 0; // BICS
-            else if (aluOp === 0xF) v = (~b.lo) >>> 0;        // MVNS
-            state.regs[rdn] = v != null ? constVal(v) : topVal();
-            state.cmp = null;
-        } else {
-            if (aluOp !== 0xB) state.regs[rdn] = topVal();
-            state.cmp = null;
+            case 0x1: { // EORS: N, Z; preserve C, V
+                const res = (isConst(a) && isConst(b)) ? constVal((a.lo ^ b.lo) >>> 0) : topVal();
+                writeReg(state, rdn, res);
+                setNZ(state, res, rdn);
+                break;
+            }
+            case 0x2: // LSLS Rdn, Rm
+            case 0x3: // LSRS Rdn, Rm
+            case 0x4: // ASRS Rdn, Rm
+            case 0x7: { // RORS Rdn, Rm
+                if (isConst(a) && isConst(b)) {
+                    const u = a.lo >>> 0;
+                    const s = b.lo & 0xFF;
+                    let v = u;
+                    let carry = state.flags.C;
+                    if (s > 0) {
+                        if (aluOp === 0x2) {
+                            v = s >= 32 ? 0 : (u << s) >>> 0;
+                            carry = s > 32 ? 0 : ((u >>> (32 - s)) & 1);
+                        } else if (aluOp === 0x3) {
+                            v = s >= 32 ? 0 : (u >>> s) >>> 0;
+                            carry = s > 32 ? 0 : ((u >>> (s - 1)) & 1);
+                        } else if (aluOp === 0x4) {
+                            v = s >= 32 ? (((u | 0) >> 31) >>> 0) : (((u | 0) >> s) >>> 0);
+                            carry = s >= 32 ? ((u >>> 31) & 1) : ((u >>> (s - 1)) & 1);
+                        } else {
+                            const r = s & 31;
+                            v = r === 0 ? u : (((u >>> r) | (u << (32 - r))) >>> 0);
+                            carry = (v >>> 31) & 1;
+                        }
+                    }
+                    const res = constVal(v);
+                    writeReg(state, rdn, res);
+                    setNZ(state, res, rdn);
+                    state.flags.C = carry;
+                } else {
+                    writeReg(state, rdn, topVal());
+                    setNZ(state, topVal(), rdn);
+                    state.flags.C = null;
+                }
+                break;
+            }
+            case 0x5: { // ADCS
+                if (isConst(a) && isConst(b) && state.flags.C !== null) {
+                    const sum = (a.lo >>> 0) + (b.lo >>> 0) + state.flags.C;
+                    const res = sum >>> 0;
+                    writeReg(state, rdn, constVal(res));
+                    state.flags.N = (res >>> 31) & 1;
+                    state.flags.Z = res === 0 ? 1 : 0;
+                    state.flags.C = sum > U32_MAX ? 1 : 0;
+                    state.flags.V = ((~((a.lo >>> 0) ^ (b.lo >>> 0)) & ((a.lo >>> 0) ^ res)) >>> 31) & 1;
+                    state.cmp = null;
+                    state.nzRel = null;
+                } else {
+                    writeReg(state, rdn, topVal());
+                    state.flags = topFlags();
+                    state.cmp = null;
+                    state.nzRel = null;
+                }
+                break;
+            }
+            case 0x6: { // SBCS
+                if (isConst(a) && isConst(b) && state.flags.C !== null) {
+                    const ua = a.lo >>> 0;
+                    const ub = b.lo >>> 0;
+                    const sum = ua + ((~ub) >>> 0) + state.flags.C;
+                    const res = sum >>> 0;
+                    writeReg(state, rdn, constVal(res));
+                    state.flags.N = (res >>> 31) & 1;
+                    state.flags.Z = res === 0 ? 1 : 0;
+                    state.flags.C = sum > U32_MAX ? 1 : 0;
+                    state.flags.V = (((ua ^ ub) & (ua ^ res)) >>> 31) & 1;
+                    state.cmp = null;
+                    state.nzRel = null;
+                } else {
+                    writeReg(state, rdn, topVal());
+                    state.flags = topFlags();
+                    state.cmp = null;
+                    state.nzRel = null;
+                }
+                break;
+            }
+            case 0x8: { // TST Rn, Rm: sets N, Z; preserves C, V; does not write Rn
+                const res = (isConst(a) && isConst(b)) ? constVal((a.lo & b.lo) >>> 0) : topVal();
+                setNZ(state, res, null);
+                break;
+            }
+            case 0x9: { // RSBS Rd, Rn, #0 (NEGS)
+                const res = isConst(b) ? constVal((0 - b.lo) >>> 0) : topVal();
+                writeReg(state, rdn, res);
+                setNZCV_Sub(state, constVal(0), b, null, null, null);
+                break;
+            }
+            case 0xA: // CMP Rn, Rm
+                setNZCV_Sub(state, a, b, rdn, rm, a.memKey);
+                break;
+            case 0xB: // CMN Rn, Rm
+                setNZCV_Add(state, a, b);
+                break;
+            case 0xC: { // ORRS: N, Z; preserve C, V
+                const res = (isConst(a) && isConst(b)) ? constVal((a.lo | b.lo) >>> 0) : topVal();
+                writeReg(state, rdn, res);
+                setNZ(state, res, rdn);
+                break;
+            }
+            case 0xD: { // MULS: N, Z; preserve C, V
+                const res = (isConst(a) && isConst(b)) ? constVal(Math.imul(a.lo, b.lo) >>> 0) : topVal();
+                writeReg(state, rdn, res);
+                setNZ(state, res, rdn);
+                break;
+            }
+            case 0xE: { // BICS: N, Z; preserve C, V
+                const res = (isConst(a) && isConst(b)) ? constVal((a.lo & ~b.lo) >>> 0) : topVal();
+                writeReg(state, rdn, res);
+                setNZ(state, res, rdn);
+                break;
+            }
+            case 0xF: { // MVNS: N, Z; preserve C, V
+                const res = isConst(b) ? constVal((~b.lo) >>> 0) : topVal();
+                writeReg(state, rdn, res);
+                setNZ(state, res, rdn);
+                break;
+            }
         }
         return { size: 2 };
     }
@@ -358,42 +893,83 @@ function stepThumbAbstract(pc, read16, state, env = {}) {
         const dn = (hw >>> 7) & 1;
         const rm = (hw >>> 3) & 0xF;
         const rdn = (dn << 3) | (hw & 7);
-        if (sub === 2) { // MOV Rd, Rm
-            if (rdn < 13 && rm < 13) state.regs[rdn] = { ...state.regs[rm] };
-            else if (rdn < 13) state.regs[rdn] = topVal();
+        if (sub === 2) { // MOV Rd, Rm (does not touch flags)
+            if (rdn < 13) {
+                writeReg(state, rdn, rm < 13 ? { ...state.regs[rm] } : topVal());
+            }
         } else if (sub === 1) { // CMP Rn, Rm
             if (rdn < 13 && rm < 13) {
-                state.cmp = { lhs: { ...state.regs[rdn] }, rhs: { ...state.regs[rm] }, lhsReg: rdn, rhsReg: rm, lhsMemKey: state.regs[rdn].memKey };
+                setNZCV_Sub(state, state.regs[rdn], state.regs[rm], rdn, rm, state.regs[rdn].memKey);
             } else {
+                state.flags = topFlags();
                 state.cmp = null;
+                state.nzRel = null;
             }
-        } else if (sub === 0) { // ADD Rd, Rm
+        } else if (sub === 0) { // ADD Rd, Rm (does not touch flags)
             if (rdn < 13) {
                 if (rm < 13 && isConst(state.regs[rdn]) && isConst(state.regs[rm])) {
-                    state.regs[rdn] = constVal((state.regs[rdn].lo + state.regs[rm].lo) >>> 0);
+                    writeReg(state, rdn, constVal((state.regs[rdn].lo + state.regs[rm].lo) >>> 0));
                 } else {
-                    state.regs[rdn] = topVal();
+                    writeReg(state, rdn, topVal());
                 }
             }
-        } else if (sub === 3 && ((hw >>> 7) & 1) === 1) { // BLX Rm
-            for (let r = 0; r < 4; r++) state.regs[r] = topVal();
-            state.regs[12] = topVal();
+        } else if (sub === 3 && ((hw >>> 7) & 1) === 1) { // BLX Rm (indirect call)
+            for (let r = 0; r < 4; r++) writeReg(state, r, topVal());
+            writeReg(state, 12, topVal());
+            state.flags = topFlags();
             state.cmp = null;
+            state.nzRel = null;
+            invalidateAllMutableMemory(state);
         }
         return { size: 2 };
     }
 
-    // 6. LDR Rt, [PC, #imm8*4] (01001) — literal pool constant load!
+    // 6. LDR Rt, [PC, #imm8*4] (01001) — Flash literal pool load
     if (op5 === 0x09) {
         const rt = (hw >>> 8) & 7;
         const imm8 = hw & 0xFF;
         const litAddr = (((pc + 4) & ~3) + (imm8 << 2)) >>> 0;
-        const val = read32(litAddr);
-        state.regs[rt] = constVal(val);
+        if (inFlash(litAddr) && inFlash((litAddr + 3) >>> 0)) {
+            writeReg(state, rt, constVal(read32(litAddr)));
+        } else {
+            writeReg(state, rt, topVal());
+        }
         return { size: 2 };
     }
 
-    // 7. STR/LDR immediate word (0110x) & byte (0111x) & halfword (1000x)
+    // 7. Register-offset STR/LDR (0101xxx): STR, STRH, STRB, LDRSB, LDR, LDRH, LDRB, LDRSH
+    if (op4 === 0x5) {
+        const sub = (hw >>> 9) & 7;
+        const rm = (hw >>> 6) & 7;
+        const rn = (hw >>> 3) & 7;
+        const rt = hw & 7;
+        const base = state.regs[rn];
+        const idx = state.regs[rm];
+        if (sub <= 2) {
+            // STR (0), STRH (1), STRB (2)
+            const width = sub === 0 ? 4 : (sub === 1 ? 2 : 1);
+            if (isConst(base) && isConst(idx)) {
+                storeMemory(state, base, idx.lo, width, state.regs[rt], env);
+            } else {
+                invalidateAllMutableMemory(state);
+            }
+        } else {
+            // LDRSB (3), LDR (4), LDRH (5), LDRB (6), LDRSH (7)
+            const width = sub === 4 ? 4 : ((sub === 5 || sub === 7) ? 2 : 1);
+            const signed = (sub === 3 || sub === 7);
+            if (isConst(base) && isConst(idx)) {
+                const addr = (base.lo + idx.lo) >>> 0;
+                writeReg(state, rt, loadMemory(state, addr, width, signed, read16, inFlash, env));
+            } else {
+                const val = (!signed && width === 1) ? intervalVal(0, 0xFF)
+                    : ((!signed && width === 2) ? intervalVal(0, 0xFFFF) : topVal());
+                writeReg(state, rt, val);
+            }
+        }
+        return { size: 2 };
+    }
+
+    // 8. STR/LDR immediate word (0110x) & byte (0111x) & halfword (1000x)
     if (op4 === 0x6 || op4 === 0x7 || op4 === 0x8) {
         const isLoad = ((hw >>> 11) & 1) === 1;
         const imm5 = (hw >>> 6) & 0x1F;
@@ -405,98 +981,179 @@ function stepThumbAbstract(pc, read16, state, env = {}) {
         if (isLoad) {
             if (isConst(base)) {
                 const addr = (base.lo + offset) >>> 0;
-                state.regs[rt] = lookupMem(addr, width);
+                writeReg(state, rt, loadMemory(state, addr, width, false, read16, inFlash, env));
             } else {
-                const symKey = `r${rn}+${offset}`;
-                if (state.mem.has(symKey)) {
-                    state.regs[rt] = { ...state.mem.get(symKey), memKey: symKey };
-                } else {
-                    state.regs[rt] = width === 1 ? intervalVal(0, 0xFF, symKey)
-                        : (width === 2 ? intervalVal(0, 0xFFFF, symKey) : { ...topVal(), memKey: symKey });
-                }
+                const val = width === 1 ? intervalVal(0, 0xFF)
+                    : (width === 2 ? intervalVal(0, 0xFFFF) : topVal());
+                writeReg(state, rt, val);
             }
         } else {
-            // Store: update exact address or invalidate non-immutable symbolic entries
-            if (isConst(base)) {
-                const addr = (base.lo + offset) >>> 0;
-                const key = '0x' + addr.toString(16);
-                let v = { ...state.regs[rt], memKey: key };
-                if (width === 1 && isConst(v)) v = constVal(v.lo & 0xFF, key);
-                else if (width === 2 && isConst(v)) v = constVal(v.lo & 0xFFFF, key);
-                state.mem.set(key, v);
-            } else {
-                const symKey = `r${rn}+${offset}`;
-                state.mem.set(symKey, { ...state.regs[rt], memKey: symKey });
-            }
+            storeMemory(state, base, offset, width, state.regs[rt], env);
         }
         return { size: 2 };
     }
 
-    // 8. Conditional branch B<cond> (1101 cccc imm8, cond < 14)
+    // 9. LDR/STR SP-relative (1001x)
+    if (op4 === 0x9) {
+        const isLoad = ((hw >>> 11) & 1) === 1;
+        const rt = (hw >>> 8) & 7;
+        if (isLoad) writeReg(state, rt, topVal());
+        else invalidateAllMutableMemory(state); // stack pointer unknown; could alias pointer to stack
+        return { size: 2 };
+    }
+
+    // 10. ADR Rd, label (10100) / ADD Rd, SP, #imm8*4 (10101)
+    if (op4 === 0xA) {
+        const isSp = ((hw >>> 11) & 1) === 1;
+        const rd = (hw >>> 8) & 7;
+        const imm8 = hw & 0xFF;
+        if (!isSp) {
+            const addr = (((pc + 4) & ~3) + (imm8 << 2)) >>> 0;
+            writeReg(state, rd, constVal(addr));
+        } else {
+            writeReg(state, rd, topVal());
+        }
+        return { size: 2 };
+    }
+
+    // 11. Miscellaneous 16-bit instructions (1011)
+    if (op4 === 0xB) {
+        // ADD/SUB SP, #imm7*4 (1011 0000)
+        if ((hw & 0xFF00) === 0xB000) return { size: 2 };
+
+        // CBZ / CBNZ (1011 x0x1): branch if Rn == 0 / Rn != 0 (does not touch flags)
+        if ((hw & 0xF500) === 0xB100) {
+            const isNonZero = ((hw >>> 11) & 1) === 1;
+            const i = (hw >>> 9) & 1;
+            const imm5 = (hw >>> 3) & 0x1F;
+            const rn = hw & 7;
+            const target = (pc + 4 + ((i << 6) | (imm5 << 1))) >>> 0;
+            const v = state.regs[rn];
+            let evalResult = 'both';
+            if (isConst(v)) evalResult = ((v.lo !== 0) === isNonZero) ? 'always' : 'never';
+            else if (!v.top && v.lo > 0) evalResult = isNonZero ? 'always' : 'never';
+            return { size: 2, condBranch: { cond: isNonZero ? 0x1 : 0x0, target, evalResult, cbzReg: rn } };
+        }
+
+        // SXTH / SXTB / UXTH / UXTB (1011 0010)
+        if ((hw & 0xFF00) === 0xB200) {
+            const sub = (hw >>> 6) & 3;
+            const rm = (hw >>> 3) & 7;
+            const rd = hw & 7;
+            const src = state.regs[rm];
+            if (isConst(src)) {
+                let v = src.lo >>> 0;
+                if (sub === 2) v = v & 0xFFFF;
+                else if (sub === 3) v = v & 0xFF;
+                else if (sub === 0) v = ((v << 16) >> 16) >>> 0;
+                else v = ((v << 24) >> 24) >>> 0;
+                writeReg(state, rd, constVal(v));
+            } else {
+                writeReg(state, rd, sub === 3 ? intervalVal(0, 0xFF) : (sub === 2 ? intervalVal(0, 0xFFFF) : topVal()));
+            }
+            return { size: 2 };
+        }
+
+        // PUSH / POP (1011 x10 x)
+        if ((hw & 0xF600) === 0xB400) {
+            const isPop = ((hw >>> 11) & 1) === 1;
+            if (isPop) {
+                for (let r = 0; r < 8; r++) {
+                    if (hw & (1 << r)) writeReg(state, r, topVal());
+                }
+            }
+            return { size: 2 };
+        }
+
+        // CPSIE / CPSID (1011 0110)
+        if ((hw & 0xFFE8) === 0xB660) {
+            invalidateAllMutableMemory(state);
+            return { size: 2 };
+        }
+
+        // REV / REV16 / REVSH (1011 1010)
+        if ((hw & 0xFF00) === 0xBA00) {
+            const rd = hw & 7;
+            writeReg(state, rd, topVal());
+            return { size: 2 };
+        }
+
+        // BKPT (1011 1110)
+        if ((hw & 0xFF00) === 0xBE00) return { size: 2 };
+
+        // Hints: NOP/YIELD/WFE/WFI/SEV (1011 1111 xxxx 0000)
+        if ((hw & 0xFF0F) === 0xBF00) return { size: 2 };
+
+        // IT block or other misc instruction: conservatively invalidate all state
+        invalidateAllState(state);
+        return { size: 2 };
+    }
+
+    // 12. STMIA / LDMIA (1100 0/1 Rn reglist)
+    if (op4 === 0xC) {
+        const isLoad = ((hw >>> 11) & 1) === 1;
+        const rn = (hw >>> 8) & 7;
+        const list = hw & 0xFF;
+        let count = 0;
+        for (let r = 0; r < 8; r++) if (list & (1 << r)) count++;
+        if (isLoad) {
+            for (let r = 0; r < 8; r++) {
+                if (list & (1 << r)) writeReg(state, r, topVal());
+            }
+            if (!(list & (1 << rn))) {
+                const base = state.regs[rn];
+                writeReg(state, rn, isConst(base) ? constVal((base.lo + count * 4) >>> 0) : topVal());
+            }
+        } else {
+            invalidateAllMutableMemory(state);
+            const base = state.regs[rn];
+            writeReg(state, rn, isConst(base) ? constVal((base.lo + count * 4) >>> 0) : topVal());
+        }
+        return { size: 2 };
+    }
+
+    // 13. Conditional branch B<cond> (1101 cccc imm8, cond < 14), UDF (14), SVC (15)
     if (op4 === 0xD) {
         const cond = (hw >>> 8) & 0xF;
         if (cond < 14) {
             let imm = (hw & 0xFF) << 1;
             if (imm & 0x100) imm |= 0xFFFFFE00;
             const target = (pc + 4 + (imm | 0)) >>> 0;
-            const evalResult = evaluateCondition(cond, state.cmp);
+            const evalResult = evaluateCondition(cond, state);
             return { size: 2, condBranch: { cond, target, evalResult } };
         }
-        return { size: 2 };
-    }
-
-    // 9. PUSH / POP (1011 x10 x) — preserve register tracking conservatively
-    if ((hw & 0xF600) === 0xB400) {
-        const isPop = ((hw >>> 11) & 1) === 1;
-        if (isPop) {
-            for (let r = 0; r < 8; r++) {
-                if (hw & (1 << r)) state.regs[r] = topVal();
-            }
+        if (cond === 15) { // SVC: clobber caller-saved, flags, mutable memory
+            for (let r = 0; r < 4; r++) writeReg(state, r, topVal());
+            writeReg(state, 12, topVal());
+            state.flags = topFlags();
+            state.cmp = null;
+            state.nzRel = null;
+            invalidateAllMutableMemory(state);
         }
         return { size: 2 };
     }
 
-    // 10. LDR/STR SP-relative (1001x)
-    if (op4 === 0x9) {
-        const isLoad = ((hw >>> 11) & 1) === 1;
-        const rt = (hw >>> 8) & 7;
-        if (isLoad) state.regs[rt] = topVal();
+    // 14. Unconditional branch B (11100 imm11)
+    if (op5 === 0x1C) {
         return { size: 2 };
     }
 
-    // 11. UXTB / UXTH / SXTB / SXTH (1011 0010)
-    if ((hw & 0xFF00) === 0xB200) {
-        const sub = (hw >>> 6) & 3;
-        const rm = (hw >>> 3) & 7;
-        const rd = hw & 7;
-        const src = state.regs[rm];
-        if (isConst(src)) {
-            let v = src.lo >>> 0;
-            if (sub === 2) v = v & 0xFFFF;
-            else if (sub === 3) v = v & 0xFF;
-            else if (sub === 0) v = ((v << 16) >> 16) >>> 0;
-            else v = ((v << 24) >> 24) >>> 0;
-            state.regs[rd] = constVal(v);
-        } else {
-            state.regs[rd] = sub === 3 ? intervalVal(0, 0xFF) : (sub === 2 ? intervalVal(0, 0xFFFF) : topVal());
-        }
-        return { size: 2 };
-    }
-
+    // Fallback for any unrecognized instruction: conservatively invalidate all state
+    invalidateAllState(state);
     return { size: 2 };
 }
 
 /**
- * Run abstract interpretation over a single basic block starting at `blockAddr`
+ * Run abstract interpretation over a single basic block starting at `block.start`
  * with incoming `entryState`, returning:
  *   - `outState`: state after the block
- *   - `callArgsByTarget`: Map<targetPc, argRegs> for direct calls inside the block
+ *   - `callArgsByCallSite`: Map<callSitePc, argRegs> for direct calls inside the block
  *   - `prunedTargets`: Set<targetPc> of provably infeasible outgoing branch targets
  *   - `edgeStates`: Map<targetPc, refinedState> for feasible outgoing edges
  */
 function analyzeBlockAbstract(block, read16, entryState, env = {}) {
     const st = cloneState(entryState);
-    const callArgsByTarget = new Map();
+    const callArgsByCallSite = new Map();
     const prunedTargets = new Set();
     const edgeStates = new Map();
 
@@ -505,68 +1162,56 @@ function analyzeBlockAbstract(block, read16, entryState, env = {}) {
         const pc = insnPcs[i];
         const info = stepThumbAbstract(pc, read16, st, env);
         if (info.isCall && info.callArgs && block.callTargetByPc && block.callTargetByPc.has(pc)) {
-            callArgsByTarget.set(block.callTargetByPc.get(pc), info.callArgs);
+            callArgsByCallSite.set(pc, info.callArgs);
         }
         if (info.condBranch) {
-            const { cond, target, evalResult } = info.condBranch;
+            const { cond, target, evalResult, cbzReg } = info.condBranch;
             const fallThrough = (pc + info.size) >>> 0;
+            const refine = (taken) => {
+                if (cbzReg != null) {
+                    const next = cloneState(st);
+                    const isZeroEdge = (cond === 0x0) ? taken : !taken;
+                    if (isZeroEdge) next.regs[cbzReg] = constVal(0);
+                    else if (!next.regs[cbzReg].top && next.regs[cbzReg].lo === 0 && next.regs[cbzReg].hi > 0) {
+                        next.regs[cbzReg] = intervalVal(1, next.regs[cbzReg].hi);
+                    }
+                    return next;
+                }
+                return refineStateOnBranch(st, cond, taken);
+            };
             if (evalResult === 'always') {
                 prunedTargets.add(fallThrough);
-                edgeStates.set(target, refineStateOnBranch(st, cond, true));
+                edgeStates.set(target, refine(true));
             } else if (evalResult === 'never') {
                 prunedTargets.add(target);
-                edgeStates.set(fallThrough, refineStateOnBranch(st, cond, false));
+                edgeStates.set(fallThrough, refine(false));
             } else {
-                edgeStates.set(target, refineStateOnBranch(st, cond, true));
-                edgeStates.set(fallThrough, refineStateOnBranch(st, cond, false));
+                edgeStates.set(target, refine(true));
+                edgeStates.set(fallThrough, refine(false));
             }
         }
     }
 
-    return { outState: st, callArgsByTarget, prunedTargets, edgeStates };
+    return { outState: st, callArgsByCallSite, prunedTargets, edgeStates };
 }
 
 /**
- * Auto-detect verified-immutable peripheral handle Instance pointers in SRAM.
- * A 32-bit SRAM cell `addr` is included only if:
- *   1. Its post-init value lies in the STM32/Cortex-M peripheral MMIO range (0x40000000..0x5FFFFFFF).
- *   2. It is explicitly listed in `immutableAddrs` OR referenced as the base address of a
- *      global handle struct passed directly from an ISR vector wrapper (e.g. `LDR r0, [pc, #imm]`).
+ * Build an explicitly declared immutable memory map with auditable provenance.
+ *
+ * Heuristic SRAM immutability inference is intentionally disabled: only addresses
+ * explicitly declared in `explicitConstMemory` are included.
  */
-function buildConstMemoryMap(read16, explicitConstMemory = null, sramBase = 0x20000000, sramSize = 0, isrEntryPcs = []) {
+function buildConstMemoryMap(_read16, explicitConstMemory = null) {
     const map = new Map();
-    if (explicitConstMemory && typeof explicitConstMemory === 'object') {
+    if (explicitConstMemory instanceof Map) {
+        for (const [k, v] of explicitConstMemory.entries()) {
+            const addr = Number(k) >>> 0;
+            if (Number.isFinite(addr)) map.set(addr, v >>> 0);
+        }
+    } else if (explicitConstMemory && typeof explicitConstMemory === 'object') {
         for (const [k, v] of Object.entries(explicitConstMemory)) {
             const addr = Number.parseInt(k, 16) >>> 0;
             if (Number.isFinite(addr)) map.set(addr, v >>> 0);
-        }
-    }
-    if (!read16 || sramSize <= 0 || !Array.isArray(isrEntryPcs) || isrEntryPcs.length === 0) {
-        return map;
-    }
-    const read32 = (addr) => ((read16(addr) & 0xFFFF) | ((read16(addr + 2) & 0xFFFF) << 16)) >>> 0;
-    const sramEnd = (sramBase + sramSize) >>> 0;
-
-    // Scan each ISR entry wrapper's first 8 instructions for `LDR r0, [pc, #imm]` loading a
-    // peripheral handle pointer in SRAM whose first word (offset 0, e.g. htim->Instance) is a
-    // valid MMIO peripheral base address (0x40000000..0x5FFFFFFF).
-    for (const entryPc of isrEntryPcs) {
-        let pc = entryPc >>> 0;
-        for (let step = 0; step < 8; step++) {
-            const hw = read16(pc) & 0xFFFF;
-            if (((hw >>> 11) & 0x1F) === 0x09) { // LDR Rt, [PC, #imm8*4]
-                const imm8 = hw & 0xFF;
-                const litAddr = (((pc + 4) & ~3) + (imm8 << 2)) >>> 0;
-                const ptr = read32(litAddr);
-                if (ptr >= sramBase && (ptr + 4) <= sramEnd && (ptr & 3) === 0) {
-                    const firstWord = read32(ptr);
-                    if (firstWord >= 0x40000000 && firstWord < 0x60000000 && (firstWord & 0xFF) === 0) {
-                        if (!map.has(ptr)) map.set(ptr, firstWord);
-                    }
-                }
-            }
-            const is32 = ((hw & 0xF800) === 0xE800 || (hw & 0xF800) === 0xF000 || (hw & 0xF800) === 0xF800);
-            pc = (pc + (is32 ? 4 : 2)) >>> 0;
         }
     }
     return map;
@@ -578,8 +1223,13 @@ module.exports = {
     intervalVal,
     isConst,
     joinVal,
+    widenVal,
+    topFlags,
+    joinFlags,
     createInitialState,
     cloneState,
+    joinState,
+    stateChanged,
     stateContextKey,
     evaluateCondition,
     refineStateOnBranch,

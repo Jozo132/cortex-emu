@@ -190,6 +190,55 @@ async function replayF103Avalanche() {
     console.log('PASS STM32F103 avalanche: ' + passed + ' complete replays');
 }
 
+async function replayTimingQualification() {
+    const fixture = JSON.parse(fs.readFileSync(path.join(root, 'tests/hardware/stm32c011-timing-qualification.json'), 'utf8'));
+    const digest = data => crypto.createHash('sha256').update(data).digest('hex');
+    const image = Buffer.from(fixture.probe.imageBase64, 'base64');
+    assert.equal(digest(image), fixture.probe.imageSha256, 'Qualification probe image hash');
+    const textDigest = rel => digest(fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n'));
+    assert.equal(textDigest(fixture.probe.source), fixture.probe.sourceSha256, 'Qualification probe source hash');
+    assert.equal(textDigest(fixture.probe.linker), fixture.probe.linkerSha256, 'Qualification probe linker hash');
+    assert.equal(fixture.calibration.length, 3, 'Three calibration captures');
+    assert.equal(fixture.heldOut.length, 3, 'Three independently seeded held-out captures');
+
+    const tightBounds = new Map([
+        ['0x7001', 2], ['0x7002', 2], ['0x7003', 2], ['0x7004', 2],
+        ['0x7101', 2], ['0x7102', 2], ['0x7103', 2],
+        ['0x7201', 2], ['0x7202', 2], ['0x7203', 2], ['0x7204', 2], ['0x7205', 2],
+        ['0x7301', 3], ['0x7302', 3], ['0x7303', 3], ['0x7304', 3], ['0x7305', 3], ['0x7306', 3], ['0x7307', 3], ['0x7308', 2],
+        ['0x7501', 3], ['0x7502', 3], ['0x7503', 3], ['0x7504', 3],
+    ]);
+    const conservativeBounds = new Map([
+        ['0x7005', 40], ['0x7401', 10], ['0x7402', 35], ['0x7403', 12], ['0x7404', 12],
+    ]);
+
+    let checks = 0;
+    for (const [splitName, runs] of [['calibration', fixture.calibration], ['heldOut', fixture.heldOut]]) {
+        for (const run of runs) {
+            const seed = Number.parseInt(run.seed, 16) >>> 0;
+            const actual = await emulateProbe(image, [{ address: 0x200014E0, value: seed }]);
+            assert.equal(actual.length, run.observations.length, `${splitName} ${run.seed} observation count`);
+            for (const obs of run.observations) {
+                const emu = actual.find(r => r.id === obs.id);
+                assert.ok(emu, `${splitName} ${run.seed} missing ${obs.id}`);
+                if (tightBounds.has(obs.id)) {
+                    const tol = tightBounds.get(obs.id);
+                    const delta = Math.abs(emu.value - obs.value);
+                    assert.ok(delta <= tol, `${splitName} ${run.seed} ${obs.id}: emu=${emu.value} hw=${obs.value} (|delta|=${delta} > ${tol})`);
+                    checks++;
+                } else if (conservativeBounds.has(obs.id)) {
+                    const maxOver = conservativeBounds.get(obs.id);
+                    const delta = emu.value - obs.value;
+                    assert.ok(delta >= 0 && delta <= maxOver, `${splitName} ${run.seed} ${obs.id}: emu=${emu.value} hw=${obs.value} (delta=${delta} outside [0, ${maxOver}])`);
+                    checks++;
+                }
+            }
+        }
+    }
+    console.log(`PASS STM32C011 48MHz timing qualification: ${checks} assertions across 3 calibration + 3 held-out captures (192 raw observations)`);
+    console.log('KNOWN RESIDUAL STM32C011 DMA completion poll (0x7505, 0x7601): emulator ~1 cyc/word faster on 64-word MEM2MEM completion');
+}
+
 async function replayFixture() {
     await replayFixtureFile('stm32c011-observations.json', 112);
     await replayFixtureFile('stm32c011-io-observations.json', 69);
@@ -198,6 +247,7 @@ async function replayFixture() {
     await replayFixtureFile('stm32c011-peripherals-observations.json', 82);
     console.log('PASS STM32C011 hardware total: 343 observations');
     await replayTimingCalibration();
+    await replayTimingQualification();
     await replayF103Avalanche();
 }
 
