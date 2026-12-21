@@ -163,15 +163,25 @@ test('Hybrid CFG detects unexercised static loops, applies timing calibration, a
     image.writeUInt16LE(0xd1fd, 0x94);
     image.writeUInt16LE(0x4770, 0x96);
 
-    // 1. Nominal run exercises R0=4 only -> 0x92 loop is detected as UNBOUNDED in static CFG
+    // 1. Nominal run without abstract interpretation exercises R0=4 only -> 0x92 loop is flagged as UNBOUNDED in static CFG
     const nominal = await analyzeFirmware({
         firmware: image,
         mcu: 'stm32c011',
         clockHz: 48000000,
         cycles: 200,
+        disableAbstractInterpretation: true,
     });
     assert.equal(nominal.timingModel.calibration, 'silicon-calibrated');
     assert.ok(nominal.unboundedLoops.some(u => u.headerPc === '0x8000092'), 'unexercised static loop flagged as UNBOUNDED');
+
+    // 1b. With abstract interpretation enabled, MOVS R1, #3 proves the 0x92 countdown bound (=3) automatically
+    const proven = await analyzeFirmware({
+        firmware: image,
+        mcu: 'stm32c011',
+        clockHz: 48000000,
+        cycles: 200,
+    });
+    assert.ok(!proven.unboundedLoops.some(u => u.headerPc === '0x8000092'), 'abstract interpretation proves MOVS R1,#3 countdown loop automatically');
 
     // 2. Explicit loopBounds annotation resolves the unbounded loop and increases hybrid WCET
     const annotated = await analyzeFirmware({

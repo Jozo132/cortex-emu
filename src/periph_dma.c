@@ -339,8 +339,8 @@ static void dma_tick_at(cortex_emu_t *emu, uint64_t now, int memory_only) {
                         beat_cycles = apb_cost + (divider > 1u ? divider : 2u);
                     } else if (src_sram || dst_sram) {
                         emu->sram_dma_start_cycle = start;
-                        emu->sram_dma_free_cycle = start + 4u;
-                        beat_cycles = 4u;
+                        emu->sram_dma_free_cycle = start + 6u;
+                        beat_cycles = 6u;
                     }
                     emu->dma_bus_free_cycle = start + beat_cycles;
                 }

@@ -210,6 +210,7 @@ async function replayTimingQualification() {
     ]);
     const conservativeBounds = new Map([
         ['0x7005', 40], ['0x7401', 10], ['0x7402', 35], ['0x7403', 12], ['0x7404', 12],
+        ['0x7505', 40], ['0x7601', 8],
     ]);
 
     let checks = 0;
@@ -236,7 +237,6 @@ async function replayTimingQualification() {
         }
     }
     console.log(`PASS STM32C011 48MHz timing qualification: ${checks} assertions across 3 calibration + 3 held-out captures (192 raw observations)`);
-    console.log('KNOWN RESIDUAL STM32C011 DMA completion poll (0x7505, 0x7601): emulator ~1 cyc/word faster on 64-word MEM2MEM completion');
 }
 
 async function replayFixture() {

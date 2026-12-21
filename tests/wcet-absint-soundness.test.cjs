@@ -452,3 +452,58 @@ test('Section 4: Configuration- and execution-scope-aware calibrated timing gate
     assert.equal(badWs.ok, false, 'Unqualified 2-WS Flash latency must be rejected');
     assert.ok(badWs.errors.some(e => e.includes('UNQUALIFIED FLASH WAIT STATES')));
 });
+
+test('Section 5: Call-site-specific loop bounds and generic bit-shift/division loop recognition', () => {
+    const timing = engine.normalizeTimingModel({ flashWaitStates: 0, takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 });
+    // 0x00 caller_small: movs r0, #4 (0x2004); bl 0x20 (0xF000 0xF80D); bx lr (0x4770)
+    // 0x10 caller_large: movs r0, #20 (0x2014); bl 0x20 (0xF000 0xF805); bx lr (0x4770)
+    // 0x20 countdown(r0):
+    //   0x20: nop          (0x46C0)
+    //   0x22: subs r0, #1  (0x3801)
+    //   0x24: bne  0x20    (0xD1FC -> pc+4=0x28, -8 = 0x20)
+    //   0x26: bx   lr      (0x4770)
+    // 0x30 shift_div_loop(r2):
+    //   0x30: nop          (0x46C0)
+    //   0x32: lsrs r2, r2, #8 (0x0A12 -> 00001 01000 010 010)
+    //   0x34: bne  0x30    (0xD1FC)
+    //   0x36: bx   lr      (0x4770)
+    const words = new Array(0x20).fill(0x46C0);
+    words[0] = 0x2004; words[1] = 0xF000; words[2] = 0xF80D; words[3] = 0x4770;
+    words[8] = 0x2014; words[9] = 0xF000; words[10] = 0xF805; words[11] = 0x4770;
+    words[16] = 0x46C0; words[17] = 0x3801; words[18] = 0xD1FC; words[19] = 0x4770;
+    words[24] = 0x46C0; words[25] = 0x0A12; words[26] = 0xD1FC; words[27] = 0x4770;
+
+    const { read16, env } = makeFlash(words);
+    const decodeInsn = (pc) => engine.decodeThumbMeta(read16, pc);
+    const ctx = {
+        arch: 'arm',
+        range: { start: BASE, end: BASE + 0x40 },
+        dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, timing,
+        symbols: [
+            { name: 'caller_small', addr: BASE + 0x00, size: 0x10 },
+            { name: 'caller_large', addr: BASE + 0x10, size: 0x10 },
+            { name: 'countdown', addr: BASE + 0x20, size: 0x10 },
+            { name: 'shift_div_loop', addr: BASE + 0x30, size: 0x10 },
+        ],
+        cache: new Map(),
+        absInt: env,
+    };
+
+    const resSmall = engine.solveHybridFunctionWcet(decodeInsn, BASE + 0x00, ctx);
+    const resLarge = engine.solveHybridFunctionWcet(decodeInsn, BASE + 0x10, ctx);
+    assert.equal(resSmall.unresolvedReasons.length, 0, 'caller_small loop bound must be proven automatically');
+    assert.equal(resLarge.unresolvedReasons.length, 0, 'caller_large loop bound must be proven automatically');
+    assert.ok(resSmall.wcetCycles < resLarge.wcetCycles,
+        `caller_small (${resSmall.wcetCycles} cyc) must be strictly tighter than caller_large (${resLarge.wcetCycles} cyc)`);
+    assert.ok(resSmall.assumptions.some(a => a.includes('loop-bound:absint-proven') && a.includes('=4,countdown')),
+        'caller_small must record auditable absint-proven bound=4');
+    assert.ok(resLarge.assumptions.some(a => a.includes('loop-bound:absint-proven') && a.includes('=20,countdown')),
+        'caller_large must record auditable absint-proven bound=20');
+
+    const resDiv = engine.solveHybridFunctionWcet(decodeInsn, BASE + 0x30, ctx);
+    assert.equal(resDiv.unresolvedReasons.length, 0, 'bit-shift division loop must be proven automatically without annotations');
+    assert.ok(resDiv.assumptions.some(a => a.includes('loop-bound:absint-proven') && a.includes('=4,bit-shift')),
+        'LSRS #8 loop must prove bound <= 4 from 32-bit width');
+    assert.ok(Number.isFinite(resDiv.wcetCycles) && resDiv.wcetCycles > 0);
+});

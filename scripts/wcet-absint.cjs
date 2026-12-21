@@ -1160,9 +1160,12 @@ function analyzeBlockAbstract(block, read16, entryState, env = {}) {
     const insnPcs = block.insnPcs || [];
     for (let i = 0; i < insnPcs.length; i++) {
         const pc = insnPcs[i];
+        const preCallArgs = (block.callTargetByPc && block.callTargetByPc.has(pc))
+            ? [{ ...st.regs[0] }, { ...st.regs[1] }, { ...st.regs[2] }, { ...st.regs[3] }]
+            : null;
         const info = stepThumbAbstract(pc, read16, st, env);
-        if (info.isCall && info.callArgs && block.callTargetByPc && block.callTargetByPc.has(pc)) {
-            callArgsByCallSite.set(pc, info.callArgs);
+        if (block.callTargetByPc && block.callTargetByPc.has(pc)) {
+            callArgsByCallSite.set(pc, info.callArgs || preCallArgs);
         }
         if (info.condBranch) {
             const { cond, target, evalResult, cbzReg } = info.condBranch;
@@ -1193,6 +1196,227 @@ function analyzeBlockAbstract(block, read16, entryState, env = {}) {
     }
 
     return { outState: st, callArgsByCallSite, prunedTargets, edgeStates };
+}
+
+/**
+ * Conservatively return bitmask of registers r0..r12 potentially written by a
+ * Thumb-16 instruction, or -1 for any instruction with complex/unknown writes.
+ */
+function writtenRegsMaskThumb16(hw) {
+    const is32 = ((hw & 0xF800) === 0xE800 || (hw & 0xF800) === 0xF000 || (hw & 0xF800) === 0xF800);
+    if (is32) return -1;
+    const op6 = (hw >>> 10) & 0x3F;
+    const op5 = (hw >>> 11) & 0x1F;
+    const op4 = (hw >>> 12) & 0x0F;
+    if ((hw & 0xE000) === 0x0000) return 1 << (hw & 7); // LSL/LSR/ASR/ADD/SUB imm3/reg
+    if ((hw & 0xE000) === 0x2000) {
+        const sub = (hw >>> 11) & 3;
+        return sub === 1 ? 0 : (1 << ((hw >>> 8) & 7)); // CMP writes no reg; MOV/ADD/SUB writes Rd
+    }
+    if (op6 === 0x10) {
+        const aluOp = (hw >>> 6) & 0xF;
+        return (aluOp === 0x8 || aluOp === 0xA || aluOp === 0xB) ? 0 : (1 << (hw & 7));
+    }
+    if (op6 === 0x11) {
+        const sub = (hw >>> 8) & 3;
+        if (sub === 1) return 0; // CMP hi
+        if (sub === 3) return ((hw >>> 7) & 1) ? -1 : 0; // BLX clobbers caller-saved, BX writes none
+        const dn = (hw >>> 7) & 1;
+        const rdn = (dn << 3) | (hw & 7);
+        return rdn < 13 ? (1 << rdn) : 0;
+    }
+    if (op5 === 0x09) return 1 << ((hw >>> 8) & 7); // LDR literal
+    if (op4 === 0x5) return (((hw >>> 9) & 7) <= 2) ? 0 : (1 << (hw & 7)); // reg-offset STR/LDR
+    if (op4 === 0x6 || op4 === 0x7 || op4 === 0x8) return ((hw >>> 11) & 1) ? (1 << (hw & 7)) : 0;
+    if (op4 === 0x9) return ((hw >>> 11) & 1) ? (1 << ((hw >>> 8) & 7)) : 0;
+    if (op4 === 0xA) return 1 << ((hw >>> 8) & 7);
+    if (op4 === 0xB) {
+        if ((hw & 0xFF00) === 0xB000) return 0; // ADD/SUB SP
+        if ((hw & 0xFF00) === 0xB200 || (hw & 0xFF00) === 0xBA00) return 1 << (hw & 7);
+        if ((hw & 0xFE00) === 0xB400) return 0; // PUSH
+        if ((hw & 0xFF0F) === 0xBF00 || (hw & 0xFF00) === 0xBE00) return 0; // NOP/BKPT
+        return -1;
+    }
+    if (op4 === 0xD) return ((hw >>> 8) & 0xF) < 14 ? 0 : -1;
+    if (op5 === 0x1C) return 0; // B
+    return -1;
+}
+
+function clobbersFlagsThumb16(hw) {
+    const op6 = (hw >>> 10) & 0x3F;
+    const op4 = (hw >>> 12) & 0x0F;
+    if ((hw & 0xE000) === 0x0000 || (hw & 0xE000) === 0x2000 || op6 === 0x10) return true;
+    if (op6 === 0x11 && ((hw >>> 8) & 3) === 1) return true;
+    if (op4 === 0xD && ((hw >>> 8) & 0xF) >= 14) return true;
+    return false;
+}
+
+/**
+ * Generic, architecture-pure Thumb-16 structural loop-bound prover.
+ *
+ * Proves conservative upper bounds for natural loops with:
+ *   1. Call-site / operand-bounded countdown loops (SUBS rK, #step; BNE/BGT/BHI)
+ *   2. Call-site / operand-bounded count-up loops (ADDS rK, #step; CMP rK, #lim/rLim; BCC/BLS/BNE/BLT)
+ *   3. Generic bit-width-bounded shift / restoring-division loops (LSRS/LSLS rK, rK, #s; BNE/BCS)
+ *
+ * Returns Map<`${branchPc}:${targetPc}`, { bound: number, reason: string }>.
+ */
+function inferLoopBounds(cfg, read16, preLoopStates) {
+    const proven = new Map();
+    if (!cfg || !cfg.loopsByHeader || !read16) return proven;
+
+    for (const [headerPc, bes] of cfg.loopsByHeader.entries()) {
+        if (!Array.isArray(bes) || bes.length !== 1) continue;
+        const be = bes[0];
+        const body = be.body;
+        if (!body) continue;
+        const latch = cfg.blocks.get(be.backNode);
+        if (!latch || !latch.insnPcs || latch.insnPcs.length < 2) continue;
+
+        const brHw = read16(be.branchPc) & 0xFFFF;
+        if (((brHw >>> 12) & 0xF) !== 0xD) continue; // must be B<cond>
+        const cond = (brHw >>> 8) & 0xF;
+        if (cond >= 14) continue;
+
+        // Collect write counts for r0..r7 across all instructions in the loop body
+        const writeCount = new Int32Array(8);
+        let hasUnknownOrCall = false;
+        let hasCall = false;
+        for (const bAddr of body) {
+            const b = cfg.blocks.get(bAddr);
+            if (!b || !b.insnPcs) { hasUnknownOrCall = true; break; }
+            if ((b.calls && b.calls.length > 0) || (b.indirectCalls && b.indirectCalls.length > 0)) {
+                hasCall = true;
+            }
+            for (const pc of b.insnPcs) {
+                const hw = read16(pc) & 0xFFFF;
+                const mask = writtenRegsMaskThumb16(hw);
+                if (mask < 0) {
+                    // Calls (BL) are 32-bit; allow callee-saved r4..r7 if only BL
+                    const isBl = (hw & 0xF800) === 0xF000 && ((read16(pc + 2) & 0xD000) === 0xD000);
+                    if (isBl) {
+                        for (let r = 0; r < 4; r++) writeCount[r] += 2;
+                    } else {
+                        hasUnknownOrCall = true;
+                        break;
+                    }
+                } else {
+                    for (let r = 0; r < 8; r++) {
+                        if (mask & (1 << r)) writeCount[r]++;
+                    }
+                }
+            }
+            if (hasUnknownOrCall) break;
+        }
+        if (hasUnknownOrCall) continue;
+
+        const preSt = preLoopStates ? preLoopStates.get(headerPc) : null;
+        const key = `${be.branchPc}:${be.targetPc}`;
+        const insns = latch.insnPcs;
+        const brIdx = insns.length - 1;
+
+        // Find the last flag-setting instruction before the branch in the latch block
+        let flagIdx = -1;
+        for (let i = brIdx - 1; i >= 0; i--) {
+            const hw = read16(insns[i]) & 0xFFFF;
+            if (clobbersFlagsThumb16(hw)) { flagIdx = i; break; }
+        }
+        if (flagIdx < 0) continue;
+        const flagHw = read16(insns[flagIdx]) & 0xFFFF;
+
+        // Pattern 1: Generic bit-shift / restoring-division loop: LSLS/LSRS rK, rK, #s; BNE/BCS
+        if ((flagHw & 0xF000) === 0x0000) {
+            const sub = (flagHw >>> 11) & 1; // 0 = LSLS, 1 = LSRS
+            const imm5 = (flagHw >>> 6) & 0x1F;
+            const rm = (flagHw >>> 3) & 7;
+            const rd = flagHw & 7;
+            const shift = sub === 1 ? (imm5 === 0 ? 32 : imm5) : imm5;
+            if (rd === rm && shift > 0 && writeCount[rd] === 1 && (!hasCall || rd >= 4)) {
+                if (cond === 0x1 || cond === 0x2) { // BNE (rK != 0) or BCS (carry out)
+                    let maxBits = 32;
+                    if (sub === 1 && preSt && !preSt.regs[rd].top && preSt.regs[rd].hi > 0) {
+                        maxBits = 32 - Math.clz32(preSt.regs[rd].hi >>> 0);
+                    }
+                    const bound = Math.max(1, Math.ceil(maxBits / shift));
+                    proven.set(key, {
+                        bound,
+                        reason: `bit-shift(r${rd},${sub ? 'LSRS' : 'LSLS'}#${shift},bits<=${maxBits})`,
+                    });
+                    continue;
+                }
+            }
+        }
+
+        // Pattern 2: Countdown loop: SUBS rK, #step (or SUBS rK, rK, #imm3); BNE / BGT / BHI
+        let subReg = -1, subStep = 0;
+        if ((flagHw & 0xF800) === 0x3800) { // SUBS rK, #imm8
+            subReg = (flagHw >>> 8) & 7;
+            subStep = flagHw & 0xFF;
+        } else if ((flagHw & 0xFE00) === 0x1E00) { // SUBS Rd, Rn, #imm3
+            const rd = flagHw & 7, rn = (flagHw >>> 3) & 7;
+            if (rd === rn) { subReg = rd; subStep = (flagHw >>> 6) & 7; }
+        }
+        if (subReg >= 0 && subStep > 0 && writeCount[subReg] === 1 && (!hasCall || subReg >= 4) && preSt) {
+            const init = preSt.regs[subReg];
+            if (!init.top && init.hi > 0) {
+                const safeBne = (cond === 0x1 && init.lo >= 1 && (subStep === 1 || (init.lo === init.hi && (init.hi % subStep) === 0)));
+                const safeBgt = (cond === 0xC && init.hi <= 0x7FFFFFFF);
+                const safeBhi = (cond === 0x8 && init.lo >= subStep);
+                if (safeBne || safeBgt || safeBhi) {
+                    const bound = Math.max(1, Math.ceil(init.hi / subStep));
+                    proven.set(key, {
+                        bound,
+                        reason: `countdown(r${subReg} in [${init.lo}..${init.hi}], step=${subStep})`,
+                    });
+                    continue;
+                }
+            }
+        }
+
+        // Pattern 3: Count-up loop: ADDS rK, #step; CMP rK, #lim / CMP rK, rLim; BCC / BLS / BNE / BLT
+        let cmpReg = -1, limHi = null;
+        if ((flagHw & 0xF800) === 0x2800) { // CMP rK, #imm8
+            cmpReg = (flagHw >>> 8) & 7;
+            limHi = flagHw & 0xFF;
+        } else if ((flagHw & 0xFFC0) === 0x4280) { // CMP rK, rLim
+            cmpReg = flagHw & 7;
+            const rLim = (flagHw >>> 3) & 7;
+            if (writeCount[rLim] === 0 && (!hasCall || rLim >= 4) && preSt && !preSt.regs[rLim].top) {
+                limHi = preSt.regs[rLim].hi;
+            }
+        }
+        if (cmpReg >= 0 && limHi !== null && writeCount[cmpReg] === 1 && (!hasCall || cmpReg >= 4) && preSt) {
+            const init = preSt.regs[cmpReg];
+            // Locate the ADDS rK, #step immediately preceding CMP in the latch block
+            let addStep = 0;
+            for (let i = flagIdx - 1; i >= 0; i--) {
+                const ahw = read16(insns[i]) & 0xFFFF;
+                if ((ahw & 0xF800) === 0x3000 && ((ahw >>> 8) & 7) === cmpReg) {
+                    addStep = ahw & 0xFF; break;
+                }
+                if ((ahw & 0xFE00) === 0x1C00 && (ahw & 7) === cmpReg && ((ahw >>> 3) & 7) === cmpReg) {
+                    addStep = (ahw >>> 6) & 7; break;
+                }
+            }
+            if (addStep > 0 && !init.top && limHi <= U32_MAX - addStep) {
+                const safeBcc = (cond === 0x3);
+                const safeBls = (cond === 0x9);
+                const safeBlt = (cond === 0xB && limHi <= 0x7FFFFFFF - addStep && init.hi <= 0x7FFFFFFF);
+                const safeBne = (cond === 0x1 && addStep === 1 && init.hi <= limHi);
+                if (safeBcc || safeBls || safeBlt || safeBne) {
+                    const span = Math.max(0, limHi - init.lo + (safeBls ? 1 : 0));
+                    const bound = Math.max(1, Math.ceil(span / addStep));
+                    proven.set(key, {
+                        bound,
+                        reason: `countup(r${cmpReg} in [${init.lo}..${init.hi}] -> <=${limHi}, step=${addStep})`,
+                    });
+                    continue;
+                }
+            }
+        }
+    }
+
+    return proven;
 }
 
 /**
@@ -1235,5 +1459,6 @@ module.exports = {
     refineStateOnBranch,
     stepThumbAbstract,
     analyzeBlockAbstract,
+    inferLoopBounds,
     buildConstMemoryMap,
 };

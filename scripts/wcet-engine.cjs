@@ -1150,7 +1150,8 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                 } else if (!inFunc(lastInst.target) && inCode(lastInst.target)) {
                     calls.push(lastInst.target);
                     tailCalls.push(lastInst.target);
-                    callSites.push({ target: lastInst.target, extra: 0 });
+                    callSites.push({ pc: lastInst.pc, target: lastInst.target, extra: 0 });
+                    callTargetByPc.set(lastInst.pc, lastInst.target);
                 } else if (!inCode(lastInst.target)) {
                     outOfRangeTargets.push({ srcPc: lastInst.pc, target: lastInst.target, kind: 'out-of-range-branch' });
                 }
@@ -1450,6 +1451,7 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
     // edges and call-site argument specializations for this function.
     const absCallArgs = new Map();    // blockAddr -> Map<callSitePc, argRegs>
     const absPrunedEdges = new Map(); // blockAddr -> Set<targetPc>
+    const absLoopBounds = new Map();  // `${branchPc}:${targetPc}` -> { bound, reason }
     const absPrunedCount = { count: 0 };
     const absArchOk = !ctx.arch || ctx.arch === 'arm';
     if (absArchOk && ctx.absInt && typeof ctx.absInt.read16 === 'function' && cfg.blocks.has(entryPc)) {
@@ -1457,9 +1459,14 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
             assumptions.add(`absint:explicit-const-memory(${ctx.absInt.constMemory.size})`);
         }
         const inStates = new Map();
+        const preLoopStates = new Map();
         const visits = new Map();
         const worklist = [entryPc];
-        inStates.set(entryPc, absInt.createInitialState(entryArgs));
+        const initEntrySt = absInt.createInitialState(entryArgs);
+        inStates.set(entryPc, initEntrySt);
+        if (cfg.loopsByHeader && cfg.loopsByHeader.has(entryPc)) {
+            preLoopStates.set(entryPc, absInt.cloneState(initEntrySt));
+        }
 
         const maxSteps = Math.max(64, cfg.blocks.size * 32);
         let steps = 0;
@@ -1484,13 +1491,18 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
             for (const s of allSuccs) {
                 if (res.prunedTargets.has(s.target)) continue;
                 const edgeSt = res.edgeStates.get(s.target) || res.outState;
+                const tgtBes = cfg.loopsByHeader ? cfg.loopsByHeader.get(s.target) : null;
+                if (tgtBes && tgtBes.length > 0 && !tgtBes.some(be => be.body && be.body.has(bAddr))) {
+                    const prevPre = preLoopStates.get(s.target);
+                    preLoopStates.set(s.target, prevPre ? absInt.joinState(prevPre, edgeSt, false) : absInt.cloneState(edgeSt));
+                }
                 if (!inStates.has(s.target)) {
                     inStates.set(s.target, absInt.cloneState(edgeSt));
                     worklist.push(s.target);
                 } else {
                     const prev = inStates.get(s.target);
                     const succVisits = visits.get(s.target) || 0;
-                    const isLoopHdr = Boolean(cfg.loopsByHeader && cfg.loopsByHeader.has(s.target));
+                    const isLoopHdr = Boolean(tgtBes && tgtBes.length > 0);
                     const useWiden = succVisits >= (isLoopHdr ? 2 : 3);
                     const joined = absInt.joinState(prev, edgeSt, useWiden);
                     if (absInt.stateChanged(prev, joined)) {
@@ -1506,6 +1518,9 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
             absCallArgs.clear();
             absPrunedEdges.clear();
             assumptions.add(`absint:fixpoint-fallback-top(${hexEntry})`);
+        } else {
+            const inferred = absInt.inferLoopBounds(cfg, ctx.absInt.read16, preLoopStates);
+            for (const [k, v] of inferred.entries()) absLoopBounds.set(k, v);
         }
     }
 
@@ -1636,6 +1651,20 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
                     assumptions.add(`loop-bound:annotated(${hexTarget}=${iters})`);
                     isConditional = true;
                 }
+            }
+        } else if (absLoopBounds.has(key)) {
+            const proven = absLoopBounds.get(key);
+            const observed = ctx.measuredLoops.has(key) ? ctx.measuredLoops.get(key) : 0;
+            if (observed > proven.bound) {
+                unresolvedReasons.push({
+                    kind: 'annotation-contradicted',
+                    pc: hexTarget,
+                    detail: `Observed loop iterations (${observed}) at ${hexTarget} exceed absint-proven bound (${proven.bound}, ${proven.reason})`,
+                });
+                iters = Infinity;
+            } else {
+                iters = proven.bound;
+                assumptions.add(`loop-bound:absint-proven(${hexTarget}=${iters},${proven.reason})`);
             }
         } else if (ctx.measuredLoops.has(key)) {
             const observed = ctx.measuredLoops.get(key);
