@@ -1,0 +1,133 @@
+/* SPDX-License-Identifier: MIT */
+#include "emu_machine.h"
+#include "emu_wcet.h"
+#undef NDEBUG
+#include <assert.h>
+
+static uint64_t reg(emu_machine_t *m, unsigned i) {
+    uint64_t value;
+    assert(emu_machine_register_read(m, 0, i, &value) == EMU_OK);
+    return value;
+}
+
+static emu_execution_event_t step(emu_machine_t *m) {
+    emu_execution_event_t event;
+    assert(emu_machine_step(m, &event) == EMU_OK);
+    return event;
+}
+
+static void core_and_bus(void) {
+    // Execute a banked RAM write, upper IDATA and XRAM transfers, and a call/return.
+    const uint8_t image[] = {
+        0x75, 0xd0, 0x10, // MOV PSW,#10h
+        0x78, 0x91,       // MOV R0,#91h
+        0x76, 0x35,       // MOV @R0,#35h
+        0xe6,             // MOV A,@R0
+        0x24, 0x4b,       // ADD A,#4Bh
+        0x90, 0x02, 0xff, // MOV DPTR,#02FFh
+        0xf0,             // MOVX @DPTR,A
+        0xe4,             // CLR A
+        0xe0,             // MOVX A,@DPTR
+        0x12, 0x00, 0x15, // LCALL 0015h
+        0x80, 0xfe,       // SJMP self
+        0x14,             // DEC A
+        0x22,             // RET
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m && emu_machine_register_count(m, 0) == 15);
+    assert(step(m).cycles == 3 && reg(m, 1) == 0x10);
+    assert(step(m).cycles == 2 && reg(m, 7) == 0x91);
+    assert(step(m).cycles == 3);
+    assert(step(m).cycles == 4 && reg(m, 4) == 0x35);
+    assert(step(m).cycles == 2 && reg(m, 4) == 0x80 && reg(m, 1) == 0x55);
+    assert(step(m).cycles == 3 && reg(m, 5) == 0xff && reg(m, 6) == 2);
+    assert(step(m).cycles == 5);
+    assert(step(m).cycles == 1 && reg(m, 4) == 0);
+    assert(step(m).cycles == 4 && reg(m, 4) == 0x80);
+
+    emu_snapshot_t *snapshot;
+    assert(emu_machine_snapshot(m, &snapshot) == EMU_OK);
+    emu_insn_meta_t meta;
+    assert(emu_machine_decode_meta(m, 0, 16, &meta) == EMU_OK && meta.kind == EMU_INSN_CALL && meta.target == 21 && meta.base_cycles == 4);
+    assert(step(m).cycles == 4 && reg(m, 0) == 21 && reg(m, 2) == 9);
+    assert(step(m).cycles == 1 && reg(m, 4) == 0x7f);
+    assert(step(m).cycles == 5 && reg(m, 0) == 19 && reg(m, 2) == 7);
+    assert(emu_machine_restore(m, snapshot) == EMU_OK && reg(m, 0) == 16 && reg(m, 4) == 0x80);
+    emu_snapshot_destroy(snapshot);
+    emu_machine_destroy(m);
+}
+
+static void gpio_latch_and_unmodeled_peripheral(void) {
+    const uint8_t image[] = {0x75, 0xb1, 0xfe, 0x53, 0x80, 0xfe, 0xe5, 0x80, 0x75, 0xc0, 0x01};
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    // Pin 1 is externally low. ANL P0,#FEh reads the latch and leaves bit 1 set.
+    assert(emu_n76e003_set_gpio_input(m, 0, 2, 0) == EMU_OK);
+    step(m);
+    step(m);
+    uint64_t latch;
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + EMU_MCS51_PORT_LATCH_OFFSET, 1, &latch) == EMU_OK && latch == 0xfe);
+    step(m);
+    assert(reg(m, 4) == 0xfc);
+    emu_execution_event_t event;
+    assert(emu_machine_step(m, &event) == EMU_UNSUPPORTED);
+    emu_machine_destroy(m);
+}
+
+static void timer0_interrupt(void) {
+    const uint8_t image[] = {
+        0x02,          0x00, 0x20, // reset jumps to main
+        [0x0b] = 0x05, 0x23,       // INC 23h
+        0xc2,          0x8c,       // CLR TR0
+        0x32,                      // RETI
+        [0x20] = 0x75, 0x8e, 0x08, // Timer 0 uses system clock
+        0x75,          0x89, 0x01, // Mode 1
+        0x75,          0x8c, 0xff, // TH0
+        0x75,          0x8a, 0xfc, // TL0
+        0x75,          0xa8, 0x82, // EA and ET0
+        0xd2,          0x8c,       // SETB TR0
+        0x80,          0xfe,       // SJMP self
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    emu_wcet_profiler_t *profiler = emu_wcet_create();
+    assert(profiler);
+    emu_wcet_attach(m, profiler);
+    for (unsigned i = 0; i < 9; ++i) assert(step(m).outcome == EMU_INSN);
+    emu_execution_event_t event = step(m);
+    assert(event.outcome == EMU_INTERRUPT && event.cycles == 4 && event.exception == 2 && event.next_address == 0x0b && reg(m, 2) == 9);
+    step(m);
+    step(m);
+    event = step(m);
+    assert(event.insn_class == EMU_INSN_EXCEPTION_RETURN && event.cycles == 5 && event.next_address == 0x31 && reg(m, 2) == 7);
+    uint64_t value;
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + 0x23, 1, &value) == EMU_OK && value == 1);
+    assert(emu_wcet_routine_count(profiler) == 1);
+    emu_wcet_attach(m, NULL);
+    emu_wcet_destroy(profiler);
+    emu_machine_destroy(m);
+}
+
+static void decode_opcode_map(void) {
+    uint8_t image[1024] = {0};
+    for (unsigned op = 0; op < 256; ++op) image[op * 4] = (uint8_t)op;
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned op = 0; op < 256; ++op) {
+        emu_insn_meta_t meta;
+        emu_result_t status = emu_machine_decode_meta(m, 0, op * 4, &meta);
+        if (op == 0xa5)
+            assert(status == EMU_UNSUPPORTED);
+        else
+            assert(status == EMU_OK && meta.length >= 1 && meta.length <= 3 && meta.base_cycles > 0);
+    }
+    emu_machine_destroy(m);
+}
+
+int main(void) {
+    core_and_bus();
+    gpio_latch_and_unmodeled_peripheral();
+    timer0_interrupt();
+    decode_opcode_map();
+    return 0;
+}

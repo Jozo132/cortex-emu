@@ -42,6 +42,8 @@ const LIB_SOURCES = [
     'src/backend_riscv.c',
     'src/cpu_riscv.c',
     'src/backend_xtensa.c',
+    'src/backend_mcs51.c',
+    'src/n76e003.c',
     'src/cpu_xtensa.c',
     'src/cortex_emu.c',
     'src/cpu_thumb16.c',

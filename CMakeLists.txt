@@ -23,6 +23,8 @@ set(SOURCES
     src/backend_riscv.c
     src/cpu_riscv.c
     src/backend_xtensa.c
+    src/backend_mcs51.c
+    src/n76e003.c
     src/cpu_xtensa.c
     src/cortex_emu.c
     src/cpu_thumb16.c
@@ -99,6 +101,8 @@ add_executable(emu_machine_test tests/test_machine.c)
 target_link_libraries(emu_machine_test PRIVATE cortex_emu)
 add_executable(riscv_test tests/test_riscv.c)
 target_link_libraries(riscv_test PRIVATE cortex_emu)
+add_executable(mcs51_test tests/test_mcs51.c)
+target_link_libraries(mcs51_test PRIVATE cortex_emu)
 add_executable(xtensa_test tests/test_xtensa.c)
 target_link_libraries(xtensa_test PRIVATE cortex_emu)
 add_executable(benchmark_machine EXCLUDE_FROM_ALL scripts/benchmark-machine.c)
@@ -112,6 +116,7 @@ enable_testing()
 add_test(NAME cortex_emu_basic COMMAND cortex_emu_test)
 add_test(NAME emu_machine COMMAND emu_machine_test)
 add_test(NAME riscv COMMAND riscv_test)
+add_test(NAME mcs51 COMMAND mcs51_test)
 add_test(NAME xtensa COMMAND xtensa_test)
 
 # ── WebAssembly build ──────────────────────────────────────────────────────

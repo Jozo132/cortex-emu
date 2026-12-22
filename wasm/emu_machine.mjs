@@ -23,6 +23,33 @@ export class EmuMachine {
         if (!handle) throw Error("CH32V003 machine allocation failed");
         return new EmuMachine(exports, 48000000, handle);
     }
+    /** @param {Record<string, Function>} exports @param {Uint8Array} image @param {number} [clockHz] */
+    static createN76e003(exports, image, clockHz = 16000000) {
+        if (!(image instanceof Uint8Array) || image.length < 1 || image.length > 18 * 1024) {
+            throw new RangeError("Expected an N76E003 APROM binary image of up to 18 KiB");
+        }
+        if (!Number.isInteger(clockHz) || clockHz < 1 || clockHz > 0xffffffff) throw new RangeError("Invalid N76E003 clock");
+        const handle = exports.emu_n76e003_create(0, 0, clockHz);
+        if (!handle) throw Error("N76E003 machine allocation failed");
+        try {
+            const pointer = exports.cortex_emu_image_scratch(image.length);
+            if (!pointer) throw Error("Image staging allocation failed");
+            new Uint8Array(exports.memory.buffer, pointer, image.length).set(image);
+            if (exports.emu_n76e003_load_aprom(handle, pointer, image.length)) throw Error("N76E003 APROM load failed");
+        } catch (error) {
+            exports.emu_machine_destroy(handle);
+            throw error;
+        }
+        return new EmuMachine(exports, clockHz, handle);
+    }
+
+    /** @param {number} port */
+    n76e003Gpio(port) {
+        const result = this.exports.emu_n76e003_get_gpio(this.handle, port, this.scratch, this.scratch + 1);
+        if (result) throw Error("N76E003 GPIO read failed: " + result);
+        const view = this.view();
+        return { levels: view.getUint8(this.scratch), strongOutput: view.getUint8(this.scratch + 1) };
+    }
     /** @param {Record<string, Function>} exports @param {number} [flashSize] */
     static createEsp32c3(exports, flashSize = 4 * 1024 * 1024) {
         const handle = exports.emu_esp32c3_create(flashSize);

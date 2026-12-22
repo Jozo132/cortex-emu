@@ -59,6 +59,8 @@ SOURCES=(
     "$REPO_DIR/src/backend_riscv.c"
     "$REPO_DIR/src/cpu_riscv.c"
     "$REPO_DIR/src/backend_xtensa.c"
+    "$REPO_DIR/src/backend_mcs51.c"
+    "$REPO_DIR/src/n76e003.c"
     "$REPO_DIR/src/cpu_xtensa.c"
     "$REPO_DIR/src/cortex_emu.c"
     "$REPO_DIR/src/cpu_thumb16.c"

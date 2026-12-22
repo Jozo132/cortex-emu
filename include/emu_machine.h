@@ -14,6 +14,7 @@ extern "C" {
 #define EMU_ARCH_CORTEX_M 1u
 #define EMU_ARCH_RISCV 2u
 #define EMU_ARCH_XTENSA 3u
+#define EMU_ARCH_MCS51 4u
 #define EMU_ARCH_TEST 0x80000000u
 #define EMU_CORTEX_FEATURE_DSP 1u
 #define EMU_CORTEX_FEATURE_FPU 2u
@@ -233,6 +234,13 @@ const emu_cpu_backend_t *emu_cortex_m_backend(void);
 const emu_cpu_backend_t *emu_riscv_backend(void);
 /* Built-in Xtensa LX106 / LX6 / LX7 execution backend. */
 const emu_cpu_backend_t *emu_xtensa_backend(void);
+/* MCS-51 core with N76E003 nominal instruction timings. */
+#define EMU_MCS51_MODEL_N76E003 0u
+#define EMU_MCS51_SFR_OFFSET 0x100u
+#define EMU_MCS51_PORT_LATCH_OFFSET 0x200u
+#define EMU_MCS51_XDATA_OFFSET 0x10000u
+#define EMU_N76E003_DATA_BASE 0x10000u
+const emu_cpu_backend_t *emu_mcs51_backend(void);
 
 typedef struct emu_machine emu_machine_t;
 typedef emu_result_t (*emu_mmio_fn)(void *, uint32_t, emu_access_t, uint64_t, unsigned, uint64_t *);
@@ -296,6 +304,11 @@ int32_t emu_machine_add_xtensa(emu_machine_t *, uint32_t model, uint32_t feature
                                uint32_t data_base, uint32_t data_size, uint32_t entry);
 int32_t emu_machine_add_riscv(emu_machine_t *, uint32_t model, uint32_t features, uint32_t hz, uint32_t code_base, uint32_t code_size,
                               uint32_t data_base, uint32_t data_size, uint32_t entry);
+/* Partial N76E003 device profile. A null, zero-length image creates an erased APROM. */
+emu_machine_t *emu_n76e003_create(const void *code, size_t size, uint32_t clock_hz);
+emu_result_t emu_n76e003_load_aprom(emu_machine_t *, const void *code, size_t size);
+emu_result_t emu_n76e003_set_gpio_input(emu_machine_t *, unsigned port, uint8_t mask, uint8_t levels);
+emu_result_t emu_n76e003_get_gpio(const emu_machine_t *, unsigned port, uint8_t *levels, uint8_t *strong_output);
 emu_result_t emu_machine_load_uf2(emu_machine_t *, const void *, size_t, uint32_t family_id, emu_image_info_t *);
 /* Production RP2350-RV machine setup sharing rp2350_device_t peripherals. */
 emu_machine_t *emu_rp2350_rv_create(uint32_t flash_size, uint32_t entry0, uint32_t entry1);
