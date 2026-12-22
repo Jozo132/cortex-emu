@@ -1,0 +1,686 @@
+{
+  "schemaVersion": 1,
+  "device": "MM32F0010A1T",
+  "core": "Cortex-M0",
+  "cpuid": "0x410CC200",
+  "devid": "0x8C4350D1",
+  "capturedAtUtc": "2026-12-22T06:53:46.448Z",
+  "fixture": {
+    "protocol": "arm",
+    "pinout": "mm32-tssop20",
+    "dataPin": 16,
+    "clockPin": 17
+  },
+  "probe": {
+    "variant": "timing-qualification",
+    "source": "tests/hardware/mm32f0010_timing_qual.c",
+    "linker": "tests/hardware/mm32f0010_probe.ld",
+    "compiler": "arm-none-eabi-gcc.exe (GNU Tools for STM32 13.3.rel1.20240926-1715) 13.3.1 20240614",
+    "sourceSha256": "78a5557a9d799658bec50ffcfca8acf3bf467b5dcb18cc5a6d8ce31c15eb9a1c",
+    "linkerSha256": "1155086416cac20c4400d048c5511369933c330a69f22125c58cad74d52711cc",
+    "imageSha256": "e3169321fb83e3ba8982a5402d3de916f84015b021a530838c1a99cadd0da41f",
+    "imageBase64": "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",
+    "flashHeadBase64": "QAcAIOEAAAi1AQAItQEACLUBAAi1AQAItQEACLUBAAi1AQAItQEACLUBAAi1AQAItQEACLUBAAi1AQAItQEACLUBAAi1AQAItQEACLUBAAi1AQAItQEACLUBAAi1AQAI5QAACLUBAAi1AQAItQEACMEBAAjHAQAIzQEACLUBAAjTAQAItQEACLUBAAi1AQAItQEACLUBAAi1AQAItQEACLUBAAi1AQAItQEACLUBAAi1AQAItQEACLUBAAi1AQAItQEACLUBAAi1AQAItQEACLUBAAi1AQAItQEACLUBAAgAJADgASRyth9IACEBYB9IH0kBYB9IAWAfSCBJIEqIQgTSE2gDYAQwBDL45x1IHkkeSohCBNITaANgBDAEMvjnG0gcSQAiiEIC0gJgBDD65xlIAWgZShFDAWAZSAFoASKSABFDAWAXSBdJAWAXSAAhAWAXSAFgACwC0QDwe/r+5wDw4Pj75wAAEOAA4IDhAOD/////gOIA4AAAACAAAAAgwAYACAAAACBAAQAgwAYACEABACBAAQAgFBACQAAAAgAcEAJAFAAASMEHAAAgLAFARCwBQO/zBYCAAAdJCFgARwZIAGgARwZIAGgARwVIAGgARwVIAGgARwAIAAhwCAAIdAgACHgIAAiACAAICCMJAgVKSEABskAAgLIAKQDaUEA="
+  },
+  "labels": {
+    "0x7001": "CPU: 8x ADDS (SRAM @ 48MHz)",
+    "0x7002": "CPU: 8x MULS (SRAM @ 48MHz)",
+    "0x7003": "CPU: 8x taken BEQ (SRAM @ 48MHz)",
+    "0x7004": "CPU: 8x not-taken BEQ (SRAM @ 48MHz)",
+    "0x7005": "CPU: 16x BL+BX LR (SRAM @ 48MHz)",
+    "0x7101": "SRAM: 8x LDR (48MHz)",
+    "0x7102": "SRAM: 8x STR (48MHz)",
+    "0x7103": "SRAM: 8x STR+LDR+ADDS mixed",
+    "0x7201": "Flash: 8x seq LDR (48MHz 1-WS)",
+    "0x7202": "Flash: 16x strided+16B LDR (48MHz 1-WS)",
+    "0x7203": "Flash: 8x seq LDR (8MHz 0-WS)",
+    "0x7301": "APB1: 8x TIM3_CNT read (PCLK=48MHz /1)",
+    "0x7302": "APB1: 8x TIM3_PSC write (PCLK=48MHz /1)",
+    "0x7303": "APB1: 8x TIM3_CNT read (PCLK=24MHz /2)",
+    "0x7304": "APB1: 8x TIM3_PSC write (PCLK=24MHz /2)",
+    "0x7305": "APB1: 8x TIM3_CNT read (PCLK=12MHz /4)",
+    "0x7306": "APB1: 8x TIM3_PSC write (PCLK=12MHz /4)",
+    "0x7307": "APB1: 8x isolated write + 3 NOP (PCLK=12MHz /4)",
+    "0x7308": "AHB: 8x GPIOA_IDR read (48MHz)",
+    "0x7401": "IRQ: single NVIC_ISPR entry+body+exit (48MHz)",
+    "0x7402": "IRQ: tail-chained IRQ0->IRQ1 (48MHz)",
+    "0x7403": "IRQ: nested preempting IRQ0->IRQ1 (48MHz)",
+    "0x7404": "IRQ: pending-while-masked CPSIE I (48MHz)",
+    "0x7601": "Mixed: seeded CPU+SRAM+APB1+Flash workload (48MHz)",
+    "0x7602": "Mixed: seeded deterministic checksum"
+  },
+  "calibration": [
+    {
+      "seed": "0x11112222",
+      "observations": [
+        {
+          "id": "0x7001",
+          "value": 20
+        },
+        {
+          "id": "0x7002",
+          "value": 21
+        },
+        {
+          "id": "0x7003",
+          "value": 44
+        },
+        {
+          "id": "0x7004",
+          "value": 36
+        },
+        {
+          "id": "0x7005",
+          "value": 237
+        },
+        {
+          "id": "0x7101",
+          "value": 27
+        },
+        {
+          "id": "0x7102",
+          "value": 28
+        },
+        {
+          "id": "0x7103",
+          "value": 56
+        },
+        {
+          "id": "0x7201",
+          "value": 46
+        },
+        {
+          "id": "0x7202",
+          "value": 174
+        },
+        {
+          "id": "0x7203",
+          "value": 37
+        },
+        {
+          "id": "0x7301",
+          "value": 43
+        },
+        {
+          "id": "0x7302",
+          "value": 52
+        },
+        {
+          "id": "0x7303",
+          "value": 58
+        },
+        {
+          "id": "0x7304",
+          "value": 61
+        },
+        {
+          "id": "0x7305",
+          "value": 76
+        },
+        {
+          "id": "0x7306",
+          "value": 77
+        },
+        {
+          "id": "0x7307",
+          "value": 109
+        },
+        {
+          "id": "0x7308",
+          "value": 27
+        },
+        {
+          "id": "0x7401",
+          "value": 72
+        },
+        {
+          "id": "0x7402",
+          "value": 104
+        },
+        {
+          "id": "0x7403",
+          "value": 128
+        },
+        {
+          "id": "0x7404",
+          "value": 73
+        },
+        {
+          "id": "0x7601",
+          "value": 788
+        },
+        {
+          "id": "0x7602",
+          "value": 1243598461
+        }
+      ]
+    },
+    {
+      "seed": "0x33334444",
+      "observations": [
+        {
+          "id": "0x7001",
+          "value": 20
+        },
+        {
+          "id": "0x7002",
+          "value": 21
+        },
+        {
+          "id": "0x7003",
+          "value": 44
+        },
+        {
+          "id": "0x7004",
+          "value": 36
+        },
+        {
+          "id": "0x7005",
+          "value": 237
+        },
+        {
+          "id": "0x7101",
+          "value": 27
+        },
+        {
+          "id": "0x7102",
+          "value": 28
+        },
+        {
+          "id": "0x7103",
+          "value": 56
+        },
+        {
+          "id": "0x7201",
+          "value": 46
+        },
+        {
+          "id": "0x7202",
+          "value": 174
+        },
+        {
+          "id": "0x7203",
+          "value": 37
+        },
+        {
+          "id": "0x7301",
+          "value": 43
+        },
+        {
+          "id": "0x7302",
+          "value": 52
+        },
+        {
+          "id": "0x7303",
+          "value": 59
+        },
+        {
+          "id": "0x7304",
+          "value": 61
+        },
+        {
+          "id": "0x7305",
+          "value": 76
+        },
+        {
+          "id": "0x7306",
+          "value": 77
+        },
+        {
+          "id": "0x7307",
+          "value": 109
+        },
+        {
+          "id": "0x7308",
+          "value": 27
+        },
+        {
+          "id": "0x7401",
+          "value": 72
+        },
+        {
+          "id": "0x7402",
+          "value": 104
+        },
+        {
+          "id": "0x7403",
+          "value": 128
+        },
+        {
+          "id": "0x7404",
+          "value": 73
+        },
+        {
+          "id": "0x7601",
+          "value": 787
+        },
+        {
+          "id": "0x7602",
+          "value": 1791964702
+        }
+      ]
+    },
+    {
+      "seed": "0x55556666",
+      "observations": [
+        {
+          "id": "0x7001",
+          "value": 20
+        },
+        {
+          "id": "0x7002",
+          "value": 21
+        },
+        {
+          "id": "0x7003",
+          "value": 44
+        },
+        {
+          "id": "0x7004",
+          "value": 36
+        },
+        {
+          "id": "0x7005",
+          "value": 237
+        },
+        {
+          "id": "0x7101",
+          "value": 27
+        },
+        {
+          "id": "0x7102",
+          "value": 28
+        },
+        {
+          "id": "0x7103",
+          "value": 56
+        },
+        {
+          "id": "0x7201",
+          "value": 46
+        },
+        {
+          "id": "0x7202",
+          "value": 174
+        },
+        {
+          "id": "0x7203",
+          "value": 37
+        },
+        {
+          "id": "0x7301",
+          "value": 43
+        },
+        {
+          "id": "0x7302",
+          "value": 52
+        },
+        {
+          "id": "0x7303",
+          "value": 59
+        },
+        {
+          "id": "0x7304",
+          "value": 61
+        },
+        {
+          "id": "0x7305",
+          "value": 74
+        },
+        {
+          "id": "0x7306",
+          "value": 77
+        },
+        {
+          "id": "0x7307",
+          "value": 109
+        },
+        {
+          "id": "0x7308",
+          "value": 27
+        },
+        {
+          "id": "0x7401",
+          "value": 72
+        },
+        {
+          "id": "0x7402",
+          "value": 104
+        },
+        {
+          "id": "0x7403",
+          "value": 128
+        },
+        {
+          "id": "0x7404",
+          "value": 73
+        },
+        {
+          "id": "0x7601",
+          "value": 787
+        },
+        {
+          "id": "0x7602",
+          "value": 3566119297
+        }
+      ]
+    }
+  ],
+  "heldOut": [
+    {
+      "seed": "0x9E3779B9",
+      "observations": [
+        {
+          "id": "0x7001",
+          "value": 20
+        },
+        {
+          "id": "0x7002",
+          "value": 21
+        },
+        {
+          "id": "0x7003",
+          "value": 44
+        },
+        {
+          "id": "0x7004",
+          "value": 36
+        },
+        {
+          "id": "0x7005",
+          "value": 237
+        },
+        {
+          "id": "0x7101",
+          "value": 27
+        },
+        {
+          "id": "0x7102",
+          "value": 28
+        },
+        {
+          "id": "0x7103",
+          "value": 56
+        },
+        {
+          "id": "0x7201",
+          "value": 46
+        },
+        {
+          "id": "0x7202",
+          "value": 174
+        },
+        {
+          "id": "0x7203",
+          "value": 37
+        },
+        {
+          "id": "0x7301",
+          "value": 43
+        },
+        {
+          "id": "0x7302",
+          "value": 52
+        },
+        {
+          "id": "0x7303",
+          "value": 59
+        },
+        {
+          "id": "0x7304",
+          "value": 61
+        },
+        {
+          "id": "0x7305",
+          "value": 74
+        },
+        {
+          "id": "0x7306",
+          "value": 77
+        },
+        {
+          "id": "0x7307",
+          "value": 109
+        },
+        {
+          "id": "0x7308",
+          "value": 27
+        },
+        {
+          "id": "0x7401",
+          "value": 72
+        },
+        {
+          "id": "0x7402",
+          "value": 104
+        },
+        {
+          "id": "0x7403",
+          "value": 128
+        },
+        {
+          "id": "0x7404",
+          "value": 73
+        },
+        {
+          "id": "0x7601",
+          "value": 787
+        },
+        {
+          "id": "0x7602",
+          "value": 3981902885
+        }
+      ]
+    },
+    {
+      "seed": "0xDEADBEEF",
+      "observations": [
+        {
+          "id": "0x7001",
+          "value": 20
+        },
+        {
+          "id": "0x7002",
+          "value": 21
+        },
+        {
+          "id": "0x7003",
+          "value": 44
+        },
+        {
+          "id": "0x7004",
+          "value": 36
+        },
+        {
+          "id": "0x7005",
+          "value": 237
+        },
+        {
+          "id": "0x7101",
+          "value": 27
+        },
+        {
+          "id": "0x7102",
+          "value": 28
+        },
+        {
+          "id": "0x7103",
+          "value": 56
+        },
+        {
+          "id": "0x7201",
+          "value": 46
+        },
+        {
+          "id": "0x7202",
+          "value": 174
+        },
+        {
+          "id": "0x7203",
+          "value": 37
+        },
+        {
+          "id": "0x7301",
+          "value": 43
+        },
+        {
+          "id": "0x7302",
+          "value": 52
+        },
+        {
+          "id": "0x7303",
+          "value": 58
+        },
+        {
+          "id": "0x7304",
+          "value": 61
+        },
+        {
+          "id": "0x7305",
+          "value": 76
+        },
+        {
+          "id": "0x7306",
+          "value": 77
+        },
+        {
+          "id": "0x7307",
+          "value": 109
+        },
+        {
+          "id": "0x7308",
+          "value": 27
+        },
+        {
+          "id": "0x7401",
+          "value": 72
+        },
+        {
+          "id": "0x7402",
+          "value": 104
+        },
+        {
+          "id": "0x7403",
+          "value": 128
+        },
+        {
+          "id": "0x7404",
+          "value": 73
+        },
+        {
+          "id": "0x7601",
+          "value": 787
+        },
+        {
+          "id": "0x7602",
+          "value": 2704369058
+        }
+      ]
+    },
+    {
+      "seed": "0x2468ACE0",
+      "observations": [
+        {
+          "id": "0x7001",
+          "value": 20
+        },
+        {
+          "id": "0x7002",
+          "value": 21
+        },
+        {
+          "id": "0x7003",
+          "value": 44
+        },
+        {
+          "id": "0x7004",
+          "value": 36
+        },
+        {
+          "id": "0x7005",
+          "value": 237
+        },
+        {
+          "id": "0x7101",
+          "value": 27
+        },
+        {
+          "id": "0x7102",
+          "value": 28
+        },
+        {
+          "id": "0x7103",
+          "value": 56
+        },
+        {
+          "id": "0x7201",
+          "value": 46
+        },
+        {
+          "id": "0x7202",
+          "value": 174
+        },
+        {
+          "id": "0x7203",
+          "value": 37
+        },
+        {
+          "id": "0x7301",
+          "value": 43
+        },
+        {
+          "id": "0x7302",
+          "value": 52
+        },
+        {
+          "id": "0x7303",
+          "value": 58
+        },
+        {
+          "id": "0x7304",
+          "value": 61
+        },
+        {
+          "id": "0x7305",
+          "value": 74
+        },
+        {
+          "id": "0x7306",
+          "value": 77
+        },
+        {
+          "id": "0x7307",
+          "value": 109
+        },
+        {
+          "id": "0x7308",
+          "value": 27
+        },
+        {
+          "id": "0x7401",
+          "value": 72
+        },
+        {
+          "id": "0x7402",
+          "value": 104
+        },
+        {
+          "id": "0x7403",
+          "value": 128
+        },
+        {
+          "id": "0x7404",
+          "value": 73
+        },
+        {
+          "id": "0x7601",
+          "value": 787
+        },
+        {
+          "id": "0x7602",
+          "value": 194656797
+        }
+      ]
+    }
+  ]
+}

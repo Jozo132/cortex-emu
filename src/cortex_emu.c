@@ -1484,6 +1484,15 @@ static void mm32_account_flash_read(cortex_emu_t *emu, uint32_t address) {
         emu->instruction_bus_cycles += (int32_t)(1u + (emu->flash_acr & 7u));
 }
 
+static void mm32_account_bus_access(cortex_emu_t *emu, uint32_t addr, int write) {
+    if (!emu->in_cpu_exec || emu->device_type != CORTEX_EMU_DEVICE_MM32F0010) return;
+    if (addr < 0x40000000u || addr >= 0x40020000u) return;
+    uint32_t ppre1 = (emu->rcc_cfgr >> 8) & 7u;
+    uint32_t divider = ppre1 < 4u ? 1u : (1u << (ppre1 - 3u));
+    uint32_t extra = divider == 1u ? (write ? 3u : 2u) : (divider == 2u ? 4u : divider + 2u);
+    emu->instruction_bus_cycles += (int32_t)extra;
+}
+
 static void stm32c0_account_flash_read(cortex_emu_t *emu, uint32_t address) {
     if (!emu->in_cpu_exec || emu->device_type != CORTEX_EMU_DEVICE_STM32C0) return;
     uint32_t wait_states = emu->flash_acr & 7u;
@@ -1747,6 +1756,7 @@ uint32_t cortex_emu_read16(cortex_emu_t *emu, uint32_t addr) {
     stm32c0_account_bus_read(emu, addr);
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         mm32_account_flash_read(emu, addr);
+        mm32_account_bus_access(emu, addr, 0);
         if (0) return emu_bitband_read(emu, addr);
         uint32_t sr = emu_periph_read(emu, addr);
         if (sr != PERIPH_NOT_HANDLED) return sr & 0xFFFF;
@@ -1832,6 +1842,7 @@ uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
     stm32c0_account_bus_read(emu, addr);
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         mm32_account_flash_read(emu, addr);
+        mm32_account_bus_access(emu, addr, 0);
         if (0) return emu_bitband_read(emu, addr);
         uint32_t sr = emu_periph_read(emu, addr);
         if (sr != PERIPH_NOT_HANDLED) return sr;
@@ -2126,6 +2137,7 @@ void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     }
     stm32c0_account_bus_write(emu, addr);
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+        mm32_account_bus_access(emu, addr, 1);
         if (0) {
             emu_bitband_write(emu, addr, val);
             return;
