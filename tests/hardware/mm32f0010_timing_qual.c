@@ -3,30 +3,30 @@
 #define REG32(addr) (*(volatile uint32_t *)(addr))
 
 #define REPORT_BASE 0x20000700u
-#define INPUT_SEED  0x2000078Cu
+#define INPUT_SEED 0x2000078Cu
 
 /* Cortex-M0 SCS / SysTick / NVIC */
-#define SYST_CSR    REG32(0xE000E010u)
-#define SYST_RVR    REG32(0xE000E014u)
-#define SYST_CVR    REG32(0xE000E018u)
-#define NVIC_ISER   REG32(0xE000E100u)
-#define NVIC_ICER   REG32(0xE000E180u)
-#define NVIC_ISPR   REG32(0xE000E200u)
-#define NVIC_ICPR   REG32(0xE000E280u)
-#define NVIC_IPR0   REG32(0xE000E400u)
+#define SYST_CSR REG32(0xE000E010u)
+#define SYST_RVR REG32(0xE000E014u)
+#define SYST_CVR REG32(0xE000E018u)
+#define NVIC_ISER REG32(0xE000E100u)
+#define NVIC_ICER REG32(0xE000E180u)
+#define NVIC_ISPR REG32(0xE000E200u)
+#define NVIC_ICPR REG32(0xE000E280u)
+#define NVIC_IPR0 REG32(0xE000E400u)
 
 /* MM32F0010 RCC / FLASH / SYSCFG / TIM3 / GPIOA */
-#define RCC_CR      REG32(0x40021000u)
-#define RCC_CFGR    REG32(0x40021004u)
-#define RCC_AHBENR  REG32(0x40021014u)
+#define RCC_CR REG32(0x40021000u)
+#define RCC_CFGR REG32(0x40021004u)
+#define RCC_AHBENR REG32(0x40021014u)
 #define RCC_APB1ENR REG32(0x4002101Cu)
-#define FLASH_ACR   REG32(0x40022000u)
+#define FLASH_ACR REG32(0x40022000u)
 #define SYSCFG_CFGR1 REG32(0x40010000u)
-#define GPIOA_IDR   REG32(0x48000008u)
-#define TIM3_CR1    REG32(0x40000400u)
-#define TIM3_CNT    REG32(0x40000424u)
-#define TIM3_PSC    REG32(0x40000428u)
-#define TIM3_ARR    REG32(0x4000042Cu)
+#define GPIOA_IDR REG32(0x48000008u)
+#define TIM3_CR1 REG32(0x40000400u)
+#define TIM3_CNT REG32(0x40000424u)
+#define TIM3_PSC REG32(0x40000428u)
+#define TIM3_ARR REG32(0x4000042Cu)
 
 typedef struct {
     uint32_t magic;
@@ -72,14 +72,16 @@ static void set_clock_48mhz_1ws(void) {
     FLASH_ACR = (FLASH_ACR & ~0x7u) | 1u;
     /* SW = 2 (HSI 48 MHz), HPRE = 0 (/1), PPRE1 = 0 (/1) */
     RCC_CFGR = (RCC_CFGR & ~((3u << 0) | (0xFu << 4) | (7u << 8))) | 2u;
-    while ((RCC_CFGR & (3u << 2)) != (2u << 2)) {}
+    while ((RCC_CFGR & (3u << 2)) != (2u << 2)) {
+    }
     __asm volatile("dsb\n isb" ::: "memory");
 }
 
 static void set_clock_8mhz_0ws(void) {
     /* SW = 0 (HSI/6 = 8 MHz), HPRE = 0 (/1), PPRE1 = 0 (/1) */
     RCC_CFGR &= ~((3u << 0) | (0xFu << 4) | (7u << 8));
-    while ((RCC_CFGR & (3u << 2)) != 0u) {}
+    while ((RCC_CFGR & (3u << 2)) != 0u) {
+    }
     FLASH_ACR &= ~0x7u;
     __asm volatile("dsb\n isb" ::: "memory");
 }
@@ -106,26 +108,23 @@ static void irq0_handler(void) {
     }
 }
 
-static void irq1_handler(void) {
-    irq_hits += 10u;
-}
+static void irq1_handler(void) { irq_hits += 10u; }
 
 static void default_handler(void) {
     REPORT->fault = 1u;
     REPORT->status = 3u;
-    for (;;) {}
+    for (;;) {
+    }
 }
 
 __attribute__((noinline)) static uint32_t measure_alu_8(void) {
     uint32_t v = 1u;
     uint32_t t0 = t_start();
-    __asm volatile(
-        ".syntax unified\n"
-        ".rept 8\n"
-        "adds %0, #1\n"
-        ".endr\n"
-        : "+l"(v) :: "cc"
-    );
+    __asm volatile(".syntax unified\n"
+                   ".rept 8\n"
+                   "adds %0, #1\n"
+                   ".endr\n"
+                   : "+l"(v)::"cc");
     uint32_t dt = t_elapsed(t0);
     sram_scratch[0] = v;
     return dt;
@@ -134,13 +133,13 @@ __attribute__((noinline)) static uint32_t measure_alu_8(void) {
 __attribute__((noinline)) static uint32_t measure_muls_8(void) {
     uint32_t v = 3u, k = 5u;
     uint32_t t0 = t_start();
-    __asm volatile(
-        ".syntax unified\n"
-        ".rept 8\n"
-        "muls %0, %1, %0\n"
-        ".endr\n"
-        : "+l"(v) : "l"(k) : "cc"
-    );
+    __asm volatile(".syntax unified\n"
+                   ".rept 8\n"
+                   "muls %0, %1, %0\n"
+                   ".endr\n"
+                   : "+l"(v)
+                   : "l"(k)
+                   : "cc");
     uint32_t dt = t_elapsed(t0);
     sram_scratch[0] = v;
     return dt;
@@ -149,30 +148,26 @@ __attribute__((noinline)) static uint32_t measure_muls_8(void) {
 __attribute__((noinline)) static uint32_t measure_branch_taken_8(void) {
     uint32_t a = 0u;
     uint32_t t0 = t_start();
-    __asm volatile(
-        ".rept 8\n"
-        "cmp %0, #0\n"
-        "beq 1f\n"
-        "nop\n"
-        "1:\n"
-        ".endr\n"
-        :: "l"(a) : "cc"
-    );
+    __asm volatile(".rept 8\n"
+                   "cmp %0, #0\n"
+                   "beq 1f\n"
+                   "nop\n"
+                   "1:\n"
+                   ".endr\n" ::"l"(a)
+                   : "cc");
     return t_elapsed(t0);
 }
 
 __attribute__((noinline)) static uint32_t measure_branch_nottaken_8(void) {
     uint32_t a = 0u;
     uint32_t t0 = t_start();
-    __asm volatile(
-        ".rept 8\n"
-        "cmp %0, #1\n"
-        "beq 1f\n"
-        "nop\n"
-        "1:\n"
-        ".endr\n"
-        :: "l"(a) : "cc"
-    );
+    __asm volatile(".rept 8\n"
+                   "cmp %0, #1\n"
+                   "beq 1f\n"
+                   "nop\n"
+                   "1:\n"
+                   ".endr\n" ::"l"(a)
+                   : "cc");
     return t_elapsed(t0);
 }
 
@@ -188,12 +183,12 @@ __attribute__((noinline)) static uint32_t measure_calls_16(void) {
 __attribute__((noinline)) static uint32_t measure_ldr_8(const volatile uint32_t *p) {
     uint32_t tmp;
     uint32_t t0 = t_start();
-    __asm volatile(
-        ".rept 8\n"
-        "ldr %0, [%1, #0]\n"
-        ".endr\n"
-        : "=&l"(tmp) : "l"(p) : "memory"
-    );
+    __asm volatile(".rept 8\n"
+                   "ldr %0, [%1, #0]\n"
+                   ".endr\n"
+                   : "=&l"(tmp)
+                   : "l"(p)
+                   : "memory");
     uint32_t dt = t_elapsed(t0);
     sram_scratch[1] = tmp;
     return dt;
@@ -202,27 +197,26 @@ __attribute__((noinline)) static uint32_t measure_ldr_8(const volatile uint32_t 
 __attribute__((noinline)) static uint32_t measure_str_8(volatile uint32_t *p) {
     uint32_t val = 0x5Au;
     uint32_t t0 = t_start();
-    __asm volatile(
-        ".rept 8\n"
-        "str %0, [%1, #0]\n"
-        ".endr\n"
-        :: "l"(val), "l"(p) : "memory"
-    );
+    __asm volatile(".rept 8\n"
+                   "str %0, [%1, #0]\n"
+                   ".endr\n" ::"l"(val),
+                   "l"(p)
+                   : "memory");
     return t_elapsed(t0);
 }
 
 __attribute__((noinline)) static uint32_t measure_sram_mixed_8(volatile uint32_t *p) {
     uint32_t v = 1u;
     uint32_t t0 = t_start();
-    __asm volatile(
-        ".syntax unified\n"
-        ".rept 8\n"
-        "str %0, [%1, #0]\n"
-        "ldr %0, [%1, #0]\n"
-        "adds %0, #1\n"
-        ".endr\n"
-        : "+l"(v) : "l"(p) : "cc", "memory"
-    );
+    __asm volatile(".syntax unified\n"
+                   ".rept 8\n"
+                   "str %0, [%1, #0]\n"
+                   "ldr %0, [%1, #0]\n"
+                   "adds %0, #1\n"
+                   ".endr\n"
+                   : "+l"(v)
+                   : "l"(p)
+                   : "cc", "memory");
     uint32_t dt = t_elapsed(t0);
     sram_scratch[1] = v;
     return dt;
@@ -231,14 +225,14 @@ __attribute__((noinline)) static uint32_t measure_sram_mixed_8(volatile uint32_t
 __attribute__((noinline)) static uint32_t measure_flash_seq_8(uint32_t base) {
     uint32_t tmp;
     uint32_t t0 = t_start();
-    __asm volatile(
-        ".set off, 0\n"
-        ".rept 8\n"
-        "ldr %0, [%1, #off]\n"
-        ".set off, off + 4\n"
-        ".endr\n"
-        : "=&l"(tmp) : "l"(base) : "memory"
-    );
+    __asm volatile(".set off, 0\n"
+                   ".rept 8\n"
+                   "ldr %0, [%1, #off]\n"
+                   ".set off, off + 4\n"
+                   ".endr\n"
+                   : "=&l"(tmp)
+                   : "l"(base)
+                   : "memory");
     uint32_t dt = t_elapsed(t0);
     sram_scratch[2] = tmp;
     return dt;
@@ -259,15 +253,14 @@ __attribute__((noinline)) static uint32_t measure_flash_strided_16(uint32_t base
 __attribute__((noinline)) static uint32_t measure_apb_isolated_write_8(volatile uint32_t *p) {
     uint32_t val = 1u;
     uint32_t t0 = t_start();
-    __asm volatile(
-        ".rept 8\n"
-        "str %0, [%1, #0]\n"
-        "nop\n"
-        "nop\n"
-        "nop\n"
-        ".endr\n"
-        :: "l"(val), "l"(p) : "memory"
-    );
+    __asm volatile(".rept 8\n"
+                   "str %0, [%1, #0]\n"
+                   "nop\n"
+                   "nop\n"
+                   "nop\n"
+                   ".endr\n" ::"l"(val),
+                   "l"(p)
+                   : "memory");
     return t_elapsed(t0);
 }
 
@@ -352,8 +345,8 @@ void Reset_Handler(void) {
     REPORT->count = 0u;
     REPORT->fault = 0u;
 
-    RCC_AHBENR |= (1u << 17);  /* GPIOA */
-    RCC_APB1ENR |= (1u << 5);  /* TIM3 */
+    RCC_AHBENR |= (1u << 17); /* GPIOA */
+    RCC_APB1ENR |= (1u << 5); /* TIM3 */
     TIM3_CR1 = 0u;
     TIM3_PSC = 0u;
     TIM3_ARR = 0xFFFFu;
@@ -410,15 +403,21 @@ void Reset_Handler(void) {
     }
 }
 
-__attribute__((section(".isr_vector"), used))
-const uint32_t g_pfnVectors[18] = {
+__attribute__((section(".isr_vector"), used)) const uint32_t g_pfnVectors[18] = {
     0x20000800u,
     (uint32_t)Reset_Handler,
     (uint32_t)default_handler, /* NMI */
     (uint32_t)default_handler, /* HardFault */
-    0, 0, 0, 0, 0, 0, 0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
     (uint32_t)default_handler, /* SVCall */
-    0, 0,
+    0,
+    0,
     (uint32_t)default_handler, /* PendSV */
     (uint32_t)default_handler, /* SysTick */
     (uint32_t)irq0_handler,    /* IRQ0 */
