@@ -1083,8 +1083,61 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
     }
 }
 
+async function analyzeN76e003Firmware(options, firmware, ex) {
+    const { EmuMachine, EmuWcetProfiler } = await import('../wasm/emu_machine.mjs');
+    const clockHz = options.clockHz ?? 16000000;
+    const maxCycles = options.cycles ?? 200000;
+    if (!Number.isSafeInteger(maxCycles) || maxCycles <= 0) throw new RangeError('Invalid N76E003 cycle budget');
+    const tasks = options.tasks ?? [];
+    if (!Array.isArray(tasks) || tasks.some(task =>
+        !task || typeof task.id !== 'string' || !Number.isInteger(task.entryPc) || task.entryPc < 0 ||
+        task.entryPc >= firmware.length)) throw new TypeError('Expected tasks with named APROM entry addresses');
+    const machine = EmuMachine.createN76e003(ex, firmware, clockHz);
+    const profiler = new EmuWcetProfiler(ex);
+    try {
+        profiler.attach(machine);
+        const status = machine.run(BigInt(maxCycles));
+        const timingModel = {
+            takenBranchPenalty: 0, callPenalty: 0, flashWaitStates: 0,
+            irqEntryCycles: 5, irqExitCycles: 0,
+            ...options.timingModel,
+            calibration: 'partial-silicon-calibration',
+            calibrationEvidence: 'coverage/n76e003-timing.json',
+            calibrationNotes: 'N76E003 nominal core timings. Silicon evidence covers one GPIO workload and does not qualify interrupt or peripheral timing.',
+        };
+        const requested = [0, ...(options.entryPoints ?? []), ...tasks.map(task => task.entryPc)];
+        const report = engine.analyzeMachineProfile({
+            machine, profiler, clockHz, timingModel,
+            codeRange: { start: 0, end: firmware.length },
+            loopBounds: options.loopBounds,
+            entryPoints: [...new Set(requested)],
+            maxInsns: options.maxInsns,
+            deadlineUs: options.deadlineUs,
+        });
+        const tasksWithBounds = tasks.map(task => {
+            const routine = report.routines.find(r => Number(r.entryPc) === task.entryPc);
+            return { ...task, periodSource: 'annotated', wcetCycles: status ? null : routine?.hybridWcetCycles,
+                wcetClassification: status ? 'unresolved' : routine?.wcetClassification ?? 'unresolved' };
+        });
+        const rta = computeResponseTimeAnalysis(tasksWithBounds).map(result =>
+            result.rtaStatus === 'verified' ? { ...result, rtaStatus: 'conditional' } : result);
+        return { ...report, mcu: 'n76e003', architecture: 'mcs51', cyclesExecuted: Number(machine.time()),
+            deadlineUs: options.deadlineUs ?? 0, faults: status ? 1 : 0, executionStatus: status,
+            vectorsDetected: 0, rta };
+    } finally {
+        profiler.detach(machine);
+        profiler.destroy();
+        machine.destroy();
+    }
+}
+
 async function analyzeFirmware(options) {
     const wasmPath = options.wasmPath || DEFAULT_WASM;
+    if (options.mcu?.toLowerCase() === 'n76e003') {
+        const firmware = Buffer.isBuffer(options.firmware) ? options.firmware : fs.readFileSync(options.firmwarePath);
+        const { instance } = await WebAssembly.instantiate(fs.readFileSync(wasmPath), { env: { cortex_emu_custom_v1: () => 0 } });
+        return analyzeN76e003Firmware(options, firmware, instance.exports);
+    }
     const mcu = loadMcuDescriptor(options.mcu || 'stm32c011');
     if (options.esp8266RomPath != null && mcu.id !== 'esp8266') {
         throw new Error('ESP8266 ROM boot requires --mcu esp8266');
@@ -1777,7 +1830,7 @@ function formatWcetReport(report) {
         ] : []),
         ...(report.timingModel.executionTimingEvidence ? [`- Execution timing evidence: \`${report.timingModel.executionTimingEvidence}\`.`] : []),
         ...(report.timingModel.residencyTimingEvidence ? [`- Code residency timing evidence: \`${report.timingModel.residencyTimingEvidence}\`.`] : []),
-        `- Active VTOR: \`${report.activeVtor}\`, Vectors: ${report.vectorsDetected}, Routines: ${report.routines.length}, Loops: ${report.loops.length}, Unbounded loops: ${report.unboundedLoops.length}, Indirect edges: ${report.indirectEdges.length}, Faults: ${report.faults}`,
+        `- ${report.activeVtor ? `Active vector base: \`${report.activeVtor}\`, ` : ''}Vectors: ${report.vectorsDetected}, Routines: ${report.routines.length}, Loops: ${report.loops.length}, Unbounded loops: ${report.unboundedLoops.length}, Indirect edges: ${report.indirectEdges.length}, Faults: ${report.faults}`,
         ...(report.boot ? [`- ROM boot entry: \`${report.boot.entry}\``] : []),
         ...(report.boot?.firstFault ? [`- First boot fault: \`${report.boot.firstFault.pc}\` (opcode \`${report.boot.firstFault.opcode}\`, cause ${report.boot.firstFault.exception}, EXCVADDR \`${report.boot.firstFault.excvaddr}\`)`] : []),
         ...(report.summary ? [`- Bound provenance: calibrated=${report.summary.calibrated}, estimated=${report.summary.estimated}, conditional=${report.summary.conditional}, unresolved=${report.summary.unresolved}`] : []),
@@ -1793,7 +1846,7 @@ function formatWcetReport(report) {
         lines.push(`| ${r.name} | \`${r.entryPc}\` | ${r.isIsr ? `EXC ${r.exception}` : 'func'} | ${r.calls} | ${r.bcetCycles} | ${r.wcetCycles} | ${hybCyc} | ${hybUs} | ${r.wcetClassification || 'measured'} |`);
     }
     if (report.rta && report.rta.length > 0) {
-        lines.push('', '## Automatic ISR Response-Time Analysis (RTA)', '', '| ISR | Priority | WCET (cyc) | Response Time (cyc) | Deadline (cyc) | Schedulable |', '| --- | ---: | ---: | ---: | ---: | --- |');
+        lines.push('', '## Response-Time Analysis (RTA)', '', '| Task | Priority | WCET (cyc) | Response Time (cyc) | Deadline (cyc) | Schedulable |', '| --- | ---: | ---: | ---: | ---: | --- |');
         for (const t of report.rta) {
             const wcet = t.wcetCycles != null ? String(t.wcetCycles) : 'UNBOUNDED';
             const resp = t.responseCycles != null ? String(t.responseCycles) : 'UNRESOLVED';
@@ -1866,6 +1919,7 @@ if (require.main === module) {
             isrPeriods: model.isrPeriods || {},
             disabledVectors: model.disabledVectors || null,
             entryPoints: model.entryPoints || null,
+            tasks: model.tasks,
             maxInsns: model.maxInsns ?? 2048,
             trustObservedLoopBounds: Boolean(model.trustObservedLoopBounds),
             trustDynamicIndirectTargets: Boolean(model.trustDynamicIndirectTargets),

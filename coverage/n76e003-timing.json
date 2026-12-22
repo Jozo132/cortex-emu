@@ -1,0 +1,38 @@
+{
+  "device": "N76E003AT20",
+  "clockSource": "internal high-speed oscillator",
+  "provenance": "partial-silicon-calibration",
+  "nominalInstructionTiming": "N76E003 datasheet rev 1.09, table 30-1",
+  "workload": {
+    "name": "GPIO walking pattern and nested DJNZ delay",
+    "applicationBytes": 250,
+    "applicationSha256": "f85a63fb1d850e40777c761caebdca515a6ce0c293aa00bb9decb045b62b8506",
+    "registerSnapshots": 271,
+    "registersPerSnapshot": 15,
+    "mismatches": 0
+  },
+  "externalPulse": {
+    "pin": "P0.4",
+    "sampleRateHz": 1000000,
+    "widthSamples": [5106, 5106, 5107, 5106, 5107, 5106, 5107, 5107, 5107, 5107, 5107, 5107],
+    "widthResolutionUs": 1
+  },
+  "targetClock": {
+    "pin": "P1.1",
+    "sampleRatesHz": [71910112, 75000000],
+    "measuredHz": [16065399, 16063576, 16065866, 16066194]
+  },
+  "pulseCycleAgreement": {
+    "clockEdgeCounts": [82097, 82097, 82098, 82097, 82097, 82097],
+    "rejectedZeroWindows": 6,
+    "emulatedCycles": 82100,
+    "maximumObservedDifferenceCycles": 3,
+    "qualification": "Aggregate interval only; the asynchronous start and stop sampling affects the counted edges."
+  },
+  "unqualified": [
+    "Individual silicon opcode timing outside the GPIO workload",
+    "Interrupt entry, nesting and response-time bounds",
+    "Clock settings, voltage, temperature, and flash residency corners",
+    "Peripherals outside GPIO and the modeled internal Timer 0/1 subset"
+  ]
+}

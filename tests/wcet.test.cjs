@@ -11,6 +11,25 @@ const {
     getTimingModel,
 } = require('../scripts/wcet.cjs');
 
+test('N76E003 uses native instruction metadata for bounded WCET and annotated RTA', async () => {
+    // LCALL 5, idle loop, MOV R0,#4, DJNZ R0,7, RET.
+    const firmware = Buffer.from([0x12, 0, 5, 0x80, 0xfe, 0x78, 4, 0xd8, 0xfe, 0x22]);
+    const options = { mcu: 'n76e003', firmware, cycles: 200,
+        tasks: [{ id: 'job', entryPc: 5, priority: 0, periodCycles: 64 }] };
+    const bounded = await analyzeFirmware({ ...options, loopBounds: { '0x7': 4 } });
+    assert.equal(bounded.faults, 0);
+    const job = bounded.routines.find(r => r.entryPc === '0x5');
+    assert.equal(job.measuredWcetCycles, 23);
+    assert.ok(job.hybridWcetCycles >= 23);
+    assert.equal(bounded.rta[0].responseCycles, job.hybridWcetCycles);
+    assert.equal(bounded.rta[0].rtaStatus, 'conditional');
+    assert.equal(bounded.timingModel.calibration, 'partial-silicon-calibration');
+
+    const unresolved = await analyzeFirmware(options);
+    assert.equal(unresolved.rta[0].rtaStatus, 'unresolved-wcet');
+    assert.equal(unresolved.rta[0].responseCycles, null);
+});
+
 test('WCET analyzer auto-detects routines, ISRs, loop bounds, and indirect BLX edges', async () => {
     // Minimal Cortex-M0+ firmware image (STM32C011):
     //   0x00: SP = 0x20001800, 0x04: Reset = 0x08000041, 0x3C: SysTick = 0x08000081
