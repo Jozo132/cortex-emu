@@ -163,12 +163,12 @@ function buildUnifiedMatrix() {
                 cpuInventory: {unit: 'opcode encodings', ready: n76e003.opcodeEncodings},
                 ...deviceInventories(n76e003),
                 offlineTests: {
-                    'native-c': deviceCases('tests/test_mcs51.c', 'Opcode metadata, CPU and register behavior, GPIO, Timer 0/1, IC6 capture, PWM2 and interrupt delivery'),
+                    'native-c': deviceCases('tests/test_mcs51.c', 'Opcode metadata, CPU and register behavior, GPIO, Timer 0/1/3, IC6 capture, PWM2, ADC, SPI, wake-up timer and interrupt delivery'),
                     wasm: deviceCases('tests/wcet.test.cjs', 'Native opcode metadata, interrupt WCET and annotated response-time analysis'),
                 },
                 inventory: 'coverage/n76e003-matrix.json',
                 peripheralStatus: 'partial',
-                siliconEvidence: 'coverage/n76e003-timing.json',
+                siliconEvidence: 'coverage/n76e003-peripheral-evidence.md',
                 timingCalibration: 'partial-silicon-calibration',
             },
             {
@@ -328,8 +328,10 @@ function renderDeviceCoverage(matrix, linkBase = '') {
         const silicon = bench ? `[Partial comparison](${bench.report})`
             : device.siliconEvidence ? `[Recorded cases](${linkBase}${device.siliconEvidence})` : '—';
         const name = device.name.replaceAll('|', '&#124;');
+        const peripheralCell = device.id === 'n76e003'
+            ? `${fraction(peripheral)} · ${peripheral.partial} partial` : fraction(peripheral);
         lines.push(`| [${name}](${linkBase}${device.inventory}) | ${device.architecture} | ${core} | ` +
-            `${cpuCell} | ${fraction(peripheral)} | ${fraction(device.alternateFunctionInventory)} | ${gaps} | ${offline.join(' | ')} | ${silicon} | ${device.timingCalibration} |`);
+            `${cpuCell} | ${peripheralCell} | ${fraction(device.alternateFunctionInventory)} | ${gaps} | ${offline.join(' | ')} | ${silicon} | ${device.timingCalibration} |`);
     }
     return lines.join('\n');
 }
