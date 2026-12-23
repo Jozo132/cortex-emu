@@ -106,6 +106,15 @@ test('every architecture shares one device table with auditable AF and gap count
     assert.equal(total, routes.length);
     assert.equal(ready, routes.filter(route => route.status === 'implemented').length);
     assert.ok(output.split('\n').some(row => row.includes('CH32V003') && row.includes(`| 21/21 | ${ready}/${total} | 0 |`)));
+    const n76 = matrix.devices.find(device => device.id === 'n76e003');
+    const n76Routes = require('../coverage/n76e003-matrix.json').alternateFunctions;
+    assert.equal(new Set(n76Routes.map(({peripheral, signal, pin}) => `${peripheral}/${signal}/${pin}`)).size, n76Routes.length);
+    assert.deepEqual(n76Routes.filter(route => route.signal === 'IC3').map(route => route.pin), ['P0.0', 'P0.4']);
+    assert.equal(n76Routes.find(route => route.signal === 'PWM2' && route.pin === 'P0.5').pad, 1);
+    assert.equal(n76.alternateFunctionInventory.total, n76Routes.length);
+    assert.equal(n76.alternateFunctionInventory.ready, n76Routes.filter(route => ['implemented', 'verified'].includes(route.status)).length);
+    assert.ok(output.split('\n').some(row => row.includes('N76E003AT20') &&
+        row.includes(`| ${n76.alternateFunctionInventory.ready}/${n76.alternateFunctionInventory.total} |`)));
     assert.match(output, /RP2350.*configured extensions.*\| — \| — \| — \|/);
 
     matrix.devices.push({...esp8266, id: 'new-xtensa', name: 'New Xtensa', alternateFunctionInventory: {ready:1, total:2}});

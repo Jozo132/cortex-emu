@@ -582,6 +582,14 @@
         "unimplemented": 0,
         "ready": 5
       },
+      "alternateFunctionInventory": {
+        "total": 57,
+        "verified": 12,
+        "implemented": 28,
+        "partial": 0,
+        "unimplemented": 17,
+        "ready": 40
+      },
       "offlineTests": {
         "native-c": {
           "suite": "tests/test_mcs51.c",
