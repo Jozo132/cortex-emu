@@ -5,6 +5,7 @@
   "opcodeEncodings": 255,
   "reservedOpcode": "0xa5",
   "memory": ["APROM", "DATA", "IDATA", "XDATA"],
+  "timedAccess": { "status": "partial", "scope": "Key and write windows for the SFR page bit. Other protected registers require their own models." },
   "peripherals": [
     { "id": "GPIO", "status": "implemented", "scope": "Digital GPIO configuration, latch and pin reads" },
     { "id": "TIMER0", "status": "partial", "scope": "Internal-clock modes 0–2 and overflow interrupt" },

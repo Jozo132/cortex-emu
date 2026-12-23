@@ -10,6 +10,7 @@ typedef struct {
     uint16_t pc, dptr[2];
     uint8_t acc, b, sp, psw, auxr1, sfr_page;
     uint8_t ie, ip, iph, irq_depth, irq_levels[4], irq_sources[4];
+    uint8_t ta_key_window, ta_write_window;
     bool defer_irq, faulted;
 } mcs51_state_t;
 
@@ -18,6 +19,7 @@ typedef struct {
     uint64_t code, data;
     uint32_t core;
     uint8_t irq_inputs;
+    bool ta_key_ready, ta_write_ready;
     emu_result_t fault;
     uint16_t mem_ops;
     mcs51_state_t state;
@@ -90,8 +92,18 @@ static void write_direct(mcs51_t *cpu, uint8_t address, uint8_t value) {
         case 0x81: cpu->state.sp = value; break;
         case 0x82: *dptr(cpu) = (uint16_t)((*dptr(cpu) & 0xff00u) | value); break;
         case 0x83: *dptr(cpu) = (uint16_t)((*dptr(cpu) & 0xffu) | ((uint16_t)value << 8)); break;
-        // SFRS and AUXR1 include device policy beyond the register-bank selector.
-        case 0x91: cpu->fault = EMU_UNSUPPORTED; break;
+        case 0x91:
+            if (cpu->ta_write_ready) cpu->state.sfr_page = value & 1;
+            break;
+        case 0xc7:
+            // Timing is measured between writes to TA and the protected register.
+            if (value == 0xaa)
+                cpu->state.ta_key_window = 3;
+            else {
+                cpu->state.ta_write_window = value == 0x55 && cpu->ta_key_ready ? 4 : 0;
+                cpu->state.ta_key_window = 0;
+            }
+            break;
         case 0xa2:
             if ((cpu->state.auxr1 ^ value) & 0xfeu)
                 cpu->fault = EMU_UNSUPPORTED;
@@ -183,6 +195,7 @@ static bool supported_direct(uint8_t address) {
         case 0xad:
         case 0xb7:
         case 0xb8:
+        case 0xc7:
         case 0xd0:
         case 0xe0:
         case 0xf0: return true;
@@ -573,6 +586,15 @@ static emu_result_t mcs51_interrupt(void *ptr, uint32_t source, int asserted) {
     return EMU_OK;
 }
 
+static void advance_timed_access(mcs51_t *cpu, unsigned cycles) {
+    uint8_t key = cpu->state.ta_key_window;
+    uint8_t write = cpu->state.ta_write_window;
+    cpu->ta_key_ready = cycles <= key;
+    cpu->ta_write_ready = cycles <= write;
+    cpu->state.ta_key_window = key > cycles ? (uint8_t)(key - cycles) : 0;
+    cpu->state.ta_write_window = write > cycles ? (uint8_t)(write - cycles) : 0;
+}
+
 static bool service_timer_interrupt(mcs51_t *cpu, emu_execution_event_t *event) {
     mcs51_state_t *s = &cpu->state;
     if (s->defer_irq || !(s->ie & 0x80) || !(s->ie & cpu->irq_inputs)) return false;
@@ -612,6 +634,7 @@ static emu_result_t mcs51_step(void *ptr, emu_execution_event_t *event) {
     cpu->fault = EMU_OK;
     cpu->mem_ops = 0;
     if (service_timer_interrupt(cpu, event)) {
+        advance_timed_access(cpu, (unsigned)event->cycles);
         if (cpu->fault != EMU_OK) {
             cpu->state = previous;
             cpu->state.faulted = true;
@@ -629,6 +652,7 @@ static emu_result_t mcs51_step(void *ptr, emu_execution_event_t *event) {
     emu_result_t status = describe(pc, bytes, &meta);
     if (status != EMU_OK) return status;
     cpu->state.pc = (uint16_t)meta.next_address;
+    advance_timed_access(cpu, (unsigned)meta.base_cycles);
     execute(cpu, bytes[0], bytes[1], bytes[2]);
     if (cpu->fault != EMU_OK) {
         cpu->state = previous;
@@ -713,7 +737,7 @@ static emu_result_t mcs51_register_write(void *ptr, uint32_t i, uint64_t value) 
 static emu_result_t mcs51_save(const void *ptr, void *buffer, size_t *size) {
     if (!size) return EMU_INVALID;
     const mcs51_state_t *s = &((const mcs51_t *)ptr)->state;
-    const uint8_t bytes[] = {2,
+    const uint8_t bytes[] = {3,
                              (uint8_t)s->pc,
                              (uint8_t)(s->pc >> 8),
                              (uint8_t)s->dptr[0],
@@ -739,7 +763,9 @@ static emu_result_t mcs51_save(const void *ptr, void *buffer, size_t *size) {
                              s->irq_sources[0],
                              s->irq_sources[1],
                              s->irq_sources[2],
-                             s->irq_sources[3]};
+                             s->irq_sources[3],
+                             s->ta_key_window,
+                             s->ta_write_window};
     if (buffer && *size < sizeof(bytes)) return EMU_INVALID;
     *size = sizeof(bytes);
     if (buffer) memcpy(buffer, bytes, sizeof(bytes));
@@ -748,7 +774,9 @@ static emu_result_t mcs51_save(const void *ptr, void *buffer, size_t *size) {
 
 static emu_result_t mcs51_restore(void *ptr, const void *buffer, size_t size) {
     const uint8_t *b = buffer;
-    if (!b || size != 27 || b[0] != 2 || b[12] > 1 || b[13] > 1 || b[17] > 4 || b[18] > 1) return EMU_INVALID;
+    if (!b || !((size == 27 && b[0] == 2) || (size == 29 && b[0] == 3)) || b[12] > 1 || b[13] > 1 || b[17] > 4 || b[18] > 1 ||
+        (size == 29 && (b[27] > 3 || b[28] > 4)))
+        return EMU_INVALID;
     for (unsigned i = 0; i < b[17]; ++i) {
         if (b[19 + i] > 3 || (i && b[19 + i] <= b[18 + i]) || (b[23 + i] != 2 && b[23 + i] != 4)) return EMU_INVALID;
     }
@@ -768,7 +796,9 @@ static emu_result_t mcs51_restore(void *ptr, const void *buffer, size_t size) {
                                  .irq_depth = b[17],
                                  .defer_irq = b[18],
                                  .irq_levels = {b[19], b[20], b[21], b[22]},
-                                 .irq_sources = {b[23], b[24], b[25], b[26]}};
+                                 .irq_sources = {b[23], b[24], b[25], b[26]},
+                                 .ta_key_window = size == 29 ? b[27] : 0,
+                                 .ta_write_window = size == 29 ? b[28] : 0};
     return EMU_OK;
 }
 

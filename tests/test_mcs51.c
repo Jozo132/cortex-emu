@@ -133,6 +133,32 @@ static void timer_control_preserves_concurrent_overflow(void) {
     emu_machine_destroy(m);
 }
 
+static void timed_access_page_window(void) {
+    const uint8_t image[] = {
+        0x75, 0x91, 1, // Write with no key
+        0xe5, 0x91, 0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55,
+        0x00, // One cycle plus the three-cycle write fits
+        0x75, 0x91, 1,    0xe5, 0x91, 0x75, 0xc7, 0xaa,
+        0x00, // A cycle between keys makes the second key late
+        0x75, 0xc7, 0x55, 0x75, 0x91, 0,    0xe5, 0x91, 0x75,
+        0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x53, 0x91, 0xfe, // A four-cycle write fits without a gap
+        0xe5, 0x91,
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    step(m);
+    step(m);
+    assert(reg(m, 4) == 0);
+    for (unsigned i = 0; i < 5; ++i) step(m);
+    assert(reg(m, 4) == 1);
+    for (unsigned i = 0; i < 5; ++i) step(m);
+    assert(reg(m, 4) == 1);
+    for (unsigned i = 0; i < 4; ++i) step(m);
+    assert(reg(m, 4) == 0);
+    assert(reg(m, 0) == sizeof(image));
+    emu_machine_destroy(m);
+}
+
 static void decode_opcode_map(void) {
     uint8_t image[1024] = {0};
     for (unsigned op = 0; op < 256; ++op) image[op * 4] = (uint8_t)op;
@@ -154,6 +180,7 @@ int main(void) {
     gpio_latch_and_unmodeled_peripheral();
     timer0_interrupt();
     timer_control_preserves_concurrent_overflow();
+    timed_access_page_window();
     decode_opcode_map();
     return 0;
 }
