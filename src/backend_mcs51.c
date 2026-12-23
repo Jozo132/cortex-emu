@@ -102,7 +102,9 @@ static void write_direct(mcs51_t *cpu, uint8_t address, uint8_t value) {
         case 0x91:
             if (cpu->ta_write_ready) cpu->state.sfr_page = value & 1;
             break;
+        case 0xa3:
         case 0xaa:
+        case 0xab:
             if (cpu->ta_write_ready) write_byte(cpu, sfr_address(cpu, address, false), value);
             break;
         case 0xc7:
@@ -223,7 +225,9 @@ static bool supported_direct(uint8_t address) {
         case 0x99:
         case 0x9a:
         case 0xa9:
+        case 0xa3:
         case 0xaa:
+        case 0xab:
         case 0xb9:
         case 0xba:
         case 0xbb:

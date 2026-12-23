@@ -382,6 +382,28 @@ static void i2c_master_address_ack(void) {
     emu_machine_destroy(m);
 }
 
+static void brownout_hysteresis(void) {
+    const uint8_t image[4096] = {0};
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    uint64_t value = 0xa0;
+    const uint64_t control = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x23;
+    assert(m);
+    assert(emu_machine_access(m, 0, EMU_WRITE, control, 1, &value) == EMU_OK);
+    for (unsigned i = 0; i < 3200; ++i) step(m);
+    assert(emu_n76e003_set_supply(m, 2600) == EMU_OK);
+    for (unsigned i = 0; i < 47; ++i) step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, control, 1, &value) == EMU_OK && value == 0xa0);
+    step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, control, 1, &value) == EMU_OK && value == 0xa9);
+    assert(emu_n76e003_set_supply(m, 2725) == EMU_OK);
+    for (unsigned i = 0; i < 48; ++i) step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, control, 1, &value) == EMU_OK && value == 0xa9);
+    assert(emu_n76e003_set_supply(m, 2800) == EMU_OK);
+    for (unsigned i = 0; i < 16; ++i) step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, control, 1, &value) == EMU_OK && value == 0xa8);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
     core_and_bus();
     gpio_latch_and_unmodeled_peripheral();
@@ -397,6 +419,7 @@ int main(void) {
     uart_asynchronous();
     watchdog_timed_access();
     i2c_master_address_ack();
+    brownout_hysteresis();
     decode_opcode_map();
     return 0;
 }

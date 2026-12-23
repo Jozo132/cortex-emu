@@ -54,6 +54,8 @@ typedef struct {
     uint16_t wdt_counter;
     uint8_t wdt_control;
     n76e003_i2c_t i2c;
+    uint32_t bod_settle, bod_elapsed;
+    uint8_t bod_control, bod_mode;
 } n76e003_io_t;
 
 // Device snapshots taken before the peripheral expansion used this layout.
@@ -115,6 +117,10 @@ static void reset_io(void *ptr) {
     g->wdt_counter = 0;
     g->wdt_phase = 0;
     g->i2c = (n76e003_i2c_t){.status = 0xf8, .clock = 9};
+    g->bod_control = 0xb4;
+    g->bod_mode = 1;
+    g->bod_settle = g->sysclk_hz / 5000;
+    g->bod_elapsed = 0;
 }
 
 static uint8_t port_mask(unsigned port) { return port >= 2 ? 1 : 0xff; }
@@ -679,6 +685,52 @@ static emu_result_t wdt_access(n76e003_io_t *g, emu_access_t access, uint64_t *v
     return EMU_OK;
 }
 
+static unsigned bod_threshold(uint8_t control) {
+    static const uint16_t millivolts[] = {4400, 3700, 2700, 2200};
+    return millivolts[(control >> 4) & 3u];
+}
+
+static void advance_bod(n76e003_io_t *g, uint64_t elapsed) {
+    if (!(g->bod_control & 0x80) || elapsed <= g->bod_settle) {
+        g->bod_settle = elapsed < g->bod_settle ? (uint32_t)(g->bod_settle - elapsed) : 0;
+        return;
+    }
+    elapsed -= g->bod_settle;
+    g->bod_settle = 0;
+    unsigned below = g->bod_control & 1u;
+    unsigned threshold = bod_threshold(g->bod_control) + (below ? 50 : 0);
+    if ((g->adc.reference_mv < threshold) == below) {
+        g->bod_elapsed = 0;
+        return;
+    }
+    unsigned analog_delay = (g->sysclk_hz - 1) / 1000000 + 1;
+    unsigned required = analog_delay + (!below && g->bod_mode ? 32 : 0);
+    if (elapsed < required - g->bod_elapsed) {
+        g->bod_elapsed += (uint32_t)elapsed;
+        return;
+    }
+    g->bod_elapsed = 0;
+    g->bod_control ^= 1;
+    g->bod_control |= 8;
+}
+
+static emu_result_t bod_access(n76e003_io_t *g, unsigned sfr, emu_access_t access, uint64_t *value) {
+    if (access != EMU_WRITE) {
+        *value = sfr == 0xa3 ? g->bod_control : g->bod_mode;
+    } else if (sfr == 0xab) {
+        if (*value & 6u) return EMU_UNSUPPORTED;
+        g->bod_mode = (uint8_t)*value & 1u;
+        g->bod_elapsed = 0;
+    } else {
+        uint8_t data = (uint8_t)*value;
+        if ((data & 0x84u) == 0x84u && g->adc.reference_mv < bod_threshold(data)) return EMU_UNSUPPORTED;
+        if ((data & 0x80) && !(g->bod_control & 0x80)) g->bod_settle = g->sysclk_hz / 5000;
+        if ((data ^ g->bod_control) & 0xb0u) g->bod_elapsed = 0;
+        g->bod_control = (data & 0xb4u) | (g->bod_control & data & 0x0au) | (g->bod_control & (data >> 7));
+    }
+    return EMU_OK;
+}
+
 static emu_result_t wkt_access(n76e003_io_t *g, unsigned sfr, emu_access_t access, uint64_t *value) {
     if (access != EMU_WRITE) {
         *value = sfr == 0x86 ? g->wkt_reload : g->wkt_control;
@@ -707,6 +759,7 @@ static void prepare_sfr(void *ptr, const emu_bus_t *bus, uint32_t core) {
     bus->interrupt(bus->context, core, 3, (g->timer[TCON] & 8) && !g->ext_delay[1]);
     bus->interrupt(bus->context, core, 5, (g->uart[0].control & 3u) != 0);
     bus->interrupt(bus->context, core, 8, g->pin_irq[3] && !g->pin_delay);
+    bus->interrupt(bus->context, core, 9, (g->bod_control & 8u) != 0);
     bus->interrupt(bus->context, core, 6, (g->t2con & 0x80) && !g->t2irq);
     bus->interrupt(bus->context, core, 7, (g->i2c.control & 8u) != 0);
     bus->interrupt(bus->context, core, 10, (g->spi.status & 0xb0u) != 0);
@@ -758,6 +811,7 @@ static void advance_sfr(void *ptr, uint64_t elapsed) {
         advance_adc(g, elapsed);
         advance_wkt(g, elapsed);
         advance_wdt(g, elapsed);
+        advance_bod(g, elapsed);
         if (g->i2c.control & 0x40) {
             // Read the released open-drain line independently of this controller's driver.
             unsigned remap = g->i2c.control & 1u;
@@ -887,6 +941,7 @@ static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uin
     if (sfr >= 0x88 && sfr <= 0x8e && offset < EMU_MCS51_SFR_OFFSET + 128) return timer_access(g, sfr - 0x88, access, value, 0xff);
     if (sfr == 0x86 || sfr == 0x8f) return wkt_access(g, sfr, access, value);
     if (sfr == 0xaa) return wdt_access(g, access, value);
+    if (sfr == 0xa3 || sfr == 0xab) return bod_access(g, sfr, access, value);
     if ((sfr >= 0xbc && sfr <= 0xbe) || sfr == 0xc0 || sfr == 0xc1) return n76e003_i2c_access(&g->i2c, sfr, access, value);
     if (sfr == 0x87 || sfr == 0xa2) {
         uint8_t *reg = sfr == 0x87 ? &g->pcon : &g->uart0_swap;
@@ -957,6 +1012,12 @@ static emu_result_t io_restore(void *ptr, const void *data, size_t size) {
         return EMU_OK;
     }
     n76e003_io_t *g = ptr;
+    size_t before_bod = offsetof(n76e003_io_t, bod_settle);
+    if (size == (before_bod + 7u) / 8u * 8u) {
+        reset_io(g);
+        memcpy(g, data, before_bod);
+        return EMU_OK;
+    }
     size_t before_i2c = offsetof(n76e003_io_t, i2c);
     if (size == (before_i2c + 7u) / 8u * 8u) {
         reset_io(g);
@@ -1080,5 +1141,13 @@ emu_result_t emu_n76e003_set_analog_input(emu_machine_t *m, unsigned channel, ui
         g->adc.analog |= (uint8_t)(1u << channel);
         g->adc.input_mv[channel] = millivolts;
     }
+    return EMU_OK;
+}
+
+emu_result_t emu_n76e003_set_supply(emu_machine_t *m, uint16_t millivolts) {
+    if (!m || m->owned_device_free != n76e003_destroy || !millivolts || millivolts > 5500) return EMU_INVALID;
+    n76e003_io_t *g = &((n76e003_device_t *)m->owned_device)->io;
+    if ((g->bod_control & 0x84u) == 0x84u && millivolts < bod_threshold(g->bod_control)) return EMU_UNSUPPORTED;
+    g->adc.reference_mv = millivolts;
     return EMU_OK;
 }

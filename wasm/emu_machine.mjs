@@ -66,6 +66,12 @@ export class EmuMachine {
         const result = this.exports.emu_n76e003_set_analog_input(this.handle, channel, millivolts ?? 65535);
         if (result) throw Error("N76E003 analog input failed: " + result);
     }
+    /** @param {number} millivolts */
+    setN76e003Supply(millivolts) {
+        if (!Number.isInteger(millivolts) || millivolts < 1 || millivolts > 5500) throw new RangeError("Invalid N76E003 supply");
+        const result = this.exports.emu_n76e003_set_supply(this.handle, millivolts);
+        if (result) throw Error("N76E003 supply update failed: " + result);
+    }
     /** @param {Record<string, Function>} exports @param {number} [flashSize] */
     static createEsp32c3(exports, flashSize = 4 * 1024 * 1024) {
         const handle = exports.emu_esp32c3_create(flashSize);
