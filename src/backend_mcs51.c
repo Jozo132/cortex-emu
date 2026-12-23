@@ -17,6 +17,7 @@ typedef struct {
     const emu_bus_t *bus;
     uint64_t code, data;
     uint32_t core;
+    uint8_t irq_inputs;
     emu_result_t fault;
     uint16_t mem_ops;
     mcs51_state_t state;
@@ -531,6 +532,7 @@ static emu_result_t mcs51_reset(void *ptr, uint64_t entry) {
     mcs51_t *cpu = ptr;
     if (entry > UINT16_MAX) return EMU_INVALID;
     cpu->state = (mcs51_state_t){.pc = (uint16_t)entry, .sp = 7};
+    cpu->irq_inputs = 0;
     return EMU_OK;
 }
 
@@ -547,25 +549,35 @@ static emu_result_t mcs51_create(const emu_cpu_config_t *cfg, const emu_bus_t *b
     return mcs51_reset(cpu, 0);
 }
 
+static emu_result_t mcs51_interrupt(void *ptr, uint32_t source, int asserted) {
+    mcs51_t *cpu = ptr;
+    if (source != 2 && source != 4) return EMU_UNSUPPORTED;
+    unsigned bit = 1u << (source - 1);
+    if (asserted)
+        cpu->irq_inputs |= bit;
+    else
+        cpu->irq_inputs &= (uint8_t)~bit;
+    return EMU_OK;
+}
+
 static bool service_timer_interrupt(mcs51_t *cpu, emu_execution_event_t *event) {
     mcs51_state_t *s = &cpu->state;
-    if (s->defer_irq || !(s->ie & 0x80) || !(s->ie & 0x0a)) return false;
-    uint8_t control = read_direct(cpu, 0x88, false);
+    if (s->defer_irq || !(s->ie & 0x80) || !(s->ie & cpu->irq_inputs)) return false;
     int priority = s->irq_depth ? s->irq_levels[s->irq_depth - 1] : -1;
     int selected = -1;
     for (unsigned timer = 0; timer < 2; ++timer) {
         unsigned bit = timer * 2 + 1;
         int level = (s->ip >> bit & 1u) + 2 * (s->iph >> bit & 1u);
-        if ((s->ie & (1u << bit)) && (control & (0x20u << (timer * 2))) && level > priority) {
+        if ((s->ie & cpu->irq_inputs & (1u << bit)) && level > priority) {
             selected = (int)timer;
             priority = level;
         }
     }
-    if (selected < 0 || cpu->fault) return false;
+    if (selected < 0) return false;
     uint16_t previous = s->pc;
     push(cpu, (uint8_t)previous);
     push(cpu, (uint8_t)(previous >> 8));
-    write_direct(cpu, 0x88, (uint8_t)(control & ~(0x20u << (selected * 2))));
+    write_byte(cpu, cpu->data + EMU_MCS51_TIMER_IRQ_ACK_OFFSET, (uint8_t)(0x20u << (selected * 2)));
     unsigned source = (unsigned)(2 + selected * 2);
     s->pc = (uint16_t)(source * 8 - 5);
     s->irq_levels[s->irq_depth] = (uint8_t)priority;
@@ -758,6 +770,7 @@ const emu_cpu_backend_t *emu_mcs51_backend(void) {
         .step = mcs51_step,
         .state = mcs51_run_state,
         .pc = mcs51_pc,
+        .interrupt = mcs51_interrupt,
         .register_count = mcs51_register_count,
         .register_info = mcs51_register_info,
         .register_read = mcs51_register_read,

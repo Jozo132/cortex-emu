@@ -11,11 +11,13 @@ enum {
     TL0 = 2,
     TH0 = 4,
     CKCON = 6,
+    TIMER_IRQ_DELAY = 6,
 };
 
 typedef struct {
     uint8_t latch[4], mode1[4], mode2[4], external[4], external_mask[4];
     uint8_t timer[7], prescale[2], deferred, pending_index, pending_value;
+    uint8_t irq_delay[2];
 } n76e003_io_t;
 
 typedef struct {
@@ -31,6 +33,7 @@ static void reset_io(void *ptr) {
     memset(g->mode2, 0, sizeof(g->mode2));
     memset(g->timer, 0, sizeof(g->timer));
     memset(g->prescale, 0, sizeof(g->prescale));
+    memset(g->irq_delay, 0, sizeof(g->irq_delay));
     g->deferred = g->pending_index = g->pending_value = 0;
 }
 
@@ -50,6 +53,18 @@ static uint8_t levels(const n76e003_io_t *g, unsigned port) {
 }
 
 static void write_timer(n76e003_io_t *io, unsigned index, uint8_t value) {
+    if (index == TCON) {
+        uint8_t old = io->timer[TCON];
+        for (unsigned timer = 0; timer < 2; ++timer) {
+            unsigned run = 0x10u << (timer * 2);
+            unsigned flag = run << 1;
+            if ((value & run) && !(old & run)) io->prescale[timer] = 0;
+            if (!(value & flag))
+                io->irq_delay[timer] = 0;
+            else if (!(old & flag))
+                io->irq_delay[timer] = TIMER_IRQ_DELAY;
+        }
+    }
     if (index == CKCON) {
         uint8_t changed = io->timer[CKCON] ^ value;
         if (changed & 0x08) io->prescale[0] = 0;
@@ -77,12 +92,15 @@ static emu_result_t timer_access(n76e003_io_t *g, unsigned index, emu_access_t a
 }
 
 static void advance_timer(n76e003_io_t *g, unsigned timer, uint64_t elapsed) {
+    uint8_t delay = g->irq_delay[timer];
+    g->irq_delay[timer] = elapsed < delay ? (uint8_t)(delay - elapsed) : 0;
     unsigned run = 0x10u << (timer * 2);
     if (!(g->timer[TCON] & run)) return;
     unsigned mode = (g->timer[TMOD] >> (timer * 4)) & 3u;
     unsigned divider = g->timer[CKCON] & (0x08u << timer) ? 1 : 12;
     uint64_t increments = elapsed / divider;
-    unsigned fraction = (unsigned)(elapsed % divider) + g->prescale[timer];
+    unsigned phase = g->prescale[timer];
+    unsigned fraction = (unsigned)(elapsed % divider) + phase;
     increments += fraction / divider;
     g->prescale[timer] = (uint8_t)(fraction % divider);
     uint8_t *low = &g->timer[TL0 + timer], *high = &g->timer[TH0 + timer];
@@ -90,6 +108,11 @@ static void advance_timer(n76e003_io_t *g, unsigned timer, uint64_t elapsed) {
     unsigned modulus = mode == 0 ? 8192u : mode == 1 ? 65536u : 256u;
     unsigned value = (initial + (unsigned)(increments % modulus)) % modulus;
     if (increments >= modulus - initial) {
+        if (!(g->timer[TCON] & (run << 1))) {
+            uint64_t first_wrap = (modulus - initial) * divider - phase;
+            uint64_t since_wrap = elapsed - first_wrap;
+            if (since_wrap < TIMER_IRQ_DELAY) g->irq_delay[timer] = (uint8_t)(TIMER_IRQ_DELAY - since_wrap);
+        }
         g->timer[TCON] |= (uint8_t)(run << 1);
         if (mode == 2) value = *high + (unsigned)((increments - (modulus - initial)) % (modulus - *high));
     }
@@ -103,16 +126,31 @@ static void advance_timer(n76e003_io_t *g, unsigned timer, uint64_t elapsed) {
 }
 
 static void prepare_sfr(void *ptr, const emu_bus_t *bus, uint32_t core) {
-    (void)bus;
-    (void)core;
-    ((n76e003_io_t *)ptr)->deferred = 1;
+    n76e003_io_t *g = ptr;
+    for (unsigned timer = 0; timer < 2; ++timer) {
+        int ready = (g->timer[TCON] & (0x20u << (timer * 2))) && !g->irq_delay[timer];
+        bus->interrupt(bus->context, core, 2 + timer * 2, ready);
+    }
+    g->deferred = 1;
 }
 
 static void advance_sfr(void *ptr, uint64_t elapsed) {
     n76e003_io_t *g = ptr;
-    advance_timer(g, 0, elapsed);
-    advance_timer(g, 1, elapsed);
-    if (g->pending_index) write_timer(g, g->pending_index - 1, g->pending_value);
+    if (elapsed && g->pending_index == TCON + 1) {
+        // Stops and software flag writes take effect one clock before the
+        // instruction boundary. A newly started timer counts from the boundary.
+        advance_timer(g, 0, elapsed - 1);
+        advance_timer(g, 1, elapsed - 1);
+        uint8_t start = (g->pending_value & ~g->timer[TCON]) & 0x50;
+        write_timer(g, TCON, g->pending_value & ~start);
+        advance_timer(g, 0, 1);
+        advance_timer(g, 1, 1);
+        write_timer(g, TCON, g->timer[TCON] | start);
+    } else {
+        advance_timer(g, 0, elapsed);
+        advance_timer(g, 1, elapsed);
+        if (g->pending_index) write_timer(g, g->pending_index - 1, g->pending_value);
+    }
     g->pending_index = g->deferred = 0;
 }
 
@@ -121,6 +159,12 @@ static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uin
     if (width != 1 || access == EMU_FETCH) return EMU_UNSUPPORTED;
     n76e003_io_t *g = ptr;
     unsigned offset = (unsigned)(address - EMU_N76E003_DATA_BASE);
+    if (offset == EMU_MCS51_TIMER_IRQ_ACK_OFFSET) {
+        if (access != EMU_WRITE || (*value != 0x20 && *value != 0x80)) return EMU_UNSUPPORTED;
+        // Acknowledge only the accepted source. A timer may wrap during entry.
+        write_timer(g, TCON, g->timer[TCON] & ~(uint8_t)*value);
+        return EMU_OK;
+    }
     unsigned sfr = 0x80 | (offset & 0x7f);
     if ((sfr & 15u) == 0 && sfr <= 0xb0) {
         unsigned port = (sfr - 0x80) >> 4;
@@ -199,6 +243,7 @@ emu_machine_t *emu_n76e003_create(const void *image, size_t size, uint32_t clock
         emu_machine_map_ram(m, EMU_N76E003_DATA_BASE, 256, 1) != EMU_OK ||
         emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET, 128, &io_ops, &d->io) != EMU_OK ||
         emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_PORT_LATCH_OFFSET, 128, &io_ops, &d->io) != EMU_OK ||
+        emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_TIMER_IRQ_ACK_OFFSET, 1, &io_ops, &d->io) != EMU_OK ||
         emu_machine_map_ram(m, EMU_N76E003_DATA_BASE + EMU_MCS51_XDATA_OFFSET, XRAM_SIZE, 1) != EMU_OK ||
         emu_machine_add_cpu(m, emu_mcs51_backend(), &cfg, 0, &core) != EMU_OK) {
         emu_machine_destroy(m);

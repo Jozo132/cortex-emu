@@ -94,13 +94,17 @@ static void timer0_interrupt(void) {
     assert(profiler);
     emu_wcet_attach(m, profiler);
     for (unsigned i = 0; i < 9; ++i) assert(step(m).outcome == EMU_INSN);
+    uint64_t value;
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 8, 1, &value) == EMU_OK);
+    assert((value & 0x20) != 0); // TF0 is visible before the interrupt request reaches the core.
+    assert(step(m).outcome == EMU_INSN);
+    assert(step(m).outcome == EMU_INSN);
     emu_execution_event_t event = step(m);
     assert(event.outcome == EMU_INTERRUPT && event.cycles == 4 && event.exception == 2 && event.next_address == 0x0b && reg(m, 2) == 9);
     step(m);
     step(m);
     event = step(m);
     assert(event.insn_class == EMU_INSN_EXCEPTION_RETURN && event.cycles == 5 && event.next_address == 0x31 && reg(m, 2) == 7);
-    uint64_t value;
     assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + 0x23, 1, &value) == EMU_OK && value == 1);
     assert(emu_wcet_routine_count(profiler) == 1);
     emu_wcet_attach(m, NULL);

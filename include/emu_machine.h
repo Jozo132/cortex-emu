@@ -238,6 +238,7 @@ const emu_cpu_backend_t *emu_xtensa_backend(void);
 #define EMU_MCS51_MODEL_N76E003 0u
 #define EMU_MCS51_SFR_OFFSET 0x100u
 #define EMU_MCS51_PORT_LATCH_OFFSET 0x200u
+#define EMU_MCS51_TIMER_IRQ_ACK_OFFSET 0x280u
 #define EMU_MCS51_XDATA_OFFSET 0x10000u
 #define EMU_N76E003_DATA_BASE 0x10000u
 const emu_cpu_backend_t *emu_mcs51_backend(void);
