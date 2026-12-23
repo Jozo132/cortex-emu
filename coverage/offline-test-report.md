@@ -191,3 +191,16 @@ Single/Dual-Core Xtensa LX6 (Windowed ABI, 64 ARs, FPU, MAC16, S32C1I)
 
 <a id="esp32-wasm"></a>
 **WASM.** LX6 execution, boot, peripheral and multicore cases. [esp32.test.cjs](../tests/esp32.test.cjs)
+
+## mcs51
+
+Core suite: [test_mcs51.c](../tests/test_mcs51.c).
+
+<a id="n76e003"></a>
+### N76E003AT20
+
+<a id="n76e003-native-c"></a>
+**Native C.** Opcode metadata, CPU and register behavior, GPIO, Timer 0/1 and interrupt delivery. [test_mcs51.c](../tests/test_mcs51.c)
+
+<a id="n76e003-wasm"></a>
+**WASM.** Native opcode metadata, interrupt WCET and annotated response-time analysis. [wcet.test.cjs](../tests/wcet.test.cjs)

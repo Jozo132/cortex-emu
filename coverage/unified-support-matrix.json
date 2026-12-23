@@ -35,6 +35,17 @@
       "independentConformance": "unit-verified (xtensa-lx106-elf-gcc, xtensa-esp32-elf-gcc, qemu-system-xtensa not provisioned locally)",
       "timingCalibration": "datasheet-estimated",
       "nativeAndWasmParity": "verified"
+    },
+    {
+      "id": "mcs51",
+      "offlineSuite": "tests/test_mcs51.c",
+      "backend": "src/backend_mcs51.c",
+      "instructionInventory": "coverage/n76e003-matrix.json",
+      "instructionEntries": 255,
+      "implementation": "implemented",
+      "independentConformance": "N76E003 single-step comparison and opcode timing measurements",
+      "timingCalibration": "N76E003 instruction and internal Timer 0/1 silicon measurements",
+      "nativeAndWasmParity": "tested-in-scope"
     }
   ],
   "devices": [
@@ -553,6 +564,40 @@
       "peripheralStatus": "implemented",
       "timingCalibration": "datasheet-estimated",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
+      "id": "n76e003",
+      "name": "N76E003AT20",
+      "architecture": "mcs51",
+      "core": "8051 (1T)",
+      "cpuInventory": {
+        "unit": "opcode encodings",
+        "ready": 255
+      },
+      "peripheralInventory": {
+        "total": 16,
+        "verified": 0,
+        "implemented": 1,
+        "partial": 2,
+        "unimplemented": 13,
+        "ready": 1
+      },
+      "offlineTests": {
+        "native-c": {
+          "suite": "tests/test_mcs51.c",
+          "scope": "Opcode metadata, CPU and register behavior, GPIO, Timer 0/1 and interrupt delivery",
+          "label": "Device cases"
+        },
+        "wasm": {
+          "suite": "tests/wcet.test.cjs",
+          "scope": "Native opcode metadata, interrupt WCET and annotated response-time analysis",
+          "label": "Device cases"
+        }
+      },
+      "inventory": "coverage/n76e003-matrix.json",
+      "peripheralStatus": "partial",
+      "siliconEvidence": "coverage/n76e003-timing.json",
+      "timingCalibration": "partial-silicon-calibration"
     },
     {
       "id": "rp2350-rv",

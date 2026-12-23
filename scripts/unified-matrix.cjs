@@ -64,6 +64,7 @@ function buildUnifiedMatrix() {
     const esp32c3 = readJson('esp32c3-matrix.json');
     const esp8266 = readJson('esp8266-matrix.json');
     const esp32 = readJson('esp32-matrix.json');
+    const n76e003 = readJson('n76e003-matrix.json');
     const cortexCalibration = new Set(['stm32c011', 'stm32f103c8', 'mm32f0010']);
 
     const riscvExtensionList = Object.values(riscvInsns.extensions || {});
@@ -120,6 +121,17 @@ function buildUnifiedMatrix() {
                 timingCalibration: 'datasheet-estimated',
                 nativeAndWasmParity: 'verified',
             },
+            {
+                id: 'mcs51',
+                offlineSuite: 'tests/test_mcs51.c',
+                backend: 'src/backend_mcs51.c',
+                instructionInventory: 'coverage/n76e003-matrix.json',
+                instructionEntries: n76e003.opcodeEncodings,
+                implementation: 'implemented',
+                independentConformance: 'N76E003 single-step comparison and opcode timing measurements',
+                timingCalibration: 'N76E003 instruction and internal Timer 0/1 silicon measurements',
+                nativeAndWasmParity: 'tested-in-scope',
+            },
         ],
         devices: [
             ...cortexMcu.mcus.map((m) => ({
@@ -143,6 +155,22 @@ function buildUnifiedMatrix() {
                     cortexCalibration.has(m.id) ? 'silicon-calibrated-recorded' : 'datasheet-estimated',
                 sdkCompatibility: 'standalone-c-arm-none-eabi-gcc-verified',
             })),
+            {
+                id: 'n76e003',
+                name: 'N76E003AT20',
+                architecture: 'mcs51',
+                core: '8051 (1T)',
+                cpuInventory: {unit: 'opcode encodings', ready: n76e003.opcodeEncodings},
+                ...deviceInventories(n76e003),
+                offlineTests: {
+                    'native-c': deviceCases('tests/test_mcs51.c', 'Opcode metadata, CPU and register behavior, GPIO, Timer 0/1 and interrupt delivery'),
+                    wasm: deviceCases('tests/wcet.test.cjs', 'Native opcode metadata, interrupt WCET and annotated response-time analysis'),
+                },
+                inventory: 'coverage/n76e003-matrix.json',
+                peripheralStatus: 'partial',
+                siliconEvidence: 'coverage/n76e003-timing.json',
+                timingCalibration: 'partial-silicon-calibration',
+            },
             {
                 id: 'rp2350-rv',
                 name: 'RP2350 (Hazard3)',

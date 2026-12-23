@@ -1,0 +1,26 @@
+{
+  "device": "N76E003AT20",
+  "architecture": "mcs51",
+  "core": "8051 (1T)",
+  "opcodeEncodings": 255,
+  "reservedOpcode": "0xa5",
+  "memory": ["APROM", "DATA", "IDATA", "XDATA"],
+  "peripherals": [
+    { "id": "GPIO", "status": "implemented", "scope": "Digital GPIO configuration, latch and pin reads" },
+    { "id": "TIMER0", "status": "partial", "scope": "Internal-clock modes 0–2 and overflow interrupt" },
+    { "id": "TIMER1", "status": "partial", "scope": "Internal-clock modes 0–2 and overflow interrupt" },
+    { "id": "TIMER2", "status": "unimplemented" },
+    { "id": "TIMER3", "status": "unimplemented" },
+    { "id": "INPUT_CAPTURE", "status": "unimplemented" },
+    { "id": "EXT_PIN_IRQ", "status": "unimplemented" },
+    { "id": "PWM", "status": "unimplemented" },
+    { "id": "ADC", "status": "unimplemented" },
+    { "id": "SPI", "status": "unimplemented" },
+    { "id": "I2C", "status": "unimplemented" },
+    { "id": "UART0", "status": "unimplemented" },
+    { "id": "UART1", "status": "unimplemented" },
+    { "id": "WKT", "status": "unimplemented" },
+    { "id": "WDT", "status": "unimplemented" },
+    { "id": "BOD", "status": "unimplemented" }
+  ]
+}

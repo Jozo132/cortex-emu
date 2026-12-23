@@ -1,8 +1,10 @@
 # Cortex-emu
 
-Cortex-emu runs compiled ARM Cortex-M firmware on a development machine or in a browser. Use it to test a firmware patch before flashing a board: load the baseline and candidate images into separate emulator instances, apply the same inputs, and compare the results your application cares about.
+Cortex-emu runs compiled ARM Cortex-M, RISC-V, Xtensa, and MCS-51 firmware on a development machine or in a browser. Use it to test a firmware patch before flashing a board. Load the baseline and candidate images into separate emulator instances, apply the same inputs, and compare the results your application cares about.
 
 The emulator is a portable C99 library with a native C API and a WebAssembly build for Node.js and the browser. Device profiles supply the memory map and peripheral behavior. The companion [Cortex-probe](https://github.com/Jozo132/cortex-probe) project measures real MCUs and supplies hardware fixtures for checking those models.
+
+The N76E003AT20 profile supports 8051 execution, on-chip memory, digital GPIO, and internal-clock Timer 0/1 modes 0–2. The WCET tool accepts APROM binaries through `--mcu n76e003` and uses annotated tasks for conditional response-time analysis. The silicon timing record covers opcode timing and the modeled Timer 0/1 interrupt cases. [N76E003AT20 timing record](coverage/n76e003-timing.json)
 
 ## What can it catch?
 
@@ -76,7 +78,7 @@ For a regression test, give the firmware an observable result: a completion word
 
 <!-- unified-support:start -->
 
-[Unified support matrix](coverage/unified-support-matrix.json) · 3 architectures and 18 device profiles
+[Unified support matrix](coverage/unified-support-matrix.json) · 4 architectures and 19 device profiles
 
 Fractions count applicable inventory entries marked `implemented` or `verified`. Peripheral gaps count partial or unimplemented entries, including virtual interfaces with limited coverage. RISC-V CPU features count configured extensions. Xtensa CPU features count applicable instruction groups.
 
@@ -96,6 +98,7 @@ Fractions count applicable inventory entries marked `implemented` or `verified`.
 | [Air105 (MH1903S)](coverage/mcu-matrix.json) | cortex-m | M4 | 5/7 | 4/31 | 0/22 | 27 | [Device cases](coverage/offline-test-report.md#air105-native-c) | — | — | datasheet-estimated |
 | [STM32N657X0](coverage/mcu-matrix.json) | cortex-m | M55 | 4/8 | 8/28 | 0/10 | 20 | [Device cases](coverage/offline-test-report.md#stm32n657x0-native-c) | — | — | datasheet-estimated |
 | [Renesas RA8M1 (R7FA8M1AF)](coverage/mcu-matrix.json) | cortex-m | M85 | 4/9 | 4/29 | 0/11 | 25 | [Device cases](coverage/offline-test-report.md#ra8m1-native-c) | — | — | datasheet-estimated |
+| [N76E003AT20](coverage/n76e003-matrix.json) | mcs51 | 8051 (1T) | [255 opcode encodings](coverage/n76e003-matrix.json) | 1/16 | — | 15 | [Device cases](coverage/offline-test-report.md#n76e003-native-c) | [Device cases](coverage/offline-test-report.md#n76e003-wasm) | [Recorded cases](coverage/n76e003-timing.json) | partial-silicon-calibration |
 | [RP2350 (Hazard3)](coverage/riscv-instructions.json) | riscv32 | Hazard3 | [18 configured extensions](coverage/riscv-instructions.json) | — | — | — | [Core cases](coverage/offline-test-report.md#rp2350-rv-native-c) | [Device cases](coverage/offline-test-report.md#rp2350-rv-wasm) | — | datasheet-estimated |
 | [WCH CH32V003](coverage/ch32v003-matrix.json) | riscv32 | QingKe V2A | [5 configured extensions](coverage/riscv-instructions.json) | 21/21 | 44/97 | 0 | [Device cases](coverage/offline-test-report.md#ch32v003-native-c) | [Device cases](coverage/offline-test-report.md#ch32v003-wasm) | [Partial comparison](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) | datasheet-estimated |
 | [WCH CH32V307VCT6](coverage/ch32v307-matrix.json) | riscv32 | QingKe V4F | [9 configured extensions](coverage/riscv-instructions.json) | 15/25 | — | 10 | [Device cases](coverage/offline-test-report.md#ch32v307vct6-native-c) | [Device cases](coverage/offline-test-report.md#ch32v307vct6-wasm) | — | datasheet-estimated |
