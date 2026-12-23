@@ -49,6 +49,9 @@ typedef struct {
     n76e003_uart_t uart[2];
     uint64_t timer1_overflows;
     uint8_t pcon, uart0_swap;
+    uint32_t wdt_phase;
+    uint16_t wdt_counter;
+    uint8_t wdt_control;
 } n76e003_io_t;
 
 // Device snapshots taken before the peripheral expansion used this layout.
@@ -106,6 +109,9 @@ static void reset_io(void *ptr) {
     g->pcon = 0x10;
     g->uart0_swap = 0;
     g->timer1_overflows = 0;
+    g->wdt_control = 7;
+    g->wdt_counter = 0;
+    g->wdt_phase = 0;
 }
 
 static uint8_t port_mask(unsigned port) { return port >= 2 ? 1 : 0xff; }
@@ -616,14 +622,16 @@ static emu_result_t adc_access(n76e003_io_t *g, unsigned sfr, emu_access_t acces
     return EMU_OK;
 }
 
+static uint64_t lirc_ticks(uint64_t elapsed, uint32_t sysclk, uint32_t *remainder) {
+    uint64_t fraction = elapsed % sysclk * 10000 + *remainder;
+    *remainder = (uint32_t)(fraction % sysclk);
+    return elapsed / sysclk * 10000 + fraction / sysclk;
+}
+
 static void advance_wkt(n76e003_io_t *g, uint64_t elapsed) {
     static const uint16_t divisors[] = {1, 4, 16, 64, 256, 512, 1024, 2048};
     if (!(g->wkt_control & 8)) return;
-    // Keep fractional LIRC ticks across instruction boundaries.
-    uint64_t lirc = elapsed / g->sysclk_hz * 10000;
-    uint64_t phase = elapsed % g->sysclk_hz * 10000 + g->wkt_phase;
-    lirc += phase / g->sysclk_hz;
-    g->wkt_phase = (uint32_t)(phase % g->sysclk_hz);
+    uint64_t lirc = lirc_ticks(elapsed, g->sysclk_hz, &g->wkt_phase);
     uint16_t divider = divisors[g->wkt_control & 7];
     lirc += g->wkt_div_phase;
     uint64_t ticks = lirc / divider;
@@ -635,6 +643,32 @@ static void advance_wkt(n76e003_io_t *g, uint64_t elapsed) {
     } else {
         g->wkt_counter += (uint8_t)ticks;
     }
+}
+
+static void advance_wdt(n76e003_io_t *g, uint64_t elapsed) {
+    if (!(g->wdt_control & 0x80)) return;
+    unsigned selection = g->wdt_control & 7;
+    unsigned period = 64u << (selection ? selection + 1 : 0);
+    uint64_t ticks = lirc_ticks(elapsed, g->sysclk_hz, &g->wdt_phase);
+    if (ticks) g->wdt_control &= (uint8_t)~0x40u;
+    if (ticks >= period - g->wdt_counter) g->wdt_control |= 0x20;
+    g->wdt_counter = (uint16_t)((ticks % period + g->wdt_counter) % period);
+}
+
+static emu_result_t wdt_access(n76e003_io_t *g, emu_access_t access, uint64_t *value) {
+    if (access != EMU_WRITE) {
+        *value = g->wdt_control;
+    } else {
+        uint8_t old = g->wdt_control;
+        uint8_t next = (uint8_t)*value;
+        if (((old ^ next) & 0x87u) || (next & 0x40u)) {
+            g->wdt_counter = 0;
+            g->wdt_phase = 0;
+        }
+        g->wdt_control = (next & 0xd7u) | (old & next & 0x28u);
+        if (!(next & 0x80u)) g->wdt_control &= (uint8_t)~0x40u;
+    }
+    return EMU_OK;
 }
 
 static emu_result_t wkt_access(n76e003_io_t *g, unsigned sfr, emu_access_t access, uint64_t *value) {
@@ -667,6 +701,7 @@ static void prepare_sfr(void *ptr, const emu_bus_t *bus, uint32_t core) {
     bus->interrupt(bus->context, core, 8, g->pin_irq[3] && !g->pin_delay);
     bus->interrupt(bus->context, core, 6, (g->t2con & 0x80) && !g->t2irq);
     bus->interrupt(bus->context, core, 10, (g->spi.status & 0xb0u) != 0);
+    bus->interrupt(bus->context, core, 11, (g->wdt_control & 0x20u) != 0);
     bus->interrupt(bus->context, core, 12, (g->adc.control[0] & 0x80u) != 0);
     bus->interrupt(bus->context, core, 13, (g->capcon[0] & 7) != 0);
     bus->interrupt(bus->context, core, 16, (g->uart[1].control & 3u) != 0);
@@ -713,6 +748,7 @@ static void advance_sfr(void *ptr, uint64_t elapsed) {
         }
         advance_adc(g, elapsed);
         advance_wkt(g, elapsed);
+        advance_wdt(g, elapsed);
         n76e003_spi_advance(&g->spi, elapsed, levels(g, 0), levels(g, 1));
     }
     g->pending_index = g->deferred = 0;
@@ -831,6 +867,7 @@ static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uin
     }
     if (sfr >= 0x88 && sfr <= 0x8e && offset < EMU_MCS51_SFR_OFFSET + 128) return timer_access(g, sfr - 0x88, access, value, 0xff);
     if (sfr == 0x86 || sfr == 0x8f) return wkt_access(g, sfr, access, value);
+    if (sfr == 0xaa) return wdt_access(g, access, value);
     if (sfr == 0x87 || sfr == 0xa2) {
         uint8_t *reg = sfr == 0x87 ? &g->pcon : &g->uart0_swap;
         if (access != EMU_WRITE)
@@ -900,6 +937,12 @@ static emu_result_t io_restore(void *ptr, const void *data, size_t size) {
         return EMU_OK;
     }
     n76e003_io_t *g = ptr;
+    size_t before_wdt = offsetof(n76e003_io_t, wdt_phase);
+    if (size == (before_wdt + 7u) / 8u * 8u) {
+        reset_io(g);
+        memcpy(g, data, before_wdt);
+        return EMU_OK;
+    }
     size_t before_uart = offsetof(n76e003_io_t, uart);
     if (size == (before_uart + 3u) / 4u * 4u) {
         reset_io(g);

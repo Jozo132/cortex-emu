@@ -163,7 +163,7 @@ function buildUnifiedMatrix() {
                 cpuInventory: {unit: 'opcode encodings', ready: n76e003.opcodeEncodings},
                 ...deviceInventories(n76e003),
                 offlineTests: {
-                    'native-c': deviceCases('tests/test_mcs51.c', 'Opcode metadata, CPU and register behavior, GPIO, Timer 0/1/3, IC6 capture, PWM2, ADC, SPI, asynchronous UART, wake-up timer and interrupt delivery'),
+                    'native-c': deviceCases('tests/test_mcs51.c', 'Opcode metadata, CPU and register behavior, GPIO, Timer 0/1/3, IC6 capture, PWM2, ADC, SPI, asynchronous UART, wake-up timer, watchdog and interrupt delivery'),
                     wasm: deviceCases('tests/wcet.test.cjs', 'Native opcode metadata, interrupt WCET and annotated response-time analysis'),
                 },
                 inventory: 'coverage/n76e003-matrix.json',

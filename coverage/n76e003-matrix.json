@@ -21,7 +21,7 @@
     { "id": "UART0", "status": "partial", "scope": "Asynchronous modes 1–3, Timer 1/3 and fixed baud, pin exchange, interrupt, framing error and address filtering. Silicon qualification covers transmit. Mode 0 and receiver timing remain pending." },
     { "id": "UART1", "status": "partial", "scope": "Asynchronous modes 1–3, Timer 3 and fixed baud, interrupt, framing error and address filtering. Silicon qualification covers transmit completion and interrupt, with the physical line shared by ICP/OCD. Mode 0 and receiver timing remain pending." },
     { "id": "WKT", "status": "partial", "scope": "Run-mode auto-reload, all eight dividers and an interrupt at nominal 10 kHz LIRC. Idle and power-down wake are pending." },
-    { "id": "WDT", "status": "unimplemented" },
+    { "id": "WDT", "status": "partial", "scope": "Timed access, all eight prescalers, counter clear, timeout flag and interrupt in CONFIG4 general-purpose mode. Reset-mode watchdog and low-power behavior are pending." },
     { "id": "BOD", "status": "unimplemented" }
   ]
 }
