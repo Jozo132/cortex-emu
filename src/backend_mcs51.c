@@ -112,10 +112,12 @@ static void write_direct(mcs51_t *cpu, uint8_t address, uint8_t value) {
             }
             break;
         case 0xa2:
-            if ((cpu->state.auxr1 ^ value) & 0xfeu)
+            if (value & ~5u)
                 cpu->fault = EMU_UNSUPPORTED;
-            else
+            else {
+                if ((cpu->state.auxr1 ^ value) & 4u) write_byte(cpu, sfr_address(cpu, address, false), value & 4);
                 cpu->state.auxr1 = value;
+            }
             break;
         case 0xa8:
         case 0xb7:
@@ -208,11 +210,20 @@ static bool supported_direct(uint8_t address) {
         case 0x82:
         case 0x83:
         case 0x86:
+        case 0x87:
         case 0x8f:
         case 0x91:
         case 0xa2:
         case 0x9b:
         case 0x9c:
+        case 0x98:
+        case 0x99:
+        case 0x9a:
+        case 0xa9:
+        case 0xb9:
+        case 0xba:
+        case 0xbb:
+        case 0xf8:
         case 0xef:
         case 0xf7:
         case 0xfe:

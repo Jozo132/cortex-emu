@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "emu_machine_internal.h"
 #include "n76e003_spi.h"
+#include "n76e003_uart.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -45,6 +46,9 @@ typedef struct {
     uint32_t wkt_phase;
     uint16_t wkt_div_phase;
     uint8_t wkt_control, wkt_reload, wkt_counter;
+    n76e003_uart_t uart[2];
+    uint64_t timer1_overflows;
+    uint8_t pcon, uart0_swap;
 } n76e003_io_t;
 
 // Device snapshots taken before the peripheral expansion used this layout.
@@ -97,6 +101,11 @@ static void reset_io(void *ptr) {
     g->adc.result = g->adc.threshold = g->adc.delay = g->adc.clocks = g->adc.warmup = 0;
     memset(&g->pwm, 0, sizeof(g->pwm));
     g->wkt_phase = g->wkt_div_phase = g->wkt_control = g->wkt_reload = g->wkt_counter = 0;
+    memset(g->uart, 0, sizeof(g->uart));
+    g->uart[0].last_rx = g->uart[1].last_rx = 1;
+    g->pcon = 0x10;
+    g->uart0_swap = 0;
+    g->timer1_overflows = 0;
 }
 
 static uint8_t port_mask(unsigned port) { return port >= 2 ? 1 : 0xff; }
@@ -105,18 +114,22 @@ static unsigned pwm_period_ticks(const n76e003_io_t *g) {
     return (g->pwm.mode & 0x10) && g->pwm.active_period ? 2u * g->pwm.active_period : g->pwm.active_period + 1u;
 }
 
+static unsigned pwm2_level(const n76e003_io_t *g) {
+    unsigned period = pwm_period_ticks(g);
+    unsigned duty = g->pwm.active_duty < period ? g->pwm.active_duty : period;
+    int high = g->pwm.phase < duty || ((g->pwm.mode & 0x10) && g->pwm.phase >= period - duty);
+    return (high && g->pwm.run) != (g->pwm.invert != 0);
+}
+
 static uint8_t output_latch(const n76e003_io_t *g, unsigned port) {
     uint8_t latch = g->latch[port];
     if (port == 0) {
         uint8_t routed = (g->p2s & 4 ? 0x20 : 0) | (g->p2s & 8 ? 1 : 0);
         latch = (latch & ~routed) | (g->timer_output & routed);
     }
-    if (port == 0 && g->pwm.route) {
-        unsigned period = pwm_period_ticks(g);
-        unsigned duty = g->pwm.active_duty < period ? g->pwm.active_duty : period;
-        int high = g->pwm.phase < duty || ((g->pwm.mode & 0x10) && g->pwm.phase >= period - duty);
-        latch = (latch & ~0x20u) | (((high && g->pwm.run) != (g->pwm.invert != 0)) ? 0x20u : 0);
-    }
+    if (port == 0 && g->pwm.route) latch = (latch & ~0x20u) | (pwm2_level(g) << 5);
+    if (port < 2 && g->uart[port].tx_remaining && !(g->uart[port].tx_frame & 1))
+        latch &= (uint8_t)~(port == 0 && g->uart0_swap ? 0x80u : 0x40u);
     return n76e003_spi_output(&g->spi, port, latch);
 }
 
@@ -208,11 +221,13 @@ static void count_timer(n76e003_io_t *g, unsigned timer, uint64_t increments, ui
     if (increments >= modulus - initial) {
         unsigned reload = mode == 2 ? *high : 0;
         uint64_t after = increments - (modulus - initial);
+        uint64_t wraps = 1 + after / (modulus - reload);
+        if (timer) g->timer1_overflows += wraps;
         // In Timer 0 split mode, standalone Timer 1 still counts but TH0
         // owns TF1 and the T1 toggle output.
         if (!timer || (g->timer[TMOD] & 3) != 3) {
             uint64_t since_wrap = elapsed - ((modulus - initial) * divider - phase);
-            raise_timer_flag(g, timer, since_wrap, 1 + after / (modulus - reload));
+            raise_timer_flag(g, timer, since_wrap, wraps);
         }
         value = reload + (unsigned)(after % (modulus - reload));
     }
@@ -428,10 +443,10 @@ static void advance_capture(n76e003_io_t *g, uint64_t elapsed) {
     if (stopping) g->t2con &= (uint8_t)~4u;
 }
 
-static void advance_timer3(n76e003_io_t *g, uint64_t elapsed) {
+static uint64_t advance_timer3(n76e003_io_t *g, uint64_t elapsed) {
     unsigned delay = g->t3irq;
     g->t3irq = elapsed < delay ? (uint8_t)(delay - elapsed) : 0;
-    if (!(g->t3con & 8u)) return;
+    if (!(g->t3con & 8u)) return 0;
     if (g->t3start && elapsed) elapsed = 1;
     g->t3start = 0;
     unsigned divisor = 1u << (g->t3con & 7u);
@@ -447,9 +462,11 @@ static void advance_timer3(n76e003_io_t *g, uint64_t elapsed) {
         }
         g->t3con |= 0x10;
         g->timer3 = (uint16_t)(g->reload3 + (increments - distance) % (65536u - g->reload3));
+        return 1 + (increments - distance) / (65536u - g->reload3);
     } else {
         g->timer3 = (uint16_t)(g->timer3 + increments);
     }
+    return 0;
 }
 
 static void pwm_load(n76e003_io_t *g) {
@@ -537,13 +554,13 @@ static void advance_adc(n76e003_io_t *g, uint64_t elapsed) {
 
     unsigned source = (g->adc.control[0] >> 4) & 3u;
     unsigned trigger = (g->adc.control[1] >> 2) & 3u;
-    unsigned pin = source == 1 ? (levels(g, 0) >> 5) & 1u : g->adc.control[1] & 0x40 ? (levels(g, 1) >> 3) & 1u : (levels(g, 0) >> 4) & 1u;
+    unsigned pin = source == 1 ? pwm2_level(g) : g->adc.control[1] & 0x40 ? (levels(g, 1) >> 3) & 1u : (levels(g, 0) >> 4) & 1u;
     if ((g->adc.control[1] & 2) && pin != g->adc.trigger_state && trigger == pin) adc_start(g, 2u * g->adc.delay);
     g->adc.trigger_state = (uint8_t)pin;
 }
 
 static emu_result_t adc_access(n76e003_io_t *g, unsigned sfr, emu_access_t access, uint64_t *value) {
-    uint8_t data = (uint8_t)*value;
+    uint8_t data = access == EMU_WRITE ? (uint8_t)*value : 0;
     if (sfr == 0xc2 || sfr == 0xc3) {
         if (access == EMU_WRITE) return EMU_UNSUPPORTED;
         *value = sfr == 0xc2 ? g->adc.result & 15u : g->adc.result >> 4;
@@ -646,11 +663,13 @@ static void prepare_sfr(void *ptr, const emu_bus_t *bus, uint32_t core) {
     }
     bus->interrupt(bus->context, core, 1, (g->timer[TCON] & 2) && !g->ext_delay[0]);
     bus->interrupt(bus->context, core, 3, (g->timer[TCON] & 8) && !g->ext_delay[1]);
+    bus->interrupt(bus->context, core, 5, (g->uart[0].control & 3u) != 0);
     bus->interrupt(bus->context, core, 8, g->pin_irq[3] && !g->pin_delay);
     bus->interrupt(bus->context, core, 6, (g->t2con & 0x80) && !g->t2irq);
     bus->interrupt(bus->context, core, 10, (g->spi.status & 0xb0u) != 0);
     bus->interrupt(bus->context, core, 12, (g->adc.control[0] & 0x80u) != 0);
     bus->interrupt(bus->context, core, 13, (g->capcon[0] & 7) != 0);
+    bus->interrupt(bus->context, core, 16, (g->uart[1].control & 3u) != 0);
     bus->interrupt(bus->context, core, 17, (g->t3con & 0x10) && !g->t3irq);
     bus->interrupt(bus->context, core, 18, (g->wkt_control & 0x10) != 0);
     g->deferred = 1;
@@ -682,12 +701,22 @@ static void advance_sfr(void *ptr, uint64_t elapsed) {
         sample_timer_inputs(g);
         sample_pin_interrupts(g, elapsed);
         advance_capture(g, elapsed);
-        advance_timer3(g, elapsed);
+        uint64_t timer3_overflows = advance_timer3(g, elapsed);
+        uint8_t port0 = levels(g, 0);
+        for (unsigned i = 0; i < 2; ++i) {
+            unsigned doubled = (i ? g->t3con : g->pcon) & 0x80u;
+            int fixed = (g->uart[i].control >> 6) == 2;
+            uint64_t ticks = fixed ? elapsed : i || (g->t3con & 0x20u) ? timer3_overflows : g->timer1_overflows;
+            unsigned divider = fixed ? (doubled ? 32 : 64) : (i || doubled ? 16 : 32);
+            unsigned pin = i ? 2 : g->uart0_swap ? 6 : 7;
+            n76e003_uart_advance(&g->uart[i], ticks, divider, (port0 >> pin) & 1u);
+        }
         advance_adc(g, elapsed);
         advance_wkt(g, elapsed);
         n76e003_spi_advance(&g->spi, elapsed, levels(g, 0), levels(g, 1));
     }
     g->pending_index = g->deferred = 0;
+    g->timer1_overflows = 0;
 }
 
 static emu_result_t access_word_byte(uint16_t *reg, unsigned shift, emu_access_t access, uint64_t *value) {
@@ -802,6 +831,20 @@ static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uin
     }
     if (sfr >= 0x88 && sfr <= 0x8e && offset < EMU_MCS51_SFR_OFFSET + 128) return timer_access(g, sfr - 0x88, access, value, 0xff);
     if (sfr == 0x86 || sfr == 0x8f) return wkt_access(g, sfr, access, value);
+    if (sfr == 0x87 || sfr == 0xa2) {
+        uint8_t *reg = sfr == 0x87 ? &g->pcon : &g->uart0_swap;
+        if (access != EMU_WRITE)
+            *value = *reg;
+        else {
+            if (sfr == 0x87 && (*value & 3u)) return EMU_UNSUPPORTED;
+            *reg = (uint8_t)*value;
+        }
+        return EMU_OK;
+    }
+    if (sfr == 0x98 || sfr == 0x99 || sfr == 0xa9 || sfr == 0xb9)
+        return n76e003_uart_access(&g->uart[0], sfr, g->pcon & 0x40u, access, value);
+    if (sfr == 0xf8 || sfr == 0x9a || sfr == 0xba || sfr == 0xbb)
+        return n76e003_uart_access(&g->uart[1], sfr, g->t3con & 0x40u, access, value);
     if ((sfr >= 0x92 && sfr <= 0x94) || (sfr >= 0xe4 && sfr <= 0xe7) || (sfr >= 0xc8 && sfr <= 0xcd) || sfr == 0xed || sfr == 0xee ||
         sfr == 0xf1 || sfr == 0xf2)
         return timer2_access(g, sfr, access, value);
@@ -856,8 +899,14 @@ static emu_result_t io_restore(void *ptr, const void *data, size_t size) {
         memcpy(ptr, data, size);
         return EMU_OK;
     }
-    if (size != sizeof(n76e003_legacy_io_t)) return EMU_INVALID;
     n76e003_io_t *g = ptr;
+    size_t before_uart = offsetof(n76e003_io_t, uart);
+    if (size == (before_uart + 3u) / 4u * 4u) {
+        reset_io(g);
+        memcpy(g, data, before_uart);
+        return EMU_OK;
+    }
+    if (size != sizeof(n76e003_legacy_io_t)) return EMU_INVALID;
     n76e003_legacy_io_t old;
     memcpy(&old, data, size);
     reset_io(g);

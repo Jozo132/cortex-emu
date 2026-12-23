@@ -314,6 +314,33 @@ static void decode_opcode_map(void) {
     emu_machine_destroy(m);
 }
 
+static void uart_asynchronous(void) {
+    const uint8_t image[1024] = {0};
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    const uint64_t sfr = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET - 0x80;
+    uint64_t value = 0xbf;
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xb1, 1, &value) == EMU_OK);
+    value = 0x40;
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xb2, 1, &value) == EMU_OK);
+    value = 0x98; // Mode 2, REN and TB8
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0x98, 1, &value) == EMU_OK);
+    value = 0x69;
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0x99, 1, &value) == EMU_OK);
+    unsigned tx = (1u << 10) | (1u << 9) | (0x69u << 1);
+    unsigned rx = (1u << 10) | (1u << 9) | (0x96u << 1);
+    for (unsigned bit = 0; bit < 11; ++bit) {
+        uint8_t levels, outputs;
+        assert(emu_n76e003_get_gpio(m, 0, &levels, &outputs) == EMU_OK);
+        assert(((levels >> 6) & 1u) == ((tx >> bit) & 1u));
+        assert(emu_n76e003_set_gpio_input(m, 0, 0x80, (uint8_t)(((rx >> bit) & 1u) << 7)) == EMU_OK);
+        for (unsigned cycle = 0; cycle < 64; ++cycle) step(m);
+    }
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0x98, 1, &value) == EMU_OK && value == 0x9f);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0x99, 1, &value) == EMU_OK && value == 0x96);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
     core_and_bus();
     gpio_latch_and_unmodeled_peripheral();
@@ -326,6 +353,7 @@ int main(void) {
     spi_master_and_adc();
     timer3_extended_interrupt();
     wake_timer_reload();
+    uart_asynchronous();
     decode_opcode_map();
     return 0;
 }
