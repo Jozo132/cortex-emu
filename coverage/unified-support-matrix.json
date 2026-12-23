@@ -578,14 +578,14 @@
         "total": 16,
         "verified": 0,
         "implemented": 1,
-        "partial": 2,
-        "unimplemented": 13,
+        "partial": 5,
+        "unimplemented": 10,
         "ready": 1
       },
       "offlineTests": {
         "native-c": {
           "suite": "tests/test_mcs51.c",
-          "scope": "Opcode metadata, CPU and register behavior, GPIO, Timer 0/1 and interrupt delivery",
+          "scope": "Opcode metadata, CPU and register behavior, GPIO, Timer 0/1, IC6 capture, PWM2 and interrupt delivery",
           "label": "Device cases"
         },
         "wasm": {

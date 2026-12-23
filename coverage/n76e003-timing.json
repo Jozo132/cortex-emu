@@ -73,6 +73,16 @@
     ],
     "scope": "Two annotated timer ISR tasks with default request delay and an 11-cycle blocking allowance. The test checks the analytical model and verifies that unexercised vectors remain unresolved."
   },
+  "port05Calibration": {
+    "timer0ExternalCountExact": 144,
+    "ic6FlagCasesExact": 144,
+    "ic6TimestampPairsExact": 126,
+    "ic6NoEdgeCases": 18,
+    "pwm2Cases": 128,
+    "pwm2MaximumObservedPollDifferenceCycles": 9,
+    "pwm2IndependentPeriodSamplesAt2MHz": [253, 254],
+    "scope": "Stable GPIO-generated counter and capture edges, CAP0/CAP1 on IC6, and independent steady PWM2 on P0.5. Unqualified asynchronous and live reconfiguration cases have no timing bound."
+  },
   "unqualified": [
     "General worst-case interrupt response bounds and repeated interrupt-control writes",
     "Clock settings, voltage, temperature, and flash residency corners",

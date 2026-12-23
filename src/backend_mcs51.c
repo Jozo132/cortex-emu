@@ -183,7 +183,9 @@ static uint16_t address11(uint16_t next, uint8_t op, uint8_t low) {
 static uint16_t address16(uint8_t high, uint8_t low) { return (uint16_t)(((uint16_t)high << 8) | low); }
 
 static bool supported_direct(uint8_t address) {
-    if (address < 0x80 || is_port(address) || (address >= 0x88 && address <= 0x8e) || (address >= 0xb1 && address <= 0xb4)) return true;
+    if (address < 0x80 || is_port(address) || (address >= 0x88 && address <= 0x8e) || (address >= 0xb1 && address <= 0xb4) ||
+        (address >= 0x92 && address <= 0x94) || (address >= 0xe4 && address <= 0xe7))
+        return true;
     switch (address) {
         case 0x81:
         case 0x82:
@@ -195,8 +197,22 @@ static bool supported_direct(uint8_t address) {
         case 0xad:
         case 0xb7:
         case 0xb8:
+        case 0xc6:
         case 0xc7:
+        case 0xc8:
+        case 0xc9:
+        case 0xcc:
+        case 0xcd:
+        case 0xf1:
         case 0xd0:
+        case 0xd1:
+        case 0xd4:
+        case 0xd6:
+        case 0xd8:
+        case 0xd9:
+        case 0xdc:
+        case 0xde:
+        case 0xdf:
         case 0xe0:
         case 0xf0: return true;
         default: return false;

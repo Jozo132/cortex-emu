@@ -159,6 +159,78 @@ static void timed_access_page_window(void) {
     emu_machine_destroy(m);
 }
 
+static void timer0_external_count(void) {
+    const uint8_t image[] = {
+        0x75, 0x89, 0x0d,                               // Timer 0 mode 1, external count with INT0 gate
+        0x75, 0x8a, 0xfe, 0x75, 0x8c, 0xff, 0xd2, 0x8c, // Start Timer 0
+        0x80, 0xfe,
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 4; ++i) step(m);
+    const uint64_t sfr = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET;
+    uint64_t value;
+    for (unsigned gate = 0; gate < 2; ++gate) {
+        assert(emu_n76e003_set_gpio_input(m, 3, 1, (uint8_t)gate) == EMU_OK);
+        for (unsigned i = 0; i < 2; ++i) {
+            assert(emu_n76e003_set_gpio_input(m, 0, 0x20, 0) == EMU_OK);
+            step(m);
+            step(m); // Holding T0 low must not count twice.
+            assert(emu_n76e003_set_gpio_input(m, 0, 0x20, 0x20) == EMU_OK);
+            step(m);
+        }
+        assert(emu_machine_access(m, 0, EMU_READ, sfr + 0x0a, 1, &value) == EMU_OK && value == (gate ? 0 : 0xfe));
+        assert(emu_machine_access(m, 0, EMU_READ, sfr + 8, 1, &value) == EMU_OK && value == (gate ? 0x30 : 0x10));
+    }
+    emu_machine_destroy(m);
+}
+
+static void capture_ic6_filter(void) {
+    const uint8_t image[] = {
+        0x75, 0xf1, 0x77, // CAP0 and CAP1 both select IC6
+        0x75, 0x93, 0x02, // CAP0 either edge, CAP1 falling
+        0x75, 0x94, 0x10, // Filter CAP0 only
+        0x75, 0x92, 0x30, // Enable both capture channels
+        0xd2, 0xca,       // Run Timer 2
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xfe,
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 5; ++i) step(m);
+    assert(emu_n76e003_set_gpio_input(m, 0, 0x20, 0) == EMU_OK);
+    step(m);
+    const uint64_t sfr = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET;
+    uint64_t value;
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0x12, 1, &value) == EMU_OK && value == 0x32);
+    for (unsigned i = 0; i < 4; ++i) step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0x12, 1, &value) == EMU_OK && value == 0x33);
+    uint64_t cap0, cap1;
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0x64, 1, &cap0) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0x66, 1, &cap1) == EMU_OK);
+    assert(cap0 == cap1 + 4);
+    emu_machine_destroy(m);
+}
+
+static void pwm2_alternate_output(void) {
+    const uint8_t image[] = {
+        0x75, 0xb1, 0xdf, 0x75, 0xb2, 0x20,                               // Push-pull P0.5
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x91, 1, 0x75, 0xc6, 4, // Page 1 PIOCON1 selects PWM2 on P0.5
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x91, 0, 0x75, 0xd9, 15, 0x75, 0xdc, 8, 0x75, 0xd8, 0xc0, 0x80, 0xfe,
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 12; ++i) step(m);
+    unsigned high = 0;
+    for (unsigned i = 0; i < 16; ++i) {
+        uint8_t level, strong;
+        assert(emu_n76e003_get_gpio(m, 0, &level, &strong) == EMU_OK && (strong & 0x20));
+        high += (level & 0x20) != 0;
+        step(m);
+    }
+    assert(high == 8);
+    emu_machine_destroy(m);
+}
+
 static void decode_opcode_map(void) {
     uint8_t image[1024] = {0};
     for (unsigned op = 0; op < 256; ++op) image[op * 4] = (uint8_t)op;
@@ -181,6 +253,9 @@ int main(void) {
     timer0_interrupt();
     timer_control_preserves_concurrent_overflow();
     timed_access_page_window();
+    timer0_external_count();
+    capture_ic6_filter();
+    pwm2_alternate_output();
     decode_opcode_map();
     return 0;
 }

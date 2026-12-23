@@ -200,7 +200,7 @@ Core suite: [test_mcs51.c](../tests/test_mcs51.c).
 ### N76E003AT20
 
 <a id="n76e003-native-c"></a>
-**Native C.** Opcode metadata, CPU and register behavior, GPIO, Timer 0/1 and interrupt delivery. [test_mcs51.c](../tests/test_mcs51.c)
+**Native C.** Opcode metadata, CPU and register behavior, GPIO, Timer 0/1, IC6 capture, PWM2 and interrupt delivery. [test_mcs51.c](../tests/test_mcs51.c)
 
 <a id="n76e003-wasm"></a>
 **WASM.** Native opcode metadata, interrupt WCET and annotated response-time analysis. [wcet.test.cjs](../tests/wcet.test.cjs)
