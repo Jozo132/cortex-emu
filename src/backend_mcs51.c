@@ -11,6 +11,7 @@ typedef struct {
     uint8_t acc, b, sp, psw, auxr1, sfr_page;
     uint8_t ie, ip, iph, irq_depth, irq_levels[4], irq_sources[4];
     uint8_t ta_key_window, ta_write_window;
+    uint8_t eie[2], eip[2], eiph[2];
     bool defer_irq, faulted;
 } mcs51_state_t;
 
@@ -18,7 +19,7 @@ typedef struct {
     const emu_bus_t *bus;
     uint64_t code, data;
     uint32_t core;
-    uint8_t irq_inputs;
+    uint32_t irq_inputs;
     bool ta_key_ready, ta_write_ready;
     emu_result_t fault;
     uint16_t mem_ops;
@@ -77,6 +78,12 @@ static uint8_t read_direct(mcs51_t *cpu, uint8_t address, bool rmw) {
         case 0x83: return (uint8_t)(*dptr(cpu) >> 8);
         case 0x91: return cpu->state.sfr_page;
         case 0xa2: return cpu->state.auxr1;
+        case 0x9b:
+        case 0x9c: return cpu->state.eie[address - 0x9b];
+        case 0xef: return cpu->state.eip[0];
+        case 0xf7: return cpu->state.eiph[0];
+        case 0xfe: return cpu->state.eip[1];
+        case 0xff: return cpu->state.eiph[1];
         case 0xa8: return cpu->state.ie;
         case 0xb7: return cpu->state.iph;
         case 0xb8: return cpu->state.ip;
@@ -113,18 +120,28 @@ static void write_direct(mcs51_t *cpu, uint8_t address, uint8_t value) {
         case 0xa8:
         case 0xb7:
         case 0xb8:
-            // Only the two modeled timer interrupt sources may be enabled or reprioritized.
-            if (value & (address == 0xa8 ? ~0x8au : ~0x0au))
-                cpu->fault = EMU_UNSUPPORTED;
-            else {
-                if (address == 0xa8)
-                    cpu->state.ie = value;
-                else if (address == 0xb7)
-                    cpu->state.iph = value;
-                else
-                    cpu->state.ip = value;
-                cpu->state.defer_irq = true;
-            }
+            if (address == 0xa8)
+                cpu->state.ie = value;
+            else if (address == 0xb7)
+                cpu->state.iph = value & 0x7f;
+            else
+                cpu->state.ip = value & 0x7f;
+            cpu->state.defer_irq = true;
+            break;
+        case 0x9b:
+        case 0x9c:
+            cpu->state.eie[address - 0x9b] = address == 0x9c ? value & 7 : value;
+            cpu->state.defer_irq = true;
+            break;
+        case 0xef:
+        case 0xfe:
+            cpu->state.eip[address == 0xfe] = address == 0xfe ? value & 7 : value;
+            cpu->state.defer_irq = true;
+            break;
+        case 0xf7:
+        case 0xff:
+            cpu->state.eiph[address == 0xff] = address == 0xff ? value & 7 : value;
+            cpu->state.defer_irq = true;
             break;
         case 0xd0: cpu->state.psw = value; break;
         case 0xe0: cpu->state.acc = value; break;
@@ -183,27 +200,50 @@ static uint16_t address11(uint16_t next, uint8_t op, uint8_t low) {
 static uint16_t address16(uint8_t high, uint8_t low) { return (uint16_t)(((uint16_t)high << 8) | low); }
 
 static bool supported_direct(uint8_t address) {
-    if (address < 0x80 || is_port(address) || (address >= 0x88 && address <= 0x8e) || (address >= 0xb1 && address <= 0xb4) ||
-        (address >= 0x92 && address <= 0x94) || (address >= 0xe4 && address <= 0xe7))
+    if (address < 0x80 || is_port(address) || (address >= 0x88 && address <= 0x8e) || (address >= 0xb1 && address <= 0xb5) ||
+        (address >= 0x92 && address <= 0x94) || (address >= 0xe1 && address <= 0xee))
         return true;
     switch (address) {
         case 0x81:
         case 0x82:
         case 0x83:
+        case 0x86:
+        case 0x8f:
         case 0x91:
         case 0xa2:
+        case 0x9b:
+        case 0x9c:
+        case 0xef:
+        case 0xf7:
+        case 0xfe:
+        case 0xff:
         case 0xa8:
         case 0xac:
         case 0xad:
         case 0xb7:
         case 0xb8:
+        case 0xc2:
+        case 0xc3:
+        case 0xc4:
+        case 0xc5:
         case 0xc6:
         case 0xc7:
         case 0xc8:
         case 0xc9:
+        case 0xca:
+        case 0xcb:
         case 0xcc:
         case 0xcd:
+        case 0xce:
+        case 0xcf:
+        case 0xed:
+        case 0xee:
         case 0xf1:
+        case 0xf2:
+        case 0xf3:
+        case 0xf4:
+        case 0xf5:
+        case 0xf6:
         case 0xd0:
         case 0xd1:
         case 0xd4:
@@ -591,14 +631,16 @@ static emu_result_t mcs51_create(const emu_cpu_config_t *cfg, const emu_bus_t *b
     return mcs51_reset(cpu, 0);
 }
 
+enum { MCS51_IRQ_COUNT = 18 };
+
 static emu_result_t mcs51_interrupt(void *ptr, uint32_t source, int asserted) {
     mcs51_t *cpu = ptr;
-    if (source != 2 && source != 4) return EMU_UNSUPPORTED;
-    unsigned bit = 1u << (source - 1);
+    if (!source || source > MCS51_IRQ_COUNT) return EMU_UNSUPPORTED;
+    uint32_t bit = 1u << (source - 1);
     if (asserted)
         cpu->irq_inputs |= bit;
     else
-        cpu->irq_inputs &= (uint8_t)~bit;
+        cpu->irq_inputs &= ~bit;
     return EMU_OK;
 }
 
@@ -611,25 +653,34 @@ static void advance_timed_access(mcs51_t *cpu, unsigned cycles) {
     cpu->state.ta_write_window = write > cycles ? (uint8_t)(write - cycles) : 0;
 }
 
-static bool service_timer_interrupt(mcs51_t *cpu, emu_execution_event_t *event) {
+static bool service_interrupt(mcs51_t *cpu, emu_execution_event_t *event) {
+    // By natural priority, with enable/priority register bank and bit.
+    static const struct {
+        uint8_t source, bank, bit;
+    } order[] = {
+        {1, 0, 0}, {9, 0, 5},  {11, 1, 4}, {2, 0, 1}, {7, 1, 0},  {12, 0, 6}, {3, 0, 2},  {8, 1, 1},  {4, 0, 3},
+        {5, 0, 4}, {15, 1, 5}, {10, 1, 6}, {6, 1, 7}, {13, 1, 2}, {14, 1, 3}, {16, 2, 0}, {17, 2, 1}, {18, 2, 2},
+    };
     mcs51_state_t *s = &cpu->state;
-    if (s->defer_irq || !(s->ie & 0x80) || !(s->ie & cpu->irq_inputs)) return false;
+    if (s->defer_irq || !(s->ie & 0x80) || !cpu->irq_inputs) return false;
+    const uint8_t enable[] = {s->ie, s->eie[0], s->eie[1]};
+    const uint8_t low[] = {s->ip, s->eip[0], s->eip[1]};
+    const uint8_t high[] = {s->iph, s->eiph[0], s->eiph[1]};
     int priority = s->irq_depth ? s->irq_levels[s->irq_depth - 1] : -1;
-    int selected = -1;
-    for (unsigned timer = 0; timer < 2; ++timer) {
-        unsigned bit = timer * 2 + 1;
-        int level = (s->ip >> bit & 1u) + 2 * (s->iph >> bit & 1u);
-        if ((s->ie & cpu->irq_inputs & (1u << bit)) && level > priority) {
-            selected = (int)timer;
+    unsigned source = 0;
+    for (unsigned i = 0; i < MCS51_IRQ_COUNT; ++i) {
+        unsigned bank = order[i].bank, bit = order[i].bit;
+        int level = (low[bank] >> bit & 1u) + 2 * (high[bank] >> bit & 1u);
+        if ((enable[bank] & (1u << bit)) && (cpu->irq_inputs & (1u << (order[i].source - 1))) && level > priority) {
+            source = order[i].source;
             priority = level;
         }
     }
-    if (selected < 0) return false;
+    if (!source) return false;
     uint16_t previous = s->pc;
     push(cpu, (uint8_t)previous);
     push(cpu, (uint8_t)(previous >> 8));
-    write_byte(cpu, cpu->data + EMU_MCS51_TIMER_IRQ_ACK_OFFSET, (uint8_t)(0x20u << (selected * 2)));
-    unsigned source = (unsigned)(2 + selected * 2);
+    write_byte(cpu, cpu->data + EMU_MCS51_TIMER_IRQ_ACK_OFFSET, (uint8_t)source);
     s->pc = (uint16_t)(source * 8 - 5);
     s->irq_levels[s->irq_depth] = (uint8_t)priority;
     s->irq_sources[s->irq_depth++] = (uint8_t)source;
@@ -649,7 +700,7 @@ static emu_result_t mcs51_step(void *ptr, emu_execution_event_t *event) {
     if (previous.faulted) return EMU_FAULT;
     cpu->fault = EMU_OK;
     cpu->mem_ops = 0;
-    if (service_timer_interrupt(cpu, event)) {
+    if (service_interrupt(cpu, event)) {
         advance_timed_access(cpu, (unsigned)event->cycles);
         if (cpu->fault != EMU_OK) {
             cpu->state = previous;
@@ -753,7 +804,7 @@ static emu_result_t mcs51_register_write(void *ptr, uint32_t i, uint64_t value) 
 static emu_result_t mcs51_save(const void *ptr, void *buffer, size_t *size) {
     if (!size) return EMU_INVALID;
     const mcs51_state_t *s = &((const mcs51_t *)ptr)->state;
-    const uint8_t bytes[] = {3,
+    const uint8_t bytes[] = {4,
                              (uint8_t)s->pc,
                              (uint8_t)(s->pc >> 8),
                              (uint8_t)s->dptr[0],
@@ -781,7 +832,13 @@ static emu_result_t mcs51_save(const void *ptr, void *buffer, size_t *size) {
                              s->irq_sources[2],
                              s->irq_sources[3],
                              s->ta_key_window,
-                             s->ta_write_window};
+                             s->ta_write_window,
+                             s->eie[0],
+                             s->eie[1],
+                             s->eip[0],
+                             s->eip[1],
+                             s->eiph[0],
+                             s->eiph[1]};
     if (buffer && *size < sizeof(bytes)) return EMU_INVALID;
     *size = sizeof(bytes);
     if (buffer) memcpy(buffer, bytes, sizeof(bytes));
@@ -790,11 +847,11 @@ static emu_result_t mcs51_save(const void *ptr, void *buffer, size_t *size) {
 
 static emu_result_t mcs51_restore(void *ptr, const void *buffer, size_t size) {
     const uint8_t *b = buffer;
-    if (!b || !((size == 27 && b[0] == 2) || (size == 29 && b[0] == 3)) || b[12] > 1 || b[13] > 1 || b[17] > 4 || b[18] > 1 ||
-        (size == 29 && (b[27] > 3 || b[28] > 4)))
+    if (!b || !((size == 27 && b[0] == 2) || (size == 29 && b[0] == 3) || (size == 35 && b[0] == 4)) || b[12] > 1 || b[13] > 1 ||
+        b[17] > 4 || b[18] > 1 || (size >= 29 && (b[27] > 3 || b[28] > 4)))
         return EMU_INVALID;
     for (unsigned i = 0; i < b[17]; ++i) {
-        if (b[19 + i] > 3 || (i && b[19 + i] <= b[18 + i]) || (b[23 + i] != 2 && b[23 + i] != 4)) return EMU_INVALID;
+        if (b[19 + i] > 3 || (i && b[19 + i] <= b[18 + i]) || (!b[23 + i] || b[23 + i] > MCS51_IRQ_COUNT)) return EMU_INVALID;
     }
     mcs51_t *cpu = ptr;
     cpu->state = (mcs51_state_t){.pc = address16(b[2], b[1]),
@@ -813,8 +870,11 @@ static emu_result_t mcs51_restore(void *ptr, const void *buffer, size_t size) {
                                  .defer_irq = b[18],
                                  .irq_levels = {b[19], b[20], b[21], b[22]},
                                  .irq_sources = {b[23], b[24], b[25], b[26]},
-                                 .ta_key_window = size == 29 ? b[27] : 0,
-                                 .ta_write_window = size == 29 ? b[28] : 0};
+                                 .ta_key_window = size >= 29 ? b[27] : 0,
+                                 .ta_write_window = size >= 29 ? b[28] : 0,
+                                 .eie = {size == 35 ? b[29] : 0, size == 35 ? b[30] : 0},
+                                 .eip = {size == 35 ? b[31] : 0, size == 35 ? b[32] : 0},
+                                 .eiph = {size == 35 ? b[33] : 0, size == 35 ? b[34] : 0}};
     return EMU_OK;
 }
 

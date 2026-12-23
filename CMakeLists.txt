@@ -25,6 +25,7 @@ set(SOURCES
     src/backend_xtensa.c
     src/backend_mcs51.c
     src/n76e003.c
+    src/n76e003_spi.c
     src/cpu_xtensa.c
     src/cortex_emu.c
     src/cpu_thumb16.c

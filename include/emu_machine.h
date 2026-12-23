@@ -310,6 +310,8 @@ int32_t emu_machine_add_riscv(emu_machine_t *, uint32_t model, uint32_t features
 emu_machine_t *emu_n76e003_create(const void *code, size_t size, uint32_t clock_hz);
 emu_result_t emu_n76e003_load_aprom(emu_machine_t *, const void *code, size_t size);
 emu_result_t emu_n76e003_set_gpio_input(emu_machine_t *, unsigned port, uint8_t mask, uint8_t levels);
+/* Set a channel voltage or pass UINT16_MAX to use the digital pad level. */
+emu_result_t emu_n76e003_set_analog_input(emu_machine_t *, unsigned channel, uint16_t millivolts);
 emu_result_t emu_n76e003_get_gpio(const emu_machine_t *, unsigned port, uint8_t *levels, uint8_t *strong_output);
 emu_result_t emu_machine_load_uf2(emu_machine_t *, const void *, size_t, uint32_t family_id, emu_image_info_t *);
 /* Production RP2350-RV machine setup sharing rp2350_device_t peripherals. */

@@ -50,6 +50,22 @@ export class EmuMachine {
         const view = this.view();
         return { levels: view.getUint8(this.scratch), strongOutput: view.getUint8(this.scratch + 1) };
     }
+    /** @param {number} port @param {number} mask @param {number} levels */
+    setN76e003GpioInput(port, mask, levels) {
+        if (![port, mask, levels].every(Number.isInteger) || port < 0 || port > 3 ||
+            mask < 0 || mask > 255 || levels < 0 || levels > 255) throw new RangeError("Invalid N76E003 GPIO input");
+        const result = this.exports.emu_n76e003_set_gpio_input(this.handle, port, mask, levels);
+        if (result) throw Error("N76E003 GPIO input failed: " + result);
+    }
+    /** @param {number} channel @param {number|null} millivolts Null uses the digital pad level. */
+    setN76e003AnalogInput(channel, millivolts) {
+        if (!Number.isInteger(channel) || channel < 0 || channel > 7 ||
+            (millivolts !== null && (!Number.isInteger(millivolts) || millivolts < 0 || millivolts >= 65535))) {
+            throw new RangeError("Invalid N76E003 analog input");
+        }
+        const result = this.exports.emu_n76e003_set_analog_input(this.handle, channel, millivolts ?? 65535);
+        if (result) throw Error("N76E003 analog input failed: " + result);
+    }
     /** @param {Record<string, Function>} exports @param {number} [flashSize] */
     static createEsp32c3(exports, flashSize = 4 * 1024 * 1024) {
         const handle = exports.emu_esp32c3_create(flashSize);

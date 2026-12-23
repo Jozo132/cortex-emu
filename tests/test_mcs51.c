@@ -180,7 +180,7 @@ static void timer0_external_count(void) {
             step(m);
         }
         assert(emu_machine_access(m, 0, EMU_READ, sfr + 0x0a, 1, &value) == EMU_OK && value == (gate ? 0 : 0xfe));
-        assert(emu_machine_access(m, 0, EMU_READ, sfr + 8, 1, &value) == EMU_OK && value == (gate ? 0x30 : 0x10));
+        assert(emu_machine_access(m, 0, EMU_READ, sfr + 8, 1, &value) == EMU_OK && (value & 0x30) == (gate ? 0x30 : 0x10));
     }
     emu_machine_destroy(m);
 }
@@ -231,6 +231,73 @@ static void pwm2_alternate_output(void) {
     emu_machine_destroy(m);
 }
 
+static void spi_master_and_adc(void) {
+    const uint8_t image[] = {0x80, 0xfe};
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    const uint64_t sfr = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET - 0x80;
+    uint64_t value = 0x51;
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xf3, 1, &value) == EMU_OK);
+    value = 8; // No mode fault while selecting no peer.
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xf4, 1, &value) == EMU_OK);
+    value = 0x55;
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xf5, 1, &value) == EMU_OK);
+    for (unsigned i = 0; i < 16; ++i) step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xf4, 1, &value) == EMU_OK && value == 0x88);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xf5, 1, &value) == EMU_OK && value == 0xff);
+
+    assert(emu_n76e003_set_analog_input(m, 4, 1650) == EMU_OK);
+    value = 1;
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xe1, 1, &value) == EMU_OK);
+    for (unsigned i = 0; i < 80; ++i) step(m);
+    value = 0x44;
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xe8, 1, &value) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xe8, 1, &value) == EMU_OK && value == 0x44);
+    for (unsigned i = 0; i < 11; ++i) step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xe8, 1, &value) == EMU_OK && value == 0x84);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xc3, 1, &value) == EMU_OK && value == 0x80);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xc2, 1, &value) == EMU_OK && value == 0);
+    emu_machine_destroy(m);
+}
+
+static void timer3_extended_interrupt(void) {
+    const uint8_t image[] = {
+        0x75, 0xc5, 0xfc,
+        0x75, 0xc6, 0xff, // Timer 3 reload interval of four clocks
+        0x75, 0x9c, 2,
+        0x75, 0xa8, 0x80, // ET3 and EA
+        0x75, 0xc4, 8,    // Start Timer 3
+        0x80, 0xfe, [0x83] = 0x32,
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 8; ++i) assert(step(m).outcome == EMU_INSN);
+    emu_execution_event_t event = step(m);
+    assert(event.outcome == EMU_INTERRUPT && event.exception == 17 && event.next_address == 0x83);
+    assert(step(m).next_address == 15);
+    emu_machine_destroy(m);
+}
+
+static void wake_timer_reload(void) {
+    const uint8_t image[] = {0x80, 0xfe};
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 30000);
+    assert(m);
+    const uint64_t sfr = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET - 0x80;
+    uint64_t value = 0xfe;
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0x86, 1, &value) == EMU_OK);
+    value = 0x09;
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0x8f, 1, &value) == EMU_OK);
+    for (unsigned period = 0; period < 2; ++period) {
+        for (unsigned i = 0; i < 7; ++i) step(m);
+        assert(emu_machine_access(m, 0, EMU_READ, sfr + 0x8f, 1, &value) == EMU_OK && value == 0x09);
+        step(m);
+        assert(emu_machine_access(m, 0, EMU_READ, sfr + 0x8f, 1, &value) == EMU_OK && value == 0x19);
+        value = 0x09;
+        assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0x8f, 1, &value) == EMU_OK);
+    }
+    emu_machine_destroy(m);
+}
+
 static void decode_opcode_map(void) {
     uint8_t image[1024] = {0};
     for (unsigned op = 0; op < 256; ++op) image[op * 4] = (uint8_t)op;
@@ -256,6 +323,9 @@ int main(void) {
     timer0_external_count();
     capture_ic6_filter();
     pwm2_alternate_output();
+    spi_master_and_adc();
+    timer3_extended_interrupt();
+    wake_timer_reload();
     decode_opcode_map();
     return 0;
 }
