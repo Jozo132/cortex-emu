@@ -17,11 +17,11 @@
     { "id": "PWM", "status": "partial", "scope": "PWM2 on P0.5, SYSCLK, independent edge or center alignment, prescaler and polarity" },
     { "id": "ADC", "status": "partial", "scope": "Single conversions, numeric analog input, nominal bandgap, threshold comparison, flags, interrupt, external pin and PWM2 edge triggers. Remaining PWM triggers, analog tolerances and fault brake are pending." },
     { "id": "SPI", "status": "partial", "scope": "Master and externally clocked slave frame shifting, clock polarity and phase, bit order, select, receive and status flags. Silicon qualification covers idle-input master transactions." },
-    { "id": "I2C", "status": "unimplemented" },
+    { "id": "I2C", "status": "partial", "scope": "Master START, repeated START, STOP, address and data, ACK/NACK, arbitration and clock hold with pin remapping. Silicon qualification covers the unaddressed bus. Slave mode, timeout counter and peer timing are pending." },
     { "id": "UART0", "status": "partial", "scope": "Asynchronous modes 1–3, Timer 1/3 and fixed baud, pin exchange, interrupt, framing error and address filtering. Silicon qualification covers transmit. Mode 0 and receiver timing remain pending." },
     { "id": "UART1", "status": "partial", "scope": "Asynchronous modes 1–3, Timer 3 and fixed baud, interrupt, framing error and address filtering. Silicon qualification covers transmit completion and interrupt, with the physical line shared by ICP/OCD. Mode 0 and receiver timing remain pending." },
     { "id": "WKT", "status": "partial", "scope": "Run-mode auto-reload, all eight dividers and an interrupt at nominal 10 kHz LIRC. Idle and power-down wake are pending." },
     { "id": "WDT", "status": "partial", "scope": "Timed access, all eight prescalers, counter clear, timeout flag and interrupt in CONFIG4 general-purpose mode. Reset-mode watchdog and low-power behavior are pending." },
-    { "id": "BOD", "status": "unimplemented" }
+    { "id": "BOD", "status": "partial", "scope": "Normal-mode status, event flag, interrupt, threshold selection, filter, hysteresis and simulated supply input. Silicon qualification switches the threshold at fixed VDD. Voltage ramp, reset behavior and low-power modes are pending." }
   ]
 }

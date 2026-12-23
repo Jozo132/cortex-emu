@@ -578,14 +578,14 @@
         "total": 16,
         "verified": 0,
         "implemented": 5,
-        "partial": 9,
-        "unimplemented": 2,
+        "partial": 11,
+        "unimplemented": 0,
         "ready": 5
       },
       "offlineTests": {
         "native-c": {
           "suite": "tests/test_mcs51.c",
-          "scope": "Opcode metadata, CPU and register behavior, GPIO, Timer 0/1/3, IC6 capture, PWM2, ADC, SPI, asynchronous UART, wake-up timer, watchdog and interrupt delivery",
+          "scope": "Opcode metadata, CPU and register behavior, GPIO, Timer 0/1/3, IC6 capture, PWM2, ADC, SPI, I²C master, asynchronous UART, wake-up timer, watchdog, brown-out comparator and interrupt delivery",
           "label": "Device cases"
         },
         "wasm": {
