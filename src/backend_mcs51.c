@@ -227,6 +227,11 @@ static bool supported_direct(uint8_t address) {
         case 0xb9:
         case 0xba:
         case 0xbb:
+        case 0xbc:
+        case 0xbd:
+        case 0xbe:
+        case 0xc0:
+        case 0xc1:
         case 0xf8:
         case 0xef:
         case 0xf7:

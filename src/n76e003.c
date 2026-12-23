@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "emu_machine_internal.h"
+#include "n76e003_i2c.h"
 #include "n76e003_spi.h"
 #include "n76e003_uart.h"
 #include <stdlib.h>
@@ -52,6 +53,7 @@ typedef struct {
     uint32_t wdt_phase;
     uint16_t wdt_counter;
     uint8_t wdt_control;
+    n76e003_i2c_t i2c;
 } n76e003_io_t;
 
 // Device snapshots taken before the peripheral expansion used this layout.
@@ -112,6 +114,7 @@ static void reset_io(void *ptr) {
     g->wdt_control = 7;
     g->wdt_counter = 0;
     g->wdt_phase = 0;
+    g->i2c = (n76e003_i2c_t){.status = 0xf8, .clock = 9};
 }
 
 static uint8_t port_mask(unsigned port) { return port >= 2 ? 1 : 0xff; }
@@ -136,6 +139,11 @@ static uint8_t output_latch(const n76e003_io_t *g, unsigned port) {
     if (port == 0 && g->pwm.route) latch = (latch & ~0x20u) | (pwm2_level(g) << 5);
     if (port < 2 && g->uart[port].tx_remaining && !(g->uart[port].tx_frame & 1))
         latch &= (uint8_t)~(port == 0 && g->uart0_swap ? 0x80u : 0x40u);
+    if (g->i2c.control & 0x40) {
+        int remap = g->i2c.control & 1;
+        if (g->i2c.scl_low && port == (remap ? 0u : 1u)) latch &= (uint8_t)~(remap ? 4u : 8u);
+        if (g->i2c.sda_low && port == 1) latch &= (uint8_t)~(remap ? 0x40u : 0x10u);
+    }
     return n76e003_spi_output(&g->spi, port, latch);
 }
 
@@ -700,6 +708,7 @@ static void prepare_sfr(void *ptr, const emu_bus_t *bus, uint32_t core) {
     bus->interrupt(bus->context, core, 5, (g->uart[0].control & 3u) != 0);
     bus->interrupt(bus->context, core, 8, g->pin_irq[3] && !g->pin_delay);
     bus->interrupt(bus->context, core, 6, (g->t2con & 0x80) && !g->t2irq);
+    bus->interrupt(bus->context, core, 7, (g->i2c.control & 8u) != 0);
     bus->interrupt(bus->context, core, 10, (g->spi.status & 0xb0u) != 0);
     bus->interrupt(bus->context, core, 11, (g->wdt_control & 0x20u) != 0);
     bus->interrupt(bus->context, core, 12, (g->adc.control[0] & 0x80u) != 0);
@@ -749,6 +758,16 @@ static void advance_sfr(void *ptr, uint64_t elapsed) {
         advance_adc(g, elapsed);
         advance_wkt(g, elapsed);
         advance_wdt(g, elapsed);
+        if (g->i2c.control & 0x40) {
+            // Read the released open-drain line independently of this controller's driver.
+            unsigned remap = g->i2c.control & 1u;
+            unsigned scl_port = remap ? 0 : 1;
+            unsigned scl_mask = remap ? 4 : 8;
+            unsigned sda_mask = remap ? 0x40 : 0x10;
+            int scl = !((g->external_mask[scl_port] & ~g->external[scl_port]) & scl_mask);
+            int sda = !((g->external_mask[1] & ~g->external[1]) & sda_mask);
+            n76e003_i2c_advance(&g->i2c, elapsed, scl, sda);
+        }
         n76e003_spi_advance(&g->spi, elapsed, levels(g, 0), levels(g, 1));
     }
     g->pending_index = g->deferred = 0;
@@ -868,6 +887,7 @@ static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uin
     if (sfr >= 0x88 && sfr <= 0x8e && offset < EMU_MCS51_SFR_OFFSET + 128) return timer_access(g, sfr - 0x88, access, value, 0xff);
     if (sfr == 0x86 || sfr == 0x8f) return wkt_access(g, sfr, access, value);
     if (sfr == 0xaa) return wdt_access(g, access, value);
+    if ((sfr >= 0xbc && sfr <= 0xbe) || sfr == 0xc0 || sfr == 0xc1) return n76e003_i2c_access(&g->i2c, sfr, access, value);
     if (sfr == 0x87 || sfr == 0xa2) {
         uint8_t *reg = sfr == 0x87 ? &g->pcon : &g->uart0_swap;
         if (access != EMU_WRITE)
@@ -937,6 +957,12 @@ static emu_result_t io_restore(void *ptr, const void *data, size_t size) {
         return EMU_OK;
     }
     n76e003_io_t *g = ptr;
+    size_t before_i2c = offsetof(n76e003_io_t, i2c);
+    if (size == (before_i2c + 7u) / 8u * 8u) {
+        reset_io(g);
+        memcpy(g, data, before_i2c);
+        return EMU_OK;
+    }
     size_t before_wdt = offsetof(n76e003_io_t, wdt_phase);
     if (size == (before_wdt + 7u) / 8u * 8u) {
         reset_io(g);

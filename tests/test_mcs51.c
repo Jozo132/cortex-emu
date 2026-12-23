@@ -58,7 +58,7 @@ static void core_and_bus(void) {
 }
 
 static void gpio_latch_and_unmodeled_peripheral(void) {
-    const uint8_t image[] = {0x75, 0xb1, 0xfe, 0x53, 0x80, 0xfe, 0xe5, 0x80, 0x75, 0xc0, 0x01};
+    const uint8_t image[] = {0x75, 0xb1, 0xfe, 0x53, 0x80, 0xfe, 0xe5, 0x80, 0x75, 0xa4, 0x01};
     emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
     assert(m);
     // Pin 1 is externally low. ANL P0,#FEh reads the latch and leaves bit 1 set.
@@ -360,6 +360,28 @@ static void watchdog_timed_access(void) {
     emu_machine_destroy(m);
 }
 
+static void i2c_master_address_ack(void) {
+    const uint8_t image[256] = {0};
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    uint64_t value = 2;
+    const uint64_t sfr = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET - 0x80;
+    assert(m);
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xbe, 1, &value) == EMU_OK);
+    value = 0x60;
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xc0, 1, &value) == EMU_OK);
+    for (unsigned i = 0; i < 12; ++i) step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xbd, 1, &value) == EMU_OK && value == 0x08);
+    value = 0xa0;
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xbc, 1, &value) == EMU_OK);
+    value = 0x40;
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xc0, 1, &value) == EMU_OK);
+    for (unsigned i = 0; i < 96; ++i) step(m);
+    assert(emu_n76e003_set_gpio_input(m, 1, 0x10, 0) == EMU_OK);
+    for (unsigned i = 0; i < 28; ++i) step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xbd, 1, &value) == EMU_OK && value == 0x18);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
     core_and_bus();
     gpio_latch_and_unmodeled_peripheral();
@@ -374,6 +396,7 @@ int main(void) {
     wake_timer_reload();
     uart_asynchronous();
     watchdog_timed_access();
+    i2c_master_address_ack();
     decode_opcode_map();
     return 0;
 }

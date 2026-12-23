@@ -45,6 +45,7 @@ const LIB_SOURCES = [
     'src/backend_mcs51.c',
     'src/n76e003.c',
     'src/n76e003_spi.c',
+    'src/n76e003_i2c.c',
     'src/n76e003_uart.c',
     'src/cpu_xtensa.c',
     'src/cortex_emu.c',
