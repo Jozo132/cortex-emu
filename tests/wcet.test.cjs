@@ -30,6 +30,46 @@ test('N76E003 uses native instruction metadata for bounded WCET and annotated RT
     assert.equal(unresolved.rta[0].responseCycles, null);
 });
 
+test('N76E003 Timer 0/1 WCET and RTA include hardware entry and release delay', async () => {
+    const firmware = Buffer.alloc(0x40);
+    firmware.set([0x02, 0x00, 0x20]); // LJMP main
+    firmware.set([0xc2, 0x8c, 0x32], 0x0b); // CLR TR0; RETI
+    firmware.set([0xc2, 0x8e, 0x32], 0x1b); // CLR TR1; RETI
+    firmware.set([
+        0x75, 0x8e, 0x18, // Both timers clocked by SYSCLK
+        0x75, 0x89, 0x11, // Mode 1
+        0x75, 0x8c, 0xff, 0x75, 0x8a, 0xf0, // Timer 0 overflows after 16 clocks
+        0x75, 0x8d, 0xff, 0x75, 0x8b, 0xe5, // Timer 1 overflows during Timer 0 entry
+        0x75, 0xb8, 0x02, // Timer 0 higher priority
+        0x75, 0xa8, 0x8a, // Enable Timer 0/1 interrupts
+        0x43, 0x88, 0x50, // Start both timers
+        0x80, 0xfe,       // Idle loop
+    ], 0x20);
+    const tasks = [
+        { id: 'timer0', entryPc: 0x0b, priority: 0, periodCycles: 64 },
+        { id: 'timer1', entryPc: 0x1b, priority: 1, periodCycles: 128 },
+    ];
+    const options = { mcu: 'n76e003', firmware, cycles: 300, tasks };
+    const report = await analyzeFirmware(options);
+    assert.equal(report.faults, 0);
+    assert.equal(report.vectorsDetected, 2);
+    const isrs = report.routines.filter(routine => routine.isIsr);
+    assert.equal(isrs.length, 2);
+    for (const isr of isrs) {
+        assert.equal(isr.measuredWcetCycles, 13);
+        assert.equal(isr.hybridWcetCycles, 13);
+    }
+    assert.deepEqual(report.rta.map(x => [x.wcetCycles, x.responseCycles, x.rtaStatus]),
+        [[13, 30, 'conditional'], [13, 43, 'conditional']]);
+
+    const disabled = Buffer.from(firmware);
+    disabled[0x37] = 0x82; // Clear ET1, leaving its vector unexercised.
+    const unresolved = await analyzeFirmware({ ...options, firmware: disabled });
+    assert.equal(unresolved.vectorsDetected, 1);
+    assert.equal(unresolved.rta[1].rtaStatus, 'unresolved-wcet');
+    assert.equal(unresolved.rta[1].responseCycles, null);
+});
+
 test('WCET analyzer auto-detects routines, ISRs, loop bounds, and indirect BLX edges', async () => {
     // Minimal Cortex-M0+ firmware image (STM32C011):
     //   0x00: SP = 0x20001800, 0x04: Reset = 0x08000041, 0x3C: SysTick = 0x08000081

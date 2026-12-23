@@ -1099,11 +1099,15 @@ async function analyzeN76e003Firmware(options, firmware, ex) {
         const status = machine.run(BigInt(maxCycles));
         const timingModel = {
             takenBranchPenalty: 0, callPenalty: 0, flashWaitStates: 0,
-            irqEntryCycles: 5, irqExitCycles: 0,
+            irqEntryCycles: 4, irqExitCycles: 0,
             ...options.timingModel,
+            timerIrqReleaseDelayCycles: 6,
+            timerIrqDefaultBlockingCycles: 11,
             calibration: 'partial-silicon-calibration',
             calibrationEvidence: 'coverage/n76e003-timing.json',
-            calibrationNotes: 'N76E003 nominal core timings. Silicon evidence covers one GPIO workload and does not qualify interrupt or peripheral timing.',
+            calibrationNotes: 'N76E003 opcode timing and internal Timer 0/1 modes 0–2 are measured on one fixture. ' +
+                'Timer ISR response times include request delay and assume bounded blocking. Supply an explicit blocking ' +
+                'bound for interrupt masking or repeated interrupt-control writes.',
         };
         const requested = [0, ...(options.entryPoints ?? []), ...tasks.map(task => task.entryPc)];
         const report = engine.analyzeMachineProfile({
@@ -1114,16 +1118,24 @@ async function analyzeN76e003Firmware(options, firmware, ex) {
             maxInsns: options.maxInsns,
             deadlineUs: options.deadlineUs,
         });
+        const timerVectors = new Set([0x0b, 0x1b]);
+        const timerIsrs = report.routines.filter(r => r.isIsr && timerVectors.has(Number(r.entryPc)));
         const tasksWithBounds = tasks.map(task => {
-            const routine = report.routines.find(r => Number(r.entryPc) === task.entryPc);
-            return { ...task, periodSource: 'annotated', wcetCycles: status ? null : routine?.hybridWcetCycles,
+            const timer = timerVectors.has(task.entryPc);
+            const routine = (timer ? timerIsrs : report.routines).find(r => Number(r.entryPc) === task.entryPc);
+            const jitter = task.jitterCycles ?? 0;
+            const latency = timer ? {
+                jitterCycles: Number.isFinite(jitter) && jitter >= 0 ? jitter + timingModel.timerIrqReleaseDelayCycles : jitter,
+                blockingCycles: task.blockingCycles ?? timingModel.timerIrqDefaultBlockingCycles,
+            } : {};
+            return { ...task, ...latency, periodSource: 'annotated', wcetCycles: status ? null : routine?.hybridWcetCycles,
                 wcetClassification: status ? 'unresolved' : routine?.wcetClassification ?? 'unresolved' };
         });
         const rta = computeResponseTimeAnalysis(tasksWithBounds).map(result =>
             result.rtaStatus === 'verified' ? { ...result, rtaStatus: 'conditional' } : result);
         return { ...report, mcu: 'n76e003', architecture: 'mcs51', cyclesExecuted: Number(machine.time()),
             deadlineUs: options.deadlineUs ?? 0, faults: status ? 1 : 0, executionStatus: status,
-            vectorsDetected: 0, rta };
+            vectorsDetected: new Set(timerIsrs.map(r => r.entryPc)).size, rta };
     } finally {
         profiler.detach(machine);
         profiler.destroy();

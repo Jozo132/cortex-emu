@@ -29,9 +29,52 @@
     "maximumObservedDifferenceCycles": 3,
     "qualification": "Aggregate interval only; the asynchronous start and stop sampling affects the counted edges."
   },
+  "instructionCalibration": {
+    "opcodeEncodings": 255,
+    "timedCases": 283,
+    "repetitionsPerCase": 48,
+    "mismatches": 0
+  },
+  "timerInterruptCalibration": {
+    "scope": "Timer 0 and Timer 1, each mode 0\u20132, SYSCLK and SYSCLK/12, 1-cycle and 6-cycle foreground mixes, and initial overflow distances of 173, 174 and 175 ticks",
+    "measuredPoint": "Independent SYSCLK counter stopped by the first instruction at the interrupt vector",
+    "hardwareCases": 72,
+    "exactMatches": 72,
+    "previousModelUnderestimateCycles": [
+      3,
+      15
+    ],
+    "siliconAndCorrectedModelCycles": [
+      187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117,
+      187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117,
+      187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117,
+      187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117,
+      187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117,
+      187, 187, 191, 187, 187, 191, 2091, 2101, 2117, 2092, 2102, 2117
+    ],
+    "diagnosticCasesWithMatchingReturnPcAndTiming": 114,
+    "overflowToRequestReadyCycles": 6,
+    "interruptEntryCycles": 4,
+    "interruptReturnInstructionCycles": 5,
+    "benchReport": "https://github.com/Jozo132/cortex-probe/blob/master/evidence/n76e003/timing-calibration.md"
+  },
+  "wcetRtaVerification": {
+    "serviceWcetCycles": [
+      13,
+      13
+    ],
+    "periodCycles": [
+      64,
+      128
+    ],
+    "conditionalResponseCycles": [
+      30,
+      43
+    ],
+    "scope": "Two annotated timer ISR tasks with default request delay and an 11-cycle blocking allowance. The test checks the analytical model and verifies that unexercised vectors remain unresolved."
+  },
   "unqualified": [
-    "Individual silicon opcode timing outside the GPIO workload",
-    "Interrupt entry, nesting and response-time bounds",
+    "General worst-case interrupt response bounds and repeated interrupt-control writes",
     "Clock settings, voltage, temperature, and flash residency corners",
     "Peripherals outside GPIO and the modeled internal Timer 0/1 subset"
   ]
