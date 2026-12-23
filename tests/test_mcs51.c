@@ -112,6 +112,27 @@ static void timer0_interrupt(void) {
     emu_machine_destroy(m);
 }
 
+static void timer_control_preserves_concurrent_overflow(void) {
+    const uint8_t image[] = {
+        0x75, 0x89, 0x00,                   // Both timers in mode 0
+        0x75, 0x8e, 0x18,                   // Both timers use SYSCLK
+        0x75, 0x8a, 0x1d, 0x75, 0x8c, 0xff, // Timer 0 overflows after three clocks
+        0x75, 0x8b, 0x1d, 0x75, 0x8d, 0xff, // Timer 1 overflows at the same time
+        0x43, 0x88, 0x50,                   // Start both timers
+        0xc2, 0x8c,                         // Stop Timer 0 on the overflow boundary
+        0x53, 0x88, 0xbf,                   // Stop Timer 1 without altering either overflow flag
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 9; ++i) step(m);
+    const uint64_t sfr = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET;
+    uint64_t value;
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0x08, 1, &value) == EMU_OK && value == 0xa0);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0x0a, 1, &value) == EMU_OK && value == 0x20);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0x0b, 1, &value) == EMU_OK && value == 0x24);
+    emu_machine_destroy(m);
+}
+
 static void decode_opcode_map(void) {
     uint8_t image[1024] = {0};
     for (unsigned op = 0; op < 256; ++op) image[op * 4] = (uint8_t)op;
@@ -132,6 +153,7 @@ int main(void) {
     core_and_bus();
     gpio_latch_and_unmodeled_peripheral();
     timer0_interrupt();
+    timer_control_preserves_concurrent_overflow();
     decode_opcode_map();
     return 0;
 }

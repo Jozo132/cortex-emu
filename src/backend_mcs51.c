@@ -129,11 +129,23 @@ static uint8_t bit_address(uint8_t bit) { return bit < 128 ? (uint8_t)(0x20 + (b
 
 static bool read_bit(mcs51_t *cpu, uint8_t bit, bool rmw) { return (read_direct(cpu, bit_address(bit), rmw) & (1u << (bit & 7u))) != 0; }
 
+static void write_masked_direct(mcs51_t *cpu, uint8_t address, uint8_t value, uint8_t mask) {
+    if (address != 0x88 || cpu->state.sfr_page) {
+        write_direct(cpu, address, value);
+        return;
+    }
+    // TCON run and flag bits can change independently while the instruction executes.
+    uint64_t data = ((uint16_t)mask << 8) | (value & mask);
+    ++cpu->mem_ops;
+    if (cpu->fault == EMU_OK)
+        cpu->fault = cpu->bus->access(cpu->bus->context, cpu->core, EMU_WRITE, cpu->data + EMU_MCS51_TCON_MASKED_WRITE_OFFSET, 2, &data);
+}
+
 static void write_bit(mcs51_t *cpu, uint8_t bit, bool value) {
     uint8_t address = bit_address(bit);
     uint8_t mask = (uint8_t)(1u << (bit & 7u));
     uint8_t prior = read_direct(cpu, address, true);
-    write_direct(cpu, address, value ? prior | mask : prior & (uint8_t)~mask);
+    write_masked_direct(cpu, address, value ? prior | mask : prior & (uint8_t)~mask, mask);
 }
 
 static void push(mcs51_t *cpu, uint8_t value) { write_byte(cpu, cpu->data + ++cpu->state.sp, value); }
@@ -265,9 +277,10 @@ static void execute(mcs51_t *cpu, uint8_t op, uint8_t x, uint8_t y) {
         return;
     }
     if (row >= 4 && row <= 6 && low >= 2) {
-        if (low < 4)
-            write_direct(cpu, x, logic_value(row, read_direct(cpu, x, true), low == 2 ? s->acc : y));
-        else
+        if (low < 4) {
+            uint8_t operand = low == 2 ? s->acc : y;
+            write_masked_direct(cpu, x, logic_value(row, read_direct(cpu, x, true), operand), row == 5 ? (uint8_t)~operand : operand);
+        } else
             s->acc = logic_value(row, s->acc, alu_operand(cpu, low, x));
         return;
     }

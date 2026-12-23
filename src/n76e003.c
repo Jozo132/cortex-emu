@@ -16,7 +16,7 @@ enum {
 
 typedef struct {
     uint8_t latch[4], mode1[4], mode2[4], external[4], external_mask[4];
-    uint8_t timer[7], prescale[2], deferred, pending_index, pending_value;
+    uint8_t timer[7], prescale[2], deferred, pending_index, pending_value, pending_mask;
     uint8_t irq_delay[2];
 } n76e003_io_t;
 
@@ -35,6 +35,7 @@ static void reset_io(void *ptr) {
     memset(g->prescale, 0, sizeof(g->prescale));
     memset(g->irq_delay, 0, sizeof(g->irq_delay));
     g->deferred = g->pending_index = g->pending_value = 0;
+    g->pending_mask = 0;
 }
 
 static uint8_t port_mask(unsigned port) { return port >= 2 ? 1 : 0xff; }
@@ -73,12 +74,12 @@ static void write_timer(n76e003_io_t *io, unsigned index, uint8_t value) {
     io->timer[index] = value;
 }
 
-static emu_result_t timer_access(n76e003_io_t *g, unsigned index, emu_access_t access, uint64_t *value) {
+static emu_result_t timer_access(n76e003_io_t *g, unsigned index, emu_access_t access, uint64_t *value, uint8_t mask) {
     if (access != EMU_WRITE) {
         *value = g->timer[index];
         return EMU_OK;
     }
-    const uint8_t data = (uint8_t)*value;
+    const uint8_t data = (uint8_t)*value & mask;
     // Internal-clock modes 0, 1 and 2. External gating, counter input, split mode and CLO need separate models.
     if ((index == TMOD && ((data & 0xccu) || (data & 3u) == 3 || (data & 0x30u) == 0x30u)) || (index == TCON && (data & 0x0fu)) ||
         (index == CKCON && (data & ~0x18u)))
@@ -86,8 +87,9 @@ static emu_result_t timer_access(n76e003_io_t *g, unsigned index, emu_access_t a
     if (g->deferred) {
         g->pending_index = (uint8_t)(index + 1);
         g->pending_value = data;
+        g->pending_mask = mask;
     } else
-        write_timer(g, index, data);
+        write_timer(g, index, (g->timer[index] & ~mask) | data);
     return EMU_OK;
 }
 
@@ -117,7 +119,9 @@ static void advance_timer(n76e003_io_t *g, unsigned timer, uint64_t elapsed) {
         if (mode == 2) value = *high + (unsigned)((increments - (modulus - initial)) % (modulus - *high));
     }
     if (mode == 0) {
-        *low = (uint8_t)((*low & 0xe0u) | (value & 31u));
+        // The entire TL register increments on this part. Only its low five
+        // bits carry into TH or participate in the 13-bit overflow condition.
+        *low = (uint8_t)(*low + increments);
         *high = (uint8_t)(value >> 5);
     } else {
         *low = (uint8_t)value;
@@ -136,16 +140,18 @@ static void prepare_sfr(void *ptr, const emu_bus_t *bus, uint32_t core) {
 
 static void advance_sfr(void *ptr, uint64_t elapsed) {
     n76e003_io_t *g = ptr;
-    if (elapsed && g->pending_index == TCON + 1) {
-        // Stops and software flag writes take effect one clock before the
-        // instruction boundary. A newly started timer counts from the boundary.
+    if (elapsed && g->pending_index && g->pending_index != CKCON + 1) {
+        unsigned index = g->pending_index - 1;
+        // Timer control and counter writes take effect one clock before the
+        // instruction boundary. Starts and clock selection apply at the boundary.
         advance_timer(g, 0, elapsed - 1);
         advance_timer(g, 1, elapsed - 1);
-        uint8_t start = (g->pending_value & ~g->timer[TCON]) & 0x50;
-        write_timer(g, TCON, g->pending_value & ~start);
+        uint8_t value = (g->timer[index] & ~g->pending_mask) | g->pending_value;
+        uint8_t start = index == TCON ? (value & ~g->timer[TCON]) & 0x50 : 0;
+        write_timer(g, index, value & ~start);
         advance_timer(g, 0, 1);
         advance_timer(g, 1, 1);
-        write_timer(g, TCON, g->timer[TCON] | start);
+        if (start) write_timer(g, TCON, g->timer[TCON] | start);
     } else {
         advance_timer(g, 0, elapsed);
         advance_timer(g, 1, elapsed);
@@ -156,9 +162,13 @@ static void advance_sfr(void *ptr, uint64_t elapsed) {
 
 static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uint64_t address, unsigned width, uint64_t *value) {
     (void)core;
-    if (width != 1 || access == EMU_FETCH) return EMU_UNSUPPORTED;
     n76e003_io_t *g = ptr;
     unsigned offset = (unsigned)(address - EMU_N76E003_DATA_BASE);
+    if (offset == EMU_MCS51_TCON_MASKED_WRITE_OFFSET) {
+        if (width != 2 || access != EMU_WRITE) return EMU_UNSUPPORTED;
+        return timer_access(g, TCON, access, value, (uint8_t)(*value >> 8));
+    }
+    if (width != 1 || access == EMU_FETCH) return EMU_UNSUPPORTED;
     if (offset == EMU_MCS51_TIMER_IRQ_ACK_OFFSET) {
         if (access != EMU_WRITE || (*value != 0x20 && *value != 0x80)) return EMU_UNSUPPORTED;
         // Acknowledge only the accepted source. A timer may wrap during entry.
@@ -176,7 +186,7 @@ static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uin
         }
         return EMU_OK;
     }
-    if (sfr >= 0x88 && sfr <= 0x8e && offset < EMU_MCS51_SFR_OFFSET + 128) return timer_access(g, sfr - 0x88, access, value);
+    if (sfr >= 0x88 && sfr <= 0x8e && offset < EMU_MCS51_SFR_OFFSET + 128) return timer_access(g, sfr - 0x88, access, value, 0xff);
     uint8_t *reg;
     switch (sfr) {
         case 0xb1: reg = &g->mode1[0]; break;
@@ -244,6 +254,7 @@ emu_machine_t *emu_n76e003_create(const void *image, size_t size, uint32_t clock
         emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET, 128, &io_ops, &d->io) != EMU_OK ||
         emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_PORT_LATCH_OFFSET, 128, &io_ops, &d->io) != EMU_OK ||
         emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_TIMER_IRQ_ACK_OFFSET, 1, &io_ops, &d->io) != EMU_OK ||
+        emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_TCON_MASKED_WRITE_OFFSET, 2, &io_ops, &d->io) != EMU_OK ||
         emu_machine_map_ram(m, EMU_N76E003_DATA_BASE + EMU_MCS51_XDATA_OFFSET, XRAM_SIZE, 1) != EMU_OK ||
         emu_machine_add_cpu(m, emu_mcs51_backend(), &cfg, 0, &core) != EMU_OK) {
         emu_machine_destroy(m);

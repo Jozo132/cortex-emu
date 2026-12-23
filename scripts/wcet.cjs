@@ -1107,7 +1107,8 @@ async function analyzeN76e003Firmware(options, firmware, ex) {
             calibrationEvidence: 'coverage/n76e003-timing.json',
             calibrationNotes: 'N76E003 opcode timing and internal Timer 0/1 modes 0–2 are measured on one fixture. ' +
                 'Timer ISR response times include request delay and assume bounded blocking. Supply an explicit blocking ' +
-                'bound for interrupt masking or repeated interrupt-control writes.',
+                'bound for interrupt masking or repeated interrupt-control writes. Seeded dual-timer races and live ' +
+                'clock switches still have discrepancies. This calibration does not establish a bound for those cases.',
         };
         const requested = [0, ...(options.entryPoints ?? []), ...tasks.map(task => task.entryPc)];
         const report = engine.analyzeMachineProfile({
