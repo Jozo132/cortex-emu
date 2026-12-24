@@ -28,18 +28,7 @@ async function getWasm() {
     return { ex: cachedExports, EmuMachine: cachedModule.EmuMachine, EmuWcetProfiler: cachedModule.EmuWcetProfiler };
 }
 
-function findLlvmTool(name) {
-    const ext = process.platform === 'win32' ? '.exe' : '';
-    try {
-        execFileSync(process.platform === 'win32' ? 'where' : 'which', [name + ext], { stdio: 'pipe' });
-        return name + ext;
-    } catch {
-        return null;
-    }
-}
-
-const CLANG = findLlvmTool('clang');
-const LLD = findLlvmTool('ld.lld');
+const { CLANG, LLD } = require('./wch-llvm.cjs');
 
 function compileCh32v307Elf(cSource, asmStartup) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ch32v307-'));

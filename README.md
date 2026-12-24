@@ -183,3 +183,12 @@ protected branches: local hooks are not a server-side enforcement mechanism.
 ## License
 
 MIT. The included Berkeley SoftFloat sources have a separate [license](third_party/softfloat/COPYING.txt), which also applies to binary distributions.
+
+### WCH firmware tests
+
+Use Clang and LLD with Xwchc support (tested with LLVM 22.1.8).
+Set `WCH_LLVM_BIN` to their binary directory or put the pair in
+`build/llvm22/bin`. Otherwise the suites search PATH. Run
+`node --test tests/ch32v003.test.cjs tests/ch32v307.test.cjs` and check
+that all 11 tests run without skips. These tests compile firmware for the
+emulator. They do not measure silicon timing.
