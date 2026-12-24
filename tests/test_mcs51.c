@@ -232,22 +232,24 @@ static void capture_reload_hold(void) {
 }
 
 static void pwm2_alternate_output(void) {
-    const uint8_t image[] = {
+    const uint8_t image[56] = {
         0x75, 0xb1, 0xdf, 0x75, 0xb2, 0x20,                               // Push-pull P0.5
         0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x91, 1, 0x75, 0xc6, 4, // Page 1 PIOCON1 selects PWM2 on P0.5
-        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x91, 0, 0x75, 0xd9, 15, 0x75, 0xdc, 8, 0x75, 0xd8, 0xc0, 0x80, 0xfe,
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x91, 0, 0x75, 0xd9, 15, 0x75, 0xdc, 8, 0x75, 0xda, 8, 0x75, 0xd8, 0xc0,
     };
     emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
     assert(m);
-    for (unsigned i = 0; i < 12; ++i) step(m);
-    unsigned high = 0;
+    for (unsigned i = 0; i < 14; ++i) step(m);
+    const uint64_t pwmcon = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x58;
     for (unsigned i = 0; i < 16; ++i) {
         uint8_t level, strong;
         assert(emu_n76e003_get_gpio(m, 0, &level, &strong) == EMU_OK && (strong & 0x20));
-        high += (level & 0x20) != 0;
+        assert(((level & 0x20) != 0) == (i < 8));
+        uint64_t control;
+        assert(emu_machine_access(m, 0, EMU_READ, pwmcon, 1, &control) == EMU_OK);
+        assert(control == (i < 9 ? 0xc0 : i < 15 ? 0xe0 : 0xa0));
         step(m);
     }
-    assert(high == 8);
     emu_machine_destroy(m);
 }
 
@@ -261,7 +263,7 @@ static void pwm_pair_and_brake(void) {
     };
     emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
     assert(m);
-    for (unsigned i = 0; i < 21; ++i) step(m);
+    for (unsigned i = 0; i < 22; ++i) step(m);
     unsigned first = 0, second = 0;
     uint8_t level, strong;
     for (unsigned i = 0; i < 16; ++i) {

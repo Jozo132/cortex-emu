@@ -60,7 +60,7 @@ typedef struct {
     _Alignas(8) uint8_t ckdiv, oscillator, clock_changed;
     _Alignas(8) struct {
         uint16_t duty[6], active[6];
-        uint8_t primary, dead_enable, dead_count, brake, held, input, flag, pending, debounce;
+        uint8_t primary, dead_enable, dead_count, brake, held, input, flag, pending, debounce, starting, flag_delay, stop, first_period;
     } channels;
     _Alignas(8) uint32_t bod_sample_phase;
     uint8_t adc_start_pending;
@@ -147,6 +147,19 @@ static unsigned pwm_period_ticks(const n76e003_io_t *g) {
     return (g->pwm.mode & 0x10) && g->pwm.active_period ? 2u * g->pwm.active_period : g->pwm.active_period + 1u;
 }
 
+// Dead time counts SYSCLK even when Timer 1 supplies the PWM clock.
+static unsigned pwm_clock_cycles(const n76e003_io_t *g) {
+    if ((g->timer[CKCON] & 0x40) && (g->timer[TMOD] & 0x70) == 0x20)
+        return (256u - g->timer[TH0 + 1]) * ((g->timer[CKCON] & 0x10) ? 1u : 12u);
+    return 1;
+}
+
+static unsigned pwm_clock_age(const n76e003_io_t *g) {
+    if (pwm_clock_cycles(g) == 1) return 0;
+    unsigned ticks = (uint8_t)(g->timer[TL0 + 1] - g->timer[TH0 + 1]);
+    return (g->timer[CKCON] & 0x10) ? ticks : ticks * 12u + g->prescale[1];
+}
+
 static unsigned pwm_level(const n76e003_io_t *g, unsigned channel) {
     if (g->channels.held) return (g->channels.brake >> channel) & 1;
     unsigned mode = g->pwm.mode >> 6;
@@ -156,6 +169,15 @@ static unsigned pwm_level(const n76e003_io_t *g, unsigned channel) {
     unsigned period = pwm_period_ticks(g);
     if (duty > period) duty = period;
     unsigned phase = g->pwm.phase;
+    // Output follows compare by one SYSCLK, or two through the Timer 1 clock path.
+    unsigned fraction = g->pwm.prescale;
+    if (!g->channels.starting && pwm_clock_age(g) < 2) {
+        if (!fraction) {
+            phase = phase ? phase - 1 : period - 1;
+            fraction = 1u << (g->pwm.mode & 7);
+        }
+        --fraction;
+    }
     int center = (g->pwm.mode & 0x10) != 0;
     int high = phase < duty || (center && phase >= period - duty);
     if (mode == 1) {
@@ -167,7 +189,7 @@ static unsigned pwm_level(const n76e003_io_t *g, unsigned channel) {
         if (high && (g->channels.dead_enable & (1u << (channel / 2)))) {
             unsigned delay = 1u + g->channels.dead_count + ((g->channels.dead_enable & 0x10u) << 4);
             unsigned age = ((phase + period - rising) % period) << (g->pwm.mode & 7);
-            high = age + g->pwm.prescale >= delay;
+            high = (uint64_t)(age + fraction) * pwm_clock_cycles(g) >= delay;
         }
     }
     return (high && g->pwm.run) != ((g->pwm.invert >> channel) & 1);
@@ -562,6 +584,7 @@ static void pwm_load(n76e003_io_t *g) {
     g->channels.pending = 0;
     g->pwm.active_period = g->pwm.period;
     g->pwm.active_duty = g->pwm.duty;
+    g->pwm.phase %= pwm_period_ticks(g);
 }
 
 static void pwm_brake(n76e003_io_t *g) {
@@ -569,6 +592,22 @@ static void pwm_brake(n76e003_io_t *g) {
     g->channels.held = 1;
     g->channels.brake |= 0x80;
     g->pwm.run = 0;
+}
+
+static void pwm_control(n76e003_io_t *g, uint8_t data) {
+    g->channels.flag &= data;
+    if ((data & 0x80) && !(g->channels.brake & 0x80)) g->channels.held = 0;
+    if (data & 0x10) g->pwm.phase = g->pwm.prescale = 0;
+    // The initial compare after a zero-phase start can set PWMF even
+    // when dead time suppresses the subsequent steady-state pulses.
+    if (!g->pwm.run && (data & 0x80)) g->channels.first_period = !g->pwm.phase;
+    if (data & 0x40) {
+        if (!g->pwm.run && (!(data & 0x80) || !g->pwm.active_period)) pwm_load(g);
+        if (g->pwm.run || (data & 0x80)) g->channels.pending = 0x40;
+    }
+    if (!(data & 0x80)) g->channels.starting = g->channels.flag_delay = 0;
+    if (!g->pwm.run && (data & 0x80) && g->deferred) g->channels.starting = 1;
+    g->pwm.run = g->channels.held ? 0 : data & 0x80;
 }
 
 static void advance_pwm(n76e003_io_t *g, uint64_t elapsed) {
@@ -584,14 +623,48 @@ static void advance_pwm(n76e003_io_t *g, uint64_t elapsed) {
             g->channels.debounce += (uint8_t)elapsed;
         }
     }
+    uint64_t cycles = elapsed;
     if (g->timer[CKCON] & 0x40) elapsed = g->timer1_overflows;
     if (!g->pwm.run) return;
+    if (g->channels.starting == 1) {
+        g->channels.starting = 2;
+        return;
+    }
+    if (elapsed) g->channels.starting = 0;
     unsigned divider = 1u << (g->pwm.mode & 7);
+    if (g->channels.flag_delay) {
+        if (cycles >= g->channels.flag_delay) {
+            g->channels.flag = 0x20;
+            g->channels.flag_delay = 0;
+        } else {
+            g->channels.flag_delay -= (uint8_t)cycles;
+        }
+    }
+    unsigned initial = g->pwm.prescale;
     unsigned fraction = (unsigned)(elapsed % divider) + g->pwm.prescale;
     uint64_t ticks = elapsed / divider + fraction / divider;
     g->pwm.prescale = (uint8_t)(fraction % divider);
     unsigned period = pwm_period_ticks(g);
-    unsigned high = pwm_level(g, 0);
+    // PWMF follows the falling edge of PWM0, including output inversion.
+    unsigned duty = g->channels.active[0];
+    unsigned width = duty * divider * ((g->pwm.mode & 0x10) ? 2u : 1u);
+    unsigned dead = 1u + g->channels.dead_count + ((g->channels.dead_enable & 0x10u) << 4);
+    int suppressed = (g->pwm.mode >> 6) == 1 && (g->channels.dead_enable & 1) &&
+                     (uint64_t)width * pwm_clock_cycles(g) <= dead;
+    if (duty && duty <= g->pwm.active_period && (!suppressed || g->channels.first_period)) {
+        unsigned edge = g->pwm.invert & 1 ? ((g->pwm.mode & 0x10) ? period - duty : 0) : duty;
+        unsigned distance = edge > g->pwm.phase ? edge - g->pwm.phase : period - g->pwm.phase + edge;
+        unsigned match = distance * divider - initial;
+        if (elapsed >= match) {
+            uint64_t age = (elapsed - match) * pwm_clock_cycles(g) + pwm_clock_age(g);
+            unsigned delay = pwm_clock_cycles(g) == 1 ? 2 : 3;
+            if (age >= delay)
+                g->channels.flag = 0x20;
+            else
+                g->channels.flag_delay = (uint8_t)(delay - age);
+        }
+    }
+    if (ticks >= period - g->pwm.phase) g->channels.first_period = 0;
     if (g->channels.pending && ticks >= period - g->pwm.phase) {
         ticks -= period - g->pwm.phase;
         g->pwm.phase = 0;
@@ -599,7 +672,6 @@ static void advance_pwm(n76e003_io_t *g, uint64_t elapsed) {
         period = pwm_period_ticks(g);
     }
     g->pwm.phase = (g->pwm.phase + (unsigned)(ticks % period)) % period;
-    if (high && !pwm_level(g, 0)) g->channels.flag = 0x20;
 }
 
 static emu_result_t access_word_byte(uint16_t *reg, unsigned shift, emu_access_t access, uint64_t *value) {
@@ -635,16 +707,10 @@ static emu_result_t pwm_access(n76e003_io_t *g, unsigned sfr, emu_access_t acces
         switch (sfr) {
             case 0xd8:
                 if (data & 15u) return EMU_UNSUPPORTED;
-                g->channels.flag &= data;
-                if ((data & 0x80) && !(g->channels.brake & 0x80)) g->channels.held = 0;
-                if (data & 0x10) g->pwm.phase = g->pwm.prescale = 0;
-                if (data & 0x40) {
-                    if (g->pwm.run)
-                        g->channels.pending = 0x40;
-                    else
-                        pwm_load(g);
-                }
-                g->pwm.run = g->channels.held ? 0 : data & 0x80;
+                if (g->deferred && g->pwm.run && !(data & 0x80))
+                    g->channels.stop = 0x80 | data;
+                else
+                    pwm_control(g, data);
                 break;
             case 0xdf:
                 if (((data & 0xc0) == 0xc0) || (g->pwm.run && g->pwm.mode != data)) return EMU_UNSUPPORTED;
@@ -652,7 +718,10 @@ static emu_result_t pwm_access(n76e003_io_t *g, unsigned sfr, emu_access_t acces
                     g->channels.input = (levels(g, 1) >> 4) & 1;
                     g->channels.debounce = 0;
                 }
+                if ((g->pwm.mode & 0x10) && !(data & 0x10) && g->pwm.phase > g->pwm.active_period)
+                    g->pwm.phase = pwm_period_ticks(g) - g->pwm.phase;
                 g->pwm.mode = data;
+                g->pwm.prescale = 0;
                 break;
             case 0xd6: g->pwm.invert = data & 0x3f; break;
             case 0xd7: g->channels.brake = data & (0x7f | g->channels.brake); break;
@@ -958,6 +1027,10 @@ static void advance_sfr(void *ptr, uint64_t elapsed) {
     // external transitions and GPIO-generated edges are counted on P0.5.
     if (elapsed) {
         advance_pwm(g, elapsed);
+        if (g->channels.stop) {
+            pwm_control(g, g->channels.stop & 0x7f);
+            g->channels.stop = 0;
+        }
         sample_timer_inputs(g);
         sample_pin_interrupts(g, elapsed);
         advance_capture(g, elapsed);
