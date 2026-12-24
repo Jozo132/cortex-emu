@@ -75,8 +75,8 @@ async function run() {
         emit24(code, xtRri8(2, 3, 0, 0xa, 12));  // MOVI a3, 12
         emit24(code, xtRrr(0, 3, 2, 4, 0, 8));   // ADD a4, a2, a3 => 67
         emit24(code, xtRrr(0, 3, 2, 5, 2, 8));   // MULL a5, a2, a3 => 660
-        // Self-loop J 0 (op0=6, n=0, off18=-1 => target = pc+4-4 = pc)
-        emit24(code, 6 | (0x3ffff << 6));
+        // Self-loop J 0 (op0=6, n=0, off18=-4 => target = pc+4-4 = pc)
+        emit24(code, 6 | (0x3fffc << 6));
         const img = buildEspImage(0x40100000, 0x40100000, code);
         const info = m.loadEspImage(img, 3);
         assert.strictEqual(info.architecture, 3);
@@ -304,7 +304,7 @@ async function run() {
         emit24(code, xtRri8(2, 2, 0, 0xa, 10));
         emit24(code, xtRri8(2, 3, 0, 0xa, 20));
         emit24(code, xtRrr(0, 3, 2, 4, 0, 8));
-        emit24(code, 6 | (0x3ffff << 6)); // J 0
+        emit24(code, 6 | (0x3fffc << 6)); // J 0
         const img = buildEspImage(0x40100000, 0x40100000, code);
         const report = await wcet.analyzeFirmware({
             mcu: 'esp8266',
@@ -314,6 +314,7 @@ async function run() {
         });
         assert.strictEqual(report.mcu, 'esp8266');
         assert.strictEqual(report.architecture, 'xtensa');
+        assert.strictEqual(report.faults, 0);
         assert.strictEqual(report.timingModel.calibration, 'datasheet-estimated');
         assert.ok(report.cyclesExecuted > 0);
         const vecs = engine.discoverXtensaVectors(0x40100000, { isLx6: false });

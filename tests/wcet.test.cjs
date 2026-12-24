@@ -1746,3 +1746,24 @@ test('Flash regions charge the configured fetch waits independently of cache mis
         assert.equal(cost(flash) - cost(ram), waits, mcu);
     }
 });
+
+test('QingKe RTA resolves annotated service costs and fails closed on missing tasks', async () => {
+    const firmware = Buffer.alloc(20);
+    firmware.writeUInt32LE(0x008000ef, 0); // JAL ra,+8
+    firmware.writeUInt32LE(0x0000006f, 4); // idle
+    firmware.writeUInt32LE(0x00150513, 8); // ADDI a0,a0,1
+    firmware.writeUInt32LE(0x00008067, 12); // RET
+    const task = { id: 'worker', priority: 0, periodCycles: 1000, entryPc: 8 };
+    for (const mcu of ['ch32v003', 'ch32v307vct6']) {
+        const report = await analyzeFirmware({ mcu, firmware, cycles: 100,
+            tasks: [task, { ...task, id: 'missing', priority: 1, entryPc: 16, wcetCycles: 1 },
+                { ...task, id: 'affected', priority: 2 }] });
+        const worker = report.routines.find(r => Number(r.entryPc) === 8);
+        assert.ok(worker?.hybridWcetCycles > 0);
+        assert.equal(report.rta[0].responseCycles, worker.hybridWcetCycles);
+        assert.deepEqual(report.rta.map(t => t.rtaStatus),
+            ['conditional', 'unresolved-wcet', 'unresolved-higher-priority']);
+        await assert.rejects(analyzeFirmware({ mcu, firmware, cycles: 100,
+            tasks: [{ ...task, core: 1 }] }), /valid core/);
+    }
+});

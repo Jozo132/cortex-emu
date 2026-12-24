@@ -192,3 +192,19 @@ Set `WCH_LLVM_BIN` to their binary directory or put the pair in
 `node --test tests/ch32v003.test.cjs tests/ch32v307.test.cjs` and check
 that both suites run without skips. These tests compile firmware for the
 emulator. They do not measure silicon timing.
+
+### Annotated RISC-V and Xtensa response times
+
+Pass `tasks` in the WCET model for a fixed-priority task set. For example,
+`{"tasks":[{"id":"sample","core":0,"entryPc":8,"priority":0,"periodCycles":1000}]}`
+binds a task to the analyzed routine at address 8 on CPU 0. Use a numeric
+entry address. Add `exception` to distinguish contexts sharing an address.
+Smaller priorities run first. Supply minimum interarrival times, all
+interfering tasks, and any `blockingCycles`, `jitterCycles` or
+`deadlineCycles` in CPU cycles. A missing deadline defaults to the period.
+
+Analysis uses the hybrid WCET for each matching routine. Missing or
+ambiguous routines, execution faults and invalid annotations leave bounds
+unresolved. Each core has its own queue. Results are conditional on the
+supplied workload, priority order and timing model, including cross-core
+contention. There is no automatic RTOS task discovery or migration analysis.

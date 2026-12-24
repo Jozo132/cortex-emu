@@ -745,6 +745,33 @@ function loadMcuDescriptor(mcuId) {
     return entry;
 }
 
+// The machine profiles expose no common scheduler or hardware priority
+// numbering. Bind explicit fixed-priority tasks to their own core and context.
+function machineTaskRta(tasks, routines, coreCount, invalidRun) {
+    if (!Array.isArray(tasks)) throw new TypeError('Expected an array of tasks');
+    const groups = Array.from({ length: coreCount }, () => []);
+    for (const task of tasks) {
+        const core = task?.core ?? 0;
+        if (!task || typeof task.id !== 'string' || !task.id || !Number.isInteger(core) ||
+            core < 0 || core >= coreCount || !Number.isInteger(task.entryPc) ||
+            task.entryPc < 0 || task.entryPc > 0xffffffff ||
+            (task.exception != null && (!Number.isInteger(task.exception) || task.exception < 0))) {
+            throw new TypeError('Expected named tasks with valid core, entryPc and optional exception');
+        }
+        const matches = routines.filter(r => r.core === core && Number(r.entryPc) === task.entryPc &&
+            (task.exception == null || task.exception === r.exception));
+        const routine = !invalidRun && matches.length === 1 ? matches[0] : null;
+        groups[core].push({
+            ...task,
+            wcetCycles: routine?.hybridWcetCycles ?? null,
+            wcetClassification: routine?.wcetClassification ?? 'unresolved',
+        });
+    }
+    return groups.flatMap((group, core) => computeResponseTimeAnalysis(group).map(row => ({
+        ...row, core, rtaStatus: row.rtaStatus === 'verified' ? 'conditional' : row.rtaStatus,
+    })));
+}
+
 async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
     const { EmuMachine, EmuWcetProfiler } = await import(pathToFileURL(path.join(ROOT, 'wasm', 'emu_machine.mjs')).href);
     const maxCycles = options.cycles ?? 200000;
@@ -1083,7 +1110,8 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
             })),
             callGraph,
             summary,
-            rta: [],
+            rta: machineTaskRta(options.tasks ?? [], routines, maxProbeCores,
+                totalFaults !== 0 || validationErrors.length !== 0),
             validationErrors,
             coverage: {
                 detectedVectors: vectors.length,
@@ -1881,7 +1909,7 @@ function formatWcetReport(report) {
             const resp = t.responseCycles != null ? String(t.responseCycles) : 'UNRESOLVED';
             const dl = t.deadlineCycles != null ? String(t.deadlineCycles) : 'UNSPECIFIED';
             const sched = t.rtaStatus && t.rtaStatus !== 'verified' ? t.rtaStatus : (t.schedulable ? 'yes' : 'NO');
-            lines.push(`| ${t.id} | ${t.priority} | ${wcet} | ${resp} | ${dl} | ${sched} |`);
+            lines.push(`| ${t.core == null ? '' : 'CPU ' + t.core + ' / '}${t.id} | ${t.priority} | ${wcet} | ${resp} | ${dl} | ${sched} |`);
         }
     }
     if (report.loops.length > 0) {

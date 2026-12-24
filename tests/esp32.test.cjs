@@ -166,14 +166,14 @@ async function run() {
         emit24(proCode, xtRri8(2, 2, 0, 0xa, 11)); // MOVI a2, 11
         emit24(proCode, xtRri8(2, 3, 0, 0xa, 31)); // MOVI a3, 31
         emit24(proCode, xtRrr(0, 3, 2, 4, 0, 8));  // ADD a4, a2, a3 => 42
-        emit24(proCode, 6 | (0x3ffff << 6));       // J 0
+        emit24(proCode, 6 | (0x3fffc << 6));       // J 0
         for (let i = 0; i < proCode.length; i++) m.write(0, 0x40080000 + i, 1, BigInt(proCode[i]));
 
         const appCode = [];
         emit24(appCode, xtRri8(2, 2, 0, 0xa, 7));  // MOVI a2, 7
         emit24(appCode, xtRri8(2, 3, 0, 0xa, 9));  // MOVI a3, 9
         emit24(appCode, xtRrr(0, 3, 2, 4, 2, 8));  // MULL a4, a2, a3 => 63
-        emit24(appCode, 6 | (0x3ffff << 6));       // J 0
+        emit24(appCode, 6 | (0x3fffc << 6));       // J 0
         for (let i = 0; i < appCode.length; i++) m.write(0, 0x40080100 + i, 1, BigInt(appCode[i]));
 
         m.resetCpu(0, 0x40080000);
@@ -214,7 +214,7 @@ async function run() {
         emit24(code, xtRri8(2, 2, 0, 0xa, 15));
         emit24(code, xtRri8(2, 3, 0, 0xa, 27));
         emit24(code, xtRrr(0, 3, 2, 4, 0, 8));
-        emit24(code, 6 | (0x3ffff << 6));
+        emit24(code, 6 | (0x3fffc << 6));
         const img = buildEspImage(0x40080000, 0x40080000, code);
         const report = await wcet.analyzeFirmware({
             mcu: 'esp32',
@@ -224,6 +224,7 @@ async function run() {
         });
         assert.strictEqual(report.mcu, 'esp32');
         assert.strictEqual(report.architecture, 'xtensa');
+        assert.strictEqual(report.faults, 0);
         assert.strictEqual(report.timingModel.calibration, 'datasheet-estimated');
         assert.ok(report.cyclesExecuted > 0);
         const vecs = engine.discoverXtensaVectors(0x40080000, { isLx6: true });
@@ -313,12 +314,12 @@ async function run() {
         emitAt(pro, xtRri8(2, 7, 4, 6, 2));        // S32I a7, a4, 8  (CTRL_C = 0 unstall)
         emitAt(pro, xtRri8(2, 7, 4, 6, 0));        // S32I a7, a4, 0  (CTRL_A = 0 release reset)
         emitAt(pro, xtCall0(pc, 0x40080080));      // CALL0 shared helper
-        emitAt(pro, 6 | (0x3ffff << 6));           // J .
+        emitAt(pro, 6 | (0x3fffc << 6));           // J .
         put(0x10, pro);
 
         const app = [];
         emit24(app, xtCall0(0x40080060, 0x40080080)); // CALL0 shared helper (same address!)
-        emit24(app, 6 | (0x3ffff << 6));              // J .
+        emit24(app, 6 | (0x3fffc << 6));              // J .
         put(0x60, app);
 
         const helper = [];
@@ -327,11 +328,17 @@ async function run() {
         put(0x80, helper);
 
         const img = buildEspImage(0x40080010, 0x40080000, seg);
-        const rep = await wcet.analyzeFirmware({ mcu: 'esp32', firmware: img, cycles: 300, wasmPath: WASM_PATH });
+        const common = { entryPc: 0x40080080, priority: 1, periodCycles: 10000 };
+        const rep = await wcet.analyzeFirmware({ mcu: 'esp32', firmware: img, cycles: 300, wasmPath: WASM_PATH,
+            tasks: [{ ...common, id: 'pro', core: 0 }, { ...common, id: 'app', core: 1, blockingCycles: 7 }] });
         const helperCore0 = rep.routines.find(r => r.entryPc === '0x40080080' && r.core === 0);
         const helperCore1 = rep.routines.find(r => r.entryPc === '0x40080080' && r.core === 1);
         assert.ok(helperCore0 && helperCore0.calls >= 1, 'Core 0 routine entry must be preserved');
         assert.ok(helperCore1 && helperCore1.calls >= 1, 'Core 1 routine entry must be preserved without colliding with core 0');
+        assert.deepEqual(rep.rta.map(t => [t.core, t.rtaStatus, t.responseCycles]), [
+            [0, 'conditional', helperCore0.hybridWcetCycles],
+            [1, 'conditional', helperCore1.hybridWcetCycles + 7],
+        ]);
         assert.ok(rep.activeVtors && rep.activeVtors[0] && rep.activeVtors[1], 'Per-core VECBASE must be discovered');
     }
 
