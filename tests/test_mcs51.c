@@ -416,6 +416,21 @@ static void timer3_stop_overflow(void) {
     }
 }
 
+static void timer3_flag_visibility(void) {
+    for (unsigned divider = 0; divider < 4; ++divider) {
+        const uint8_t image[40] = {0x75, 0xc5, 0xfd, 0x75, 0xc6, 0xff, 0x75, 0xc4, (uint8_t)(8 | divider)};
+        emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+        const uint64_t control = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x44;
+        assert(m);
+        for (unsigned i = 0; i < 2 + (3u << divider); ++i) step(m);
+        uint64_t value;
+        assert(emu_machine_access(m, 0, EMU_READ, control, 1, &value) == EMU_OK && value == (8 | divider));
+        step(m);
+        assert(emu_machine_access(m, 0, EMU_READ, control, 1, &value) == EMU_OK && value == (0x18 | divider));
+        emu_machine_destroy(m);
+    }
+}
+
 static void timer3_restart(void) {
     for (unsigned gap = 6; gap <= 8; ++gap) {
         uint8_t image[40] = {0x75, 0xc5, 0xf6, 0x75, 0xc6, 0xff, 0x75, 0xc4, 8};
@@ -649,6 +664,7 @@ int main(void) {
     spi_master_and_adc();
     timer_arbitration();
     timer3_stop_overflow();
+    timer3_flag_visibility();
     timer3_restart();
     timer3_extended_interrupt();
     wake_timer_reload();

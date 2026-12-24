@@ -1163,7 +1163,10 @@ static emu_result_t timer3_access(n76e003_io_t *g, unsigned sfr, emu_access_t ac
         if (!(next & 0x10)) g->t3irq = 0;
         g->t3con = next;
     } else {
+        // A running timer exposes TF3 one SYSCLK after the reload.
+        // Arbitration and stop-clock collisions use the original event.
         *value = g->t3con;
+        if ((g->t3con & 8) && g->t3irq == TIMER_IRQ_DELAY) *value &= ~0x10u;
     }
     return EMU_OK;
 }
