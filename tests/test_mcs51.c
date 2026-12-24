@@ -235,11 +235,12 @@ static void pwm2_alternate_output(void) {
     const uint8_t image[56] = {
         0x75, 0xb1, 0xdf, 0x75, 0xb2, 0x20,                               // Push-pull P0.5
         0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x91, 1, 0x75, 0xc6, 4, // Page 1 PIOCON1 selects PWM2 on P0.5
-        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x91, 0, 0x75, 0xd9, 15, 0x75, 0xdc, 8, 0x75, 0xda, 8, 0x75, 0xd8, 0xc0,
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x91, 0, 0x75, 0xd9, 15, 0x75, 0xdc, 8, 0x75, 0xda, 8,
+        0x75, 0xd8, 0x40, 0x75, 0xd8, 0xc0,
     };
     emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
     assert(m);
-    for (unsigned i = 0; i < 14; ++i) step(m);
+    for (unsigned i = 0; i < 15; ++i) step(m);
     const uint64_t pwmcon = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x58;
     for (unsigned i = 0; i < 16; ++i) {
         uint8_t level, strong;
@@ -249,6 +250,22 @@ static void pwm2_alternate_output(void) {
         assert(emu_machine_access(m, 0, EMU_READ, pwmcon, 1, &control) == EMU_OK);
         assert(control == (i < 9 ? 0xc0 : i < 15 ? 0xe0 : 0xa0));
         step(m);
+    }
+    emu_machine_destroy(m);
+}
+
+static void pwm_latch_brake(void) {
+    const uint8_t image[40] = {0x75, 0xb3, 0xef, 0x75, 0xb4, 0x10, 0x75, 0xdf, 8, 0x75, 0xd9, 127,
+                               0x75, 0xd8, 0xc0, 0xc2, 0x94};
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 6; ++i) step(m);
+    const uint64_t fbd = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x57;
+    for (unsigned i = 1; i <= 10; ++i) {
+        step(m);
+        uint64_t value;
+        assert(emu_machine_access(m, 0, EMU_READ, fbd, 1, &value) == EMU_OK && value == (i >= 9 ? 0x80 : 0));
+        assert(emu_machine_access(m, 0, EMU_READ, fbd + 1, 1, &value) == EMU_OK && value == (i < 10 ? 0xa0 : 0x20));
     }
     emu_machine_destroy(m);
 }
@@ -624,6 +641,7 @@ int main(void) {
     capture_ic6_filter();
     capture_reload_hold();
     pwm2_alternate_output();
+    pwm_latch_brake();
     pwm_pair_and_brake();
     spi_master_completion();
     adc_brake_before_conversion();

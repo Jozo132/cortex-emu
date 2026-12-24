@@ -60,7 +60,8 @@ typedef struct {
     _Alignas(8) uint8_t ckdiv, oscillator, clock_changed;
     _Alignas(8) struct {
         uint16_t duty[6], active[6];
-        uint8_t primary, dead_enable, dead_count, brake, held, input, flag, pending, debounce, starting, flag_delay, stop, first_period;
+        uint8_t primary, dead_enable, dead_count, brake, held, input, flag, pending, debounce;
+        uint8_t starting, flag_delay, stop, first_period, pin_write, brake_pending, initialized;
     } channels;
     _Alignas(8) uint32_t bod_sample_phase;
     uint8_t adc_start_pending;
@@ -601,24 +602,48 @@ static void pwm_control(n76e003_io_t *g, uint8_t data) {
     // The initial compare after a zero-phase start can set PWMF even
     // when dead time suppresses the subsequent steady-state pulses.
     if (!g->pwm.run && (data & 0x80)) g->channels.first_period = !g->pwm.phase;
+    // With undivided SYSCLK the first combined LOAD and RUN consumes LOAD immediately.
+    int cold = !g->channels.initialized;
     if (data & 0x40) {
         if (!g->pwm.run && (!(data & 0x80) || !g->pwm.active_period)) pwm_load(g);
-        if (g->pwm.run || (data & 0x80)) g->channels.pending = 0x40;
+        if ((g->pwm.run || (data & 0x80)) && (!cold || (g->pwm.mode & 7) || (g->timer[CKCON] & 0x40)))
+            g->channels.pending = 0x40;
     }
     if (!(data & 0x80)) g->channels.starting = g->channels.flag_delay = 0;
     if (!g->pwm.run && (data & 0x80) && g->deferred) g->channels.starting = 1;
     g->pwm.run = g->channels.held ? 0 : data & 0x80;
+    if (cold && g->pwm.run && !g->channels.active[0]) g->channels.flag_delay = 2;
+    if (data & 0xc0) g->channels.initialized = 1;
 }
 
 static void advance_pwm(n76e003_io_t *g, uint64_t elapsed) {
-    if (g->pwm.mode & 8) {
+    if (g->channels.brake_pending) {
+        pwm_brake(g);
+        g->channels.brake_pending = 0;
+    }
+    // A P1.4 latch write takes effect at the instruction boundary.
+    // The FBD flag precedes the stop by one clock on this path.
+    if (g->channels.pin_write) {
+        g->channels.pin_write = 0;
+        g->channels.debounce = 0;
+    } else if (g->pwm.mode & 8) {
+        unsigned internal = driven(g, 1) & 0x10;
+        unsigned limit = internal ? 9 : 8;
         unsigned input = (levels(g, 1) >> 4) & 1;
         if (input == g->channels.input) {
             g->channels.debounce = 0;
-        } else if (elapsed + g->channels.debounce >= 8) {
+        } else if (elapsed + g->channels.debounce >= limit) {
+            int pending = internal && elapsed + g->channels.debounce == limit;
             g->channels.debounce = 0;
             g->channels.input = (uint8_t)input;
-            if (input == ((g->channels.brake >> 6) & 1)) pwm_brake(g);
+            if (input == ((g->channels.brake >> 6) & 1)) {
+                if (pending) {
+                    g->channels.brake |= 0x80;
+                    g->channels.brake_pending = 1;
+                } else {
+                    pwm_brake(g);
+                }
+            }
         } else {
             g->channels.debounce += (uint8_t)elapsed;
         }
@@ -1244,6 +1269,8 @@ static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uin
         unsigned port = (sfr - 0x80) >> 4;
         if (access == EMU_WRITE) {
             if (offset >= EMU_MCS51_PORT_LATCH_OFFSET) return EMU_UNSUPPORTED;
+            if (port == 1 && g->deferred && (g->pwm.mode & 8) && ((g->latch[1] ^ *value) & 0x10))
+                g->channels.pin_write = 1;
             g->latch[port] = (uint8_t)*value;
         } else {
             *value = offset >= EMU_MCS51_PORT_LATCH_OFFSET ? g->latch[port] : levels(g, port);
