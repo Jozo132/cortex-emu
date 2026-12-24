@@ -191,11 +191,11 @@ const MCU_TIMING_MODELS = {
         cacheMissPenalty: 12,
         cacheMissProbability: 0.05,
         memoryRegions: [
-            { name: 'dcache_flash', start: 0x3c000000, end: 0x3c800000, waitStates: 2 },
-            { name: 'dram', start: 0x3fc80000, end: 0x3fce0000, waitStates: 0 },
-            { name: 'rom', start: 0x40000000, end: 0x40060000, waitStates: 0 },
-            { name: 'iram', start: 0x4037c000, end: 0x403e0000, waitStates: 0 },
-            { name: 'icache_flash', start: 0x42000000, end: 0x42800000, waitStates: 2 },
+            { name: 'dcache_flash', start: 0x3c000000, end: 0x3c800000, fetchWaitStates: 2 },
+            { name: 'dram', start: 0x3fc80000, end: 0x3fce0000, fetchWaitStates: 0 },
+            { name: 'rom', start: 0x40000000, end: 0x40060000, fetchWaitStates: 0 },
+            { name: 'iram', start: 0x4037c000, end: 0x403e0000, fetchWaitStates: 0 },
+            { name: 'icache_flash', start: 0x42000000, end: 0x42800000, fetchWaitStates: 2 },
         ],
     },
     esp8266: {
@@ -217,10 +217,10 @@ const MCU_TIMING_MODELS = {
         cacheMissPenalty: 16,
         cacheMissProbability: 0.05,
         memoryRegions: [
-            { name: 'dram', start: 0x3ffe8000, end: 0x40000000, waitStates: 0 },
-            { name: 'rom', start: 0x40000000, end: 0x40010000, waitStates: 0 },
-            { name: 'iram', start: 0x40100000, end: 0x40110000, waitStates: 0 },
-            { name: 'icache_flash', start: 0x40200000, end: 0x40600000, waitStates: 2 },
+            { name: 'dram', start: 0x3ffe8000, end: 0x40000000, fetchWaitStates: 0 },
+            { name: 'rom', start: 0x40000000, end: 0x40010000, fetchWaitStates: 0 },
+            { name: 'iram', start: 0x40100000, end: 0x40110000, fetchWaitStates: 0 },
+            { name: 'icache_flash', start: 0x40200000, end: 0x40600000, fetchWaitStates: 2 },
         ],
     },
     esp32: {
@@ -242,12 +242,12 @@ const MCU_TIMING_MODELS = {
         cacheMissPenalty: 14,
         cacheMissProbability: 0.05,
         memoryRegions: [
-            { name: 'dcache_flash', start: 0x3f400000, end: 0x3f800000, waitStates: 2 },
-            { name: 'psram', start: 0x3f800000, end: 0x3fc00000, waitStates: 3 },
-            { name: 'dram', start: 0x3ffae000, end: 0x40000000, waitStates: 0 },
-            { name: 'rom', start: 0x40000000, end: 0x40070000, waitStates: 0 },
-            { name: 'iram', start: 0x40070000, end: 0x400a0000, waitStates: 0 },
-            { name: 'icache_flash', start: 0x400d0000, end: 0x404d0000, waitStates: 2 },
+            { name: 'dcache_flash', start: 0x3f400000, end: 0x3f800000, fetchWaitStates: 2 },
+            { name: 'psram', start: 0x3f800000, end: 0x3fc00000, fetchWaitStates: 3 },
+            { name: 'dram', start: 0x3ffae000, end: 0x40000000, fetchWaitStates: 0 },
+            { name: 'rom', start: 0x40000000, end: 0x40070000, fetchWaitStates: 0 },
+            { name: 'iram', start: 0x40070000, end: 0x400a0000, fetchWaitStates: 0 },
+            { name: 'icache_flash', start: 0x400d0000, end: 0x404d0000, fetchWaitStates: 2 },
         ],
     },
     ch32v307: {
@@ -269,9 +269,9 @@ const MCU_TIMING_MODELS = {
         cacheMissPenalty: 0,
         cacheMissProbability: 0,
         memoryRegions: [
-            { name: 'flash_alias', start: 0x00000000, end: 0x00048000, waitStates: 2 },
-            { name: 'flash', start: 0x08000000, end: 0x08048000, waitStates: 2 },
-            { name: 'sram', start: 0x20000000, end: 0x20020000, waitStates: 0 },
+            { name: 'flash_alias', start: 0x00000000, end: 0x00048000, fetchWaitStates: 2 },
+            { name: 'flash', start: 0x08000000, end: 0x08048000, fetchWaitStates: 2 },
+            { name: 'sram', start: 0x20000000, end: 0x20020000, fetchWaitStates: 0 },
         ],
     },
     stm32h743vit6: {
@@ -354,7 +354,7 @@ const MCU_TIMING_MODELS = {
 };
 
 function getTimingModel(mcuId, overrides = null) {
-    const base = MCU_TIMING_MODELS[mcuId] || {
+    const base = MCU_TIMING_MODELS[RISCV_MCUS[mcuId]?.id ?? mcuId] || {
         calibration: 'datasheet-estimated',
         flashWaitStates: 1,
         takenBranchPenalty: 1,

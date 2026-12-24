@@ -1730,3 +1730,19 @@ test('CH32V003 WCET covers observed halfword-offset loops including the Flash re
         assert.ok(loop + 128 * cost(0x00032403).cycles + 2 >= loadTicks);
     }
 });
+
+test('Flash regions charge the configured fetch waits independently of cache misses', () => {
+    const engine = require('../scripts/wcet-engine.cjs');
+    for (const [mcu, flash, ram, waits] of [
+        ['ch32v003', 0x08000000, 0x20000000, 1],
+        ['ch32v307', 0x08000000, 0x20000000, 2],
+        ['ch32v307vct6', 0x08000000, 0x20000000, 2],
+        ['esp32c3', 0x42000000, 0x4037c000, 2],
+        ['esp8266', 0x40200000, 0x40100000, 2],
+        ['esp32', 0x400d0000, 0x40080000, 2],
+    ]) {
+        const timing = getTimingModel(mcu);
+        const cost = pc => engine.evaluateInsnTiming({ pc, kind: 'alu', size: 4, baseCycles: 1 }, timing).cycles;
+        assert.equal(cost(flash) - cost(ram), waits, mcu);
+    }
+});
