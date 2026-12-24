@@ -102,6 +102,7 @@ static void write_direct(mcs51_t *cpu, uint8_t address, uint8_t value) {
         case 0x91:
             if (cpu->ta_write_ready) cpu->state.sfr_page = value & 1;
             break;
+        case 0x96:
         case 0xa3:
         case 0xaa:
         case 0xab:
@@ -208,7 +209,7 @@ static uint16_t address16(uint8_t high, uint8_t low) { return (uint16_t)(((uint1
 
 static bool supported_direct(uint8_t address) {
     if (address < 0x80 || is_port(address) || (address >= 0x88 && address <= 0x8e) || (address >= 0xb1 && address <= 0xb5) ||
-        (address >= 0x92 && address <= 0x94) || (address >= 0xe1 && address <= 0xee))
+        (address >= 0x92 && address <= 0x97) || (address >= 0xe1 && address <= 0xee))
         return true;
     switch (address) {
         case 0x81:

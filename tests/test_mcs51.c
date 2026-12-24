@@ -422,6 +422,21 @@ static void i2c_master_address_ack(void) {
     emu_machine_destroy(m);
 }
 
+static void protected_clock_switch(void) {
+    const uint8_t image[] = {
+        0x75, 0x96, 4, 0xe5, 0x96, // Unprotected write ignored
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x96, 4, 0xe5, 0x96,
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    step(m);
+    step(m);
+    assert(reg(m, 4) == 0x30);
+    for (unsigned i = 0; i < 4; ++i) step(m);
+    assert(reg(m, 4) == 0x34);
+    emu_machine_destroy(m);
+}
+
 static void brownout_hysteresis(void) {
     const uint8_t image[4096] = {0};
     emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
@@ -461,6 +476,7 @@ int main(void) {
     uart_asynchronous();
     watchdog_timed_access();
     i2c_master_address_ack();
+    protected_clock_switch();
     brownout_hysteresis();
     decode_opcode_map();
     return 0;

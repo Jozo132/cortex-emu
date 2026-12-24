@@ -57,6 +57,7 @@ typedef struct {
     n76e003_i2c_t i2c;
     uint32_t bod_settle, bod_elapsed;
     uint8_t bod_control, bod_mode;
+    _Alignas(8) uint8_t ckdiv, oscillator, clock_changed;
 } n76e003_io_t;
 
 // Device snapshots taken before the peripheral expansion used this layout.
@@ -77,6 +78,7 @@ typedef struct {
 
 static void reset_io(void *ptr) {
     n76e003_io_t *g = ptr;
+    g->ckdiv = g->oscillator = g->clock_changed = 0;
     memset(g->latch, 0xff, sizeof(g->latch));
     g->mode1[0] = g->mode1[1] = 0xff;
     g->mode1[2] = g->mode1[3] = 1;
@@ -646,7 +648,17 @@ static emu_result_t adc_access(n76e003_io_t *g, unsigned sfr, emu_access_t acces
     return EMU_OK;
 }
 
-static uint64_t lirc_ticks(uint64_t elapsed, uint32_t sysclk, uint32_t *remainder) {
+static unsigned clock_divisor(const n76e003_io_t *g) { return g->ckdiv ? 2u * g->ckdiv : 1u; }
+
+static unsigned system_hz(const n76e003_io_t *g) {
+    unsigned hz = (g->oscillator ? 10000u : g->sysclk_hz) / clock_divisor(g);
+    return hz ? hz : 1;
+}
+
+static uint64_t lirc_ticks(uint64_t elapsed, const n76e003_io_t *g, uint32_t *remainder) {
+    elapsed *= clock_divisor(g);
+    if (g->oscillator) return elapsed;
+    uint32_t sysclk = g->sysclk_hz;
     uint64_t fraction = elapsed % sysclk * 10000 + *remainder;
     *remainder = (uint32_t)(fraction % sysclk);
     return elapsed / sysclk * 10000 + fraction / sysclk;
@@ -655,7 +667,7 @@ static uint64_t lirc_ticks(uint64_t elapsed, uint32_t sysclk, uint32_t *remainde
 static void advance_wkt(n76e003_io_t *g, uint64_t elapsed) {
     static const uint16_t divisors[] = {1, 4, 16, 64, 256, 512, 1024, 2048};
     if (!(g->wkt_control & 8)) return;
-    uint64_t lirc = lirc_ticks(elapsed, g->sysclk_hz, &g->wkt_phase);
+    uint64_t lirc = lirc_ticks(elapsed, g, &g->wkt_phase);
     uint16_t divider = divisors[g->wkt_control & 7];
     lirc += g->wkt_div_phase;
     uint64_t ticks = lirc / divider;
@@ -673,7 +685,7 @@ static void advance_wdt(n76e003_io_t *g, uint64_t elapsed) {
     if (!(g->wdt_control & 0x80)) return;
     unsigned selection = g->wdt_control & 7;
     unsigned period = 64u << (selection ? selection + 1 : 0);
-    uint64_t ticks = lirc_ticks(elapsed, g->sysclk_hz, &g->wdt_phase);
+    uint64_t ticks = lirc_ticks(elapsed, g, &g->wdt_phase);
     if (ticks) g->wdt_control &= (uint8_t)~0x40u;
     if (ticks >= period - g->wdt_counter) g->wdt_control |= 0x20;
     g->wdt_counter = (uint16_t)((ticks % period + g->wdt_counter) % period);
@@ -713,7 +725,7 @@ static void advance_bod(n76e003_io_t *g, uint64_t elapsed) {
         g->bod_elapsed = 0;
         return;
     }
-    unsigned analog_delay = (g->sysclk_hz - 1) / 1000000 + 1;
+    unsigned analog_delay = (system_hz(g) - 1) / 1000000 + 1;
     unsigned required = analog_delay + (!below && g->bod_mode ? 32 : 0);
     if (elapsed < required - g->bod_elapsed) {
         g->bod_elapsed += (uint32_t)elapsed;
@@ -734,7 +746,7 @@ static emu_result_t bod_access(n76e003_io_t *g, unsigned sfr, emu_access_t acces
     } else {
         uint8_t data = (uint8_t)*value;
         if ((data & 0x84u) == 0x84u && g->adc.reference_mv < bod_threshold(data)) return EMU_UNSUPPORTED;
-        if ((data & 0x80) && !(g->bod_control & 0x80)) g->bod_settle = g->sysclk_hz / 5000;
+        if ((data & 0x80) && !(g->bod_control & 0x80)) g->bod_settle = system_hz(g) / 5000;
         if ((data ^ g->bod_control) & 0xb0u) g->bod_elapsed = 0;
         g->bod_control = (data & 0xb4u) | (g->bod_control & data & 0x0au) | (g->bod_control & (data >> 7));
     }
@@ -917,6 +929,11 @@ static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uin
         return timer_access(g, TCON, access, value, (uint8_t)(*value >> 8));
     }
     if (width != 1 || access == EMU_FETCH) return EMU_UNSUPPORTED;
+    if (offset == EMU_N76E003_CLOCK_CHANGED_OFFSET) {
+        if (access != EMU_READ) return EMU_UNSUPPORTED;
+        *value = g->clock_changed;
+        return EMU_OK;
+    }
     if (offset == EMU_MCS51_TIMER_IRQ_ACK_OFFSET) {
         if (access != EMU_WRITE || !*value || *value > 18) return EMU_UNSUPPORTED;
         // Only sources with a hardware auto-clear change when acknowledged.
@@ -953,6 +970,19 @@ static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uin
     }
     if (sfr >= 0x88 && sfr <= 0x8e && offset < EMU_MCS51_SFR_OFFSET + 128) return timer_access(g, sfr - 0x88, access, value, 0xff);
     if (sfr == 0x86 || sfr == 0x8f) return wkt_access(g, sfr, access, value);
+    if (sfr >= 0x95 && sfr <= 0x97) {
+        if (access != EMU_WRITE) {
+            *value = sfr == 0x95 ? g->ckdiv : sfr == 0x96 ? 0x30 | g->oscillator : 0x30;
+        } else if (sfr == 0x97 || (sfr == 0x96 && (*value & 2))) {
+            return EMU_UNSUPPORTED; // External clock and oscillator enable changes.
+        } else {
+            uint8_t *reg = sfr == 0x95 ? &g->ckdiv : &g->oscillator;
+            uint8_t next = (uint8_t)*value & (sfr == 0x95 ? 0xff : 4);
+            if (*reg != next) g->clock_changed = 1;
+            *reg = next;
+        }
+        return EMU_OK;
+    }
     if (sfr == 0xaa) return wdt_access(g, access, value);
     if (sfr == 0xa3 || sfr == 0xab) return bod_access(g, sfr, access, value);
     if ((sfr >= 0xbc && sfr <= 0xbe) || sfr == 0xc0 || sfr == 0xc1) return n76e003_i2c_access(&g->i2c, sfr, access, value);
@@ -1025,6 +1055,11 @@ static emu_result_t io_restore(void *ptr, const void *data, size_t size) {
         return EMU_OK;
     }
     n76e003_io_t *g = ptr;
+    if (size == offsetof(n76e003_io_t, ckdiv)) {
+        reset_io(g);
+        memcpy(g, data, size);
+        return EMU_OK;
+    }
     size_t before_bod = offsetof(n76e003_io_t, bod_settle);
     if (size == (before_bod + 7u) / 8u * 8u) {
         reset_io(g);
@@ -1110,7 +1145,7 @@ emu_machine_t *emu_n76e003_create(const void *image, size_t size, uint32_t clock
         emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET, 128, &io_ops, &d->io) != EMU_OK ||
         emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 128, 128, &io_ops, &d->io) != EMU_OK ||
         emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_PORT_LATCH_OFFSET, 128, &io_ops, &d->io) != EMU_OK ||
-        emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_TIMER_IRQ_ACK_OFFSET, 1, &io_ops, &d->io) != EMU_OK ||
+        emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_TIMER_IRQ_ACK_OFFSET, 2, &io_ops, &d->io) != EMU_OK ||
         emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_TCON_MASKED_WRITE_OFFSET, 2, &io_ops, &d->io) != EMU_OK ||
         emu_machine_map_ram(m, EMU_N76E003_DATA_BASE + EMU_MCS51_XDATA_OFFSET, XRAM_SIZE, 1) != EMU_OK ||
         emu_machine_add_cpu(m, emu_mcs51_backend(), &cfg, 0, &core) != EMU_OK) {
