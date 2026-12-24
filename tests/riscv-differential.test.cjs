@@ -22,8 +22,7 @@ function findTool(name) {
     }
 }
 
-const CLANG = findTool('clang');
-const LLD = findTool('ld.lld');
+const { CLANG, LLD } = require('./wch-llvm.cjs');
 const GCC = findTool('gcc');
 
 /* Shared C workload executed identically on native host (x86_64 gcc oracle) and on
