@@ -584,8 +584,8 @@
       },
       "alternateFunctionInventory": {
         "total": 57,
-        "verified": 45,
-        "implemented": 6,
+        "verified": 48,
+        "implemented": 3,
         "partial": 0,
         "unimplemented": 6,
         "ready": 51
