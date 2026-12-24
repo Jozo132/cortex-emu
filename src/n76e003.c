@@ -62,6 +62,7 @@ typedef struct {
         uint16_t duty[6], active[6];
         uint8_t primary, dead_enable, dead_count, brake, held, input, flag, pending, debounce;
     } channels;
+    _Alignas(8) uint32_t bod_sample_phase;
 } n76e003_io_t;
 
 // Device snapshots taken before the peripheral expansion used this layout.
@@ -126,6 +127,7 @@ static void reset_io(void *ptr) {
     g->wdt_phase = 0;
     g->i2c = (n76e003_i2c_t){.status = 0xf8, .clock = 9};
     g->bod_control = 0xb4;
+    g->bod_sample_phase = 0;
     g->bod_mode = 1;
     g->bod_settle = g->sysclk_hz / 5000;
     g->bod_elapsed = 0;
@@ -813,15 +815,30 @@ static void advance_bod(n76e003_io_t *g, uint64_t elapsed) {
     }
     elapsed -= g->bod_settle;
     g->bod_settle = 0;
+    unsigned power = (g->bod_mode >> 1) & 3;
+    unsigned hz = system_hz(g);
+    if (power) {
+        // LPBOD samples every 16, 64 or 256 nominal LIRC ticks. Carry the
+        // sampling phase across threshold writes, independently of the filter.
+        unsigned ticks = 16u << (2 * (power - 1));
+        unsigned period = (unsigned)(((uint64_t)hz * ticks + 9999) / 10000);
+        uint64_t phase = g->bod_sample_phase + elapsed;
+        g->bod_sample_phase = (uint32_t)(phase % period);
+        if (!g->bod_elapsed) {
+            if (phase < period) return;
+            elapsed = phase - period + 1;
+        }
+    }
     unsigned below = g->bod_control & 1u;
     unsigned threshold = bod_threshold(g->bod_control) + (below ? 50 : 0);
     if ((g->adc.reference_mv < threshold) == below) {
         g->bod_elapsed = 0;
         return;
     }
-    unsigned analog_delay = (system_hz(g) - 1) / 1000000 + 1;
-    unsigned required = analog_delay + (!below && g->bod_mode ? 32 : 0);
-    if (elapsed < required - g->bod_elapsed) {
+    unsigned analog_delay = (hz - 1) / 1000000 + 1;
+    unsigned filter = power || g->oscillator ? (hz - 1) / 5000 + 1 : 32;
+    unsigned required = analog_delay + (!below && (g->bod_mode & 1) ? filter : 0);
+    if (g->bod_elapsed < required && elapsed < required - g->bod_elapsed) {
         g->bod_elapsed += (uint32_t)elapsed;
         return;
     }
@@ -834,8 +851,8 @@ static emu_result_t bod_access(n76e003_io_t *g, unsigned sfr, emu_access_t acces
     if (access != EMU_WRITE) {
         *value = sfr == 0xa3 ? g->bod_control : g->bod_mode;
     } else if (sfr == 0xab) {
-        if (*value & 6u) return EMU_UNSUPPORTED;
-        g->bod_mode = (uint8_t)*value & 1u;
+        if ((*value ^ g->bod_mode) & 6u) g->bod_sample_phase = 0;
+        g->bod_mode = (uint8_t)*value & 7u;
         g->bod_elapsed = 0;
     } else {
         uint8_t data = (uint8_t)*value;
@@ -1145,7 +1162,8 @@ static emu_result_t io_restore(void *ptr, const void *data, size_t size) {
         return EMU_OK;
     }
     n76e003_io_t *g = ptr;
-    if (size == offsetof(n76e003_io_t, channels) || size == offsetof(n76e003_io_t, ckdiv)) {
+    if (size == offsetof(n76e003_io_t, bod_sample_phase) || size == offsetof(n76e003_io_t, channels) ||
+        size == offsetof(n76e003_io_t, ckdiv)) {
         reset_io(g);
         memcpy(g, data, size);
         return EMU_OK;

@@ -469,6 +469,22 @@ static void protected_clock_switch(void) {
     emu_machine_destroy(m);
 }
 
+static void brownout_sampling(void) {
+    const uint8_t image[] = {0x80, 0xfe};
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    const uint64_t control = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x23;
+    uint64_t value = 2;
+    assert(emu_machine_access(m, 0, EMU_WRITE, control + 8, 1, &value) == EMU_OK);
+    value = 0x80;
+    assert(emu_machine_access(m, 0, EMU_WRITE, control, 1, &value) == EMU_OK);
+    for (unsigned i = 0; i < 9600; ++i) step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, control, 1, &value) == EMU_OK && value == 0x80);
+    for (unsigned i = 0; i < 6; ++i) step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, control, 1, &value) == EMU_OK && value == 0x89);
+    emu_machine_destroy(m);
+}
+
 static void brownout_hysteresis(void) {
     const uint8_t image[4096] = {0};
     emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
@@ -510,6 +526,7 @@ int main(void) {
     watchdog_timed_access();
     i2c_master_address_ack();
     protected_clock_switch();
+    brownout_sampling();
     brownout_hysteresis();
     decode_opcode_map();
     return 0;
