@@ -213,9 +213,9 @@ static void capture_ic6_filter(void) {
 
 static void capture_reload_hold(void) {
     const uint8_t image[] = {
-        0x75, 0xf1, 0x77, 0x75, 0x93, 2, 0x75, 0x92, 0x10, // CAP0 either edge on IC6
-        0x75, 0xca, 0x30, 0x75, 0xc9, 0x81, 0xd2, 0xca,   // Reload on CAP0 at SYSCLK
-        0, 0, 0, 0, 0,
+        0x75, 0xf1, 0x77, 0x75, 0x93, 2,    0x75, 0x92, 0x10, // CAP0 either edge on IC6
+        0x75, 0xca, 0x30, 0x75, 0xc9, 0x81, 0xd2, 0xca,       // Reload on CAP0 at SYSCLK
+        0,    0,    0,    0,    0,
     };
     emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
     assert(m);
@@ -247,6 +247,38 @@ static void pwm2_alternate_output(void) {
         step(m);
     }
     assert(high == 8);
+    emu_machine_destroy(m);
+}
+
+static void pwm_pair_and_brake(void) {
+    const uint8_t image[128] = {
+        0x75, 0xb1, 0xf5, 0x75, 0xb2, 0x0a,                                                    // PWM4/5 push-pull
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x91, 1,    0x75, 0xcc, 8,    0x75, 0xcd, 3, // Page 1 duty registers
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x91, 0,    0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55,
+        0x75, 0xf9, 4,    0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0xfa, 1, // Two clocks dead time
+        0x75, 0xd9, 15,   0x75, 0xde, 0x30, 0x75, 0xdf, 0x48, 0x75, 0xd7, 0x10, 0x75, 0xd8, 0xc0,
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 21; ++i) step(m);
+    unsigned first = 0, second = 0;
+    uint8_t level, strong;
+    for (unsigned i = 0; i < 16; ++i) {
+        assert(emu_n76e003_get_gpio(m, 0, &level, &strong) == EMU_OK);
+        assert((level & 10) != 10);
+        first += (level & 2) != 0;
+        second += (level & 8) != 0;
+        step(m);
+    }
+    assert(first == 6 && second == 6);
+    assert(emu_n76e003_set_gpio_input(m, 1, 0x10, 0) == EMU_OK);
+    const uint64_t fbd = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x57;
+    uint64_t value;
+    for (unsigned i = 0; i < 7; ++i) step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, fbd, 1, &value) == EMU_OK && value == 0x10);
+    step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, fbd, 1, &value) == EMU_OK && value == 0x90);
+    assert(emu_n76e003_get_gpio(m, 0, &level, &strong) == EMU_OK && (level & 10) == 2);
     emu_machine_destroy(m);
 }
 
@@ -424,7 +456,7 @@ static void i2c_master_address_ack(void) {
 
 static void protected_clock_switch(void) {
     const uint8_t image[] = {
-        0x75, 0x96, 4, 0xe5, 0x96, // Unprotected write ignored
+        0x75, 0x96, 4,    0xe5, 0x96, // Unprotected write ignored
         0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x96, 4, 0xe5, 0x96,
     };
     emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
@@ -469,6 +501,7 @@ int main(void) {
     capture_ic6_filter();
     capture_reload_hold();
     pwm2_alternate_output();
+    pwm_pair_and_brake();
     spi_master_completion();
     spi_master_and_adc();
     timer3_extended_interrupt();

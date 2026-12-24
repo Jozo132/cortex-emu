@@ -58,6 +58,10 @@ typedef struct {
     uint32_t bod_settle, bod_elapsed;
     uint8_t bod_control, bod_mode;
     _Alignas(8) uint8_t ckdiv, oscillator, clock_changed;
+    _Alignas(8) struct {
+        uint16_t duty[6], active[6];
+        uint8_t primary, dead_enable, dead_count, brake, held, input, flag, pending, debounce;
+    } channels;
 } n76e003_io_t;
 
 // Device snapshots taken before the peripheral expansion used this layout.
@@ -109,6 +113,7 @@ static void reset_io(void *ptr) {
     memset(g->adc.control, 0, sizeof(g->adc.control));
     g->adc.disconnect = g->adc.channel = g->adc.trigger_state = 0;
     g->adc.result = g->adc.threshold = g->adc.delay = g->adc.clocks = g->adc.warmup = 0;
+    memset(&g->channels, 0, sizeof(g->channels));
     memset(&g->pwm, 0, sizeof(g->pwm));
     g->wkt_phase = g->wkt_div_phase = g->wkt_control = g->wkt_reload = g->wkt_counter = 0;
     memset(g->uart, 0, sizeof(g->uart));
@@ -132,11 +137,46 @@ static unsigned pwm_period_ticks(const n76e003_io_t *g) {
     return (g->pwm.mode & 0x10) && g->pwm.active_period ? 2u * g->pwm.active_period : g->pwm.active_period + 1u;
 }
 
-static unsigned pwm2_level(const n76e003_io_t *g) {
+static unsigned pwm_level(const n76e003_io_t *g, unsigned channel) {
+    if (g->channels.held) return (g->channels.brake >> channel) & 1;
+    unsigned mode = g->pwm.mode >> 6;
+    unsigned source = g->pwm.mode & 0x20 ? channel & 1 : channel;
+    if (mode) source &= ~1u;
+    unsigned duty = source == 2 ? g->pwm.active_duty : g->channels.active[source];
     unsigned period = pwm_period_ticks(g);
-    unsigned duty = g->pwm.active_duty < period ? g->pwm.active_duty : period;
-    int high = g->pwm.phase < duty || ((g->pwm.mode & 0x10) && g->pwm.phase >= period - duty);
-    return (high && g->pwm.run) != (g->pwm.invert != 0);
+    if (duty > period) duty = period;
+    unsigned phase = g->pwm.phase;
+    int center = (g->pwm.mode & 0x10) != 0;
+    int high = phase < duty || (center && phase >= period - duty);
+    if (mode == 1) {
+        unsigned rising = center ? period - duty : 0;
+        if (channel & 1) {
+            high = !high;
+            rising = duty;
+        }
+        if (high && (g->channels.dead_enable & (1u << (channel / 2)))) {
+            unsigned delay = 1u + g->channels.dead_count + ((g->channels.dead_enable & 0x10u) << 4);
+            unsigned age = ((phase + period - rising) % period) << (g->pwm.mode & 7);
+            high = age + g->pwm.prescale >= delay;
+        }
+    }
+    return (high && g->pwm.run) != ((g->pwm.invert >> channel) & 1);
+}
+
+static uint8_t pwm_outputs(const n76e003_io_t *g, unsigned port, uint8_t latch) {
+    // Encoded as port * 8 + pin. PIOCON0 and PIOCON1 can drive both routes.
+    static const uint8_t pins[2][6] = {{10, 9, 8, 0, 1, 3}, {255, 12, 5, 4, 255, 13}};
+    for (unsigned bank = 0; bank < 2; ++bank) {
+        unsigned mask = bank ? g->pwm.route : g->channels.primary;
+        for (unsigned i = 0; mask && i < 6; ++i, mask >>= 1) {
+            unsigned pin = pins[bank][i];
+            if ((mask & 1) && pin / 8 == port) {
+                unsigned bit = 1u << (pin % 8);
+                latch = (uint8_t)((latch & ~bit) | (pwm_level(g, i) ? bit : 0));
+            }
+        }
+    }
+    return latch;
 }
 
 static uint8_t output_latch(const n76e003_io_t *g, unsigned port) {
@@ -145,13 +185,13 @@ static uint8_t output_latch(const n76e003_io_t *g, unsigned port) {
         uint8_t routed = (g->p2s & 4 ? 0x20 : 0) | (g->p2s & 8 ? 1 : 0);
         latch = (latch & ~routed) | (g->timer_output & routed);
     }
-    if (port == 0 && g->pwm.route) latch = (latch & ~0x20u) | (pwm2_level(g) << 5);
+    if (g->pwm.route || g->channels.primary) latch = pwm_outputs(g, port, latch);
     if (port < 2 && g->uart[port].tx_remaining && !(g->uart[port].tx_frame & 1))
-        latch &= (uint8_t)~(port == 0 && g->uart0_swap ? 0x80u : 0x40u);
+        latch &= (uint8_t) ~(port == 0 && g->uart0_swap ? 0x80u : 0x40u);
     if (g->i2c.control & 0x40) {
         int remap = g->i2c.control & 1;
-        if (g->i2c.scl_low && port == (remap ? 0u : 1u)) latch &= (uint8_t)~(remap ? 4u : 8u);
-        if (g->i2c.sda_low && port == 1) latch &= (uint8_t)~(remap ? 0x40u : 0x10u);
+        if (g->i2c.scl_low && port == (remap ? 0u : 1u)) latch &= (uint8_t) ~(remap ? 4u : 8u);
+        if (g->i2c.sda_low && port == 1) latch &= (uint8_t) ~(remap ? 0x40u : 0x10u);
     }
     return n76e003_spi_output(&g->spi, port, latch);
 }
@@ -159,7 +199,7 @@ static uint8_t output_latch(const n76e003_io_t *g, unsigned port) {
 static uint8_t driven(const n76e003_io_t *g, unsigned port) {
     uint8_t m1 = g->mode1[port], m2 = g->mode2[port];
     uint8_t push_pull = (uint8_t)(~m1 & m2);
-    uint8_t quasi_or_open = (uint8_t)~(m1 ^ m2);
+    uint8_t quasi_or_open = (uint8_t) ~(m1 ^ m2);
     return (uint8_t)((push_pull | (quasi_or_open & ~output_latch(g, port))) & port_mask(port));
 }
 
@@ -177,7 +217,7 @@ static uint8_t levels(const n76e003_io_t *g, unsigned port) {
     uint8_t bits = pad_levels(g, port);
     if (g->adc.disconnect) {
         for (unsigned channel = 0; channel < 8; ++channel)
-            if (adc_port[channel] == port && (g->adc.disconnect & (1u << channel))) bits &= (uint8_t)~(1u << adc_pin[channel]);
+            if (adc_port[channel] == port && (g->adc.disconnect & (1u << channel))) bits &= (uint8_t) ~(1u << adc_pin[channel]);
     }
     return bits;
 }
@@ -218,7 +258,7 @@ static emu_result_t timer_access(n76e003_io_t *g, unsigned index, emu_access_t a
         return EMU_OK;
     }
     const uint8_t data = (uint8_t)*value & mask;
-    if (index == CKCON && (data & ~0x18u)) return EMU_UNSUPPORTED;
+    if (index == CKCON && (data & ~0x58u)) return EMU_UNSUPPORTED;
     if (g->deferred) {
         g->pending_index = (uint8_t)(index + 1);
         g->pending_value = data;
@@ -500,51 +540,105 @@ static uint64_t advance_timer3(n76e003_io_t *g, uint64_t elapsed) {
 }
 
 static void pwm_load(n76e003_io_t *g) {
+    memcpy(g->channels.active, g->channels.duty, sizeof(g->channels.duty));
+    g->channels.pending = 0;
     g->pwm.active_period = g->pwm.period;
     g->pwm.active_duty = g->pwm.duty;
 }
 
+static void pwm_brake(n76e003_io_t *g) {
+    g->pwm.phase = g->pwm.prescale = 0;
+    g->channels.held = 1;
+    g->channels.brake |= 0x80;
+    g->pwm.run = 0;
+}
+
 static void advance_pwm(n76e003_io_t *g, uint64_t elapsed) {
+    if (g->pwm.mode & 8) {
+        unsigned input = (levels(g, 1) >> 4) & 1;
+        if (input == g->channels.input) {
+            g->channels.debounce = 0;
+        } else if (elapsed + g->channels.debounce >= 8) {
+            g->channels.debounce = 0;
+            g->channels.input = (uint8_t)input;
+            if (input == ((g->channels.brake >> 6) & 1)) pwm_brake(g);
+        } else {
+            g->channels.debounce += (uint8_t)elapsed;
+        }
+    }
+    if (g->timer[CKCON] & 0x40) elapsed = g->timer1_overflows;
     if (!g->pwm.run) return;
     unsigned divider = 1u << (g->pwm.mode & 7);
     unsigned fraction = (unsigned)(elapsed % divider) + g->pwm.prescale;
     uint64_t ticks = elapsed / divider + fraction / divider;
     g->pwm.prescale = (uint8_t)(fraction % divider);
     unsigned period = pwm_period_ticks(g);
+    unsigned high = pwm_level(g, 0);
+    if (g->channels.pending && ticks >= period - g->pwm.phase) {
+        ticks -= period - g->pwm.phase;
+        g->pwm.phase = 0;
+        pwm_load(g);
+        period = pwm_period_ticks(g);
+    }
     g->pwm.phase = (g->pwm.phase + (unsigned)(ticks % period)) % period;
+    if (high && !pwm_level(g, 0)) g->channels.flag = 0x20;
+}
+
+static emu_result_t access_word_byte(uint16_t *reg, unsigned shift, emu_access_t access, uint64_t *value) {
+    if (access == EMU_WRITE)
+        *reg = (uint16_t)((*reg & ~(255u << shift)) | ((uint8_t)*value << shift));
+    else
+        *value = (uint8_t)(*reg >> shift);
+    return EMU_OK;
 }
 
 static emu_result_t pwm_access(n76e003_io_t *g, unsigned sfr, emu_access_t access, uint64_t *value) {
     uint8_t data = (uint8_t)*value;
-    if (sfr == 0xd9 || sfr == 0xd1 || sfr == 0xdc || sfr == 0xd4) {
-        uint16_t *reg = sfr == 0xd9 || sfr == 0xd1 ? &g->pwm.period : &g->pwm.duty;
-        unsigned shift = sfr == 0xd1 || sfr == 0xd4 ? 8 : 0;
+    if (sfr == 0xf9 || sfr == 0xfa) {
+        uint8_t *reg = sfr == 0xf9 ? &g->channels.dead_enable : &g->channels.dead_count;
         if (access == EMU_WRITE)
-            *reg = (uint16_t)((*reg & ~(255u << shift)) | ((unsigned)data << shift));
+            *reg = data & (sfr == 0xf9 ? 0x17 : 0xff);
         else
-            *value = (uint8_t)(*reg >> shift);
+            *value = *reg;
+    } else if ((sfr >= 0xd1 && sfr <= 0xd5) || (sfr >= 0xd9 && sfr <= 0xdd)) {
+        unsigned index = sfr & 7;
+        unsigned channel = index - 2;
+        uint16_t *reg = index == 1 ? &g->pwm.period : channel == 2 ? &g->pwm.duty : &g->channels.duty[channel];
+        return access_word_byte(reg, sfr & 8 ? 0 : 8, access, value);
     } else if (access != EMU_WRITE) {
-        *value = sfr == 0xd8 ? g->pwm.run : sfr == 0xdf ? g->pwm.mode : sfr == 0xd6 ? g->pwm.invert : 0;
+        switch (sfr) {
+            case 0xd8: *value = g->pwm.run | g->channels.flag | g->channels.pending; break;
+            case 0xdf: *value = g->pwm.mode; break;
+            case 0xd6: *value = g->pwm.invert; break;
+            case 0xd7: *value = g->channels.brake; break;
+            case 0xde: *value = g->channels.primary; break;
+        }
     } else {
         switch (sfr) {
             case 0xd8:
-                if ((data & ~0xd0u) || ((data & 0x40) && g->pwm.run)) return EMU_UNSUPPORTED;
+                if (data & 15u) return EMU_UNSUPPORTED;
+                g->channels.flag &= data;
+                if ((data & 0x80) && !(g->channels.brake & 0x80)) g->channels.held = 0;
                 if (data & 0x10) g->pwm.phase = g->pwm.prescale = 0;
-                if (data & 0x40) pwm_load(g);
-                g->pwm.run = data & 0x80;
+                if (data & 0x40) {
+                    if (g->pwm.run)
+                        g->channels.pending = 0x40;
+                    else
+                        pwm_load(g);
+                }
+                g->pwm.run = g->channels.held ? 0 : data & 0x80;
                 break;
             case 0xdf:
-                if ((data & ~0x17u) || (g->pwm.run && g->pwm.mode != data)) return EMU_UNSUPPORTED;
+                if (((data & 0xc0) == 0xc0) || (g->pwm.run && g->pwm.mode != data)) return EMU_UNSUPPORTED;
+                if ((data & 8) && !(g->pwm.mode & 8)) {
+                    g->channels.input = (levels(g, 1) >> 4) & 1;
+                    g->channels.debounce = 0;
+                }
                 g->pwm.mode = data;
                 break;
-            case 0xd6:
-                if (data & ~4u) return EMU_UNSUPPORTED;
-                g->pwm.invert = data;
-                break;
-            case 0xd7: // Fault brake disabled only.
-            case 0xde:
-                if (data) return EMU_UNSUPPORTED;
-                break;
+            case 0xd6: g->pwm.invert = data & 0x3f; break;
+            case 0xd7: g->channels.brake = data & (0x7f | g->channels.brake); break;
+            case 0xde: g->channels.primary = data & 0x3f; break;
         }
     }
     return EMU_OK;
@@ -576,6 +670,7 @@ static void advance_adc(n76e003_io_t *g, uint64_t elapsed) {
         g->adc.control[0] = (g->adc.control[0] & 0x3f) | 0x80;
         if (g->adc.control[2] & 0x20) {
             int compare = (g->adc.result >= g->adc.threshold) != ((g->adc.control[2] & 0x40) != 0);
+            if (compare && (g->adc.control[2] & 0x80)) pwm_brake(g);
             g->adc.control[2] = (g->adc.control[2] & ~0x10u) | (compare ? 0x10 : 0);
         }
         g->adc.clocks = 0;
@@ -585,7 +680,7 @@ static void advance_adc(n76e003_io_t *g, uint64_t elapsed) {
 
     unsigned source = (g->adc.control[0] >> 4) & 3u;
     unsigned trigger = (g->adc.control[1] >> 2) & 3u;
-    unsigned pin = source == 1 ? pwm2_level(g) : g->adc.control[1] & 0x40 ? (levels(g, 1) >> 3) & 1u : (levels(g, 0) >> 4) & 1u;
+    unsigned pin = source == 1 ? pwm_level(g, 2) : g->adc.control[1] & 0x40 ? (levels(g, 1) >> 3) & 1u : (levels(g, 0) >> 4) & 1u;
     if ((g->adc.control[1] & 2) && pin != g->adc.trigger_state && trigger == pin)
         adc_start(g, source == 3 ? 2u + g->adc.delay : 2u * g->adc.delay, source == 3);
     g->adc.trigger_state = (uint8_t)pin;
@@ -641,8 +736,7 @@ static emu_result_t adc_access(n76e003_io_t *g, unsigned sfr, emu_access_t acces
         }
         g->adc.control[1] = data & 0x4f;
     } else {
-        if (data & 0x80) return EMU_UNSUPPORTED; // PWM fault brake integration is separate.
-        g->adc.control[2] = (data & 0x61) | (g->adc.control[2] & 0x10);
+        g->adc.control[2] = (data & 0xe1) | ((data & 0x20) ? g->adc.control[2] & 0x10 : 0);
         g->adc.delay = (g->adc.delay & 0xffu) | ((data & 1u) << 8);
     }
     return EMU_OK;
@@ -788,6 +882,8 @@ static void prepare_sfr(void *ptr, const emu_bus_t *bus, uint32_t core) {
     bus->interrupt(bus->context, core, 11, (g->wdt_control & 0x20u) != 0);
     bus->interrupt(bus->context, core, 12, (g->adc.control[0] & 0x80u) != 0);
     bus->interrupt(bus->context, core, 13, (g->capcon[0] & 7) != 0);
+    bus->interrupt(bus->context, core, 14, g->channels.flag != 0);
+    bus->interrupt(bus->context, core, 15, (g->channels.brake & 0x80) != 0);
     bus->interrupt(bus->context, core, 16, (g->uart[1].control & 3u) != 0);
     bus->interrupt(bus->context, core, 17, (g->t3con & 0x10) && !g->t3irq);
     bus->interrupt(bus->context, core, 18, (g->wkt_control & 0x10) != 0);
@@ -848,14 +944,6 @@ static void advance_sfr(void *ptr, uint64_t elapsed) {
     }
     g->pending_index = g->deferred = 0;
     g->timer1_overflows = 0;
-}
-
-static emu_result_t access_word_byte(uint16_t *reg, unsigned shift, emu_access_t access, uint64_t *value) {
-    if (access == EMU_WRITE)
-        *reg = (uint16_t)((*reg & ~(255u << shift)) | ((uint8_t)*value << shift));
-    else
-        *value = (uint8_t)(*reg >> shift);
-    return EMU_OK;
 }
 
 static emu_result_t timer2_access(n76e003_io_t *g, unsigned sfr, emu_access_t access, uint64_t *value) {
@@ -940,7 +1028,7 @@ static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uin
         if (*value == 2 || *value == 4) write_timer(g, TCON, g->timer[TCON] & (*value == 2 ? ~0x20u : ~0x80u));
         if (*value == 1 || *value == 3) {
             unsigned edge = *value == 1 ? 1 : 4;
-            if (g->timer[TCON] & edge) write_timer(g, TCON, g->timer[TCON] & (uint8_t)~(edge << 1));
+            if (g->timer[TCON] & edge) write_timer(g, TCON, g->timer[TCON] & (uint8_t) ~(edge << 1));
         }
         if (*value == 17) {
             g->t3con &= (uint8_t)~0x10u;
@@ -951,7 +1039,10 @@ static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uin
     unsigned sfr = 0x80 | (offset & 0x7f);
     if (offset >= EMU_MCS51_SFR_OFFSET + 128 && offset < EMU_MCS51_PORT_LATCH_OFFSET) {
         if (sfr == 0xf3) return n76e003_spi_access(&g->spi, 0x1f3, access, value);
-        if (sfr != 0xc6 || (access == EMU_WRITE && (*value & ~4u))) return EMU_UNSUPPORTED;
+        if (sfr == 0xc4 || sfr == 0xc5 || sfr == 0xcc || sfr == 0xcd)
+            return access_word_byte(&g->channels.duty[4 + (sfr & 1)], sfr & 8 ? 0 : 8, access, value);
+        if (sfr == 0xd2 || sfr == 0xd3 || sfr == 0xda || sfr == 0xdb) return pwm_access(g, sfr, access, value);
+        if (sfr != 0xc6 || (access == EMU_WRITE && (*value & ~0x2eu))) return EMU_UNSUPPORTED;
         if (access == EMU_WRITE)
             g->pwm.route = (uint8_t)*value;
         else
@@ -1007,8 +1098,7 @@ static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uin
         return adc_access(g, sfr, access, value);
     if (sfr >= 0xf3 && sfr <= 0xf5) return n76e003_spi_access(&g->spi, sfr, access, value);
     if (sfr >= 0xc4 && sfr <= 0xc6) return timer3_access(g, sfr, access, value);
-    if (sfr == 0xd1 || sfr == 0xd4 || sfr == 0xd6 || sfr == 0xd7 || sfr == 0xd8 || sfr == 0xd9 || sfr == 0xdc || sfr == 0xde || sfr == 0xdf)
-        return pwm_access(g, sfr, access, value);
+    if ((sfr >= 0xd1 && sfr <= 0xdf) || sfr == 0xf9 || sfr == 0xfa) return pwm_access(g, sfr, access, value);
     if (sfr >= 0xe9 && sfr <= 0xec) {
         uint8_t *reg = &g->pin_irq[sfr - 0xe9];
         if (access != EMU_WRITE) {
@@ -1055,7 +1145,7 @@ static emu_result_t io_restore(void *ptr, const void *data, size_t size) {
         return EMU_OK;
     }
     n76e003_io_t *g = ptr;
-    if (size == offsetof(n76e003_io_t, ckdiv)) {
+    if (size == offsetof(n76e003_io_t, channels) || size == offsetof(n76e003_io_t, ckdiv)) {
         reset_io(g);
         memcpy(g, data, size);
         return EMU_OK;
@@ -1184,7 +1274,7 @@ emu_result_t emu_n76e003_set_analog_input(emu_machine_t *m, unsigned channel, ui
     n76e003_io_t *g = &((n76e003_device_t *)m->owned_device)->io;
     if (millivolts > 5500 && millivolts != UINT16_MAX) return EMU_INVALID;
     if (millivolts == UINT16_MAX) {
-        g->adc.analog &= (uint8_t)~(1u << channel);
+        g->adc.analog &= (uint8_t) ~(1u << channel);
     } else {
         g->adc.analog |= (uint8_t)(1u << channel);
         g->adc.input_mv[channel] = millivolts;
