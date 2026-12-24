@@ -58,17 +58,43 @@
     "interruptReturnInstructionCycles": 5,
     "benchReport": "https://github.com/Jozo132/cortex-probe/blob/master/evidence/n76e003/timing-calibration.md"
   },
+  "softwareAdcObservations": {
+    "ain4DrivenHighCycles": 29,
+    "ain4DrivenLowCycles": 30,
+    "ain4UndrivenTransitionCycles": [31, 32],
+    "bandgapPollingCounts": [43, 52],
+    "scope": "Observed after startup on this fixture. The poll loop quantizes time in steps of nine clocks. Neither count bounds analog settling or interrupt response."
+  },
+  "throughReti": {
+    "vectors": [11, 27, 43, 131],
+    "casesPerTimer": 64,
+    "counterMatches": 256,
+    "minRawResidual": [28, 28, 28, 29],
+    "maxRawResidual": [31, 31, 31, 32],
+    "instrumentationCycles": [3, 3, 5, 5],
+    "serviceCycles": [19, 19, 18, 18],
+    "overflowRequestCycles": [6, 6, 5, 6],
+    "maxObservedResponseCycles": [28, 28, 26, 27],
+    "blockingCycles": 3,
+    "requestAllowanceCycles": 6,
+    "annotatedPeriodCycles": 128,
+    "conditionalResponseCycles": [28, 28, 27, 27],
+    "scope": "One timer per image, SYSCLK, overflow after 24 to 55 ticks, NOP or MUL foreground, no competing interrupts or masking. Includes both return address writes. Residual excludes programmed distance. Subtract three clocks for CLR and two more for staggered Timer 2 or 3 startup. Counter resolution one SYSCLK. No wall-time guarantee.",
+    "benchReport": "https://github.com/Jozo132/cortex-probe/blob/master/evidence/n76e003/response-calibration.md"
+  },
   "extendedTimerCalibration": {
     "device": "N76E003AT20",
     "timer2OverflowRequestCycles": 5,
     "timer3OverflowRequestCycles": 6,
     "arbitrationWindowCycles": 2,
     "timer2IsolatedExact": 64,
-    "timer3IsolatedExact": 61,
+    "timer3IsolatedExact": 64,
     "isolatedCasesPerTimer": 64,
     "timer3StopExact": 48,
     "simultaneousCasesExact": 1250,
-    "timer3EarlyRecords": [
+    "timer3RestartExact": 42,
+    "timer3FlagReadExact": 80,
+    "priorModelEarlyRecords": [
       {"ticks": 17, "reference": 15, "model": 32},
       {"ticks": 18, "reference": 17, "model": 33},
       {"ticks": 19, "reference": 17, "model": 37}

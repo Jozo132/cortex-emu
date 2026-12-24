@@ -1150,10 +1150,11 @@ async function analyzeN76e003Firmware(options, firmware, ex) {
             calibration: 'partial-silicon-calibration',
             calibrationEvidence: 'coverage/n76e003-timing.json',
             calibrationNotes: 'N76E003 opcode timing and internal Timer 0/1 modes 0–2 are measured on one fixture. ' +
-                'Timer 2/3 isolated overflow tests use a conservative six-cycle request allowance for RTA. ' +
-                'Timer ISR response times assume bounded blocking. Supply an explicit blocking ' +
-                'bound for interrupt masking or repeated interrupt-control writes. Short Timer 3 reloads and live ' +
-                'clock switches still have discrepancies. This calibration does not establish a bound for those cases.',
+                'Isolated Timer 0–3 overflow measurements through RETI cover 256 cases with up to three clocks ' +
+                'of foreground blocking. RTA allows six clocks for release, including one extra for Timer 2. ' +
+                'The default eleven clocks of blocking are an assumption. Include masking, control writes and ' +
+                'nonpreemptible work in the blocking bound. Restart carry can shorten the first Timer 3 interval. ' +
+                'ADC settling, live clock changes and arbitrary interrupt interference are outside this calibration.',
         };
         const requested = [0, ...(options.entryPoints ?? []), ...tasks.map(task => task.entryPc)];
         const report = engine.analyzeMachineProfile({

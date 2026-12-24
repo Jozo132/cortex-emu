@@ -91,6 +91,33 @@ test('N76E003 treats Timer 2 and 3 as interrupt tasks only when dispatched', asy
     }
 });
 
+test('N76E003 isolated response covers silicon through RETI with bounded foreground blocking', async () => {
+    const evidence = require('../coverage/n76e003-timing.json').throughReti;
+    for (const [timer, vector] of evidence.vectors.entries()) {
+        const firmware = Buffer.alloc(256);
+        firmware.set([2, 0, 0xb0]);
+        const stop = [[0xc2, 0x8c], [0xc2, 0x8e], [0x75, 0xc8, 0], [0x75, 0xc4, 0]][timer];
+        // Same handler as the bench. Redirect the stacked PC to a common landing pad.
+        firmware.set([...stop, 0x75, 0x63, 0xa0, 0x75, 0x64, 0, 0x32], vector);
+        firmware.set([0xc2, timer === 0 ? 0x8e : 0x8c, 0x80, 0xfe], 0xa0);
+        const low = [0x8a, 0x8b, 0xcc, 0xc5][timer];
+        const high = low + (timer < 2 ? 2 : 1);
+        const enable = timer < 2 ? [] : [0x75, timer === 2 ? 0x9b : 0x9c, timer === 2 ? 0x80 : 2];
+        const start = timer < 2 ? [0x75, 0x88, 0x50] : [0xd2, 0x8c, 0x75, timer === 2 ? 0xc8 : 0xc4, timer === 2 ? 4 : 8];
+        firmware.set([0x75, 0x81, 0x62, 0x75, 0x89, 0x11, 0x75, 0x8e, 0x18,
+            0x75, low, 0xe8, 0x75, high, 0xff, ...enable, 0x75, 0xa8, [0x82, 0x88, 0x80, 0x80][timer],
+            ...start, ...Array(16).fill(0xa4)], 0xb0);
+        const report = await analyzeFirmware({ mcu: 'n76e003', firmware, cycles: 200,
+            tasks: [{ id: 'timer', entryPc: vector, priority: 0, periodCycles: 128, blockingCycles: 3 }] });
+        const [row] = report.rta;
+        assert.equal(report.faults, 0);
+        assert.equal(row.rtaStatus, 'conditional');
+        assert.equal(row.wcetCycles, evidence.serviceCycles[timer]);
+        assert.equal(row.responseCycles, evidence.conditionalResponseCycles[timer]);
+        assert.ok(row.responseCycles >= evidence.maxRawResidual[timer] - evidence.instrumentationCycles[timer]);
+    }
+});
+
 test('N76E003 invalidates time bounds after temporary SYSCLK division', async () => {
     const firmware = Buffer.from([0x75, 0x95, 2, 0x75, 0x95, 0, 0x12, 0, 11, 0x80, 0xfe, 0x22]);
     const report = await analyzeFirmware({ mcu: 'n76e003', firmware, cycles: 100,
