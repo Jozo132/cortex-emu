@@ -3,6 +3,7 @@
 #include "emu_wcet.h"
 #undef NDEBUG
 #include <assert.h>
+#include <string.h>
 
 static uint64_t reg(emu_machine_t *m, unsigned i) {
     uint64_t value;
@@ -380,6 +381,19 @@ static void timer3_stop_overflow(void) {
     }
 }
 
+static void timer3_restart(void) {
+    for (unsigned gap = 6; gap <= 8; ++gap) {
+        uint8_t image[40] = {0x75, 0xc5, 0xf6, 0x75, 0xc6, 0xff, 0x75, 0xc4, 8};
+        const uint8_t restart[] = {0x75, 0xc4, 0, 0x75, 0xc4, 0, 0x75, 0xc5, 0x9c, 0x75, 0xc4, 8, 0xe5, 0xc4};
+        memcpy(image + 9 + gap, restart, sizeof(restart));
+        emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+        assert(m);
+        for (unsigned i = 0; i < 8 + gap; ++i) step(m);
+        assert(reg(m, 4) == (gap == 7 ? 0x18 : 8));
+        emu_machine_destroy(m);
+    }
+}
+
 static void timer3_extended_interrupt(void) {
     const uint8_t image[] = {
         0x75, 0xc5, 0xfc,
@@ -598,6 +612,7 @@ int main(void) {
     spi_master_and_adc();
     timer_arbitration();
     timer3_stop_overflow();
+    timer3_restart();
     timer3_extended_interrupt();
     wake_timer_reload();
     uart_asynchronous();

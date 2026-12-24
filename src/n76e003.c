@@ -527,7 +527,15 @@ static uint64_t advance_timer3(n76e003_io_t *g, uint64_t elapsed) {
     unsigned delay = g->t3irq;
     g->t3irq = elapsed < delay ? (uint8_t)(delay - elapsed) : 0;
     if (!(g->t3con & 8u)) return 0;
-    if (g->t3start && elapsed) elapsed = 1;
+    if (g->t3start && elapsed) {
+        // At SYSCLK a stopped terminal count carries into the restart
+        // even after a reload write. The new interval still starts in full.
+        if (g->t3start == 2) {
+            g->t3con |= 0x10;
+            g->t3irq = TIMER_IRQ_DELAY - 1;
+        }
+        elapsed = 1;
+    }
     g->t3start = 0;
     unsigned divisor = 1u << (g->t3con & 7u);
     unsigned phase = g->t3prescale;
@@ -1038,9 +1046,10 @@ static emu_result_t timer3_access(n76e003_io_t *g, unsigned sfr, emu_access_t ac
             next |= g->t3con & 0x10;
         }
         if ((next & 8u) && !(g->t3con & 8u)) {
+            int carry = g->timer3 == 0xffff && !(next & 7);
             g->timer3 = g->reload3;
             g->t3prescale = 0;
-            g->t3start = g->deferred;
+            g->t3start = g->deferred ? 1 + carry : 0;
         } else if ((next ^ g->t3con) & 7u) {
             g->t3prescale = 0;
         }
