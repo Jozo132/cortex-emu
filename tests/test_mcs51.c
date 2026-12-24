@@ -396,7 +396,9 @@ static void i2c_master_address_ack(void) {
     assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xc0, 1, &value) == EMU_OK);
     for (unsigned i = 0; i < 96; ++i) step(m);
     assert(emu_n76e003_set_gpio_input(m, 1, 0x10, 0) == EMU_OK);
-    for (unsigned i = 0; i < 28; ++i) step(m);
+    for (unsigned i = 0; i < 20; ++i) step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xbd, 1, &value) == EMU_OK && value == 8);
+    step(m);
     assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xbd, 1, &value) == EMU_OK && value == 0x18);
     emu_machine_destroy(m);
 }

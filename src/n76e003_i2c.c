@@ -69,7 +69,7 @@ void n76e003_i2c_advance(n76e003_i2c_t *i2c, uint64_t clocks, int scl, int sda) 
                     i2c->last = (uint8_t)sda;
                     i2c->sda_low = 0;
                     i2c->state = BYTE_END;
-                    i2c->remaining = 16;
+                    i2c->remaining = 9; // ACK sampling to SI, calibrated with divider sweeps.
                 } else {
                     if (i2c->read) {
                         i2c->data = (uint8_t)((i2c->data << 1) | (sda != 0));
@@ -124,6 +124,7 @@ emu_result_t n76e003_i2c_access(n76e003_i2c_t *i2c, unsigned sfr, emu_access_t a
                 i2c->state = STOP_LOW;
             } else if (i2c->control & START) {
                 i2c->scl_low = i2c->sda_low = 0;
+                if (i2c->master) i2c->remaining += 3; // Repeated START releases the previous transfer.
                 i2c->state = START_RELEASE;
             } else if (i2c->master && (old & SI)) {
                 i2c->read = i2c->status == 0x40 || i2c->status == 0x50;
