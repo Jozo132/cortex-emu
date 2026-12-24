@@ -176,9 +176,10 @@ clone or changing the Node or formatter installation.
 
 An ordinary push lists outgoing commit SHAs and scans each message and added text.
 It then runs `node scripts/ci.cjs` in a clean checkout of each outgoing tip. New
-refs use advertised remote refs to distinguish published history. Configure the
-GitHub ruleset to require the Formatting workflow's `clang-format` check on the
-protected branches: local hooks are not a server-side enforcement mechanism.
+refs use advertised remote refs to distinguish published history. Formatting
+violations are warnings in local CI; formatter failures and other checks still
+block a push. Run `npm run format:check` for a strict formatting check. GitHub
+branch protection and checks are configured separately from local hooks.
 
 ## License
 

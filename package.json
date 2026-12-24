@@ -6,6 +6,7 @@
     "scripts": {
         "format": "node scripts/format.js",
         "format:check": "node scripts/format.js --check",
+        "format:warn": "node scripts/format.js --check --warn",
         "lint:registers": "node scripts/check_registers.js",
         "test:coverage": "node scripts/cpu-coverage.cjs --check && node --test tests/cpu-coverage.test.cjs",
         "test:matrix": "node scripts/mcu-matrix.cjs --check && node scripts/unified-matrix.cjs --check && node --test tests/mcu-matrix.test.cjs",
