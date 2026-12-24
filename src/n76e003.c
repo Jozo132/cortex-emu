@@ -605,7 +605,7 @@ static void pwm_control(n76e003_io_t *g, uint8_t data) {
     // With undivided SYSCLK the first combined LOAD and RUN consumes LOAD immediately.
     int cold = !g->channels.initialized;
     if (data & 0x40) {
-        if (!g->pwm.run && (!(data & 0x80) || !g->pwm.active_period)) pwm_load(g);
+        if (!g->pwm.run && (!(data & 0x80) || !g->pwm.phase)) pwm_load(g);
         if ((g->pwm.run || (data & 0x80)) && (!cold || (g->pwm.mode & 7) || (g->timer[CKCON] & 0x40)))
             g->channels.pending = 0x40;
     }
