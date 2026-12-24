@@ -302,6 +302,19 @@ static void spi_master_completion(void) {
     emu_machine_destroy(m);
 }
 
+static void adc_brake_before_conversion(void) {
+    const uint8_t image[] = {0x75, 0xe1, 1, 0x75, 0xe2, 0xa0, 0xe5, 0xd7, 0x75, 0xd7, 0, 0xe5, 0xd7,
+                             0x75, 0xce, 1, 0x75, 0xd7, 0, 0xe5, 0xd7};
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 1; i <= 8; ++i) {
+        step(m);
+        if (i == 3 || i == 5) assert(reg(m, 4) == 0x80);
+    }
+    assert(reg(m, 4) == 0);
+    emu_machine_destroy(m);
+}
+
 static void adc_start_boundary(void) {
     for (unsigned ch = 4; ch <= 8; ch += 4) {
         const uint8_t image[288] = {[240] = 0x75, 0xe8, (uint8_t)ch, 0xd2, 0xee};
@@ -608,6 +621,7 @@ int main(void) {
     pwm2_alternate_output();
     pwm_pair_and_brake();
     spi_master_completion();
+    adc_brake_before_conversion();
     adc_start_boundary();
     spi_master_and_adc();
     timer_arbitration();

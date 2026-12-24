@@ -691,16 +691,17 @@ static void advance_adc(n76e003_io_t *g, uint64_t elapsed) {
             input = pad_levels(g, adc_port[channel]) & (1u << adc_pin[channel]) ? full : 0;
         g->adc.result = (uint16_t)(input >= full ? 4095 : (4095u * input + full / 2) / full);
         g->adc.control[0] = (g->adc.control[0] & 0x3f) | 0x80;
-        if (g->adc.control[2] & 0x20) {
-            int compare = (g->adc.result >= g->adc.threshold) != ((g->adc.control[2] & 0x40) != 0);
-            if (compare && (g->adc.control[2] & 0x80)) pwm_brake(g);
-            g->adc.control[2] = (g->adc.control[2] & ~0x10u) | (compare ? 0x10 : 0);
-        }
         g->adc.clocks = 0;
     } else if (g->adc.clocks) {
         g->adc.clocks -= (uint16_t)elapsed;
     }
 
+    // The comparator sees the latched result even before the next conversion.
+    if (g->adc.control[2] & 0x20) {
+        int compare = (g->adc.result >= g->adc.threshold) != ((g->adc.control[2] & 0x40) != 0);
+        if (compare && (g->adc.control[2] & 0x80)) pwm_brake(g);
+        g->adc.control[2] = (g->adc.control[2] & ~0x10u) | (compare ? 0x10 : 0);
+    }
     unsigned source = (g->adc.control[0] >> 4) & 3u;
     unsigned trigger = (g->adc.control[1] >> 2) & 3u;
     unsigned pin = source == 1 ? pwm_level(g, 2) : g->adc.control[1] & 0x40 ? (levels(g, 1) >> 3) & 1u : (levels(g, 0) >> 4) & 1u;
