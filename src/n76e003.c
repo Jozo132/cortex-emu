@@ -888,18 +888,24 @@ static emu_result_t wkt_access(n76e003_io_t *g, unsigned sfr, emu_access_t acces
     return EMU_OK;
 }
 
+static void timer_request(const emu_bus_t *bus, uint32_t core, unsigned source, unsigned flag, unsigned delay) {
+    // The four-timer priority sweep separates the last two arbitration
+    // clocks from the delay before an isolated request can start entry.
+    if (delay) source |= MCS51_IRQ_CONTENDER;
+    bus->interrupt(bus->context, core, source, flag && delay <= 2);
+}
+
 static void prepare_sfr(void *ptr, const emu_bus_t *bus, uint32_t core) {
     n76e003_io_t *g = ptr;
     for (unsigned timer = 0; timer < 2; ++timer) {
-        int ready = (g->timer[TCON] & (0x20u << (timer * 2))) && !g->irq_delay[timer];
-        bus->interrupt(bus->context, core, 2 + timer * 2, ready);
+        timer_request(bus, core, 2 + timer * 2, g->timer[TCON] & (0x20u << (timer * 2)), g->irq_delay[timer]);
     }
     bus->interrupt(bus->context, core, 1, (g->timer[TCON] & 2) && !g->ext_delay[0]);
     bus->interrupt(bus->context, core, 3, (g->timer[TCON] & 8) && !g->ext_delay[1]);
     bus->interrupt(bus->context, core, 5, (g->uart[0].control & 3u) != 0);
     bus->interrupt(bus->context, core, 8, g->pin_irq[3] && !g->pin_delay);
     bus->interrupt(bus->context, core, 9, (g->bod_control & 8u) != 0);
-    bus->interrupt(bus->context, core, 6, (g->t2con & 0x80) && !g->t2irq);
+    timer_request(bus, core, 6, g->t2con & 0x80, g->t2irq);
     bus->interrupt(bus->context, core, 7, (g->i2c.control & 8u) != 0);
     bus->interrupt(bus->context, core, 10, (g->spi.status & 0xb0u) != 0);
     bus->interrupt(bus->context, core, 11, (g->wdt_control & 0x20u) != 0);
@@ -908,7 +914,7 @@ static void prepare_sfr(void *ptr, const emu_bus_t *bus, uint32_t core) {
     bus->interrupt(bus->context, core, 14, g->channels.flag != 0);
     bus->interrupt(bus->context, core, 15, (g->channels.brake & 0x80) != 0);
     bus->interrupt(bus->context, core, 16, (g->uart[1].control & 3u) != 0);
-    bus->interrupt(bus->context, core, 17, (g->t3con & 0x10) && !g->t3irq);
+    timer_request(bus, core, 17, g->t3con & 0x10, g->t3irq);
     bus->interrupt(bus->context, core, 18, (g->wkt_control & 0x10) != 0);
     g->deferred = 1;
 }
@@ -1016,6 +1022,12 @@ static emu_result_t timer3_access(n76e003_io_t *g, unsigned sfr, emu_access_t ac
     }
     if (access == EMU_WRITE) {
         uint8_t next = (uint8_t)*value;
+        // An overflow on the stop clock survives a simultaneous flag clear.
+        if (g->deferred && (g->t3con & 8) && !(next & 8)) {
+            g->t3con &= (uint8_t)~0x10u;
+            advance_timer3(g, 1);
+            next |= g->t3con & 0x10;
+        }
         if ((next & 8u) && !(g->t3con & 8u)) {
             g->timer3 = g->reload3;
             g->t3prescale = 0;

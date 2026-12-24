@@ -330,6 +330,33 @@ static void spi_master_and_adc(void) {
     emu_machine_destroy(m);
 }
 
+static void timer_arbitration(void) {
+    for (unsigned gap = 2; gap <= 3; ++gap) {
+        const uint8_t image[128] = {
+            0x75, 0x89, 0x22, 0x75, 0x8e, 0x18, 0x75, 0x8a, (uint8_t)(0xf0 - gap), 0x75, 0x8b, 0xf0, 0x75, 0xa8, 0x8a, 0x75, 0x88, 0x50,
+        };
+        emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+        assert(m);
+        for (unsigned i = 0; i < 28; ++i) assert(step(m).outcome == EMU_INSN);
+        emu_execution_event_t event = step(m);
+        assert(event.outcome == EMU_INTERRUPT);
+        // Timer 0 wins equal priority only in the last two arbitration clocks.
+        assert(event.exception == (gap == 2 ? 2 : 4));
+        emu_machine_destroy(m);
+    }
+}
+
+static void timer3_stop_overflow(void) {
+    const uint8_t image[] = {
+        0x75, 0xc5, 0xfe, 0x75, 0xc6, 0xff, 0x75, 0xc4, 8, 0x75, 0xc4, 0, 0xe5, 0xc4,
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 5; ++i) step(m);
+    assert(reg(m, 4) == 0x10);
+    emu_machine_destroy(m);
+}
+
 static void timer3_extended_interrupt(void) {
     const uint8_t image[] = {
         0x75, 0xc5, 0xfc,
@@ -545,6 +572,8 @@ int main(void) {
     pwm_pair_and_brake();
     spi_master_completion();
     spi_master_and_adc();
+    timer_arbitration();
+    timer3_stop_overflow();
     timer3_extended_interrupt();
     wake_timer_reload();
     uart_asynchronous();

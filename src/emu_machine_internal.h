@@ -3,6 +3,8 @@
 #define EMU_MACHINE_INTERNAL_H
 #include "emu_machine.h"
 #include "emu_schedule.h"
+/* N76E003 timer flag eligible to win arbitration but too early to start dispatch. */
+#define MCS51_IRQ_CONTENDER 0x80000000u
 /* Borrow a compatibility CPU. Its owner retains lifetime and reset control. */
 emu_result_t emu_machine_bind_cpu(emu_machine_t *, const emu_cpu_backend_t *, void *, uint64_t deadline, uint32_t *);
 emu_result_t emu_machine_sync_cpu(emu_machine_t *, uint32_t, uint64_t deadline, int enabled);

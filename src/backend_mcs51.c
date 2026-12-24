@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-#include "emu_machine.h"
+#include "emu_machine_internal.h"
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,7 +19,7 @@ typedef struct {
     const emu_bus_t *bus;
     uint64_t code, data;
     uint32_t core;
-    uint32_t irq_inputs;
+    uint32_t irq_inputs, contenders;
     bool ta_key_ready, ta_write_ready;
     emu_result_t fault;
     uint16_t mem_ops;
@@ -648,7 +648,7 @@ static emu_result_t mcs51_reset(void *ptr, uint64_t entry) {
     mcs51_t *cpu = ptr;
     if (entry > UINT16_MAX) return EMU_INVALID;
     cpu->state = (mcs51_state_t){.pc = (uint16_t)entry, .sp = 7};
-    cpu->irq_inputs = 0;
+    cpu->irq_inputs = cpu->contenders = 0;
     return EMU_OK;
 }
 
@@ -669,12 +669,18 @@ enum { MCS51_IRQ_COUNT = 18 };
 
 static emu_result_t mcs51_interrupt(void *ptr, uint32_t source, int asserted) {
     mcs51_t *cpu = ptr;
+    bool contender = (source & MCS51_IRQ_CONTENDER) != 0;
+    source &= ~MCS51_IRQ_CONTENDER;
     if (!source || source > MCS51_IRQ_COUNT) return EMU_UNSUPPORTED;
     uint32_t bit = 1u << (source - 1);
-    if (asserted)
-        cpu->irq_inputs |= bit;
-    else
-        cpu->irq_inputs &= ~bit;
+    cpu->contenders &= ~bit;
+    cpu->irq_inputs &= ~bit;
+    if (asserted) {
+        if (contender)
+            cpu->contenders |= bit;
+        else
+            cpu->irq_inputs |= bit;
+    }
     return EMU_OK;
 }
 
@@ -701,16 +707,24 @@ static bool service_interrupt(mcs51_t *cpu, emu_execution_event_t *event) {
     const uint8_t low[] = {s->ip, s->eip[0], s->eip[1]};
     const uint8_t high[] = {s->iph, s->eiph[0], s->eiph[1]};
     int priority = s->irq_depth ? s->irq_levels[s->irq_depth - 1] : -1;
+    int active = priority;
+    bool dispatch = false;
     unsigned source = 0;
     for (unsigned i = 0; i < MCS51_IRQ_COUNT; ++i) {
         unsigned bank = order[i].bank, bit = order[i].bit;
         int level = (low[bank] >> bit & 1u) + 2 * (high[bank] >> bit & 1u);
-        if ((enable[bank] & (1u << bit)) && (cpu->irq_inputs & (1u << (order[i].source - 1))) && level > priority) {
+        if (!(enable[bank] & (1u << bit)) || level <= active) continue;
+        unsigned request = 1u << (order[i].source - 1);
+        if (cpu->irq_inputs & request) dispatch = true;
+        if (((cpu->irq_inputs | cpu->contenders) & request) && level > priority) {
             source = order[i].source;
             priority = level;
         }
     }
-    if (!source) return false;
+    if (!dispatch) return false;
+    // The vector instruction executes before nested dispatch. This matters
+    // when the vector is a jump and a higher priority arrives during entry.
+    s->defer_irq = true;
     uint16_t previous = s->pc;
     push(cpu, (uint8_t)previous);
     push(cpu, (uint8_t)(previous >> 8));
