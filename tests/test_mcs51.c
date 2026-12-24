@@ -301,6 +301,25 @@ static void spi_master_completion(void) {
     emu_machine_destroy(m);
 }
 
+static void adc_start_boundary(void) {
+    for (unsigned ch = 4; ch <= 8; ch += 4) {
+        const uint8_t image[288] = {[240] = 0x75, 0xe8, (uint8_t)ch, 0xd2, 0xee};
+        emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+        const uint64_t sfr = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET - 0x80;
+        assert(m);
+        uint64_t value = 1;
+        assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xe1, 1, &value) == EMU_OK);
+        for (unsigned i = 0; i < 240; ++i) step(m);
+        step(m);
+        step(m);
+        for (unsigned i = 0; i < (ch == 4 ? 29u : 31u); ++i) step(m);
+        assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xe8, 1, &value) == EMU_OK && value == (0x40 | ch));
+        step(m);
+        assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xe8, 1, &value) == EMU_OK && value == (0x80 | ch));
+        emu_machine_destroy(m);
+    }
+}
+
 static void spi_master_and_adc(void) {
     const uint8_t image[] = {0x80, 0xfe};
     emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
@@ -575,6 +594,7 @@ int main(void) {
     timer_arbitration();
     timer3_stop_overflow();
     timer3_extended_interrupt();
+    adc_start_boundary();
     wake_timer_reload();
     uart_asynchronous();
     watchdog_timed_access();

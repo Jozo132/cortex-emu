@@ -63,6 +63,7 @@ typedef struct {
         uint8_t primary, dead_enable, dead_count, brake, held, input, flag, pending, debounce;
     } channels;
     _Alignas(8) uint32_t bod_sample_phase;
+    uint8_t adc_start_pending;
     _Alignas(8) struct {
         uint8_t chip, enable, low, high, data, command, modified;
         uint32_t stall;
@@ -133,6 +134,7 @@ static void reset_io(void *ptr) {
     g->wdt_phase = 0;
     g->i2c = (n76e003_i2c_t){.status = 0xf8, .clock = 9};
     g->bod_control = 0xb4;
+    g->adc_start_pending = 0;
     g->bod_sample_phase = 0;
     g->bod_mode = 1;
     g->bod_settle = g->sysclk_hz / 5000;
@@ -652,19 +654,24 @@ static emu_result_t pwm_access(n76e003_io_t *g, unsigned sfr, emu_access_t acces
     return EMU_OK;
 }
 
-static void adc_start(n76e003_io_t *g, unsigned delay, int external) {
+static void adc_start(n76e003_io_t *g, unsigned delay, int software) {
     if (!(g->adc.control[1] & 1) || (g->adc.control[0] & 0xc0)) return;
     g->adc.channel = g->adc.control[0] & 15u;
     g->adc.control[0] |= 0x40;
-    // 500 ksps nominal at the 16 MHz system clock. Allow the circuit to
-    // settle before starting when ADCEN has just been asserted.
-    g->adc.clocks = (uint16_t)((g->adc.channel == 8 && !external ? 41 : 32) + g->adc.warmup + delay);
+    // The software request takes effect at the end of the triggering
+    // instruction. MOV direct,#imm and SETB then have the same residual time.
+    g->adc_start_pending = software && g->deferred;
+    unsigned conversion = software && g->adc.channel != 8 ? 30 : 32;
+    g->adc.clocks = (uint16_t)(conversion + g->adc.warmup + delay);
 }
 
 static void advance_adc(n76e003_io_t *g, uint64_t elapsed) {
     unsigned warmup = g->adc.warmup;
     g->adc.warmup = elapsed < warmup ? (uint16_t)(warmup - elapsed) : 0;
-    if (g->adc.clocks && elapsed >= g->adc.clocks) {
+    if (g->adc_start_pending) {
+        g->adc_start_pending = 0;
+        g->adc.clocks -= (uint16_t)(warmup - g->adc.warmup);
+    } else if (g->adc.clocks && elapsed >= g->adc.clocks) {
         unsigned channel = g->adc.channel;
         unsigned full = g->adc.reference_mv;
         unsigned input;
@@ -690,7 +697,7 @@ static void advance_adc(n76e003_io_t *g, uint64_t elapsed) {
     unsigned trigger = (g->adc.control[1] >> 2) & 3u;
     unsigned pin = source == 1 ? pwm_level(g, 2) : g->adc.control[1] & 0x40 ? (levels(g, 1) >> 3) & 1u : (levels(g, 0) >> 4) & 1u;
     if ((g->adc.control[1] & 2) && pin != g->adc.trigger_state && trigger == pin)
-        adc_start(g, source == 3 ? 2u + g->adc.delay : 2u * g->adc.delay, source == 3);
+        adc_start(g, source == 3 ? 2u + g->adc.delay : 2u * g->adc.delay, 0);
     g->adc.trigger_state = (uint8_t)pin;
 }
 
@@ -733,7 +740,7 @@ static emu_result_t adc_access(n76e003_io_t *g, unsigned sfr, emu_access_t acces
         unsigned source = (data >> 4) & 3u;
         if ((data & 15u) > 8 || ((g->adc.control[1] & 2) && source != 1 && source != 3)) return EMU_UNSUPPORTED;
         g->adc.control[0] = (data & ~0x40u) | (g->adc.control[0] & 0x40);
-        if (data & 0x40) adc_start(g, 0, 0);
+        if (data & 0x40) adc_start(g, 0, 1);
     } else if (index == 1) {
         unsigned source = (g->adc.control[0] >> 4) & 3u;
         if ((data & 2) && ((source != 1 && source != 3) || (data & 8))) return EMU_UNSUPPORTED;
