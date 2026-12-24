@@ -241,6 +241,7 @@ const emu_cpu_backend_t *emu_xtensa_backend(void);
 #define EMU_MCS51_TIMER_IRQ_ACK_OFFSET 0x280u
 #define EMU_N76E003_CLOCK_CHANGED_OFFSET 0x281u /* Read-only analysis flag, sticky until reset. */
 #define EMU_MCS51_TCON_MASKED_WRITE_OFFSET 0x282u
+#define EMU_N76E003_IAP_CYCLES_OFFSET 0x284u /* Word reads give CPU stall cycles, byte reads indicate APROM modification. */
 #define EMU_MCS51_XDATA_OFFSET 0x10000u
 #define EMU_N76E003_DATA_BASE 0x10000u
 const emu_cpu_backend_t *emu_mcs51_backend(void);

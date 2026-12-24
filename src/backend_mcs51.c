@@ -23,6 +23,7 @@ typedef struct {
     bool ta_key_ready, ta_write_ready;
     emu_result_t fault;
     uint16_t mem_ops;
+    uint32_t stall;
     mcs51_state_t state;
 } mcs51_t;
 
@@ -102,6 +103,18 @@ static void write_direct(mcs51_t *cpu, uint8_t address, uint8_t value) {
         case 0x91:
             if (cpu->ta_write_ready) cpu->state.sfr_page = value & 1;
             break;
+        case 0xa4:
+            if (cpu->ta_write_ready) {
+                write_byte(cpu, sfr_address(cpu, address, false), value);
+                uint64_t cycles = 0;
+                if (cpu->fault == EMU_OK && (value & 1))
+                    cpu->fault =
+                        cpu->bus->access(cpu->bus->context, cpu->core, EMU_READ, cpu->data + EMU_N76E003_IAP_CYCLES_OFFSET, 4, &cycles);
+                cpu->stall = (uint32_t)cycles;
+            }
+            break;
+        case 0x9f:
+        case 0xa5:
         case 0xf9:
         case 0xfa:
         case 0x96:
@@ -210,6 +223,7 @@ static uint16_t address11(uint16_t next, uint8_t op, uint8_t low) {
 static uint16_t address16(uint8_t high, uint8_t low) { return (uint16_t)(((uint16_t)high << 8) | low); }
 
 static bool supported_direct(uint8_t address) {
+    if (address == 0x9f || (address >= 0xa4 && address <= 0xa7) || address == 0xae || address == 0xaf) return true;
     if (address == 0xf9 || address == 0xfa || (address >= 0xd1 && address <= 0xdf)) return true;
     if (address < 0x80 || is_port(address) || (address >= 0x88 && address <= 0x8e) || (address >= 0xb1 && address <= 0xb5) ||
         (address >= 0x92 && address <= 0x97) || (address >= 0xe1 && address <= 0xee))
@@ -740,7 +754,9 @@ static emu_result_t mcs51_step(void *ptr, emu_execution_event_t *event) {
     if (status != EMU_OK) return status;
     cpu->state.pc = (uint16_t)meta.next_address;
     advance_timed_access(cpu, (unsigned)meta.base_cycles);
+    cpu->stall = 0;
     execute(cpu, bytes[0], bytes[1], bytes[2]);
+    if (cpu->stall) advance_timed_access(cpu, cpu->stall);
     if (cpu->fault != EMU_OK) {
         cpu->state = previous;
         cpu->state.faulted = true;
@@ -751,7 +767,7 @@ static emu_result_t mcs51_step(void *ptr, emu_execution_event_t *event) {
                                      .length = meta.length,
                                      .address = cpu->code + pc,
                                      .next_address = cpu->code + cpu->state.pc,
-                                     .cycles = meta.base_cycles,
+                                     .cycles = meta.base_cycles + cpu->stall,
                                      .outcome = EMU_INSN,
                                      .insn_class = meta.kind,
                                      .exception = previous.irq_depth ? previous.irq_sources[previous.irq_depth - 1] : 0,

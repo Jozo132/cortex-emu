@@ -63,6 +63,10 @@ typedef struct {
         uint8_t primary, dead_enable, dead_count, brake, held, input, flag, pending, debounce;
     } channels;
     _Alignas(8) uint32_t bod_sample_phase;
+    _Alignas(8) struct {
+        uint8_t chip, enable, low, high, data, command, modified;
+        uint32_t stall;
+    } iap;
 } n76e003_io_t;
 
 // Device snapshots taken before the peripheral expansion used this layout.
@@ -77,12 +81,14 @@ typedef struct {
 } n76e003_legacy_io_t;
 
 typedef struct {
-    uint8_t aprom[APROM_MAX];
     n76e003_io_t io;
+    uint8_t aprom[APROM_MAX];
 } n76e003_device_t;
 
 static void reset_io(void *ptr) {
     n76e003_io_t *g = ptr;
+    memset(&g->iap, 0, sizeof(g->iap));
+    g->iap.command = 0x30;
     g->ckdiv = g->oscillator = g->clock_changed = 0;
     memset(g->latch, 0xff, sizeof(g->latch));
     g->mode1[0] = g->mode1[1] = 0xff;
@@ -1025,10 +1031,66 @@ static emu_result_t timer3_access(n76e003_io_t *g, unsigned sfr, emu_access_t ac
     return EMU_OK;
 }
 
+// The measured CONFIG reserves the top KiB for LDROM. Only emulate APROM
+// operations in the qualified 16 MHz configuration. The mapped code storage
+// participates in machine snapshots and remains read-only to ordinary stores.
+static emu_result_t iap_access(n76e003_io_t *g, unsigned sfr, emu_access_t access, uint64_t *value) {
+    uint8_t *reg;
+    switch (sfr) {
+        case 0x9f: reg = &g->iap.chip; break;
+        case 0xa5: reg = &g->iap.enable; break;
+        case 0xa6: reg = &g->iap.low; break;
+        case 0xa7: reg = &g->iap.high; break;
+        case 0xae: reg = &g->iap.data; break;
+        case 0xaf: reg = &g->iap.command; break;
+        case 0xa4: {
+            if (access != EMU_WRITE) {
+                *value = 0;
+                return EMU_OK;
+            }
+            g->iap.stall = 0;
+            if (!(*value & 1) || !(g->iap.chip & 1)) return EMU_OK;
+            unsigned address = (g->iap.high << 8) | g->iap.low;
+            if (g->iap.command != 0x21 && g->iap.command != 0x22) return EMU_UNSUPPORTED;
+            if (system_hz(g) != 16000000 || address >= 0x4400) return EMU_UNSUPPORTED;
+            if (!g->iap.enable || (g->bod_control & 0x81) == 0x81) {
+                g->iap.chip |= 0x40;
+                return EMU_OK;
+            }
+            uint8_t *flash = ((n76e003_device_t *)g)->aprom;
+            if (g->iap.command == 0x22) {
+                memset(flash + (address & ~127u), 0xff, 128);
+                g->iap.stall = 80929; // 80941 measured clocks less 12 for TA, trigger and counter control.
+            } else {
+                flash[address] &= g->iap.data;
+                g->iap.stall = 334; // 346 measured clocks less the same 12-clock sequence.
+            }
+            g->iap.modified = 1;
+            return EMU_OK;
+        }
+        default: return EMU_UNSUPPORTED;
+    }
+    if (access != EMU_WRITE) {
+        *value = *reg;
+    } else if (sfr == 0x9f) {
+        if (*value & ~0x41u) return EMU_UNSUPPORTED;
+        *reg = (uint8_t)*value & (1 | (*reg & 0x40));
+    } else {
+        if (sfr == 0xa5 && (*value & ~1u)) return EMU_UNSUPPORTED;
+        *reg = (uint8_t)*value;
+    }
+    return EMU_OK;
+}
+
 static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uint64_t address, unsigned width, uint64_t *value) {
     (void)core;
     n76e003_io_t *g = ptr;
     unsigned offset = (unsigned)(address - EMU_N76E003_DATA_BASE);
+    if (offset == EMU_N76E003_IAP_CYCLES_OFFSET && (width == 4 || width == 1) && access == EMU_READ) {
+        *value = width == 4 ? g->iap.stall : g->iap.modified;
+        return EMU_OK;
+    }
+    if (offset >= EMU_N76E003_IAP_CYCLES_OFFSET) return EMU_UNSUPPORTED;
     if (offset == EMU_MCS51_TCON_MASKED_WRITE_OFFSET) {
         if (width != 2 || access != EMU_WRITE) return EMU_UNSUPPORTED;
         return timer_access(g, TCON, access, value, (uint8_t)(*value >> 8));
@@ -1091,6 +1153,7 @@ static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uin
         }
         return EMU_OK;
     }
+    if (sfr == 0x9f || (sfr >= 0xa4 && sfr <= 0xa7) || sfr == 0xae || sfr == 0xaf) return iap_access(g, sfr, access, value);
     if (sfr == 0xaa) return wdt_access(g, access, value);
     if (sfr == 0xa3 || sfr == 0xab) return bod_access(g, sfr, access, value);
     if ((sfr >= 0xbc && sfr <= 0xbe) || sfr == 0xc0 || sfr == 0xc1) return n76e003_i2c_access(&g->i2c, sfr, access, value);
@@ -1162,8 +1225,8 @@ static emu_result_t io_restore(void *ptr, const void *data, size_t size) {
         return EMU_OK;
     }
     n76e003_io_t *g = ptr;
-    if (size == offsetof(n76e003_io_t, bod_sample_phase) || size == offsetof(n76e003_io_t, channels) ||
-        size == offsetof(n76e003_io_t, ckdiv)) {
+    if (size == offsetof(n76e003_io_t, iap) || size == offsetof(n76e003_io_t, bod_sample_phase) ||
+        size == offsetof(n76e003_io_t, channels) || size == offsetof(n76e003_io_t, ckdiv)) {
         reset_io(g);
         memcpy(g, data, size);
         return EMU_OK;
@@ -1255,6 +1318,7 @@ emu_machine_t *emu_n76e003_create(const void *image, size_t size, uint32_t clock
         emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_PORT_LATCH_OFFSET, 128, &io_ops, &d->io) != EMU_OK ||
         emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_TIMER_IRQ_ACK_OFFSET, 2, &io_ops, &d->io) != EMU_OK ||
         emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_MCS51_TCON_MASKED_WRITE_OFFSET, 2, &io_ops, &d->io) != EMU_OK ||
+        emu_machine_map_device(m, EMU_N76E003_DATA_BASE + EMU_N76E003_IAP_CYCLES_OFFSET, 4, &io_ops, &d->io) != EMU_OK ||
         emu_machine_map_ram(m, EMU_N76E003_DATA_BASE + EMU_MCS51_XDATA_OFFSET, XRAM_SIZE, 1) != EMU_OK ||
         emu_machine_add_cpu(m, emu_mcs51_backend(), &cfg, 0, &core) != EMU_OK) {
         emu_machine_destroy(m);

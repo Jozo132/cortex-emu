@@ -100,6 +100,17 @@ test('N76E003 invalidates time bounds after temporary SYSCLK division', async ()
     assert.equal(report.rta[0].responseCycles, null);
 });
 
+test('N76E003 APROM programming blocks fixed-image WCET and response bounds', async () => {
+    const unlock = [0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55];
+    const firmware = Buffer.from([...unlock, 0x75, 0x9f, 1, ...unlock, 0x75, 0xa5, 1,
+        0x75, 0xa7, 0x43, 0x75, 0xaf, 0x21, ...unlock, 0x75, 0xa4, 1, 0x80, 0xfe]);
+    const report = await analyzeFirmware({ mcu: 'n76e003', firmware, cycles: 500,
+        tasks: [{ id: 'flash', entryPc: 0, priority: 0, periodCycles: 1000 }] });
+    assert.equal(report.faults, 0);
+    assert.ok(report.validationErrors.some(error => error.kind === 'aprom-modified'));
+    assert.equal(report.rta[0].rtaStatus, 'unresolved-wcet');
+});
+
 test('WCET analyzer auto-detects routines, ISRs, loop bounds, and indirect BLX edges', async () => {
     // Minimal Cortex-M0+ firmware image (STM32C011):
     //   0x00: SP = 0x20001800, 0x04: Reset = 0x08000041, 0x3C: SysTick = 0x08000081

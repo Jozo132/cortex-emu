@@ -1166,14 +1166,19 @@ async function analyzeN76e003Firmware(options, firmware, ex) {
         });
         // Sticky device flag survives a switch back to the initial clock.
         const clockChanged = machine.read(0, 0x10281, 1) !== 0n;
-        if (clockChanged) {
-            const detail = 'N76E003 SYSCLK changed during profiling. Fixed-frequency time and response bounds are unavailable.';
-            report.validationErrors.push({ kind: 'variable-sysclk', detail });
+        const flashChanged = machine.read(0, 0x10284, 1) !== 0n;
+        if (clockChanged || flashChanged) {
+            const reasons = [];
+            if (clockChanged) reasons.push({ kind: 'variable-sysclk',
+                detail: 'N76E003 SYSCLK changed during profiling. Fixed-frequency time and response bounds are unavailable.' });
+            if (flashChanged) reasons.push({ kind: 'aprom-modified',
+                detail: 'N76E003 APROM changed during profiling. Measured IAP stalls do not bound self-modifying code.' });
+            report.validationErrors.push(...reasons);
             for (const routine of report.routines) {
                 routine.wcetUs = routine.hybridWcetUs = routine.deadlinePct = null;
                 routine.hybridWcetCycles = null;
                 routine.wcetClassification = 'unresolved';
-                routine.unresolvedReasons = [...(routine.unresolvedReasons ?? []), detail];
+                routine.unresolvedReasons = [...(routine.unresolvedReasons ?? []), ...reasons.map(r => r.detail)];
             }
             report.summary = { calibrated: 0, estimated: 0, conditional: 0, unresolved: report.routines.length };
         }
@@ -1187,8 +1192,8 @@ async function analyzeN76e003Firmware(options, firmware, ex) {
                 jitterCycles: Number.isFinite(jitter) && jitter >= 0 ? jitter + timingModel.timerIrqReleaseDelayCycles : jitter,
                 blockingCycles: task.blockingCycles ?? timingModel.timerIrqDefaultBlockingCycles,
             } : {};
-            return { ...task, ...latency, periodSource: 'annotated', wcetCycles: status || clockChanged ? null : routine?.hybridWcetCycles,
-                wcetClassification: status || clockChanged ? 'unresolved' : routine?.wcetClassification ?? 'unresolved' };
+            return { ...task, ...latency, periodSource: 'annotated', wcetCycles: status || clockChanged || flashChanged ? null : routine?.hybridWcetCycles,
+                wcetClassification: status || clockChanged || flashChanged ? 'unresolved' : routine?.wcetClassification ?? 'unresolved' };
         });
         const rta = computeResponseTimeAnalysis(tasksWithBounds).map(result =>
             result.rtaStatus === 'verified' ? { ...result, rtaStatus: 'conditional' } : result);

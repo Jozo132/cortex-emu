@@ -58,7 +58,7 @@ static void core_and_bus(void) {
 }
 
 static void gpio_latch_and_unmodeled_peripheral(void) {
-    const uint8_t image[] = {0x75, 0xb1, 0xfe, 0x53, 0x80, 0xfe, 0xe5, 0x80, 0x75, 0xa4, 0x01};
+    const uint8_t image[] = {0x75, 0xb1, 0xfe, 0x53, 0x80, 0xfe, 0xe5, 0x80, 0x75, 0xfb, 0x01};
     emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
     assert(m);
     // Pin 1 is externally low. ANL P0,#FEh reads the latch and leaves bit 1 set.
@@ -454,6 +454,31 @@ static void i2c_master_address_ack(void) {
     emu_machine_destroy(m);
 }
 
+static void aprom_program_and_restore(void) {
+    const uint8_t image[] = {
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x9f, 1,    0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0xa5,
+        1,    0x75, 0xa7, 0x43, 0x75, 0xa6, 0x7f, 0x75, 0xae, 0x55, 0x75, 0xaf, 0x21, 0x75, 0xa4, 1, // Unprotected trigger ignored
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0xa4, 1,    0x75, 0xae, 0xff, 0x75, 0xaf, 0x22, 0x75, 0xc7,
+        0xaa, 0x75, 0xc7, 0x55, 0x75, 0xa4, 1,
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 13; ++i) step(m);
+    uint64_t value;
+    assert(emu_machine_access(m, 0, EMU_READ, 0x437f, 1, &value) == EMU_OK && value == 0xff);
+    assert(step(m).cycles == 337);
+    assert(emu_machine_access(m, 0, EMU_READ, 0x437f, 1, &value) == EMU_OK && value == 0x55);
+    emu_snapshot_t *snapshot;
+    assert(emu_machine_snapshot(m, &snapshot) == EMU_OK);
+    for (unsigned i = 0; i < 4; ++i) step(m);
+    assert(step(m).cycles == 80932);
+    assert(emu_machine_access(m, 0, EMU_READ, 0x437f, 1, &value) == EMU_OK && value == 0xff);
+    assert(emu_machine_restore(m, snapshot) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_READ, 0x437f, 1, &value) == EMU_OK && value == 0x55);
+    emu_snapshot_destroy(snapshot);
+    emu_machine_destroy(m);
+}
+
 static void protected_clock_switch(void) {
     const uint8_t image[] = {
         0x75, 0x96, 4,    0xe5, 0x96, // Unprotected write ignored
@@ -525,6 +550,7 @@ int main(void) {
     uart_asynchronous();
     watchdog_timed_access();
     i2c_master_address_ack();
+    aprom_program_and_restore();
     protected_clock_switch();
     brownout_sampling();
     brownout_hysteresis();
