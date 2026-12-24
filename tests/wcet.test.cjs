@@ -1003,10 +1003,12 @@ test('WCET soundness: conservative upper-bound guarantees across all 9 underesti
 
     // 7. Static CFG truncation at maxInsns -> explicit incomplete-analysis verdict & Infinity
     const longDecode = (pc) => ({ pc, size: 2, kind: pc >= 0x100 ? 'return' : 'alu', nextPc: pc + 2, fallsThrough: pc < 0x100, memOps: 0, baseCycles: 1 });
-    const truncRes = engine.solveHybridFunctionWcet(longDecode, 0, {
+    let decoded = 0;
+    const truncRes = engine.solveHybridFunctionWcet(pc => { decoded++; return longDecode(pc); }, 0, {
         range: { start: 0, end: 0x200 }, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
         activeExc: 0, loopBounds: {}, loopSafetyFactor: 1.0, maxInsns: 10, timing: baseTiming, symbols: [], cache: new Map(),
     });
+    assert.equal(decoded, 10, 'an undecoded fall-through must not restart traversal as a tail call');
     assert.equal(truncRes.cfgTruncated, true);
     assert.equal(truncRes.wcetCycles, Infinity);
     assert.ok(truncRes.unresolvedReasons.some(r => r.kind === 'cfg-truncated'));

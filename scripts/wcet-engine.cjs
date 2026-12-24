@@ -985,6 +985,9 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
     let truncated = false;
     const inFunc = (addr) => addr >= funcRange.start && addr < funcRange.end;
     const inCode = (addr) => findContainingRange(addr, range) != null;
+    // An undecoded fall-through inside the function already has a truncation
+    // or decode error. Treating it as a tail call restarts the instruction budget.
+    const crossesBoundary = addr => !inFunc(addr) && inCode(addr);
 
     while (worklist.length > 0) {
         if (insns.size >= maxInsns) {
@@ -1126,11 +1129,11 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
             if (lastInst.hwLoop || (lastInst.flags & INSN_FLAG.HW_LOOP)) {
                 if (insns.has(lastInst.nextPc)) {
                     rawEdges.push({ branchPc: lastInst.pc, target: lastInst.nextPc, extra: 0 });
-                } else if (inCode(lastInst.nextPc)) {
+                } else if (crossesBoundary(lastInst.nextPc)) {
                     calls.push(lastInst.nextPc);
                     tailCalls.push(lastInst.nextPc);
                     callSites.push({ target: lastInst.nextPc, extra: 0 });
-                } else {
+                } else if (!inCode(lastInst.nextPc)) {
                     outOfRangeTargets.push({ srcPc: lastInst.pc, target: lastInst.nextPc, kind: 'out-of-range-fallthrough' });
                 }
                 if ((lastInst.flags & INSN_FLAG.CONDITIONAL) && lastInst.target > lastInst.nextPc) {
@@ -1167,11 +1170,11 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                 }
                 if (insns.has(lastInst.nextPc)) {
                     rawEdges.push({ branchPc: lastInst.pc, target: lastInst.nextPc, extra: 0 });
-                } else if (inCode(lastInst.nextPc)) {
+                } else if (crossesBoundary(lastInst.nextPc)) {
                     calls.push(lastInst.nextPc);
                     tailCalls.push(lastInst.nextPc);
                     callSites.push({ target: lastInst.nextPc, extra: 0 });
-                } else {
+                } else if (!inCode(lastInst.nextPc)) {
                     outOfRangeTargets.push({ srcPc: lastInst.pc, target: lastInst.nextPc, kind: 'out-of-range-fallthrough' });
                 }
                 /* Implicit Xtensa hardware-loop back-edge when a conditional branch ends at LEND */
@@ -1218,12 +1221,12 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
             } else if (lastInst.fallsThrough) {
                 if (insns.has(lastInst.nextPc)) {
                     rawEdges.push({ branchPc: lastInst.pc, target: lastInst.nextPc, extra: 0 });
-                } else if (inCode(lastInst.nextPc)) {
+                } else if (crossesBoundary(lastInst.nextPc)) {
                     // Cross-function fall-through across symbol boundary (WCET-30)
                     calls.push(lastInst.nextPc);
                     tailCalls.push(lastInst.nextPc);
                     callSites.push({ target: lastInst.nextPc, extra: 0 });
-                } else {
+                } else if (!inCode(lastInst.nextPc)) {
                     outOfRangeTargets.push({ srcPc: lastInst.pc, target: lastInst.nextPc, kind: 'out-of-range-fallthrough' });
                 }
                 // Reconstruct implicit Xtensa hardware loop back-edges (LEND -> LBEG)
