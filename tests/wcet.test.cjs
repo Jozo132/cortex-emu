@@ -70,6 +70,36 @@ test('N76E003 Timer 0/1 WCET and RTA include hardware entry and release delay', 
     assert.equal(unresolved.rta[1].responseCycles, null);
 });
 
+test('N76E003 treats Timer 2 and 3 as interrupt tasks only when dispatched', async () => {
+    for (const [vector, control, low, enable, mask, start] of [
+        [0x2b, 0xc8, 0xcc, 0x9b, 0x80, 4], [0x83, 0xc4, 0xc5, 0x9c, 2, 8],
+    ]) {
+        const firmware = Buffer.alloc(0xc0);
+        firmware.set([2, 0, 0x90]);
+        firmware.set([0x75, control, 0, 0x32], vector);
+        firmware.set([0x75, low, 0xf0, 0x75, low + 1, 0xff, 0x75, enable, mask,
+            0x75, 0xa8, 0x80, 0x75, control, start, 0x80, 0xfe], 0x90);
+        const options = { mcu: 'n76e003', firmware, cycles: 200,
+            tasks: [{ id: 'timer', entryPc: vector, priority: 0, periodCycles: 128 }] };
+        const report = await analyzeFirmware(options);
+        assert.equal(report.vectorsDetected, 1);
+        assert.equal(report.rta[0].rtaStatus, 'conditional');
+        assert.equal(report.rta[0].responseCycles, report.rta[0].wcetCycles + 17);
+        firmware[0x98] = 0;
+        assert.equal((await analyzeFirmware(options)).rta[0].rtaStatus, 'unresolved-wcet');
+    }
+});
+
+test('N76E003 invalidates time bounds after temporary SYSCLK division', async () => {
+    const firmware = Buffer.from([0x75, 0x95, 2, 0x75, 0x95, 0, 0x12, 0, 11, 0x80, 0xfe, 0x22]);
+    const report = await analyzeFirmware({ mcu: 'n76e003', firmware, cycles: 100,
+        tasks: [{ id: 'job', entryPc: 11, priority: 0, periodCycles: 64 }] });
+    assert.equal(report.faults, 0);
+    assert.ok(report.validationErrors.some(error => error.kind === 'variable-sysclk'));
+    assert.ok(report.routines.every(r => r.hybridWcetUs === null && r.wcetUs === null));
+    assert.equal(report.rta[0].responseCycles, null);
+});
+
 test('WCET analyzer auto-detects routines, ISRs, loop bounds, and indirect BLX edges', async () => {
     // Minimal Cortex-M0+ firmware image (STM32C011):
     //   0x00: SP = 0x20001800, 0x04: Reset = 0x08000041, 0x3C: SysTick = 0x08000081

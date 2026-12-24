@@ -1150,7 +1150,8 @@ async function analyzeN76e003Firmware(options, firmware, ex) {
             calibration: 'partial-silicon-calibration',
             calibrationEvidence: 'coverage/n76e003-timing.json',
             calibrationNotes: 'N76E003 opcode timing and internal Timer 0/1 modes 0–2 are measured on one fixture. ' +
-                'Timer ISR response times include request delay and assume bounded blocking. Supply an explicit blocking ' +
+                'Timer 2/3 isolated overflow tests use a conservative six-cycle request allowance for RTA. ' +
+                'Timer ISR response times assume bounded blocking. Supply an explicit blocking ' +
                 'bound for interrupt masking or repeated interrupt-control writes. Seeded dual-timer races and live ' +
                 'clock switches still have discrepancies. This calibration does not establish a bound for those cases.',
         };
@@ -1163,7 +1164,20 @@ async function analyzeN76e003Firmware(options, firmware, ex) {
             maxInsns: options.maxInsns,
             deadlineUs: options.deadlineUs,
         });
-        const timerVectors = new Set([0x0b, 0x1b]);
+        // Sticky device flag survives a switch back to the initial clock.
+        const clockChanged = machine.read(0, 0x10281, 1) !== 0n;
+        if (clockChanged) {
+            const detail = 'N76E003 SYSCLK changed during profiling. Fixed-frequency time and response bounds are unavailable.';
+            report.validationErrors.push({ kind: 'variable-sysclk', detail });
+            for (const routine of report.routines) {
+                routine.wcetUs = routine.hybridWcetUs = routine.deadlinePct = null;
+                routine.hybridWcetCycles = null;
+                routine.wcetClassification = 'unresolved';
+                routine.unresolvedReasons = [...(routine.unresolvedReasons ?? []), detail];
+            }
+            report.summary = { calibrated: 0, estimated: 0, conditional: 0, unresolved: report.routines.length };
+        }
+        const timerVectors = new Set([0x0b, 0x1b, 0x2b, 0x83]);
         const timerIsrs = report.routines.filter(r => r.isIsr && timerVectors.has(Number(r.entryPc)));
         const tasksWithBounds = tasks.map(task => {
             const timer = timerVectors.has(task.entryPc);
@@ -1173,8 +1187,8 @@ async function analyzeN76e003Firmware(options, firmware, ex) {
                 jitterCycles: Number.isFinite(jitter) && jitter >= 0 ? jitter + timingModel.timerIrqReleaseDelayCycles : jitter,
                 blockingCycles: task.blockingCycles ?? timingModel.timerIrqDefaultBlockingCycles,
             } : {};
-            return { ...task, ...latency, periodSource: 'annotated', wcetCycles: status ? null : routine?.hybridWcetCycles,
-                wcetClassification: status ? 'unresolved' : routine?.wcetClassification ?? 'unresolved' };
+            return { ...task, ...latency, periodSource: 'annotated', wcetCycles: status || clockChanged ? null : routine?.hybridWcetCycles,
+                wcetClassification: status || clockChanged ? 'unresolved' : routine?.wcetClassification ?? 'unresolved' };
         });
         const rta = computeResponseTimeAnalysis(tasksWithBounds).map(result =>
             result.rtaStatus === 'verified' ? { ...result, rtaStatus: 'conditional' } : result);
