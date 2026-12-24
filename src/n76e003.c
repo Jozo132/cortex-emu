@@ -539,6 +539,7 @@ static emu_result_t pwm_access(n76e003_io_t *g, unsigned sfr, emu_access_t acces
                 if (data & ~4u) return EMU_UNSUPPORTED;
                 g->pwm.invert = data;
                 break;
+            case 0xd7: // Fault brake disabled only.
             case 0xde:
                 if (data) return EMU_UNSUPPORTED;
                 break;
@@ -547,13 +548,13 @@ static emu_result_t pwm_access(n76e003_io_t *g, unsigned sfr, emu_access_t acces
     return EMU_OK;
 }
 
-static void adc_start(n76e003_io_t *g, unsigned delay) {
+static void adc_start(n76e003_io_t *g, unsigned delay, int external) {
     if (!(g->adc.control[1] & 1) || (g->adc.control[0] & 0xc0)) return;
     g->adc.channel = g->adc.control[0] & 15u;
     g->adc.control[0] |= 0x40;
     // 500 ksps nominal at the 16 MHz system clock. Allow the circuit to
     // settle before starting when ADCEN has just been asserted.
-    g->adc.clocks = (uint16_t)((g->adc.channel == 8 ? 41 : 32) + g->adc.warmup + delay);
+    g->adc.clocks = (uint16_t)((g->adc.channel == 8 && !external ? 41 : 32) + g->adc.warmup + delay);
 }
 
 static void advance_adc(n76e003_io_t *g, uint64_t elapsed) {
@@ -583,7 +584,8 @@ static void advance_adc(n76e003_io_t *g, uint64_t elapsed) {
     unsigned source = (g->adc.control[0] >> 4) & 3u;
     unsigned trigger = (g->adc.control[1] >> 2) & 3u;
     unsigned pin = source == 1 ? pwm2_level(g) : g->adc.control[1] & 0x40 ? (levels(g, 1) >> 3) & 1u : (levels(g, 0) >> 4) & 1u;
-    if ((g->adc.control[1] & 2) && pin != g->adc.trigger_state && trigger == pin) adc_start(g, 2u * g->adc.delay);
+    if ((g->adc.control[1] & 2) && pin != g->adc.trigger_state && trigger == pin)
+        adc_start(g, source == 3 ? 2u + g->adc.delay : 2u * g->adc.delay, source == 3);
     g->adc.trigger_state = (uint8_t)pin;
 }
 
@@ -626,7 +628,7 @@ static emu_result_t adc_access(n76e003_io_t *g, unsigned sfr, emu_access_t acces
         unsigned source = (data >> 4) & 3u;
         if ((data & 15u) > 8 || ((g->adc.control[1] & 2) && source != 1 && source != 3)) return EMU_UNSUPPORTED;
         g->adc.control[0] = (data & ~0x40u) | (g->adc.control[0] & 0x40);
-        if (data & 0x40) adc_start(g, 0);
+        if (data & 0x40) adc_start(g, 0, 0);
     } else if (index == 1) {
         unsigned source = (g->adc.control[0] >> 4) & 3u;
         if ((data & 2) && ((source != 1 && source != 3) || (data & 8))) return EMU_UNSUPPORTED;
@@ -975,7 +977,7 @@ static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uin
         return adc_access(g, sfr, access, value);
     if (sfr >= 0xf3 && sfr <= 0xf5) return n76e003_spi_access(&g->spi, sfr, access, value);
     if (sfr >= 0xc4 && sfr <= 0xc6) return timer3_access(g, sfr, access, value);
-    if (sfr == 0xd1 || sfr == 0xd4 || sfr == 0xd6 || sfr == 0xd8 || sfr == 0xd9 || sfr == 0xdc || sfr == 0xde || sfr == 0xdf)
+    if (sfr == 0xd1 || sfr == 0xd4 || sfr == 0xd6 || sfr == 0xd7 || sfr == 0xd8 || sfr == 0xd9 || sfr == 0xdc || sfr == 0xde || sfr == 0xdf)
         return pwm_access(g, sfr, access, value);
     if (sfr >= 0xe9 && sfr <= 0xec) {
         uint8_t *reg = &g->pin_irq[sfr - 0xe9];

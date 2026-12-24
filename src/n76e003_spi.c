@@ -74,7 +74,13 @@ void n76e003_spi_advance(n76e003_spi_t *s, uint64_t clocks, uint8_t p0, uint8_t 
                     clocks -= s->phase_clocks;
                     sample_bit(s, (p0 >> 1) & 1u);
                     s->phase_clocks = (uint8_t)half_bit(s);
-                    if (s->edges == 16) s->finish_clocks = (uint8_t)(1 + half_bit(s) * (1 + s->interval + ((s->control & CPHA) != 0)));
+                    if (s->edges == 16) {
+                        unsigned phase = (s->control & CPHA) != 0;
+                        unsigned half = half_bit(s);
+                        // CPHA needs a trailing half-period even at zero inter-byte interval.
+                        unsigned gap = s->interval ? s->interval : phase;
+                        s->finish_clocks = (uint8_t)(2 + half * (1 + gap + phase));
+                    }
                 }
             }
         } else if (selected) {

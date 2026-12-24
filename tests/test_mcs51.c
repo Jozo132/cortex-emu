@@ -250,6 +250,25 @@ static void pwm2_alternate_output(void) {
     emu_machine_destroy(m);
 }
 
+static void spi_master_completion(void) {
+    const uint8_t image[128] = {0x75, 0xd7, 0}; // Clear brake data before enabling peripherals.
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    step(m);
+    const uint64_t sfr = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET - 0x80;
+    uint64_t value = 0x56; // CPHA, SYSCLK/8, zero interval
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xf3, 1, &value) == EMU_OK);
+    value = 8;
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xf4, 1, &value) == EMU_OK);
+    value = 0x55;
+    assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xf5, 1, &value) == EMU_OK);
+    for (unsigned i = 0; i < 77; ++i) step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xf4, 1, &value) == EMU_OK && value == 8);
+    step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xf4, 1, &value) == EMU_OK && value == 0x88);
+    emu_machine_destroy(m);
+}
+
 static void spi_master_and_adc(void) {
     const uint8_t image[] = {0x80, 0xfe};
     emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
@@ -435,6 +454,7 @@ int main(void) {
     capture_ic6_filter();
     capture_reload_hold();
     pwm2_alternate_output();
+    spi_master_completion();
     spi_master_and_adc();
     timer3_extended_interrupt();
     wake_timer_reload();
