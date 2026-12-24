@@ -15,6 +15,7 @@ enum {
     TH0 = 4,
     CKCON = 6,
     TIMER_IRQ_DELAY = 6,
+    TIMER2_OVERFLOW_IRQ_DELAY = 5,
 };
 
 typedef struct {
@@ -29,7 +30,7 @@ typedef struct {
     uint8_t irq_delay[2];
     uint8_t ext_sample, ext_delay[2], ext_pending[2], pin_irq[4], pin_levels, pin_delay;
     uint8_t timer_sample, timer_output, p2s, split_prescale;
-    uint8_t t2con, t2mod, t2start, t2stop, t2irq, t2match;
+    uint8_t t2con, t2mod, t2start, t2stop, t2irq, t2match; // Pending compare in compare mode, capture reload hold otherwise.
     uint16_t t2prescale;
     uint8_t capcon[3], capmux[2], cap_pin[3], cap_stable[3], cap_delay[3];
     uint16_t timer2, reload2, capture[3];
@@ -372,8 +373,11 @@ static void capture_edges(n76e003_io_t *g, unsigned channels) {
         unsigned trigger = g->t2mod & 3;
         if (g->t2mod & 8)
             g->timer2 = 0;
-        else if ((g->t2mod & 0x80) && trigger && (fired & (1u << (trigger - 1))))
+        else if ((g->t2mod & 0x80) && trigger && (fired & (1u << (trigger - 1)))) {
             g->timer2 = g->reload2;
+            // A capture reload occupies the following SYSCLK at full rate.
+            g->t2match = (g->t2con & 4) && !(g->t2mod & 0x70);
+        }
     }
 }
 
@@ -401,6 +405,10 @@ static void advance_timer2_counter(n76e003_io_t *g, uint64_t elapsed) {
         }
         return;
     }
+    if (g->t2match && elapsed) {
+        g->t2match = 0;
+        --elapsed;
+    }
     unsigned phase = g->t2prescale;
     unsigned fraction = (unsigned)(elapsed % divider) + phase;
     uint64_t increments = elapsed / divider + fraction / divider;
@@ -410,7 +418,7 @@ static void advance_timer2_counter(n76e003_io_t *g, uint64_t elapsed) {
     if (increments >= match) {
         if (!(g->t2con & 0x80)) {
             uint64_t age = elapsed - (match * divider - phase);
-            if (age < TIMER_IRQ_DELAY) g->t2irq = (uint8_t)(TIMER_IRQ_DELAY - age);
+            if (age < TIMER2_OVERFLOW_IRQ_DELAY) g->t2irq = (uint8_t)(TIMER2_OVERFLOW_IRQ_DELAY - age);
         }
         g->t2con |= 0x80;
         if ((g->t2mod & 0x83u) == 0x80u) {
@@ -840,7 +848,10 @@ static emu_result_t timer2_access(n76e003_io_t *g, unsigned sfr, emu_access_t ac
     if (sfr >= 0xe4 && sfr <= 0xe7) return access_word_byte(&g->capture[(sfr - 0xe4) / 2], (sfr & 1) * 8, access, value);
     if (sfr == 0xed || sfr == 0xee) return access_word_byte(&g->capture[2], (sfr - 0xed) * 8, access, value);
     if (sfr == 0xca || sfr == 0xcb) return access_word_byte(&g->reload2, (sfr & 1) * 8, access, value);
-    if (sfr == 0xcc || sfr == 0xcd) return access_word_byte(&g->timer2, (sfr & 1) * 8, access, value);
+    if (sfr == 0xcc || sfr == 0xcd) {
+        if (access == EMU_WRITE && !(g->t2con & 1)) g->t2match = 0;
+        return access_word_byte(&g->timer2, (sfr & 1) * 8, access, value);
+    }
     uint8_t *reg = sfr == 0xc8 ? &g->t2con : sfr == 0xc9 ? &g->t2mod : sfr >= 0xf1 ? &g->capmux[sfr - 0xf1] : &g->capcon[sfr - 0x92];
     if (access != EMU_WRITE) {
         *value = *reg;
@@ -854,7 +865,7 @@ static emu_result_t timer2_access(n76e003_io_t *g, unsigned sfr, emu_access_t ac
             g->t2start = g->deferred;
         }
         if (!(data & 4) && (*reg & 4)) g->t2stop = g->deferred;
-        if (!(data & 1)) g->t2match = 0;
+        if (((data ^ *reg) & 1) || !(data & 4)) g->t2match = 0;
         if (!(data & 0x80)) g->t2irq = 0;
     } else if (sfr == 0xc9 && (data & 0x70) != (*reg & 0x70)) {
         g->t2prescale = 0;

@@ -211,6 +211,25 @@ static void capture_ic6_filter(void) {
     emu_machine_destroy(m);
 }
 
+static void capture_reload_hold(void) {
+    const uint8_t image[] = {
+        0x75, 0xf1, 0x77, 0x75, 0x93, 2, 0x75, 0x92, 0x10, // CAP0 either edge on IC6
+        0x75, 0xca, 0x30, 0x75, 0xc9, 0x81, 0xd2, 0xca,   // Reload on CAP0 at SYSCLK
+        0, 0, 0, 0, 0,
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 6; ++i) step(m);
+    assert(emu_n76e003_set_gpio_input(m, 0, 0x20, 0) == EMU_OK);
+    for (unsigned i = 0; i < 4; ++i) step(m);
+    assert(emu_n76e003_set_gpio_input(m, 0, 0x20, 0x20) == EMU_OK);
+    step(m);
+    uint64_t value;
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x64, 1, &value) == EMU_OK);
+    assert(value == 0x33);
+    emu_machine_destroy(m);
+}
+
 static void pwm2_alternate_output(void) {
     const uint8_t image[] = {
         0x75, 0xb1, 0xdf, 0x75, 0xb2, 0x20,                               // Push-pull P0.5
@@ -412,6 +431,7 @@ int main(void) {
     timed_access_page_window();
     timer0_external_count();
     capture_ic6_filter();
+    capture_reload_hold();
     pwm2_alternate_output();
     spi_master_and_adc();
     timer3_extended_interrupt();
