@@ -624,7 +624,7 @@ test('Shared multi-ISR dispatcher specializes callback WCET per ISR context for 
     const lightAuto = autoSpec.routines.find(r => r.name === 'LightTick_IRQ');
     assert.ok(lightAuto && lightAuto.hybridWcetCycles < lightCons.hybridWcetCycles, `context-sensitive abstract interpretation specializes LightTick_IRQ automatically (${lightAuto?.hybridWcetCycles})`);
 
-    // With explicit isrCallees annotation (even with abstract interpretation disabled), LightTick_IRQ specializes cleanly and RTA verifies schedulability
+    // With explicit isrCallees annotation (even with abstract interpretation disabled), LightTick_IRQ specializes cleanly and RTA reports conditional schedulability
     tickIdx = 0;
     const report = await analyzeFirmware({
         ...baseOpts,
@@ -640,7 +640,7 @@ test('Shared multi-ISR dispatcher specializes callback WCET per ISR context for 
     assert.ok(light.hybridWcetCycles === lightAuto.hybridWcetCycles, `LightTick_IRQ specializes with explicit isrCallees (${light.hybridWcetCycles})`);
 
     const lightRta = report.rta.find(t => t.id.includes('LightTick_IRQ'));
-    assert.ok(lightRta && lightRta.schedulable && lightRta.rtaStatus === 'verified', 'LightTick_IRQ is schedulable after annotated callback specialization');
+    assert.ok(lightRta && lightRta.schedulable && lightRta.rtaStatus === 'conditional', 'LightTick_IRQ is schedulable after annotated callback specialization');
 });
 
 test('Architecture-independent static CFG, call graph, and loop analysis work for RISC-V (RV32I+C) and Xtensa (2/3-byte)', () => {
@@ -1688,5 +1688,19 @@ test('SRAM code with unresolved data addresses covers recorded transfer batches'
                 }
             }
         }
+    }
+});
+
+test('RTA inherits timing uncertainty from higher and equal priority interference', () => {
+    const task = { periodCycles: 100, wcetCycles: 5, wcetClassification: 'calibrated-bound' };
+    for (const wcetClassification of ['estimated-bound', 'conditional-bound']) {
+        const results = computeResponseTimeAnalysis([
+            { ...task, priority: 0, id: 'independent' },
+            { ...task, priority: 1, id: 'peer' },
+            { ...task, priority: 1, id: 'source', wcetClassification },
+            { ...task, priority: 2, id: 'lower' },
+        ]);
+        assert.deepEqual(results.map(r => r.rtaStatus), ['verified', 'conditional', 'conditional', 'conditional']);
+        assert.deepEqual(results.map(r => r.responseCycles), [5, 15, 15, 20]);
     }
 });

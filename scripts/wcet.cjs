@@ -559,10 +559,16 @@ function computeResponseTimeAnalysis(tasks) {
 
         // Necessary sustainability check: total utilization at priority <= task.priority must be <= 100% (WCET-26)
         let bandUtil = 0;
+        // A deadline result inherits the assumptions of every interfering task.
+        // Plain numeric budgets remain explicit caller-supplied bounds.
+        let conditional = false;
         for (let j = 0; j < ordered.length; j++) {
             const other = ordered[j];
             if (other.priority <= task.priority) {
                 bandUtil += other.wcetCycles / other.periodCycles;
+                if (other.wcetClassification != null && other.wcetClassification !== 'calibrated-bound') {
+                    conditional = true;
+                }
             }
         }
         if (bandUtil > 1.0 + 1e-12) {
@@ -660,7 +666,7 @@ function computeResponseTimeAnalysis(tasks) {
             deadlineCycles: deadline,
             utilizationPct: deadline > 0 ? Number(((worstR / deadline) * 100).toFixed(2)) : null,
             schedulable,
-            rtaStatus: 'verified',
+            rtaStatus: conditional ? 'conditional' : 'verified',
         });
     }
     return out;
