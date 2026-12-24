@@ -622,7 +622,7 @@ test('Shared multi-ISR dispatcher specializes callback WCET per ISR context for 
     const autoSpec = await analyzeFirmware(baseOpts);
     assert.equal(autoSpec.faults, 0);
     const lightAuto = autoSpec.routines.find(r => r.name === 'LightTick_IRQ');
-    assert.ok(lightAuto && lightAuto.hybridWcetCycles < 120, `context-sensitive abstract interpretation specializes LightTick_IRQ automatically (${lightAuto?.hybridWcetCycles})`);
+    assert.ok(lightAuto && lightAuto.hybridWcetCycles < lightCons.hybridWcetCycles, `context-sensitive abstract interpretation specializes LightTick_IRQ automatically (${lightAuto?.hybridWcetCycles})`);
 
     // With explicit isrCallees annotation (even with abstract interpretation disabled), LightTick_IRQ specializes cleanly and RTA verifies schedulability
     tickIdx = 0;
@@ -637,7 +637,7 @@ test('Shared multi-ISR dispatcher specializes callback WCET per ISR context for 
     const light = report.routines.find(r => r.name === 'LightTick_IRQ');
     assert.ok(heavy && light, 'both ISRs profiled');
     assert.ok(heavy.hybridWcetCycles > 300, `HeavyTimer_IRQ includes heavy_work (${heavy.hybridWcetCycles})`);
-    assert.ok(light.hybridWcetCycles < 120, `LightTick_IRQ specializes with explicit isrCallees (${light.hybridWcetCycles})`);
+    assert.ok(light.hybridWcetCycles === lightAuto.hybridWcetCycles, `LightTick_IRQ specializes with explicit isrCallees (${light.hybridWcetCycles})`);
 
     const lightRta = report.rta.find(t => t.id.includes('LightTick_IRQ'));
     assert.ok(lightRta && lightRta.schedulable && lightRta.rtaStatus === 'verified', 'LightTick_IRQ is schedulable after annotated callback specialization');
@@ -1654,4 +1654,39 @@ test('ELF32 preserves odd Xtensa function starts and clears the Thumb tag only f
     assert.equal(parseElf32(image).symbols[0].addr, 0x40103001);
     image.writeUInt16LE(40, 18);
     assert.equal(parseElf32(image).symbols[0].addr, 0x40103000);
+});
+
+test('SRAM code with unresolved data addresses covers recorded transfer batches', () => {
+    const engine = require('../scripts/wcet-engine.cjs');
+    for (const [device, count] of [['stm32c011', 32], ['mm32f0010', 8]]) {
+        const timing = getTimingModel(device);
+        const fixture = require('../' + timing.calibrationEvidence);
+        const cost = opcode => engine.evaluateInsnTiming(
+            engine.decodeThumbMeta(() => opcode, 0x20000000), timing).cycles;
+        const read = cost(0x6801);
+        const write = cost(0x6001);
+        const batches = {
+            '0x7101': count * read, '0x7102': count * write,
+            '0x7201': count * read, '0x7202': (count === 8 ? 16 : count) * read,
+            '0x7203': count * read,
+            '0x7301': count * read, '0x7302': count * write,
+            '0x7303': count * read, '0x7304': count * write,
+            '0x7305': count * read, '0x7306': count * write,
+            '0x7307': Math.min(count, 16) * (write + 3 * cost(0xbf00)),
+            '0x7308': count * read,
+        };
+        if (device === 'stm32c011') {
+            batches['0x7204'] = batches['0x7205'] = count * read;
+            for (const id of ['0x7501', '0x7502', '0x7503', '0x7504']) batches[id] = 64 * read;
+        }
+        for (const runs of [fixture.calibration, fixture.heldOut]) {
+            assert.equal(runs.length, 3);
+            for (const run of runs) {
+                for (const [id, cycles] of Object.entries(batches)) {
+                    const measured = run.observations.find(o => o.id === id)?.value;
+                    assert.ok(cycles >= measured, device + ' ' + fixture.labels[id] + ' ' + run.seed);
+                }
+            }
+        }
+    }
 });

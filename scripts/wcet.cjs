@@ -53,6 +53,9 @@ const MCU_TIMING_MODELS = {
         },
         flashWaitStates: 1,
         memoryRegions: [{ start: 0x20000000, end: 0x20001800, fetchWaitStates: 0 }],
+        // Unresolved data address: 392 cycles / 32 TIM3 reads at APB /4,
+        // rounded up including probe overhead, less the two-cycle LDR base.
+        mmioWaitStates: 11,
         takenBranchPenalty: 1,
         callPenalty: 2,
         irqEntryCycles: 16,
@@ -103,7 +106,9 @@ const MCU_TIMING_MODELS = {
         },
         flashWaitStates: 1,
         memoryRegions: [{ start: 0x20000000, end: 0x20000800, fetchWaitStates: 0 }],
-        mmioWaitStates: 3,
+        // Cover 174 cycles / 16 strided Flash reads and 109 cycles /
+        // 8 isolated TIM3 writes with three NOPs each, including overhead.
+        mmioWaitStates: 9,
         takenBranchPenalty: 1,
         callPenalty: 2,
         irqEntryCycles: 18,
