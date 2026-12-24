@@ -88,6 +88,7 @@ void emu_nvic_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             *target |= mask;
         else
             *target &= ~mask;
+        if (reg == 0x280 && emu->device_type == CORTEX_EMU_DEVICE_STM32F401) emu->f401_deferred_irq &= ~val;
         return;
     }
     if (reg >= 0x400 && reg < 0x400 + ((count + 0x03u) & ~0x03u)) {

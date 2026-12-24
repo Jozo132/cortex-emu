@@ -861,6 +861,8 @@ void cortex_emu_reset(cortex_emu_t *emu) {
     emu->dwt_cycles = 0;
     emu->debug_control = 0;
     emu->dwt_anchor = 0;
+    emu->f401_next_pc = emu->f401_load_phase = 0;
+    emu->f401_deferred_irq = emu->f401_release_cycles = 0;
     emu->f103_sram_next_pc = 0;
     emu->f103_sram_pipeline = 0;
 
@@ -917,6 +919,7 @@ void cortex_emu_reset(cortex_emu_t *emu) {
     emu->dma_stream_control = 0;
     emu->dma_stream_count = 0;
     emu->dma_stream_initial_count = 0;
+    emu->dma_stream_phase = 0;
     emu->dma_stream_source = 0;
     emu->dma_stream_destination = 0;
     emu->dma_stream_fifo = 1;
@@ -2455,6 +2458,29 @@ static int rp2350_can_execute(const cortex_emu_t *emu, uint32_t pc) {
     return matches == 1 || (!matches && (emu->rp2350_mpu_ctrl & 4u) && !(emu->control & 1u));
 }
 
+/* F401RC HSI SRAM observations, see docs/stm32f401-timing.md.
+   Repeated aligned word loads overlap every other fetch after startup.
+   A short backwards conditional refill depends on both halfword positions. */
+static uint32_t f401_sram_cycles(cortex_emu_t *emu, uint32_t pc, uint32_t hw, uint32_t address, uint32_t cycles) {
+    unsigned sequential = emu->f401_next_pc == pc;
+    unsigned phase = sequential && (emu->f401_load_phase & ~3u) == address ? emu->f401_load_phase & 3u : 0;
+    emu->f401_load_phase = 0;
+    emu->f401_next_pc = emu->regs[15];
+    unsigned sram = address - emu->sram_base < emu->sram_size;
+    unsigned timer = address >= 0x40000000u && address < 0x40000400u;
+    unsigned gpio = address >= 0x40020000u && address < 0x40020400u;
+    if ((hw & 0xf800u) == 0x6800u && !(address & 3u) && (sram || timer || gpio)) {
+        cycles = (timer ? 4u : 2u) - (phase == 2u);
+        emu->f401_load_phase = address | (phase == 1u ? 2u : 1u);
+    } else if ((hw & 0xf800u) == 0x6000u && sram && !(address & 3u) && !sequential) {
+        ++cycles;
+    } else if ((hw & 0xf000u) == 0xd000u && (hw & 0xf00u) < 0xe00u && emu->regs[15] < pc && emu->regs[15] >= emu->sram_base &&
+               pc - emu->regs[15] <= 4u) {
+        cycles += ((pc & 2u) == 0) + ((emu->regs[15] & 2u) != 0);
+    }
+    return cycles + (!sequential && (pc & 2u));
+}
+
 static uint32_t step_cpu(cortex_emu_t *emu) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         if (emu->halted || emu->lockup) return 0;
@@ -2605,7 +2631,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
                 emu_adc_tick(emu, 1);
                 emu_dma_tick(emu);
             }
-            if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401) emu_dma_tick(emu);
+            if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401) emu_f401_dma_advance(emu, 1u);
             if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) emu_f103_dma_advance(emu, 1, 0, 0, 0);
             emu->total_cycles++;
             if (emu->profile_active)
@@ -2617,6 +2643,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
     }
 
     if (!(emu->xpsr & 0x01000000u)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_INVALID_PC);
+    int f401_hsi = emu_f401_hsi_timing(emu);
     if (!(emu->primask & 1u) && !(emu->faultmask & 1u) &&
         ((emu->nvic_pending & emu->nvic_enabled) || emu->systick_pending || emu->pendsv_pending ||
          (emu->nvic_pending_ext[0] & emu->nvic_enabled_ext[0]) || (emu->nvic_pending_ext[1] & emu->nvic_enabled_ext[1]) ||
@@ -2624,11 +2651,15 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         int32_t exception_before = emu->active_exception;
         uint32_t interrupted_pc = emu->regs[15];
         emu_check_pending_interrupts(emu);
-        if ((emu->device_type == CORTEX_EMU_DEVICE_STM32C0 || emu->device_type == CORTEX_EMU_DEVICE_RP2350 ||
+        if ((f401_hsi || emu->device_type == CORTEX_EMU_DEVICE_STM32C0 || emu->device_type == CORTEX_EMU_DEVICE_RP2350 ||
              emu->device_type == CORTEX_EMU_DEVICE_STM32F103) &&
             emu->active_exception != exception_before) {
             uint32_t entry_cycles =
                 emu->device_type == CORTEX_EMU_DEVICE_STM32F103 ? stm32f103_exception_entry_cycles(emu, interrupted_pc) : 16u;
+            if (f401_hsi) {
+                entry_cycles = 12u;
+                emu->f401_next_pc = emu->f401_load_phase = 0;
+            }
             if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
                 emu->f103_sram_pipeline = 0;
                 emu->f103_sram_next_pc = 0;
@@ -2640,7 +2671,10 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
             if (emu->spi_tx_remaining || emu->spi2_countdown) emu_spi_tick(emu, entry_cycles);
             if (emu->adc_conversion_cycles) emu_adc_tick(emu, entry_cycles);
             emu->total_cycles += entry_cycles;
-            if (emu->rcc_ahbenr & 1u) emu_dma_tick(emu);
+            if (f401_hsi)
+                emu_f401_dma_advance(emu, entry_cycles);
+            else if (emu->rcc_ahbenr & 1u)
+                emu_dma_tick(emu);
             if (emu->profile_active) profile_lifecycle(emu, CORTEX_EMU_CUSTOM_TICK, entry_cycles);
             return entry_cycles;
         }
@@ -2721,7 +2755,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
                 if (emu->adc_conversion_cycles) emu_adc_tick(emu, cycles);
                 if (emu->rcc_ahbenr & 1u) emu_dma_tick(emu);
             }
-            if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && (emu->dma_stream_control & 1u)) emu_dma_tick(emu);
+            if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && (emu->dma_stream_control & 1u)) emu_f401_dma_advance(emu, cycles);
             emu->total_cycles += cycles;
             if (emu->profile_active) profile_lifecycle(emu, CORTEX_EMU_CUSTOM_TICK, cycles);
             return cycles;
@@ -2732,6 +2766,9 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
     uint32_t hw2 = 0;
     int is_thumb32 = (hw >> 11) >= 0x1D;
     int32_t exception_before_insn = emu->active_exception;
+    uint32_t address = 0;
+    if (f401_hsi && (hw & 0xf000u) == 0x6000u) address = emu->regs[(hw >> 3) & 7u] + ((hw >> 6) & 31u) * 4u;
+    uint32_t pending_before = f401_hsi ? (uint32_t)emu->nvic_pending : 0;
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && emu->halted) return 0;
     emu->pending_bus_fault = 0;
     emu->pending_mem_fault = 0;
@@ -2766,6 +2803,19 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         return emu_raise_configurable_fault(emu, 5, 1u << 9, fault_addr, 1, CORTEX_EMU_FAULT_INVALID_PC);
     }
 
+    if (f401_hsi && pc - emu->sram_base < emu->sram_size) {
+        cycles = f401_sram_cycles(emu, pc, hw, address, cycles);
+        if (address == 0xe000e200u && (hw & 0xf800u) == 0x6000u && !emu->f401_release_cycles) {
+            emu->f401_deferred_irq = (uint32_t)emu->nvic_pending & ~pending_before;
+            if (emu->f401_deferred_irq) emu->f401_release_cycles = cycles + 3u;
+        }
+    }
+    if (emu->f401_release_cycles) {
+        if (cycles >= emu->f401_release_cycles)
+            emu->f401_release_cycles = emu->f401_deferred_irq = 0;
+        else
+            emu->f401_release_cycles -= cycles;
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
         uint32_t flash_ws = 0u;
         if (pc >= emu->flash_base && pc < emu->flash_base + emu->flash_size) {
@@ -2860,7 +2910,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         if (!emu->profile_active && emu->adc_conversion_cycles) emu_adc_tick(emu, cycles);
         if (emu->rcc_ahbenr & 1u) emu_dma_tick(emu);
     }
-    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && (emu->dma_stream_control & 1u)) emu_dma_tick(emu);
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && (emu->dma_stream_control & 1u)) emu_f401_dma_advance(emu, cycles);
     if (emu->wcet_enabled) emu_wcet_instruction(emu, pc, hw, hw2, is_thumb32, cycles);
     if (emu->profile_active)
         profile_lifecycle(emu, CORTEX_EMU_CUSTOM_TICK, cycles);
@@ -3173,6 +3223,7 @@ uint32_t cortex_emu_get_reg(const cortex_emu_t *emu, uint32_t index) {
 }
 
 void cortex_emu_set_reg(cortex_emu_t *emu, uint32_t index, uint32_t value) {
+    if (index == 15u) emu->f401_next_pc = 0;
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         if (index < 16) {
             emu->regs[index] = value;

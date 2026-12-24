@@ -918,7 +918,7 @@ static uint32_t exec_misc(cortex_emu_t *emu, uint32_t hw) {
         }
         if (pushLR) cortex_emu_write32(emu, addr, emu->regs[14]);
         emu_record_shadow_stack(emu, emu->regs[15] - 2, sp);
-        return 2;
+        return emu_f401_hsi_timing(emu) ? 1u + count : 2u;
     }
 
     /* POP */
@@ -942,7 +942,9 @@ static uint32_t exec_misc(cortex_emu_t *emu, uint32_t hw) {
             }
             emu->regs[15] = newPC & ~(uint32_t)1;
         }
+        uint32_t words = (addr - emu->regs[13]) / 4u;
         emu->regs[13] = addr;
+        if (emu_f401_hsi_timing(emu)) return 1u + words + (popPC ? 2u : 0u);
         return popPC ? 4 : 2;
     }
 

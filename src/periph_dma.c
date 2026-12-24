@@ -157,6 +157,7 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
                   (uint64_t)emu->dma_stream_destination + (uint64_t)width * emu->dma_stream_count <= emu->dma_stream_source)) {
             emu->dma_stream_control = val;
             emu->dma_stream_initial_count = emu->dma_stream_count;
+            emu->dma_stream_phase = 0;
         } else {
             emu->unhandled_peripheral = addr;
             emu->halted = 1;
@@ -514,3 +515,19 @@ uint32_t emu_f103_dma_advance(cortex_emu_t *emu, uint32_t cycles, uint32_t sram_
 }
 
 void emu_dma_tick(cortex_emu_t *emu) { dma_tick_at(emu, emu->total_cycles, 0); }
+
+/* Effective SRAM word service under CPU polling, not an isolated bus latency.
+   See docs/stm32f401-timing.md for the differential calibration. */
+void emu_f401_dma_advance(cortex_emu_t *emu, uint32_t cycles) {
+    if (!(emu->rcc_ahb1enr & 0x400000u) || !(emu->dma_stream_control & 1u)) return;
+    if (!emu_f401_hsi_timing(emu) || dma_stream_width(emu->dma_stream_control) != 4u) {
+        emu_dma_tick(emu);
+        return;
+    }
+    /* Quarter-cycle units retain fractional throughput over successive words. */
+    emu->dma_stream_phase += 4u * cycles;
+    while (emu->dma_stream_phase >= 21u && (emu->dma_stream_control & 1u)) {
+        emu->dma_stream_phase -= 21u;
+        emu_dma_tick(emu);
+    }
+}

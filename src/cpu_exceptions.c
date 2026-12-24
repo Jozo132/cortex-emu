@@ -195,6 +195,7 @@ static int emu_claim_pending_interrupt(cortex_emu_t *emu, int returning_to_threa
         best_exception = 15;
     }
     uint64_t pending_lo = emu->nvic_pending & emu->nvic_enabled;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401) pending_lo &= ~(uint64_t)emu->f401_deferred_irq;
     uint64_t pending_ext[3] = {emu->nvic_pending_ext[0] & emu->nvic_enabled_ext[0], emu->nvic_pending_ext[1] & emu->nvic_enabled_ext[1],
                                emu->nvic_pending_ext[2] & emu->nvic_enabled_ext[2]};
     if (pending_lo || pending_ext[0] || pending_ext[1] || pending_ext[2]) {

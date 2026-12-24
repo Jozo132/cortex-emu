@@ -396,6 +396,10 @@ struct cortex_emu {
     uint8_t f103_sram_read;
     uint8_t f103_sram_write;
     uint8_t f103_dma_write_recovery;
+    uint32_t f401_next_pc;
+    uint32_t f401_load_phase;
+    uint32_t f401_deferred_irq;
+    uint32_t f401_release_cycles;
     uint32_t f103_sram_next_pc;
     uint32_t f103_sram_pipeline;
     uint64_t apb_write_free_cycle;
@@ -419,6 +423,7 @@ struct cortex_emu {
     uint32_t dma_stream_control;
     uint32_t dma_stream_count;
     uint32_t dma_stream_initial_count;
+    uint32_t dma_stream_phase;
     uint32_t dma_stream_source;
     uint32_t dma_stream_destination;
     uint32_t dma_stream_fifo;
@@ -842,6 +847,10 @@ void emu_timer_reset(cortex_emu_t *emu);
 void emu_timer_exception_return(cortex_emu_t *emu, int32_t exception);
 uint32_t emu_dma_read(cortex_emu_t *emu, uint32_t addr);
 void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+static inline int emu_f401_hsi_timing(const cortex_emu_t *emu) {
+    return emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && emu->systick_calib == 16000u && !(emu->rcc_cfgr & 0xfcffu);
+}
+void emu_f401_dma_advance(cortex_emu_t *emu, uint32_t cycles);
 void emu_dma_tick(cortex_emu_t *emu);
 enum { F103_SRAM_REFILL = 128 };
 typedef enum {

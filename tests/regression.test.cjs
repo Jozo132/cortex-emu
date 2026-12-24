@@ -13,14 +13,14 @@ const loadWrapper = async () => {
     return CortexEmu
 }
 
-const create = async (context, core = 3, device = 0) => {
+const create = async (context, core = 3, device = 0, clock = 84000000) => {
     const { instance } = await WebAssembly.instantiate(await readFile(wasmPath), { env: { cortex_emu_custom_v1: () => 0 } })
     const emu = instance.exports
     emu.initialize()
     const handle = emu.cortex_emu_create()
     assert.ok(handle)
     context.after(() => emu.cortex_emu_destroy(handle))
-    emu.cortex_emu_configure(handle, core, 0x08000000, 256 * 1024, 0x20000000, 64 * 1024, 84000000)
+    emu.cortex_emu_configure(handle, core, 0x08000000, 256 * 1024, 0x20000000, 64 * 1024, clock)
     assert.equal(emu.cortex_emu_set_device(handle, device), 0)
     const write = (address, value) => emu.cortex_emu_write32(handle, address, value)
     const read = address => emu.cortex_emu_read32(handle, address) >>> 0
@@ -1600,12 +1600,159 @@ describe('hardware-exact: STM32F401RC CRC SWD measurements, 2026-12-03', () => {
     })
 })
 
-describe('hardware-exact: STM32F401RC SWD measurements, 2026-12-02', () => {
-    test.todo('F401 full FPU arithmetic and floating-point status match hardware')
-    test.todo('F401 out-of-range SRAM read raises the hardware-observed precise bus fault')
-    test.todo('F401 SRAM fetch, branch and peripheral bus timing match hardware')
-    test.todo('F401 interrupt entry timing and stacked return PC match hardware')
-    test.todo('F401 DMA and USART completion timing match hardware')
+describe('STM32F401RC SWD replay and model checks, 2026-12-02', () => {
+    // Wicro 9b08f26, tests/cortex-emu.test.js. The board compared R2/R3 and
+    // PC. FPSCR is an additional offline check for these exact operations.
+    test('F401 SRAM FPU vectors preserve exact results and leave FPSCR clear', async context => {
+        for (const [op, left, right, result] of [
+            [0xdaa5ee72, 0x3fc00000, 0x40100000, 0x40700000],
+            [0xdaa5ee72, 0xc0a00000, 0x40000000, 0xc0400000],
+            [0xdae5ee72, 0x3fc00000, 0x40100000, 0xbf400000],
+            [0xdaa5ee62, 0x3fc00000, 0x40100000, 0x40580000],
+            [0xdaa5eec2, 0x3fc00000, 0x3f000000, 0x40400000]
+        ]) {
+            const { emu, handle, write, step } = await create(context, 3, 1, 16000000)
+            write(0xe000ed88, 0x00f00000)
+            const code = [0x0a90ee02, 0x1a90ee05, op, 0x2a90ee1d, 0xfa00eefe, 0x3a90ee1f, 0x4a10eef1]
+            code.forEach((word, i) => write(0x20000000 + 4 * i, word))
+            emu.cortex_emu_set_reg(handle, 0, left)
+            emu.cortex_emu_set_reg(handle, 1, right)
+            emu.cortex_emu_set_reg(handle, 15, 0x20000000)
+            for (let i = 0; i < 6; i++) step()
+            const reg = i => emu.cortex_emu_get_reg(handle, i) >>> 0
+            assert.deepEqual([reg(2), reg(3), reg(15)], [result, 0xbf000000, 0x20000018])
+            step()
+            assert.equal(reg(4), 0)
+            assert.equal(emu.cortex_emu_get_fault_count(handle), 0)
+        }
+    })
+
+    test('F401 out-of-range guest load escalates precise BusFault to HardFault', async context => {
+        const { emu, handle, read, write, step, active } = await create(context, 3, 1, 16000000)
+        write(0x2000000c, 0x20000101)
+        write(0x20000100, 0xe7febe00)
+        write(0x20000200, 0xbe006801)
+        write(0xe000ed08, 0x20000000)
+        emu.cortex_emu_set_reg(handle, 0, 0x20010000)
+        emu.cortex_emu_set_reg(handle, 15, 0x20000200)
+        step()
+        assert.equal(active(), 3)
+        assert.equal(emu.cortex_emu_get_reg(handle, 15), 0x20000100)
+        assert.equal(read(0xe000ed28) & 0x8200, 0x8200)
+        assert.equal(read(0xe000ed2c) & 0x40000000, 0x40000000)
+        assert.equal(read(0xe000ed38), 0x20010000)
+        assert.equal(read(emu.cortex_emu_get_reg(handle, 13) + 24), 0x20000200)
+    })
+
+    test('F401 HSI SRAM data and aligned or halfword-offset loop windows', async context => {
+        const { emu, handle, write, step } = await create(context, 3, 1, 16000000)
+        write(0x40023830, 0x400001)
+        write(0x40023840, 0x20001)
+        const pc = 0x20000000
+        for (const [op, address, windows] of [
+            [0x3001, 0x20000800, {8: 8}], [0x6008, 0x20000800, {8: 17}],
+            [0x6808, 0x20000800, {1: 2, 2: 4, 4: 7, 8: 13}],
+            [0x6808, 0x40020010, {8: 13}], [0x6808, 0x40000024, {1: 4, 2: 8, 4: 15, 8: 29}]
+        ]) {
+            for (let i = 0; i < 4; i++) write(pc + i * 4, op | op << 16)
+            emu.cortex_emu_set_reg(handle, 1, address)
+            emu.cortex_emu_set_reg(handle, 15, pc)
+            let cycles = 0
+            for (let i = 1; i <= 8; i++) {
+                cycles += step()
+                if (windows[i]) assert.equal(cycles, windows[i])
+            }
+        }
+        for (const [offset, code, expected] of [
+            [0, [0x3b01, 0xd1fd], 398], [2, [0x3b01, 0xd1fd], 597],
+            [0, [0x3001, 0x3b01, 0xd1fc], 597], [2, [0x3001, 0x3b01, 0xd1fc], 598]
+        ]) {
+            code.forEach((hw, i) => emu.cortex_emu_write16(handle, pc + offset + i * 2, hw))
+            emu.cortex_emu_set_reg(handle, 3, 100)
+            emu.cortex_emu_set_reg(handle, 15, pc + offset)
+            let cycles = 0
+            for (let i = 0; i < code.length * 100; i++) cycles += step()
+            assert.equal(emu.cortex_emu_get_reg(handle, 15), pc + offset + code.length * 2)
+            assert.equal(cycles, expected)
+        }
+    })
+
+    test('F401 ISPR store to handler entry takes 17 cycles and stacks PC after three NOPs', async context => {
+        const { emu, handle, write, read, step, active } = await create(context, 3, 1, 16000000)
+        write(0x20000000, 0xbf006008)
+        write(0x20000004, 0xbf00bf00)
+        write(0x20000100, 0xe7febe00)
+        write(0x200004b0, 0x20000101)
+        write(0xe000ed08, 0x20000400)
+        write(0xe000e100, 1 << 28)
+        emu.cortex_emu_set_reg(handle, 0, 1 << 28)
+        emu.cortex_emu_set_reg(handle, 1, 0xe000e200)
+        emu.cortex_emu_set_reg(handle, 13, 0x2000f000)
+        emu.cortex_emu_set_reg(handle, 15, 0x20000000)
+        let cycles = 0
+        for (let i = 0; i < 5; i++) cycles += step()
+        assert.equal(active(), 44)
+        assert.equal(emu.cortex_emu_get_reg(handle, 15), 0x20000100)
+        assert.equal(read(emu.cortex_emu_get_reg(handle, 13) + 24), 0x20000008)
+        assert.equal(cycles, 17)
+    })
+    test('F401 HSI stack transfers charge each register and the PC refill', async context => {
+        const { emu, handle, load, step } = await create(context, 3, 1, 16000000)
+        load(0x200, 0xbdb0b5b0)
+        emu.cortex_emu_set_reg(handle, 14, 0x08000211)
+        assert.equal(step(), 5)
+        assert.equal(step(), 7)
+        assert.equal(emu.cortex_emu_get_reg(handle, 15), 0x08000210)
+    })
+
+    test('F401 DMA2 and USART2 flag polling with the measured SRAM probe body', async context => {
+        // Exclude the two Arduino micros() calls. Only the aggregate DWT
+        // windows were captured. See docs/stm32f401-timing.md for residuals.
+        for (const dma of [true, false]) {
+            const { emu, handle, write, read, step } = await create(context, 3, 1, 16000000)
+            write(0x40023830, 0x400001)
+            write(0x40023840, 0x20001)
+            if (dma) {
+                write(0x20003000, 0x12345678)
+                write(0x2000303c, 0x89abcdef)
+                write(0x40026410, 0x5680)
+                write(0x40026414, 16)
+                write(0x40026418, 0x20003000)
+                write(0x4002641c, 0x20003100)
+                write(0x40026424, 7)
+            } else {
+                write(0x40020000, 0xa8000020)
+                write(0x40020020, 0x700)
+                write(0x40004408, 139)
+                write(0x4000440c, 0x2008)
+            }
+            const start = 0x20001004
+            const code = [0x4631, 0x4642, 0x464b, 0x6818, 0x4638, dma ? 0x6008 : 0x6048,
+                0xf3bf, 0x8f4f, 0x6818, 0x4210, 0xd0fc]
+            code.forEach((hw, i) => emu.cortex_emu_write16(handle, start + i * 2, hw))
+            emu.cortex_emu_set_reg(handle, 6, dma ? 0x40026410 : 0x40004400)
+            emu.cortex_emu_set_reg(handle, 7, dma ? 0x5681 : 0x55)
+            emu.cortex_emu_set_reg(handle, 8, dma ? 0x20 : 0x40)
+            emu.cortex_emu_set_reg(handle, 9, dma ? 0x40026400 : 0x40004400)
+            emu.cortex_emu_set_reg(handle, 15, start)
+            const stop = start + code.length * 2
+            let cycles = 0
+            for (let i = 0; i < 2000 && emu.cortex_emu_get_reg(handle, 15) !== stop; i++) cycles += step()
+            assert.equal(emu.cortex_emu_get_reg(handle, 15), stop)
+            assert.equal(emu.cortex_emu_get_fault_count(handle), 0)
+            if (dma) {
+                assert.equal(read(0x20003100), 0x12345678)
+                assert.equal(read(0x2000313c), 0x89abcdef)
+                assert.equal(read(0x40026414), 0)
+                // Subtract the nine-cycle MOV + eight NOP reference body.
+                // The two physical DWT windows differ by 89 cycles.
+                assert.ok(Math.abs((cycles - 9) - (252 - 163)) < 7, String(cycles))
+            } else {
+                assert.equal(emu.cortex_emu_uart_read_tx(handle, 1), 0x55)
+                assert.equal(cycles, 1406)
+            }
+        }
+    })
 
     test('eight consecutive SRAM NOPs consume eight cycles', async context => {
         const { emu, handle, write, step } = await create(context, 3, 1)
