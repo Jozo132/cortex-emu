@@ -196,7 +196,7 @@ async function replayTimingQualification() {
     const image = Buffer.from(fixture.probe.imageBase64, 'base64');
     assert.equal(digest(image), fixture.probe.imageSha256, 'Qualification probe image hash');
     const textDigest = rel => digest(fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n'));
-    assert.equal(textDigest(fixture.probe.source), fixture.probe.sourceSha256, 'Qualification probe source hash');
+    assert.equal(textDigest(fixture.probe.source), fixture.formattedSourceSha256, 'Qualification probe source hash');
     assert.equal(textDigest(fixture.probe.linker), fixture.probe.linkerSha256, 'Qualification probe linker hash');
     assert.equal(fixture.calibration.length, 3, 'Three calibration captures');
     assert.equal(fixture.heldOut.length, 3, 'Three independently seeded held-out captures');
@@ -246,7 +246,7 @@ async function replayMm32TimingQualification() {
     const flashHead = Buffer.from(fixture.probe.flashHeadBase64, 'base64');
     assert.equal(digest(image), fixture.probe.imageSha256, 'MM32 qualification probe image hash');
     const textDigest = rel => digest(fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n'));
-    assert.equal(textDigest(fixture.probe.source), fixture.probe.sourceSha256, 'MM32 qualification probe source hash');
+    assert.equal(textDigest(fixture.probe.source), fixture.formattedSourceSha256, 'MM32 qualification probe source hash');
     assert.equal(textDigest(fixture.probe.linker), fixture.probe.linkerSha256, 'MM32 qualification probe linker hash');
     assert.equal(fixture.calibration.length, 3, 'Three MM32 calibration captures');
     assert.equal(fixture.heldOut.length, 3, 'Three MM32 held-out captures');

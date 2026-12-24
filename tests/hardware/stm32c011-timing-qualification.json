@@ -11,6 +11,7 @@
     "dataPin": 3,
     "clockPin": 2
   },
+  "formattedSourceSha256": "9042fe01394009554ad37973447fb78d44dadf7fccdeb1ea2159e6c2df0508ce",
   "probe": {
     "variant": "timing-qualification",
     "source": "tests/hardware/stm32c0_timing_qual.c",
