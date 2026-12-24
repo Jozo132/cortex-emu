@@ -21,3 +21,20 @@ The RP2350 ran the existing `n76e003-at20-gpio` fixture with GP2 on P0.5. The pr
 The old 72 internal Timer 0/1 cases matched again. The GP2 training and held-out campaigns retained 144/144 external-counter and capture-flag matches, 126/126 exact intervals for captured edges, and 128/128 PWM2 pairs within the existing 20-cycle limit.
 
 Release bounds for unqualified modes and simultaneous peripheral activity remain open. The [peripheral inventory](n76e003-matrix.json) lists the exceptions and unimplemented blocks. [Nuvoton N76E003 datasheet, rev. 1.10](https://www.nuvoton.com.cn/export/resource-files/DS_N76E003_EN_Rev1.10.pdf)
+
+## Expanded passive fixture comparison, 2026-12-24
+
+The [Cortex-probe record](https://github.com/Jozo132/cortex-probe/blob/master/evidence/n76e003/peripheral-calibration.md) separates earlier captures from new physical runs. Native replay completed 176 images with 7,061 exact five-byte records out of 8,280. The following comparisons supersede the corresponding earlier model results. The images used for calibration are not an independent validation set.
+
+| Capability | Silicon agreement | Scope and residuals |
+| --- | --- | --- |
+| Capture | 1,458/1,458 individual and 576/576 parallel | Nine mux selections, three channels and full-rate capture reload. Asynchronous input uncertainty remains open. |
+| Interrupts | 1,250/1,250 four-timer combinations, 240/240 earlier dual-timer records | Includes priority and stacked PC. Timer 2 matched 64/64 isolated cases and Timer 3 matched 61/64. All 48 Timer 3 stop cases matched. |
+| Concurrent peripherals | 1,709/1,792 | TCON, Timer 3 status and ADC busy transitions still differ. |
+| Serial masters | 512/512 SPI bursts, 988/988 I²C divider cases | Idle MISO and address NACK only. Earlier separate SPI and I²C sets replayed at 90/96 and 24/24. |
+| PWM | 160 route and configuration comparisons | Steady normalized high time differed by at most 1.071 samples at 8 MHz. All 40 pin brake FBD reads matched, versus 24/40 ADC brake reads. LOAD timing, restart and asynchronous faults remain partial. |
+| ADC | All 80 status triplets and 112 external trigger timing and status checks matched | All-input software polling matched 261/288 times. Absolute voltage, comparator thresholds and bandgap readings need independent analog calibration. |
+| Clock and flash | 80/80 divider and DPTR, 32/32 internal clock register records, 32/32 scratch IAP | The emulator counts SYSCLK cycles. Switch duration and worst-case programming stalls remain unqualified. |
+| Wake and brownout | 24/24 wake flags and reloads, 128/128 final brownout levels | Only 105/128 BODCON0 values matched. LIRC timing, measured VDD ramps, reset and sleep remain open. |
+
+The native suite exercises timer arbitration, stop-clock races, capture reload, ADC launch, serial completion, PWM pairing and brake, sampled brownout, clock protection and IAP snapshot restore. The WASM WCET tests cover all four timer vectors and reject fixed bounds across clock changes or APROM updates. The extended ISR workloads yielded 16 service cycles and conditional 33-cycle response estimates. The hardware reference stops before RETI and does not measure a complete response bound. See [timing evidence](n76e003-timing.json).
