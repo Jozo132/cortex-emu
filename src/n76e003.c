@@ -738,7 +738,15 @@ static void adc_start(n76e003_io_t *g, unsigned delay, int software) {
     // The software request takes effect at the end of the triggering
     // instruction. MOV direct,#imm and SETB then have the same residual time.
     g->adc_start_pending = software && g->deferred;
-    unsigned conversion = software && g->adc.channel != 8 ? 30 : 32;
+    // Driven rail inputs completed earlier than intermediate samples.
+    // Use the slow observed boundary for unconnected and analog inputs.
+    unsigned conversion = 32;
+    unsigned channel = g->adc.channel;
+    if (software && channel < 8 && !(g->adc.analog & (1u << channel))) {
+        unsigned port = adc_port[channel], mask = 1u << adc_pin[channel];
+        if ((driven(g, port) | g->external_mask[port]) & mask)
+            conversion = (pad_levels(g, port) & mask) ? 29 : 30;
+    }
     g->adc.clocks = (uint16_t)(conversion + g->adc.warmup + delay);
 }
 

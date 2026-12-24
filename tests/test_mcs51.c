@@ -318,17 +318,20 @@ static void adc_brake_before_conversion(void) {
 }
 
 static void adc_start_boundary(void) {
-    for (unsigned ch = 4; ch <= 8; ch += 4) {
+    const unsigned clocks[] = {29, 30, 32, 32};
+    for (unsigned input = 0; input < 4; ++input) {
+        unsigned ch = input == 3 ? 8 : 4;
         const uint8_t image[288] = {[240] = 0x75, 0xe8, (uint8_t)ch, 0xd2, 0xee};
         emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
         const uint64_t sfr = EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET - 0x80;
         assert(m);
         uint64_t value = 1;
         assert(emu_machine_access(m, 0, EMU_WRITE, sfr + 0xe1, 1, &value) == EMU_OK);
+        if (input < 2) assert(emu_n76e003_set_gpio_input(m, 0, 0x20, input ? 0 : 0x20) == EMU_OK);
         for (unsigned i = 0; i < 240; ++i) step(m);
         step(m);
         step(m);
-        for (unsigned i = 0; i < (ch == 4 ? 29u : 31u); ++i) step(m);
+        for (unsigned i = 0; i + 1 < clocks[input]; ++i) step(m);
         assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xe8, 1, &value) == EMU_OK && value == (0x40 | ch));
         step(m);
         assert(emu_machine_access(m, 0, EMU_READ, sfr + 0xe8, 1, &value) == EMU_OK && value == (0x80 | ch));
