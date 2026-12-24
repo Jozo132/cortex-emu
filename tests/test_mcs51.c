@@ -366,14 +366,18 @@ static void timer_arbitration(void) {
 }
 
 static void timer3_stop_overflow(void) {
-    const uint8_t image[] = {
-        0x75, 0xc5, 0xfe, 0x75, 0xc6, 0xff, 0x75, 0xc4, 8, 0x75, 0xc4, 0, 0xe5, 0xc4,
-    };
-    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
-    assert(m);
-    for (unsigned i = 0; i < 5; ++i) step(m);
-    assert(reg(m, 4) == 0x10);
-    emu_machine_destroy(m);
+    for (unsigned gap = 0; gap <= 3; ++gap) {
+        uint8_t image[28] = {0x75, 0xc5, 0xf6, 0x75, 0xc6, 0xff, 0x75, 0xc4, 8};
+        image[17 + gap] = 0x75;
+        image[18 + gap] = 0xc4;
+        image[20 + gap] = 0xe5;
+        image[21 + gap] = 0xc4;
+        emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+        assert(m);
+        for (unsigned i = 0; i < 13 + gap; ++i) step(m);
+        assert(reg(m, 4) == (gap <= 2 ? 0x10 : 0));
+        emu_machine_destroy(m);
+    }
 }
 
 static void timer3_extended_interrupt(void) {
@@ -590,11 +594,11 @@ int main(void) {
     pwm2_alternate_output();
     pwm_pair_and_brake();
     spi_master_completion();
+    adc_start_boundary();
     spi_master_and_adc();
     timer_arbitration();
     timer3_stop_overflow();
     timer3_extended_interrupt();
-    adc_start_boundary();
     wake_timer_reload();
     uart_asynchronous();
     watchdog_timed_access();

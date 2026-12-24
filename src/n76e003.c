@@ -1031,7 +1031,9 @@ static emu_result_t timer3_access(n76e003_io_t *g, unsigned sfr, emu_access_t ac
         uint8_t next = (uint8_t)*value;
         // An overflow on the stop clock survives a simultaneous flag clear.
         if (g->deferred && (g->t3con & 8) && !(next & 8)) {
-            g->t3con &= (uint8_t)~0x10u;
+            // The flag also wins over a clear in the first two clocks
+            // after overflow, before the request reaches arbitration.
+            if (g->t3irq < TIMER_IRQ_DELAY - 1) g->t3con &= (uint8_t)~0x10u;
             advance_timer3(g, 1);
             next |= g->t3con & 0x10;
         }
