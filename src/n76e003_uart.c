@@ -18,7 +18,42 @@ static void receive(n76e003_uart_t *uart, unsigned stop) {
 }
 
 void n76e003_uart_advance(n76e003_uart_t *uart, uint64_t ticks, unsigned divider, unsigned rx) {
-    if (!uart_mode(uart)) return;
+    if (!uart_mode(uart)) {
+        if (uart->tx_remaining && ticks) {
+            uint64_t bits = ticks / divider;
+            unsigned fraction = (unsigned)(ticks % divider) + uart->tx_phase;
+            bits += fraction / divider;
+            uart->tx_phase = (uint8_t)(fraction % divider);
+            if (bits >= uart->tx_remaining) {
+                uart->control |= TI;
+                uart->tx_remaining = 0;
+            } else {
+                uart->tx_remaining -= (uint8_t)bits;
+                uart->tx_frame >>= bits;
+            }
+        } else if ((uart->control & REN) && !(uart->control & RI) && ticks) {
+            if (!uart->rx_bit) {
+                uart->rx_bit = 1;
+                uart->rx_phase = (uint8_t)divider;
+                uart->rx_shift = 0;
+            }
+            while (uart->rx_bit && ticks >= uart->rx_phase) {
+                ticks -= uart->rx_phase;
+                uart->rx_phase = (uint8_t)divider;
+                if (rx) uart->rx_shift |= (uint16_t)(1u << (uart->rx_bit - 1));
+                if (uart->rx_bit == 8) {
+                    uart->rx_data = (uint8_t)uart->rx_shift;
+                    uart->control |= RI;
+                    uart->rx_bit = 0;
+                } else {
+                    ++uart->rx_bit;
+                }
+            }
+            if (uart->rx_bit) uart->rx_phase -= (uint8_t)ticks;
+        }
+        uart->last_rx = (uint8_t)rx;
+        return;
+    }
     if (uart->tx_remaining && ticks) {
         uint64_t bits = ticks / divider;
         unsigned fraction = (unsigned)(ticks % divider) + uart->tx_phase;
@@ -83,7 +118,13 @@ emu_result_t n76e003_uart_access(n76e003_uart_t *uart, unsigned sfr, unsigned fr
     } else if (sfr == 0x99 || sfr == 0x9a) {
         if (access == EMU_WRITE) {
             unsigned mode = uart_mode(uart);
-            if (!mode) return EMU_UNSUPPORTED;
+            if (!mode) {
+                if (uart->tx_remaining) return EMU_UNSUPPORTED;
+                uart->tx_remaining = (uart->control & SM2) ? 10 : 9;
+                uart->tx_frame = (uint16_t)(((uint16_t)(uint8_t)*value << 1) | 1u);
+                uart->tx_phase = 0;
+                return EMU_OK;
+            }
             if (uart->tx_remaining > 1 || uart->tx_next_remaining) return EMU_UNSUPPORTED;
             unsigned bits = mode == 1 ? 10 : 11;
             uint16_t frame = (uint16_t)(((uint16_t)(uint8_t)*value << 1) | (1u << (bits - 1)));

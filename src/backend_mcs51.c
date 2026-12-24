@@ -86,7 +86,7 @@ static uint8_t read_direct(mcs51_t *cpu, uint8_t address, bool rmw) {
         case 0xfe: return cpu->state.eip[1];
         case 0xff: return cpu->state.eiph[1];
         case 0xa8: return cpu->state.ie;
-        case 0xb7: return cpu->state.iph;
+        case 0xb7: return cpu->state.sfr_page ? read_byte(cpu, EMU_READ, sfr_address(cpu, address, false)) : cpu->state.iph;
         case 0xb8: return cpu->state.ip;
         case 0xd0: return cpu->state.psw;
         case 0xe0: return cpu->state.acc;
@@ -143,6 +143,10 @@ static void write_direct(mcs51_t *cpu, uint8_t address, uint8_t value) {
         case 0xa8:
         case 0xb7:
         case 0xb8:
+            if (address == 0xb7 && cpu->state.sfr_page) {
+                write_byte(cpu, sfr_address(cpu, address, false), value);
+                break;
+            }
             if (address == 0xa8)
                 cpu->state.ie = value;
             else if (address == 0xb7)
@@ -252,6 +256,7 @@ static bool supported_direct(uint8_t address) {
         case 0xbc:
         case 0xbd:
         case 0xbe:
+        case 0xbf:
         case 0xc0:
         case 0xc1:
         case 0xf8:
@@ -748,7 +753,15 @@ static emu_result_t mcs51_step(void *ptr, emu_execution_event_t *event) {
     if (previous.faulted) return EMU_FAULT;
     cpu->fault = EMU_OK;
     cpu->mem_ops = 0;
+    uint64_t pcon = 0;
+    uint64_t pcon_addr = cpu->data + EMU_MCS51_SFR_OFFSET + 7;
+    if (cpu->bus->access(cpu->bus->context, cpu->core, EMU_READ, pcon_addr, 1, &pcon) != EMU_OK) pcon = 0;
     if (service_interrupt(cpu, event)) {
+        if (pcon & 3u) {
+            uint64_t wake = pcon & ~3ull;
+            cpu->bus->access(cpu->bus->context, cpu->core, EMU_WRITE, pcon_addr, 1, &wake);
+            if (pcon & 1u) event->cycles += 5;
+        }
         advance_timed_access(cpu, (unsigned)event->cycles);
         if (cpu->fault != EMU_OK) {
             cpu->state = previous;
@@ -757,6 +770,17 @@ static emu_result_t mcs51_step(void *ptr, emu_execution_event_t *event) {
         return cpu->fault;
     }
     if (cpu->fault != EMU_OK) return cpu->fault;
+    if (pcon & 3u) {
+        uint32_t sleep_cycles = (pcon & 2u) ? 16u : 1u;
+        cpu->state.defer_irq = false;
+        advance_timed_access(cpu, sleep_cycles);
+        *event = (emu_execution_event_t){.core = cpu->core,
+                                         .address = cpu->code + previous.pc,
+                                         .next_address = cpu->code + previous.pc,
+                                         .cycles = sleep_cycles,
+                                         .outcome = EMU_IDLE};
+        return EMU_OK;
+    }
     cpu->mem_ops = 0;
     cpu->state.defer_irq = false;
     uint16_t pc = previous.pc;

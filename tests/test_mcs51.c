@@ -647,6 +647,156 @@ static void brownout_hysteresis(void) {
     emu_machine_destroy(m);
 }
 
+static void clock_output_and_timer1_split_prescale(void) {
+    // Enable CLO on P1.1 and verify Timer 1 split-mode SYSCLK/12 phase is not reset by TR1.
+    const uint8_t image[64] = {
+        0x75, 0xb3, 0x00, 0x75, 0xb4, 0x02, // P1.1 push-pull
+        0x75, 0x8e, 0x02,                   // CKCON = CLOEN
+        0x75, 0x89, 0x13,                   // TMOD = T0 split + T1 mode 1
+        0x75, 0x8a, 0x00, 0x75, 0x8c, 0x00, // TL0 = TH0 = 0
+        0x75, 0x8b, 0x00, 0x75, 0x8d, 0x00, // TL1 = TH1 = 0
+        0x75, 0x88, 0x50,                   // TR0 | TR1
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 20 NOPs
+        0x75, 0x88, 0x00, 0x75, 0x89, 0x00, // stop
+        0x80, 0xfe,
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 3; ++i) step(m);
+    uint8_t l0 = 0, l1 = 0, strong = 0;
+    assert(emu_n76e003_get_gpio(m, 1, &l0, &strong) == EMU_OK && (strong & 2));
+    step(m);
+    assert(emu_n76e003_get_gpio(m, 1, &l1, &strong) == EMU_OK && ((l1 ^ l0) & 2));
+    for (unsigned i = 0; i < 30; ++i) step(m);
+    uint64_t tl0 = 0, th0 = 0, tl1 = 0;
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x0a, 1, &tl0) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x0c, 1, &th0) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x0b, 1, &tl1) == EMU_OK);
+    assert(tl0 == 1 && th0 == 1 && tl1 == 3);
+    emu_machine_destroy(m);
+}
+
+static void pwm_intc_and_adc_pwm_triggers(void) {
+    // Center-aligned PWMINTC central point (INTTYP=2) on ch 2 + ADC trigger on PWM4 central point.
+    const uint8_t image[96] = {
+        0x75, 0xdf, 0x10,                                                 // center-aligned PWM
+        0x75, 0xd9, 31, 0x75, 0xd1, 0,                                    // period = 31
+        0x75, 0xdc, 20, 0x75, 0xd4, 0,                                    // ch2 duty = 20
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x91, 1,                // page 1
+        0x75, 0xb7, 0x22,                                                 // PWMINTC: central point, ch 2
+        0x75, 0xcc, 24, 0x75, 0xc4, 0,                                    // PWM4 duty = 24
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x91, 0,                // page 0
+        0x75, 0xe8, 0x24,                                                 // ADCCON0: ETGP=2 (PWM4), AIN4
+        0x75, 0xe1, 0x0b,                                                 // ADCCON1: ADCEN | ADCEX | ETGTYP=2 (central)
+        0x75, 0xd8, 0xc0,                                                 // PWMRUN | LOAD
+        0x80, 0xfe,
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 60; ++i) step(m);
+    uint64_t pwmcon = 0, adccon0 = 0;
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x58, 1, &pwmcon) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x68, 1, &adccon0) == EMU_OK);
+    assert((pwmcon & 0x20) != 0);
+    assert((adccon0 & 0xc0) != 0); // triggered (busy or complete)
+    emu_machine_destroy(m);
+}
+
+static void i2c_timeout_and_slave_mode(void) {
+    // 1. I2TOC 14-bit timeout counter (DIV=0 -> 16384 clocks).
+    const uint8_t image[32] = {0x75, 0xc0, 0x44, 0x75, 0xc1, 0x50, 0x75, 0xbf, 0x04, 0x80, 0xfe};
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 4; ++i) step(m);
+    uint64_t i2toc = 0;
+    for (unsigned i = 0; i < 5500; ++i) step(m);
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x3f, 1, &i2toc) == EMU_OK);
+    assert(i2toc == 0x05);
+    // 2. I2C slave receives START + SLA+W (0x50) -> status 0x60.
+    // P1.3 = SCL (bit 3 = 0x08), P1.4 = SDA (bit 4 = 0x10).
+    assert(emu_n76e003_set_gpio_input(m, 1, 0x18, 0x18) == EMU_OK);
+    step(m);
+    assert(emu_n76e003_set_gpio_input(m, 1, 0x18, 0x08) == EMU_OK); // START (SDA falls while SCL high)
+    step(m);
+    assert(emu_n76e003_set_gpio_input(m, 1, 0x18, 0x00) == EMU_OK);
+    step(m);
+    for (int bit = 7; bit >= 0; --bit) {
+        uint8_t sda = ((0x50 >> bit) & 1) ? 0x10 : 0x00;
+        assert(emu_n76e003_set_gpio_input(m, 1, 0x18, sda) == EMU_OK);
+        step(m);
+        assert(emu_n76e003_set_gpio_input(m, 1, 0x18, sda | 0x08) == EMU_OK);
+        step(m);
+        assert(emu_n76e003_set_gpio_input(m, 1, 0x18, sda) == EMU_OK);
+        step(m);
+    }
+    assert(emu_n76e003_set_gpio_input(m, 1, 0x18, 0x10) == EMU_OK); // release SDA for ACK
+    step(m);
+    assert(emu_n76e003_set_gpio_input(m, 1, 0x18, 0x18) == EMU_OK);
+    step(m);
+    assert(emu_n76e003_set_gpio_input(m, 1, 0x18, 0x10) == EMU_OK);
+    step(m);
+    uint64_t status = 0;
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x3d, 1, &status) == EMU_OK);
+    assert(status == 0x60);
+    emu_machine_destroy(m);
+}
+
+static void uart0_mode0_and_iap_reads(void) {
+    // UART0 Mode 0 TX (SM2=1) + IAP read CID (0x0b -> 0xda) and DID (0x0c -> 0x50/0x36).
+    const uint8_t image[96] = {
+        0x75, 0x98, 0x20, 0x75, 0x99, 0xa5,                               // UART0 Mode 0 SM2=1, SBUF=0xA5
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x9f, 0x01,             // CHPCON.IAPEN = 1
+        0x75, 0xaf, 0x0b, 0x75, 0xa6, 0x00, 0x75, 0xa7, 0x00,             // Read CID
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0xa4, 0x01,             // IAPTRG = 1
+        0x85, 0xae, 0x30,                                                 // save CID -> 0x30
+        0x75, 0xaf, 0x0c, 0x75, 0xa6, 0x01,                               // Read DID high
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0xa4, 0x01,             // IAPTRG = 1
+        0x85, 0xae, 0x31,                                                 // save DIDH -> 0x31
+        0x80, 0xfe,
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 40; ++i) step(m);
+    uint64_t scon = 0, cid = 0, didh = 0, mod = 0;
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x18, 1, &scon) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + 0x30, 1, &cid) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + 0x31, 1, &didh) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + EMU_N76E003_IAP_CYCLES_OFFSET, 1, &mod) == EMU_OK);
+    assert((scon & 2) != 0 && cid == 0xda && didh == 0x36 && mod == 0);
+    emu_machine_destroy(m);
+}
+
+static void power_modes_idle_and_pd(void) {
+    // Enter Idle woken by Timer 0, then Power-Down woken by WKT.
+    uint8_t image[256] = {0};
+    image[0] = 0x02;
+    image[1] = 0x00;
+    image[2] = 0xa0;
+    // Timer 0 ISR at 0x0b: CLR TR0; INC 0x30; RETI
+    const uint8_t h0[] = {0xc2, 0x8c, 0x05, 0x30, 0x32};
+    memcpy(image + 0x0b, h0, sizeof(h0));
+    // WKT ISR at 0x8b: MOV WKCON, #0; INC 0x31; RETI
+    const uint8_t hw[] = {0x75, 0x8f, 0x00, 0x05, 0x31, 0x32};
+    memcpy(image + 0x8b, hw, sizeof(hw));
+    const uint8_t main_code[] = {
+        0x75, 0x89, 0x11, 0x75, 0x8e, 0x18, 0x75, 0x8a, 0xe0, 0x75, 0x8c, 0xff, // T0 = -32 @ SYSCLK
+        0x75, 0xa8, 0x82, 0xd2, 0x8c, 0x75, 0x87, 0x01,                         // EA|ET0, SETB TR0, PCON.IDL=1
+        0x75, 0x86, 0xfe, 0x75, 0x9c, 0x04, 0x75, 0xa8, 0x80, 0x75, 0x8f, 0x08, // WKT RWK=0xFE, EWKT, WKTR
+        0x75, 0x87, 0x02,                                                       // PCON.PD=1
+        0x80, 0xfe,
+    };
+    memcpy(image + 0xa0, main_code, sizeof(main_code));
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 400; ++i) step(m);
+    uint64_t r0 = 0, r1 = 0, pcon = 0;
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + 0x30, 1, &r0) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + 0x31, 1, &r1) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + EMU_MCS51_SFR_OFFSET + 0x07, 1, &pcon) == EMU_OK);
+    assert(r0 == 1 && r1 == 1 && (pcon & 3) == 0);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
     core_and_bus();
     gpio_latch_and_unmodeled_peripheral();
@@ -676,6 +826,11 @@ int main(void) {
     protected_clock_switch();
     brownout_sampling();
     brownout_hysteresis();
+    clock_output_and_timer1_split_prescale();
+    pwm_intc_and_adc_pwm_triggers();
+    i2c_timeout_and_slave_mode();
+    uart0_mode0_and_iap_reads();
+    power_modes_idle_and_pd();
     decode_opcode_map();
     return 0;
 }
