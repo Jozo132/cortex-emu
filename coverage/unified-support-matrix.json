@@ -10,7 +10,7 @@
       "instructionEntries": 103,
       "implementation": "implemented",
       "independentConformance": "compiler-differential-arm-none-eabi-gcc (qemu-system-arm not provisioned locally)",
-      "timingCalibration": "Scope-specific silicon calibration for STM32C011, STM32F103 and MM32F0010",
+      "timingCalibration": "Scope-specific silicon calibration for STM32C011, STM32F103, STM32F401 and MM32F0010",
       "nativeAndWasmParity": "verified"
     },
     {
@@ -164,7 +164,7 @@
         },
         "wasm": {
           "suite": "tests/regression.test.cjs",
-          "scope": "Selected FPU, DMA, CRC, SPI, UART and timer modes",
+          "scope": "HSI SRAM, branch and IRQ timing, precise fault, FPU, DMA and UART polling, CRC, SPI and timer modes",
           "label": "Device cases"
         }
       },
@@ -186,8 +186,8 @@
       },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
-      "siliconEvidence": "README.md#recorded-cortex-m-calibration",
-      "timingCalibration": "datasheet-estimated",
+      "siliconEvidence": "docs/stm32f401-timing.md",
+      "timingCalibration": "partial-silicon-calibration",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
     {

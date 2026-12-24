@@ -28,7 +28,7 @@ const cortexOfflineScopes = {
 const cortexWasmTests = {
     stm32c011: deviceCases('scripts/test.js', 'Clock, flash, ADC and DMA register behavior'),
     stm32f103c8: deviceCases('tests/regression.test.cjs', 'SRAM and Flash ELF execution, Flash and DMA timing, timer and NVIC avalanche replay, and SPI1/SPI2 plus USART1/2 traffic'),
-    stm32f401rc: deviceCases('tests/regression.test.cjs', 'Selected FPU, DMA, CRC, SPI, UART and timer modes'),
+    stm32f401rc: deviceCases('tests/regression.test.cjs', 'HSI SRAM, branch and IRQ timing, precise fault, FPU, DMA and UART polling, CRC, SPI and timer modes'),
     mm32f0010: deviceCases('scripts/test.js', 'Clock and IRQ behavior, TIM14 and instruction trace parity'),
 };
 const testBackends = {'native-c': 'Native C', wasm: 'WASM'};
@@ -95,7 +95,7 @@ function buildUnifiedMatrix() {
                 instructionEntries: Array.isArray(cortexInsns.entries) ? cortexInsns.entries.length : 0,
                 implementation: 'implemented',
                 independentConformance: 'compiler-differential-arm-none-eabi-gcc (qemu-system-arm not provisioned locally)',
-                timingCalibration: 'Scope-specific silicon calibration for STM32C011, STM32F103 and MM32F0010',
+                timingCalibration: 'Scope-specific silicon calibration for STM32C011, STM32F103, STM32F401 and MM32F0010',
                 nativeAndWasmParity: 'verified',
             },
             {
@@ -149,9 +149,10 @@ function buildUnifiedMatrix() {
                 ...deviceInventories(m),
                 inventory: 'coverage/mcu-matrix.json',
                 peripheralStatus: m.status || 'implemented',
-                siliconEvidence: m.id === 'stm32f103c8' ? 'docs/stm32f103-timing.md' : cortexCalibration.has(m.id) || m.id === 'stm32f401rc'
+                siliconEvidence: m.id === 'stm32f103c8' ? 'docs/stm32f103-timing.md' :
+                    m.id === 'stm32f401rc' ? 'docs/stm32f401-timing.md' : cortexCalibration.has(m.id)
                     ? 'README.md#recorded-cortex-m-calibration' : undefined,
-                timingCalibration: m.id === 'stm32f103c8' ? 'partial-silicon-calibration' :
+                timingCalibration: ['stm32f103c8', 'stm32f401rc'].includes(m.id) ? 'partial-silicon-calibration' :
                     cortexCalibration.has(m.id) ? 'silicon-calibrated-recorded' : 'datasheet-estimated',
                 sdkCompatibility: 'standalone-c-arm-none-eabi-gcc-verified',
             })),

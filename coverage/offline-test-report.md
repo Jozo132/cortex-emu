@@ -35,7 +35,7 @@ Core suite: [test_basic.c](../tests/test_basic.c).
 **Native C.** SYSCFG and EXTI cases. [test_basic.c](../tests/test_basic.c)
 
 <a id="stm32f401rc-wasm"></a>
-**WASM.** Selected FPU, DMA, CRC, SPI, UART and timer modes. [regression.test.cjs](../tests/regression.test.cjs)
+**WASM.** HSI SRAM, branch and IRQ timing, precise fault, FPU, DMA and UART polling, CRC, SPI and timer modes. [regression.test.cjs](../tests/regression.test.cjs)
 
 <a id="mm32f0010"></a>
 ### MM32F0010

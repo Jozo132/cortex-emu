@@ -1704,3 +1704,15 @@ test('RTA inherits timing uncertainty from higher and equal priority interferenc
         assert.deepEqual(results.map(r => r.responseCycles), [5, 15, 15, 20]);
     }
 });
+
+test('F401 static costs cover the measured HSI TIM2 and halfword-offset loop windows', () => {
+    const engine = require('../scripts/wcet-engine.cjs');
+    const timing = getTimingModel('stm32f401rc');
+    assert.equal(engine.classifyWcetBound({ calibration: timing.calibration }), 'estimated-bound');
+    // Isolate the execution costs without the generic Flash and cache margins.
+    const sram = { ...timing, flashWaitStates: 0, cacheMissPenalty: 0 };
+    const cost = op => engine.evaluateInsnTiming(engine.decodeThumbMeta(() => op, 0x20000002), sram);
+    assert.equal(cost(0x6808).cycles, 4);
+    const branch = cost(0xd1fd);
+    assert.ok(100 * (cost(0x3b01).cycles + branch.cycles) + 99 * branch.takenExtra >= 597);
+});

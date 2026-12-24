@@ -82,9 +82,12 @@ const MCU_TIMING_MODELS = {
         cacheMissProbability: 0,
     },
     stm32f401rc: {
-        calibration: 'datasheet-estimated',
+        calibration: 'partial-silicon-calibration',
+        calibrationEvidence: 'docs/stm32f401-timing.md',
+        calibrationNotes: '16 MHz HSI SRAM windows only. No average load overlap discount. DMA service, IRQ release, Flash and other clocks remain estimates.',
         flashWaitStates: 2,
-        takenBranchPenalty: 1,
+        mmioWaitStates: 2,
+        takenBranchPenalty: 3, // Include cold halfword entry in the short-loop envelope.
         callPenalty: 1,
         irqEntryCycles: 12,
         irqExitCycles: 12,
