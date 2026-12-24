@@ -22,7 +22,7 @@
       "extensionGroups": 21,
       "implementation": "implemented",
       "independentConformance": "compiler-differential-clang-rv32-vs-x86_64-gcc (sail/spike/qemu-system-riscv32 not provisioned locally)",
-      "timingCalibration": "datasheet-estimated",
+      "timingCalibration": "CH32V003 selected 32-bit branch and load windows only",
       "nativeAndWasmParity": "verified"
     },
     {
@@ -650,7 +650,7 @@
         },
         "wasm": {
           "suite": "tests/ch32v003.test.cjs",
-          "scope": "QingKe V2A ISA, PFIC, flash aliasing, snapshots, and seeded timer AF, ADC timing and serial cases",
+          "scope": "QingKe V2A ISA, PFIC, SysTick loop timing, flash aliasing, snapshots, and seeded timer AF, ADC timing and serial cases",
           "label": "Device cases"
         }
       },
@@ -675,13 +675,14 @@
         "unimplemented": 53,
         "ready": 44
       },
-      "timingCalibration": "datasheet-estimated",
+      "timingCalibration": "partial-silicon-calibration",
       "siliconQualification": "partial",
       "benchQualification": {
         "emulatorRevision": "cf89b4a15e46923c52ad911a7c5f99fc61788f3c",
         "offlineSuite": "tests/ch32v003.test.cjs",
         "siliconAgreement": "Same-image GPIO readback, software EXTI/PFIC, SRAM DMA and I²C configuration",
-        "timingEvidence": "Measured CPU, GPIO and PWM timing. Branch loop 512 vs. 384 HCLK ticks and SRAM-load loop 768 vs. 512 (silicon vs. emulator).",
+        "timingEvidence": "Equivalent 32-bit SysTick kernels match 17 of 18 recorded windows. The halfword-offset Flash 0 WS load loop takes 895 vs. 897 silicon ticks. Compressed and concurrent timing remain unqualified.",
+        "timingReport": "https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/af-calibration.md",
         "report": "https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md"
       },
       "sdkCompatibility": "standalone-c-clang-rv32ec-xwchc-verified"

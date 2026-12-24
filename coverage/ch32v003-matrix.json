@@ -151,13 +151,14 @@
     {"peripheral": "ADC1", "signal": "ETRGINJ", "remap": 1, "pin": "PA2", "status": "unimplemented"},
     {"peripheral": "RCC", "signal": "MCO", "remap": 0, "pin": "PC4", "status": "unimplemented"}
   ],
-  "timingCalibration": "datasheet-estimated",
+  "timingCalibration": "partial-silicon-calibration",
   "siliconQualification": "partial",
   "benchQualification": {
     "emulatorRevision": "cf89b4a15e46923c52ad911a7c5f99fc61788f3c",
     "offlineSuite": "tests/ch32v003.test.cjs",
     "siliconAgreement": "Same-image GPIO readback, software EXTI/PFIC, SRAM DMA and I²C configuration",
-    "timingEvidence": "Measured CPU, GPIO and PWM timing. Branch loop 512 vs. 384 HCLK ticks and SRAM-load loop 768 vs. 512 (silicon vs. emulator).",
+    "timingEvidence": "Equivalent 32-bit SysTick kernels match 17 of 18 recorded windows. The halfword-offset Flash 0 WS load loop takes 895 vs. 897 silicon ticks. Compressed and concurrent timing remain unqualified.",
+    "timingReport": "https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/af-calibration.md",
     "report": "https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md"
   }
 }

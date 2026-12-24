@@ -1716,3 +1716,17 @@ test('F401 static costs cover the measured HSI TIM2 and halfword-offset loop win
     const branch = cost(0xd1fd);
     assert.ok(100 * (cost(0x3b01).cycles + branch.cycles) + 99 * branch.takenExtra >= 597);
 });
+
+test('CH32V003 WCET covers observed halfword-offset loops including the Flash residual', () => {
+    const engine = require('../scripts/wcet-engine.cjs');
+    const timing = getTimingModel('ch32v003');
+    assert.equal(engine.classifyWcetBound({ calibration: timing.calibration }), 'estimated-bound');
+    for (const [pc, branchTicks, loadTicks] of [[0x08000002, 1022, 1278], [0x20000002, 639, 1023]]) {
+        const cost = word => engine.evaluateInsnTiming(
+            engine.decodeRiscv32Meta(addr => addr === pc ? word & 0xffff : word >>> 16, pc), timing);
+        const branch = cost(0xfe029ee3);
+        const loop = 128 * (cost(0xfff28293).cycles + branch.cycles) + 127 * branch.takenExtra;
+        assert.ok(loop + 2 >= branchTicks);
+        assert.ok(loop + 128 * cost(0x00032403).cycles + 2 >= loadTicks);
+    }
+});

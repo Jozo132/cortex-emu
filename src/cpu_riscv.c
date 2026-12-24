@@ -2550,7 +2550,15 @@ static void rv_exec_32(emu_riscv_cpu_t *cpu, uint32_t pc, uint32_t insn, emu_exe
                 }
                 next_pc = target;
                 if (hazard3) cyc += 1u;
-                if (qkv2) cyc += 1u + qk_fetch_extra(cpu, next_pc);
+                if (qkv2) {
+                    uint32_t wait = qk_fetch_extra(cpu, next_pc);
+                    /* V2A 32-bit backwards branches refill across a word boundary
+                       for halfword-offset targets. Other transfers retain their estimates. */
+                    if (target < pc && wait <= 1u)
+                        cyc += 2u + ((target & 2u) ? 1u + wait : 0u);
+                    else
+                        cyc += 1u + wait;
+                }
             }
             break;
         }
@@ -2571,6 +2579,13 @@ static void rv_exec_32(emu_riscv_cpu_t *cpu, uint32_t pc, uint32_t insn, emu_exe
                 return;
             }
             cyc += qk_data_extra(cpu, addr);
+            if (qkv2 && width == 4u) {
+                /* The counter read and SRAM LW each take at least two ticks.
+                   SRAM execution at a halfword offset also competes for fetch. */
+                unsigned data_sram = addr >= 0x20000000u && addr < 0x40000000u;
+                if ((data_sram || addr == 0xe000f008u) && cyc < 2u) cyc = 2u;
+                if (data_sram && pc >= 0x20000000u && pc < 0x40000000u && (pc & 2u)) ++cyc;
+            }
             if (rd) {
                 if (funct3 == 0u)
                     cpu->x[rd] = (uint32_t)sign_ext(val, 8u);

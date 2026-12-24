@@ -997,3 +997,43 @@ test('CH32V003 seeded serial peripheral byte sequences through virtual peers', a
         m.destroy();
     }
 });
+
+test('QingKe V2A SysTick windows cover both loop alignments and Flash wait settings', async () => {
+    const { ex, EmuMachine } = await getWasm();
+    // evidence/ch32v003/af-calibration.md in cortex-probe. Equivalent
+    // 32-bit kernels include the elapsed interval between counter reads.
+    for (const [sram, wait, observed] of [
+        [false, 0, [2, 130, 512, 639, 768, 897]],
+        [false, 1, [2, 258, 768, 1022, 1024, 1278]],
+        [true, 0, [2, 130, 512, 639, 768, 1023]],
+    ]) {
+        const m = EmuMachine.createCh32v003(ex, 0, 0);
+        try {
+            for (let i = 0; i < observed.length; i++) {
+                const offset = i & 1 && i > 1 ? 2 : 0;
+                const body = i === 0 ? [] : i === 1 ? Array(128).fill(0xfff28293) :
+                    i < 4 ? [0xfff28293, 0xfe029ee3] : [0x00032403, 0xfff28293, 0xfe029ce3];
+                const code = Buffer.alloc(12 + body.length * 4);
+                // LW a0,0(a2) / [LW s0,0(t1)] / ADDI t0,-1 / BNEZ t0 / LW a1,0(a2)
+                ;[0x00062503, ...body, 0x00062583].forEach((word, j) => code.writeUInt32LE(word, offset + 4 * j));
+                const base = sram ? 0x20000000 : 0x08000000;
+                if (sram) {
+                    for (let j = 0; j < code.length; j += 4) m.write(0, base + j, 4, BigInt(code.readUInt32LE(j)));
+                } else m.loadCh32Flash(0, code);
+                m.resetCpu(0, base + offset);
+                m.write(0, 0x40021004, 4, 0n);
+                m.write(0, 0x40022000, 4, BigInt(wait));
+                m.write(0, 0xe000f000, 4, 5n);
+                m.writeRegister(0, 5, 128n);
+                m.writeRegister(0, 6, 0x20000700n);
+                m.writeRegister(0, 12, 0xe000f008n);
+                const steps = 2 + body.length * (i < 2 ? 1 : 128);
+                for (let n = 0; n < steps; n++) m.step();
+                assert.equal(Number(m.readRegister(0, 16)), base + offset + 8 + body.length * 4);
+                const ticks = Number(m.readRegister(0, 11) - m.readRegister(0, 10)) >>> 0;
+                const residual = !sram && !wait && i === 5 ? -2 : 0;
+                assert.equal(ticks - observed[i], residual, JSON.stringify({sram, wait, i, ticks}));
+            }
+        } finally { m.destroy(); }
+    }
+});

@@ -73,7 +73,7 @@ test('CH32V003 bench measurements appear in the generated unified inventory and 
     const device = matrix.devices.find(({id}) => id === inventory.id);
     assert.equal(device.peripheralInventory.total, inventory.peripherals.length);
     assert.equal(device.siliconQualification, 'partial');
-    assert.equal(device.timingCalibration, 'datasheet-estimated');
+    assert.equal(device.timingCalibration, 'partial-silicon-calibration');
     assert.deepEqual(device.benchQualification, inventory.benchQualification);
 
     const generated = updateReadmeMatrix('<!-- unified-support:start -->\n<!-- unified-support:end -->', matrix);

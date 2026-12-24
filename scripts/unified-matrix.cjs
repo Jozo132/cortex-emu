@@ -107,7 +107,7 @@ function buildUnifiedMatrix() {
                 extensionGroups: riscvExtensionList.length,
                 implementation: 'implemented',
                 independentConformance: 'compiler-differential-clang-rv32-vs-x86_64-gcc (sail/spike/qemu-system-riscv32 not provisioned locally)',
-                timingCalibration: 'datasheet-estimated',
+                timingCalibration: 'CH32V003 selected 32-bit branch and load windows only',
                 nativeAndWasmParity: 'verified',
             },
             {
@@ -195,7 +195,7 @@ function buildUnifiedMatrix() {
                 cpuInventory: riscvCpu(ch32v003.processorModel),
                 offlineTests: {
                     'native-c': deviceCases('tests/test_riscv.c', 'RV32E registers, CHIPID, flash aliasing, Xwchc and missing boot ROM behavior'),
-                    wasm: deviceCases(ch32v003.benchQualification.offlineSuite, 'QingKe V2A ISA, PFIC, flash aliasing, snapshots, and seeded timer AF, ADC timing and serial cases'),
+                    wasm: deviceCases(ch32v003.benchQualification.offlineSuite, 'QingKe V2A ISA, PFIC, SysTick loop timing, flash aliasing, snapshots, and seeded timer AF, ADC timing and serial cases'),
                 },
                 architecture: ch32v003.architecture,
                 core: 'QingKe V2A',
@@ -346,7 +346,7 @@ function updateReadmeMatrix(readme, matrix) {
     ];
     for (const device of matrix.devices.filter(device => device.benchQualification)) {
         const bench = device.benchQualification;
-        lines.push('', `**${device.name} silicon comparison.** ${bench.siliconAgreement}. ${bench.timingEvidence} [Report](${bench.report})`);
+        lines.push('', `**${device.name} silicon comparison.** ${bench.siliconAgreement}. ${bench.timingEvidence} [Report](${bench.report})${bench.timingReport ? ` [Timing](${bench.timingReport})` : ''}`);
     }
     lines.push('', 'Regenerate with `node scripts/unified-matrix.cjs --generate`.');
     return replaceReadmeBlock(readme, '<!-- unified-support:start -->', '<!-- unified-support:end -->', lines.join('\n'));

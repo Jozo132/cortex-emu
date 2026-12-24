@@ -102,13 +102,13 @@ Fractions count applicable inventory entries marked `implemented` or `verified`.
 | [Renesas RA8M1 (R7FA8M1AF)](coverage/mcu-matrix.json) | cortex-m | M85 | 4/9 | 4/29 | 0/11 | 25 | [Device cases](coverage/offline-test-report.md#ra8m1-native-c) | — | — | datasheet-estimated |
 | [N76E003AT20](coverage/n76e003-matrix.json) | mcs51 | 8051 (1T) | [255 opcode encodings](coverage/n76e003-matrix.json) | 5/16 · 11 partial | 40/57 | 11 | [Device cases](coverage/offline-test-report.md#n76e003-native-c) | [Device cases](coverage/offline-test-report.md#n76e003-wasm) | [Recorded cases](coverage/n76e003-peripheral-evidence.md) | partial-silicon-calibration |
 | [RP2350 (Hazard3)](coverage/riscv-instructions.json) | riscv32 | Hazard3 | [18 configured extensions](coverage/riscv-instructions.json) | — | — | — | [Core cases](coverage/offline-test-report.md#rp2350-rv-native-c) | [Device cases](coverage/offline-test-report.md#rp2350-rv-wasm) | — | datasheet-estimated |
-| [WCH CH32V003](coverage/ch32v003-matrix.json) | riscv32 | QingKe V2A | [5 configured extensions](coverage/riscv-instructions.json) | 21/21 | 44/97 | 0 | [Device cases](coverage/offline-test-report.md#ch32v003-native-c) | [Device cases](coverage/offline-test-report.md#ch32v003-wasm) | [Partial comparison](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) | datasheet-estimated |
+| [WCH CH32V003](coverage/ch32v003-matrix.json) | riscv32 | QingKe V2A | [5 configured extensions](coverage/riscv-instructions.json) | 21/21 | 44/97 | 0 | [Device cases](coverage/offline-test-report.md#ch32v003-native-c) | [Device cases](coverage/offline-test-report.md#ch32v003-wasm) | [Partial comparison](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) | partial-silicon-calibration |
 | [WCH CH32V307VCT6](coverage/ch32v307-matrix.json) | riscv32 | QingKe V4F | [9 configured extensions](coverage/riscv-instructions.json) | 15/25 | — | 10 | [Device cases](coverage/offline-test-report.md#ch32v307vct6-native-c) | [Device cases](coverage/offline-test-report.md#ch32v307vct6-wasm) | — | datasheet-estimated |
 | [Espressif ESP32-C3](coverage/esp32c3-matrix.json) | riscv32 | RV32IMC | [7 configured extensions](coverage/riscv-instructions.json) | 20/29 | — | 9 | [Device cases](coverage/offline-test-report.md#esp32c3-native-c) | [Device cases](coverage/offline-test-report.md#esp32c3-wasm) | — | datasheet-estimated |
 | [Espressif ESP8266EX](coverage/esp8266-matrix.json) | xtensa | LX106 | [5/8 instruction groups](coverage/xtensa-instructions.json) | 4/10 | — | 6 | [Core cases](coverage/offline-test-report.md#esp8266-native-c) | [Device cases](coverage/offline-test-report.md#esp8266-wasm) | [Recorded cases](docs/esp8266-iq-estimator.md#silicon-evidence) | datasheet-estimated |
 | [Espressif ESP32 (Original)](coverage/esp32-matrix.json) | xtensa | LX6 | [13/13 instruction groups](coverage/xtensa-instructions.json) | 9/11 | — | 2 | [Core cases](coverage/offline-test-report.md#esp32-native-c) | [Device cases](coverage/offline-test-report.md#esp32-wasm) | — | datasheet-estimated |
 
-**WCH CH32V003 silicon comparison.** Same-image GPIO readback, software EXTI/PFIC, SRAM DMA and I²C configuration. Measured CPU, GPIO and PWM timing. Branch loop 512 vs. 384 HCLK ticks and SRAM-load loop 768 vs. 512 (silicon vs. emulator). [Report](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md)
+**WCH CH32V003 silicon comparison.** Same-image GPIO readback, software EXTI/PFIC, SRAM DMA and I²C configuration. Equivalent 32-bit SysTick kernels match 17 of 18 recorded windows. The halfword-offset Flash 0 WS load loop takes 895 vs. 897 silicon ticks. Compressed and concurrent timing remain unqualified. [Report](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) [Timing](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/af-calibration.md)
 
 Regenerate with `node scripts/unified-matrix.cjs --generate`.
 
@@ -190,5 +190,5 @@ Use Clang and LLD with Xwchc support (tested with LLVM 22.1.8).
 Set `WCH_LLVM_BIN` to their binary directory or put the pair in
 `build/llvm22/bin`. Otherwise the suites search PATH. Run
 `node --test tests/ch32v003.test.cjs tests/ch32v307.test.cjs` and check
-that all 11 tests run without skips. These tests compile firmware for the
+that both suites run without skips. These tests compile firmware for the
 emulator. They do not measure silicon timing.
