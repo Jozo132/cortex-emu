@@ -58,6 +58,46 @@
     "interruptReturnInstructionCycles": 5,
     "benchReport": "https://github.com/Jozo132/cortex-probe/blob/master/evidence/n76e003/timing-calibration.md"
   },
+  "extendedTimerCalibration": {
+    "device": "N76E003AT20",
+    "timer2OverflowRequestCycles": 5,
+    "timer3OverflowRequestCycles": 6,
+    "arbitrationWindowCycles": 2,
+    "timer2IsolatedExact": 64,
+    "timer3IsolatedExact": 61,
+    "isolatedCasesPerTimer": 64,
+    "timer3StopExact": 48,
+    "simultaneousCasesExact": 1250,
+    "timer3EarlyRecords": [
+      {"ticks": 17, "reference": 15, "model": 32},
+      {"ticks": 18, "reference": 17, "model": 33},
+      {"ticks": 19, "reference": 17, "model": 37}
+    ],
+    "responseWorkload": {
+      "entryPcs": [43, 131],
+      "casesPerTimer": 64,
+      "timerCountMatches": 128,
+      "fullRecordMatches": 0,
+      "referenceMinusProgrammedTicks": [[17, 20], [18, 21]],
+      "measurement": "Timer 0 started before the tested timer and stopped inside the ISR before RETI. TCON.IE1 differed on every record.",
+      "profiledAndHybridServiceCycles": 16,
+      "annotatedPeriodCycles": 256,
+      "requestAllowanceCycles": 6,
+      "blockingAllowanceCycles": 11,
+      "conditionalResponseCycles": 33
+    }
+  },
+  "apromCalibration": {
+    "clockHz": 16000000,
+    "pageBytes": 128,
+    "scratchAddress": 17152,
+    "eraseSequenceClocks": 80941,
+    "programSequenceClocks": 346,
+    "sequenceOverheadClocks": 12,
+    "sysclkCases": 28,
+    "sysclkDiv12Cases": 4,
+    "scope": "Observed timing on one page. APROM changes invalidate fixed-image bounds."
+  },
   "wcetRtaVerification": {
     "serviceWcetCycles": [
       13,
@@ -86,6 +126,6 @@
   "unqualified": [
     "General worst-case interrupt response bounds and repeated interrupt-control writes",
     "Clock settings, voltage, temperature, and flash residency corners",
-    "Peripherals outside GPIO and the modeled internal Timer 0/1 subset"
+    "Short Timer 3 reloads, arbitrary interrupt interference, ADC accuracy, PWM startup and fault latency, and oscillator tolerances"
   ]
 }

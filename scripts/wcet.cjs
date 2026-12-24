@@ -1152,7 +1152,7 @@ async function analyzeN76e003Firmware(options, firmware, ex) {
             calibrationNotes: 'N76E003 opcode timing and internal Timer 0/1 modes 0–2 are measured on one fixture. ' +
                 'Timer 2/3 isolated overflow tests use a conservative six-cycle request allowance for RTA. ' +
                 'Timer ISR response times assume bounded blocking. Supply an explicit blocking ' +
-                'bound for interrupt masking or repeated interrupt-control writes. Seeded dual-timer races and live ' +
+                'bound for interrupt masking or repeated interrupt-control writes. Short Timer 3 reloads and live ' +
                 'clock switches still have discrepancies. This calibration does not establish a bound for those cases.',
         };
         const requested = [0, ...(options.entryPoints ?? []), ...tasks.map(task => task.entryPc)];
@@ -1178,7 +1178,7 @@ async function analyzeN76e003Firmware(options, firmware, ex) {
                 routine.wcetUs = routine.hybridWcetUs = routine.deadlinePct = null;
                 routine.hybridWcetCycles = null;
                 routine.wcetClassification = 'unresolved';
-                routine.unresolvedReasons = [...(routine.unresolvedReasons ?? []), ...reasons.map(r => r.detail)];
+                routine.unresolvedReasons = [...(routine.unresolvedReasons ?? []), ...reasons];
             }
             report.summary = { calibrated: 0, estimated: 0, conditional: 0, unresolved: report.routines.length };
         }

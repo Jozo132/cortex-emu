@@ -76,7 +76,7 @@ test('N76E003 treats Timer 2 and 3 as interrupt tasks only when dispatched', asy
     ]) {
         const firmware = Buffer.alloc(0xc0);
         firmware.set([2, 0, 0x90]);
-        firmware.set([0x75, control, 0, 0x32], vector);
+        firmware.set([0x75, control, 0, 0xc2, 0x8c, 0x32], vector); // Stop tested timer and reference, RETI
         firmware.set([0x75, low, 0xf0, 0x75, low + 1, 0xff, 0x75, enable, mask,
             0x75, 0xa8, 0x80, 0x75, control, start, 0x80, 0xfe], 0x90);
         const options = { mcu: 'n76e003', firmware, cycles: 200,
@@ -84,7 +84,8 @@ test('N76E003 treats Timer 2 and 3 as interrupt tasks only when dispatched', asy
         const report = await analyzeFirmware(options);
         assert.equal(report.vectorsDetected, 1);
         assert.equal(report.rta[0].rtaStatus, 'conditional');
-        assert.equal(report.rta[0].responseCycles, report.rta[0].wcetCycles + 17);
+        assert.equal(report.rta[0].wcetCycles, 16);
+        assert.equal(report.rta[0].responseCycles, 33);
         firmware[0x98] = 0;
         assert.equal((await analyzeFirmware(options)).rta[0].rtaStatus, 'unresolved-wcet');
     }
@@ -97,6 +98,7 @@ test('N76E003 invalidates time bounds after temporary SYSCLK division', async ()
     assert.equal(report.faults, 0);
     assert.ok(report.validationErrors.some(error => error.kind === 'variable-sysclk'));
     assert.ok(report.routines.every(r => r.hybridWcetUs === null && r.wcetUs === null));
+    assert.ok(report.routines.some(r => r.unresolvedReasons.some(reason => reason.kind === 'variable-sysclk')));
     assert.equal(report.rta[0].responseCycles, null);
 });
 
