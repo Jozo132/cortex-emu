@@ -46,6 +46,7 @@ const INSN_CLASS_NAMES = Object.freeze([
     'return',
     'exception_return',
     'system',
+    'table_branch',
 ]);
 
 const INSN_FLAG = Object.freeze({
@@ -266,6 +267,7 @@ function evaluateInsnTiming(meta, timing) {
                 cycles: base + icache + fetchExtra,
                 takenExtra: 2 + (timing.takenBranchPenalty || 0),
             };
+        case 'table_branch':
         case 'indirect_branch':
         case INSN_CLASS.INDIRECT_BRANCH:
             return {
@@ -470,7 +472,54 @@ function decodeThumbMeta(readMem, pc) {
         return { pc, size, kind: 'mul_div', nextPc, fallsThrough: true, memOps: 0, baseCycles: 1 };
     }
     if ((hw & 0xfff0) === 0xe8d0 && (hw2 & 0xffe0) === 0xf000) {
-        // TBB / TBH table branch -> indirect control flow
+        // TBB / TBH table branch: statically decode PC-relative switch tables when a preceding range guard exists
+        const rn = hw & 0xf;
+        const rm = hw2 & 0xf;
+        const isHalfword = (hw2 & 0x0010) !== 0;
+        if (rn === 15) {
+            let maxIndex = null;
+            for (let back = 2; back <= 12 && maxIndex == null; back += 2) {
+                const probePc = pc - back;
+                if (probePc < 0) break;
+                const prev = readMem(probePc);
+                if (prev == null) break;
+                if (rm <= 7 && (prev & 0xff00) === (0x2800 | (rm << 8))) {
+                    const imm = prev & 0xff;
+                    if (imm <= 255) maxIndex = imm;
+                } else if (back >= 4) {
+                    const p1 = readMem(probePc);
+                    const p2 = readMem(probePc + 2);
+                    if (p1 != null && p2 != null && (p1 & 0xfbff) === (0xf1b0 | rm) && (p2 & 0x8f00) === 0x0f00) {
+                        const iBit = (p1 >> 10) & 1;
+                        const imm3 = (p2 >> 12) & 7;
+                        const imm8 = p2 & 0xff;
+                        if (((iBit << 3) | imm3) === 0 && imm8 <= 255) maxIndex = imm8;
+                    }
+                }
+            }
+            if (maxIndex != null && maxIndex >= 0 && maxIndex <= 255) {
+                const tableBase = pc + 4;
+                const targetSet = new Set();
+                let valid = true;
+                for (let idx = 0; idx <= maxIndex; idx++) {
+                    let entry;
+                    if (isHalfword) {
+                        entry = readMem(tableBase + idx * 2);
+                    } else {
+                        const word16 = readMem(tableBase + (idx & ~1));
+                        entry = word16 == null ? null : ((idx & 1) ? ((word16 >> 8) & 0xff) : (word16 & 0xff));
+                    }
+                    if (entry == null) { valid = false; break; }
+                    targetSet.add((tableBase + entry * 2) >>> 0);
+                }
+                if (valid && targetSet.size > 0) {
+                    return {
+                        pc, size, kind: 'table_branch', tableTargets: [...targetSet],
+                        nextPc, fallsThrough: false, memOps: 1, baseCycles: 3,
+                    };
+                }
+            }
+        }
         return { pc, size, kind: 'indirect_branch', nextPc, fallsThrough: false, memOps: 1, baseCycles: 3 };
     }
     if ((hw & 0xfe00) === 0xf800 || (hw & 0xfe00) === 0xe800 || (hw & 0xff00) === 0xed00) {
@@ -939,13 +988,41 @@ function collectNaturalLoopBody(header, backNode, preds) {
 function resolveAnnotatedIndirectTargets(indirectTargets, srcPc, range, symbols, dynamicEdges) {
     if (!indirectTargets) return null;
     const hex = '0x' + srcPc.toString(16);
-    const list = indirectTargets[hex] !== undefined ? indirectTargets[hex] : indirectTargets[srcPc];
+    let list = indirectTargets[hex] !== undefined ? indirectTargets[hex] : indirectTargets[srcPc];
+    if (list == null) {
+        const symName = resolveSymbol(symbols, srcPc);
+        const baseSym = symName ? symName.split('+')[0] : null;
+        if (baseSym && !baseSym.startsWith('sub_0x')) {
+            if (indirectTargets[baseSym] !== undefined) list = indirectTargets[baseSym];
+            else if (indirectTargets['symbol:' + baseSym] !== undefined) list = indirectTargets['symbol:' + baseSym];
+        }
+    }
+    if (list == null && indirectTargets['*'] !== undefined) {
+        list = indirectTargets['*'];
+    }
     if (list == null) return null;
     if (!Array.isArray(list) || list.length === 0) {
         return { invalid: true, detail: `Annotated indirectTargets["${hex}"] must be a non-empty array` };
     }
     const targets = [];
+    let boundedCycles = null;
     for (const t of list) {
+        if (typeof t === 'string' && /^bounded:\d+$/i.test(t)) {
+            const c = Number.parseInt(t.slice(8), 10);
+            if (!Number.isSafeInteger(c) || c < 1) {
+                return { invalid: true, detail: `Annotated bounded indirect target "${t}" at ${hex} must be >= 1 cycle` };
+            }
+            boundedCycles = boundedCycles == null ? c : Math.max(boundedCycles, c);
+            continue;
+        }
+        if (t && typeof t === 'object' && typeof t.boundedCycles === 'number') {
+            const c = t.boundedCycles;
+            if (!Number.isSafeInteger(c) || c < 1) {
+                return { invalid: true, detail: `Annotated boundedCycles (${c}) at ${hex} must be >= 1` };
+            }
+            boundedCycles = boundedCycles == null ? c : Math.max(boundedCycles, c);
+            continue;
+        }
         let addr = null;
         if (typeof t === 'number' && Number.isInteger(t) && t >= 0) addr = t >>> 0;
         else if (typeof t === 'string' && /^0x[0-9a-f]+$/i.test(t)) addr = Number.parseInt(t, 16) >>> 0;
@@ -958,16 +1035,18 @@ function resolveAnnotatedIndirectTargets(indirectTargets, srcPc, range, symbols,
         }
         targets.push(addr);
     }
-    for (const edge of dynamicEdges || []) {
-        if (edge.srcPcNum === srcPc && !targets.includes(edge.dstPcNum)) {
-            return {
-                invalid: true,
-                contradicted: true,
-                detail: `Observed indirect target 0x${edge.dstPcNum.toString(16)} at ${hex} contradicts annotated indirectTargets`,
-            };
+    if (boundedCycles == null) {
+        for (const edge of dynamicEdges || []) {
+            if (edge.srcPcNum === srcPc && !targets.includes(edge.dstPcNum)) {
+                return {
+                    invalid: true,
+                    contradicted: true,
+                    detail: `Observed indirect target 0x${edge.dstPcNum.toString(16)} at ${hex} contradicts annotated indirectTargets`,
+                };
+            }
         }
     }
-    return { invalid: false, targets };
+    return { invalid: false, targets, boundedCycles };
 }
 
 /**
@@ -1054,6 +1133,15 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                 break;
             }
             if (inst.kind === 'return' || inst.kind === 'exception_return') break;
+            if (inst.kind === 'table_branch') {
+                for (const dst of inst.tableTargets || []) {
+                    if (inFunc(dst)) {
+                        leaders.add(dst);
+                        worklist.push(dst);
+                    }
+                }
+                break;
+            }
             if (inst.kind === 'indirect_branch') {
                 const annotated = resolveAnnotatedIndirectTargets(indirectTargets, pc, range, symbols, dynamicEdges);
                 if (annotated) {
@@ -1117,6 +1205,7 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                 inst.kind === 'cond_branch' ||
                 inst.kind === 'return' ||
                 inst.kind === 'exception_return' ||
+                inst.kind === 'table_branch' ||
                 inst.kind === 'indirect_branch' ||
                 inst.hwLoop ||
                 (inst.flags & INSN_FLAG.HW_LOOP)
@@ -1185,10 +1274,24 @@ function buildStaticCfg(decodeInsn, entryPc, range, dynamicEdges, timing, symbol
                         }
                     }
                 }
+            } else if (lastInst.kind === 'table_branch') {
+                for (const dst of lastInst.tableTargets || []) {
+                    if (insns.has(dst)) rawEdges.push({ branchPc: lastInst.pc, target: dst, extra: 0 });
+                    else if (!inFunc(dst) && inCode(dst)) {
+                        calls.push(dst);
+                        tailCalls.push(dst);
+                        callSites.push({ target: dst, extra: 0 });
+                    } else if (!inCode(dst)) {
+                        outOfRangeTargets.push({ srcPc: lastInst.pc, target: dst, kind: 'out-of-range-table-branch' });
+                    }
+                }
             } else if (lastInst.kind === 'indirect_branch') {
                 const annotated = resolveAnnotatedIndirectTargets(indirectTargets, lastInst.pc, range, symbols, dynamicEdges);
                 if (annotated) {
                     if (!annotated.invalid) {
+                        if (annotated.boundedCycles != null) {
+                            cycles = safeAdd(cycles, annotated.boundedCycles);
+                        }
                         for (const dst of annotated.targets) {
                             if (insns.has(dst)) rawEdges.push({ branchPc: lastInst.pc, target: dst, extra: 0 });
                             else if (!inFunc(dst) && inCode(dst)) {
@@ -1630,8 +1733,19 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
         const hexBranch = '0x' + be.branchPc.toString(16);
         const hexTarget = '0x' + be.targetPc.toString(16);
         let iters = null;
-        const annRaw = ctx.loopBounds[hexTarget] != null ? ctx.loopBounds[hexTarget]
+        let annRaw = ctx.loopBounds[hexTarget] != null ? ctx.loopBounds[hexTarget]
             : (ctx.loopBounds[hexBranch] != null ? ctx.loopBounds[hexBranch] : null);
+        if (annRaw == null) {
+            const symName = resolveSymbol(ctx.symbols, be.targetPc);
+            const baseSym = symName ? symName.split('+')[0] : null;
+            if (baseSym && !baseSym.startsWith('sub_0x')) {
+                if (ctx.loopBounds[baseSym] != null) annRaw = ctx.loopBounds[baseSym];
+                else if (ctx.loopBounds['symbol:' + baseSym] != null) annRaw = ctx.loopBounds['symbol:' + baseSym];
+            }
+        }
+        if (annRaw == null && ctx.loopBounds['*'] != null) {
+            annRaw = ctx.loopBounds['*'];
+        }
         if (annRaw != null) {
             if (typeof annRaw !== 'number' || !Number.isInteger(annRaw) || annRaw < 1 || annRaw > Number.MAX_SAFE_INTEGER) {
                 unresolvedReasons.push({
@@ -1754,8 +1868,16 @@ function solveHybridFunctionWcet(decodeInsn, entryPc, ctx, callStack = new Set()
                     maxIndirect = Infinity;
                     resolvedCount = 1;
                 } else {
-                    assumptions.add(`indirect-call:annotated(${hexSrc})`);
+                    assumptions.add(
+                        annotated.boundedCycles != null
+                            ? `indirect-call:annotated-bound(${hexSrc}=${annotated.boundedCycles})`
+                            : `indirect-call:annotated(${hexSrc})`,
+                    );
                     isConditional = true;
+                    if (annotated.boundedCycles != null) {
+                        resolvedCount++;
+                        if (annotated.boundedCycles > maxIndirect) maxIndirect = annotated.boundedCycles;
+                    }
                     for (const dst of annotated.targets) {
                         if (calleeBelongsToOtherIsr(dst)) continue;
                         resolvedCount++;

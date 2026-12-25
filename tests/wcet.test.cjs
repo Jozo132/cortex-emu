@@ -1895,3 +1895,63 @@ test('RP2350A (ARM Cortex-M33) and RP2350-RV (Hazard3) expose silicon-calibrated
     const r0 = rvReport.rta.find(t => t.id === 'hart0_worker');
     assert.ok(r0 && r0.schedulable && r0.responseCycles > 0);
 });
+
+test('Static Thumb-2 TBB switch-table decoding and symbol-scoped bounded indirect/loop annotations', () => {
+    const engine = require('../scripts/wcet-engine.cjs');
+    const timing = getTimingModel('rp2350a');
+    const sramTiming = { ...timing, cacheMode: 'none', cacheMissPenalty: 0 };
+    const base = 0x20000000;
+    const buf = Buffer.alloc(0x60, 0);
+    const w16 = (off, v) => buf.writeUInt16LE(v & 0xffff, off);
+
+    // Function dispatch_fn at 0x00:
+    //   0x00: 2802        cmp r0, #2          (max index = 2 -> 3 cases: 0, 1, 2)
+    //   0x02: d80d        bhi 0x20            (default -> 0x20; pc+4=0x06, +26 = 0x20)
+    //   0x04: e8df f000   tbb [pc, r0]        (tableBase = 0x08)
+    //   0x08: 02 04 06 00 table bytes -> targets: 0x08+4=0x0c, 0x08+8=0x10, 0x08+12=0x14
+    //   0x0c: 46c0; 4770  case 0: nop; bx lr
+    //   0x10: 4798; 4770  case 1: blx r3; bx lr (indirect callback!)
+    //   0x14: 3801; d1fd; 4770  case 2: subs r0, #1; bne 0x14; bx lr (loop!)
+    //   0x20: 4770        default: bx lr
+    w16(0x00, 0x2802);
+    w16(0x02, 0xd80d);
+    w16(0x04, 0xe8df); w16(0x06, 0xf000);
+    buf[0x08] = 0x02; buf[0x09] = 0x04; buf[0x0a] = 0x06; buf[0x0b] = 0x00;
+    w16(0x0c, 0x46c0); w16(0x0e, 0x4770);
+    w16(0x10, 0x4798); w16(0x12, 0x4770);
+    w16(0x14, 0x3801); w16(0x16, 0xd1fd); w16(0x18, 0x4770);
+    w16(0x20, 0x4770);
+
+    const read16 = (a) => {
+        const o = (a >>> 0) - base;
+        return o >= 0 && o + 2 <= buf.length ? buf.readUInt16LE(o) : null;
+    };
+    const symbols = [{ name: 'dispatch_fn', addr: base, size: 0x24 }];
+    const range = { start: base, end: base + buf.length };
+
+    const decodeInsn = (pc) => engine.decodeThumbMeta(read16, pc);
+    // 1. Without annotations: TBB resolves statically (no unresolved-indirect-branch),
+    //    while blx r3 and the loop still fail closed as expected.
+    const unannotated = engine.solveHybridFunctionWcet(decodeInsn, base, {
+        range, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0, loopBounds: {}, indirectTargets: null, timing: sramTiming, symbols, cache: new Map(),
+    });
+    assert.equal(unannotated.wcetCycles, Infinity);
+    assert.ok(!unannotated.unresolvedReasons.some(r => r.kind === 'unresolved-indirect-branch'),
+        'TBB switch table must be decoded statically without unresolved-indirect-branch');
+    assert.ok(unannotated.unresolvedReasons.some(r => r.kind === 'unresolved-indirect-call'));
+    assert.ok(unannotated.unresolvedReasons.some(r => r.kind === 'unbounded-loop'));
+
+    // 2. With symbol-scoped loopBounds and bounded:<cycles> indirect callback annotation:
+    const bounded = engine.solveHybridFunctionWcet(decodeInsn, base, {
+        range, dynamicEdges: [], measuredLoops: new Map(), calleeIsrs: new Map(),
+        activeExc: 0,
+        loopBounds: { dispatch_fn: 10 },
+        indirectTargets: { dispatch_fn: ['bounded:250'] },
+        timing: sramTiming, symbols, cache: new Map(),
+    });
+    assert.ok(Number.isFinite(bounded.wcetCycles), `Expected finite WCET, got reasons: ${JSON.stringify(bounded.unresolvedReasons)}`);
+    assert.equal(bounded.unresolvedReasons.length, 0);
+    assert.ok(bounded.wcetCycles >= 250, 'Worst-case path must include the 250-cycle bounded callback');
+    assert.ok(bounded.assumptions.some(a => a.includes('indirect-call:annotated-bound')));
+});
