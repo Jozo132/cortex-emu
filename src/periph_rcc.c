@@ -178,9 +178,18 @@ void emu_rcc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             emu_clock_update(emu);
             return;
         }
-        if (emu->rcc_cr & 0x01u) emu->rcc_cr |= 0x02u;           /* HSION → HSIRDY */
-        if (emu->rcc_cr & (1u << 16)) emu->rcc_cr |= (1u << 17); /* HSEON → HSERDY */
-        if (emu->rcc_cr & (1u << 24)) emu->rcc_cr |= (1u << 25); /* PLLON → PLLRDY */
+        if (emu->rcc_cr & 0x01u)
+            emu->rcc_cr |= 0x02u; /* HSION → HSIRDY */
+        else
+            emu->rcc_cr &= ~0x02u;
+        if (emu->rcc_cr & (1u << 16))
+            emu->rcc_cr |= (1u << 17); /* HSEON → HSERDY */
+        else
+            emu->rcc_cr &= ~(1u << 17);
+        if (emu->rcc_cr & (1u << 24))
+            emu->rcc_cr |= (1u << 25); /* PLLON → PLLRDY */
+        else
+            emu->rcc_cr &= ~(1u << 25);
         return;
     }
     if (reg == 0x04) {

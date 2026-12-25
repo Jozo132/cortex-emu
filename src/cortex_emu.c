@@ -1557,8 +1557,8 @@ static inline void stm32f103_account_timer_word(cortex_emu_t *emu, uint32_t addr
     unsigned shift;
     if (addr - 0x40000000u < 0x400u)
         shift = 8; /* TIM2 on APB1 */
-    else if (addr - 0x40012c00u < 0x400u)
-        shift = 11; /* TIM1 on APB2 */
+    else if (addr - 0x40012c00u < 0x400u || addr - 0x40010800u < 0x1c00u)
+        shift = 11; /* TIM1 and GPIOA-G on APB2 */
     else
         return;
 
@@ -1621,6 +1621,7 @@ static uint32_t stm32f103_sram_insn_cycles(cortex_emu_t *emu, uint32_t pc, uint3
     if ((hw & 0xffd0u) == 0xe890u && emu->f103_sram_word_reads) return emu->f103_sram_word_reads + 2u;
     if ((hw & 0xffd0u) == 0xe880u && emu->f103_sram_word_writes) return emu->f103_sram_word_writes + 3u;
     if (((hw & 0xfff0u) == 0xf8c0u && emu->f103_sram_word_writes) || (hw & 0xfff0u) == 0xfba0u) return 3u;
+    if (((hw & 0xfff0u) == 0xfb90u || (hw & 0xfff0u) == 0xfbb0u) && (hw2 & 0xf0f0u) == 0xf0f0u) return 10u;
     return cycles < 2u ? 2u : cycles;
 }
 

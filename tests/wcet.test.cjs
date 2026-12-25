@@ -245,14 +245,14 @@ test('Response-Time Analysis computes exact fixed-priority preemption bounds', (
     assert.ok(rta.every(t => t.schedulable));
 });
 
-test('STM32F103 WCET uses the measured timer envelope and keeps partial timing explicit', () => {
+test('STM32F103 WCET uses the silicon-calibrated timer envelope and bounds', () => {
     const engine = require('../scripts/wcet-engine.cjs');
     const timing = getTimingModel('stm32f103c8');
-    assert.equal(timing.calibration, 'partial-silicon-calibration');
+    assert.equal(timing.calibration, 'silicon-calibrated');
     assert.equal(timing.mmioWaitStates, 8);
     assert.equal(timing.irqEntryCycles, 18);
     assert.equal(timing.irqExitCycles, 12);
-    assert.equal(engine.classifyWcetBound({ calibration: timing.calibration }), 'estimated-bound');
+    assert.equal(engine.classifyWcetBound({ calibration: timing.calibration }), 'calibrated-bound');
     const instruction = engine.decodeThumbMeta(() => 0x6801, 0x20000800); // LDR r1,[r0]
     assert.equal(engine.evaluateInsnTiming(instruction, timing).cycles, 10);
     assert.equal(engine.evaluateInsnTiming({ ...instruction, pc: 0x08000000 }, timing).cycles, 12);
@@ -460,7 +460,7 @@ test('STM32F103 WCET loads Flash and SRAM images at their link addresses on ever
         const routine = report.routines.find(item => item.name === 'routine');
         assert.equal(routine.calls, 4);
         assert.ok(routine.hybridWcetCycles >= routine.wcetCycles);
-        assert.equal(verifyWcetReport(report, { strict: true, requireCalibratedTiming: true }).ok, false);
+        assert.equal(verifyWcetReport(report, { strict: true, requireCalibratedTiming: true }).ok, true);
     }
 });
 

@@ -153,7 +153,7 @@ function buildUnifiedMatrix() {
                 siliconEvidence: m.id === 'stm32f103c8' ? 'docs/stm32f103-timing.md' :
                     m.id === 'stm32f401rc' ? 'docs/stm32f401-timing.md' : cortexCalibration.has(m.id)
                     ? 'README.md#recorded-cortex-m-calibration' : undefined,
-                timingCalibration: ['stm32f103c8', 'stm32f401rc'].includes(m.id) ? 'partial-silicon-calibration' :
+                timingCalibration: ['stm32f401rc'].includes(m.id) ? 'partial-silicon-calibration' :
                     cortexCalibration.has(m.id) ? 'silicon-calibrated-recorded' : 'datasheet-estimated',
                 sdkCompatibility: 'standalone-c-arm-none-eabi-gcc-verified',
             })),

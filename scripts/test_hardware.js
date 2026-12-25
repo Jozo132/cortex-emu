@@ -442,6 +442,89 @@ async function replayRp2350RvTimingQualification() {
     console.log(`PASS RP2350-RV Hazard3 dual-core qualification: ${checks} assertions across 3 calibration + 3 held-out captures (192 raw observations)`);
 }
 
+async function replayStm32f103TimingQualification() {
+    const fixture = JSON.parse(fs.readFileSync(path.join(root, 'tests/hardware/stm32f103c8-timing-qualification.json'), 'utf8'));
+    const digest = data => crypto.createHash('sha256').update(data).digest('hex');
+    const image = Buffer.from(fixture.probe.imageBase64Url, 'base64url');
+    assert.equal(digest(image), fixture.probe.imageSha256, 'STM32F103 qualification probe image hash');
+    const textDigest = rel => digest(fs.readFileSync(path.join(root, rel), 'utf8').split('\r\n').join('\n'));
+    assert.equal(textDigest(fixture.probe.source), fixture.probe.sourceSha256, 'STM32F103 qualification probe source hash');
+    assert.equal(textDigest(fixture.probe.linker), fixture.probe.linkerSha256, 'STM32F103 qualification probe linker hash');
+    assert.equal(fixture.calibration.length, 3, 'Three STM32F103 calibration captures');
+    assert.equal(fixture.heldOut.length, 3, 'Three independently seeded STM32F103 held-out captures');
+
+    const { instance } = await WebAssembly.instantiate(
+        fs.readFileSync(path.join(root, 'wasm/dist/cortex_emu.wasm')),
+        { env: { cortex_emu_custom_v1: () => 0 } }
+    );
+    const api = instance.exports;
+    api.initialize();
+
+    const tightBounds = new Map([
+        ['0x7001', 2], ['0x7002', 2], ['0x7003', 3], ['0x7005', 5],
+        ['0x7101', 2], ['0x7102', 2],
+        ['0x7201', 2], ['0x7202', 2], ['0x7204', 2],
+        ['0x7303', 3], ['0x7304', 5], ['0x7305', 3],
+        ['0x7401', 3], ['0x7402', 8], ['0x7403', 8], ['0x7404', 8],
+        ['0x7501', 2], ['0x7502', 6], ['0x7503', 6], ['0x7504', 6],
+    ]);
+    const conservativeBounds = new Map([
+        ['0x7007', 25], ['0x7205', 35], ['0x7301', 20], ['0x7302', 25],
+        ['0x7306', 28], ['0x7307', 40], ['0x7308', 20],
+    ]);
+
+    let checks = 0;
+    for (const [splitName, runs] of [['calibration', fixture.calibration], ['heldOut', fixture.heldOut]]) {
+        for (const run of runs) {
+            const seed = Number.parseInt(run.seed, 16) >>> 0;
+            const m = api.cortex_emu_create();
+            try {
+                api.cortex_emu_configure(m, 2, 0x08000000, 131072, 0x20000000, 20480, 64000000);
+                assert.equal(api.cortex_emu_set_device(m, 4), 0);
+                api.cortex_emu_load_flash(m, 0, image.readUInt32LE(0));
+                api.cortex_emu_load_flash(m, 4, image.readUInt32LE(4));
+                api.cortex_emu_reset(m);
+                for (let i = 0; i < image.length; i++) api.cortex_emu_write8(m, 0x20000000 + i, image[i]);
+                api.cortex_emu_write32(m, 0x200034E0, seed);
+                api.cortex_emu_set_reg(m, 15, image.readUInt32LE(4) & ~1);
+                for (let b = 0; b < 2000000; b += 256) {
+                    for (let s = 0; s < 256; s++) api.cortex_emu_step(m);
+                    if (api.cortex_emu_read32(m, 0x20003004) >= 2) break;
+                    assert.equal(api.cortex_emu_get_fault_count(m), 0);
+                }
+                assert.equal(api.cortex_emu_read32(m, 0x20003000) >>> 0, 0xF103CAFE);
+                assert.equal(api.cortex_emu_read32(m, 0x20003004) >>> 0, 2);
+                assert.equal(api.cortex_emu_read32(m, 0x2000300C) >>> 0, 0);
+                const count = api.cortex_emu_read32(m, 0x20003008) >>> 0;
+                assert.equal(count, run.observations.length, `STM32F103 ${splitName} ${run.seed} count`);
+                for (let i = 0; i < count; i++) {
+                    const obs = run.observations[i];
+                    const emuId = '0x' + (api.cortex_emu_read32(m, 0x20003010 + i * 8) >>> 0).toString(16).toUpperCase();
+                    const emuVal = api.cortex_emu_read32(m, 0x20003014 + i * 8) >>> 0;
+                    assert.equal(emuId, obs.id);
+                    if (obs.id === '0x7602') {
+                        assert.equal(emuVal, obs.value, `STM32F103 ${splitName} ${run.seed} checksum`);
+                        checks++;
+                    } else if (tightBounds.has(obs.id)) {
+                        const tol = tightBounds.get(obs.id);
+                        const delta = Math.abs(emuVal - obs.value);
+                        assert.ok(delta <= tol, `STM32F103 ${splitName} ${run.seed} ${obs.id}: emu=${emuVal} hw=${obs.value} (|delta|=${delta} > ${tol})`);
+                        checks++;
+                    } else if (conservativeBounds.has(obs.id)) {
+                        const maxOver = conservativeBounds.get(obs.id);
+                        const delta = emuVal - obs.value;
+                        assert.ok(delta >= 0 && delta <= maxOver, `STM32F103 ${splitName} ${run.seed} ${obs.id}: emu=${emuVal} hw=${obs.value} (delta=${delta} outside [0, ${maxOver}])`);
+                        checks++;
+                    }
+                }
+            } finally {
+                api.cortex_emu_destroy(m);
+            }
+        }
+    }
+    console.log(`PASS STM32F103C8 DWT timing qualification: ${checks} assertions across 3 calibration + 3 held-out captures (204 raw observations)`);
+}
+
 async function replayFixture() {
     await replayFixtureFile('stm32c011-observations.json', 112);
     await replayFixtureFile('stm32c011-io-observations.json', 69);
@@ -454,6 +537,7 @@ async function replayFixture() {
     await replayMm32TimingQualification();
     await replayRp2350ArmTimingQualification();
     await replayRp2350RvTimingQualification();
+    await replayStm32f103TimingQualification();
     await replayF103Avalanche();
 }
 

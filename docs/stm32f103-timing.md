@@ -230,7 +230,13 @@ calibration scope.
 
 ## WCET interpretation
 
-The default F103 timing model is marked `partial-silicon-calibration`.
+The default F103 timing model is promoted to `silicon-calibrated` as of
+2026-12-25 via the 6-seed (3 calibration + 3 held-out, 204-observation)
+DWT_CYCCNT qualification fixture
+`tests/hardware/stm32f103c8-timing-qualification.json` covering 8 MHz
+(0-WS), 32 MHz (1-WS), and 64 MHz (2-WS) CPU, SRAM, Flash data read,
+APB1/APB2 (TIM1/TIM2/GPIOA), NVIC single/tail-chained/nested/masked
+interrupts, DMA1 32/16/8-bit contention, and seeded concurrent workloads.
 Static analysis uses a two-cycle floor for 32-bit Thumb instructions in
 SRAM and an 18-cycle entry plus a 12-cycle exit allowance for exceptions.
 It applies an 8-cycle MMIO penalty on top of the two-cycle word-access

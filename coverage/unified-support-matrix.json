@@ -140,7 +140,7 @@
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
       "siliconEvidence": "docs/stm32f103-timing.md",
-      "timingCalibration": "partial-silicon-calibration",
+      "timingCalibration": "silicon-calibrated-recorded",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
     {
