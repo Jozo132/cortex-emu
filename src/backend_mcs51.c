@@ -118,6 +118,7 @@ static void write_direct(mcs51_t *cpu, uint8_t address, uint8_t value) {
         case 0xf9:
         case 0xfa:
         case 0x96:
+        case 0x97:
         case 0xa3:
         case 0xaa:
         case 0xab:

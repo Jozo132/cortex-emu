@@ -577,18 +577,18 @@
       "peripheralInventory": {
         "total": 18,
         "verified": 0,
-        "implemented": 9,
-        "partial": 9,
+        "implemented": 10,
+        "partial": 8,
         "unimplemented": 0,
-        "ready": 9
+        "ready": 10
       },
       "alternateFunctionInventory": {
         "total": 57,
         "verified": 50,
-        "implemented": 1,
+        "implemented": 2,
         "partial": 0,
-        "unimplemented": 6,
-        "ready": 51
+        "unimplemented": 5,
+        "ready": 52
       },
       "offlineTests": {
         "native-c": {

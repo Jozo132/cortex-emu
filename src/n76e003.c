@@ -72,6 +72,7 @@ typedef struct {
     _Alignas(8) struct {
         uint8_t pwm_intc, pwm_events, clo_level, i2toc;
         uint32_t i2toc_count;
+        uint8_t cken;
     } ext;
 } n76e003_io_t;
 
@@ -95,6 +96,7 @@ static void reset_io(void *ptr) {
     n76e003_io_t *g = ptr;
     memset(&g->iap, 0, sizeof(g->iap));
     memset(&g->ext, 0, sizeof(g->ext));
+    g->ext.cken = 0x30;
     g->iap.command = 0x30;
     g->ckdiv = g->oscillator = g->clock_changed = 0;
     memset(g->latch, 0xff, sizeof(g->latch));
@@ -1384,14 +1386,24 @@ static emu_result_t io_access(void *ptr, uint32_t core, emu_access_t access, uin
     if (sfr == 0x86 || sfr == 0x8f) return wkt_access(g, sfr, access, value);
     if (sfr >= 0x95 && sfr <= 0x97) {
         if (access != EMU_WRITE) {
-            *value = sfr == 0x95 ? g->ckdiv : sfr == 0x96 ? 0x30 | g->oscillator : 0x30;
-        } else if (sfr == 0x97 || (sfr == 0x96 && (*value & 2))) {
-            return EMU_UNSUPPORTED; // External clock and oscillator enable changes.
+            *value = sfr == 0x95 ? g->ckdiv : sfr == 0x96 ? 0x30 | g->oscillator : g->ext.cken;
+        } else if (sfr == 0x97) {
+            uint8_t next = (uint8_t)*value & 0xf1u;
+            if ((g->ext.cken ^ next) & 0xf0u) g->clock_changed = 1;
+            g->ext.cken = next;
+        } else if (sfr == 0x96) {
+            uint8_t next = (uint8_t)*value & 6u;
+            if ((next & 2u) && !(g->ext.cken & 0xc0u)) {
+                g->ext.cken |= 1u;
+            } else if (next & 2u) {
+                g->ext.cken |= 1u; // Unstabilized external clock sets CKSWTF while recording OSC=2.
+            }
+            if (g->oscillator != next) g->clock_changed = 1;
+            g->oscillator = next;
         } else {
-            uint8_t *reg = sfr == 0x95 ? &g->ckdiv : &g->oscillator;
-            uint8_t next = (uint8_t)*value & (sfr == 0x95 ? 0xff : 4);
-            if (*reg != next) g->clock_changed = 1;
-            *reg = next;
+            uint8_t next = (uint8_t)*value;
+            if (g->ckdiv != next) g->clock_changed = 1;
+            g->ckdiv = next;
         }
         return EMU_OK;
     }

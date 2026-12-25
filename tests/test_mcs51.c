@@ -797,6 +797,26 @@ static void power_modes_idle_and_pd(void) {
     emu_machine_destroy(m);
 }
 
+static void external_clock_cken_and_ckswt(void) {
+    // TA-protected CKEN.EXTEN enable and CKSWT external clock request sets CKSWTF and clock_changed.
+    const uint8_t image[64] = {
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x97, 0xf0, // CKEN = 0xF0
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x96, 0x02, // CKSWT = 0x02 (EXTCLK)
+        0x85, 0x97, 0x30, 0x85, 0x96, 0x31,                   // save CKEN, CKSWT
+        0x75, 0xc7, 0xaa, 0x75, 0xc7, 0x55, 0x75, 0x96, 0x00, // back to HIRC
+        0x80, 0xfe,
+    };
+    emu_machine_t *m = emu_n76e003_create(image, sizeof(image), 16000000);
+    assert(m);
+    for (unsigned i = 0; i < 16; ++i) step(m);
+    uint64_t cken = 0, ckswt = 0, changed = 0;
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + 0x30, 1, &cken) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + 0x31, 1, &ckswt) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_READ, EMU_N76E003_DATA_BASE + EMU_N76E003_CLOCK_CHANGED_OFFSET, 1, &changed) == EMU_OK);
+    assert(cken == 0xf1 && ckswt == 0x32 && changed == 1);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
     core_and_bus();
     gpio_latch_and_unmodeled_peripheral();
@@ -831,6 +851,7 @@ int main(void) {
     i2c_timeout_and_slave_mode();
     uart0_mode0_and_iap_reads();
     power_modes_idle_and_pd();
+    external_clock_cken_and_ckswt();
     decode_opcode_map();
     return 0;
 }

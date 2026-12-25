@@ -1,80 +1,47 @@
 # Cortex-emu
 
-Cortex-emu runs compiled ARM Cortex-M, RISC-V, Xtensa, and MCS-51 firmware on a development machine or in a browser. Use it to test a firmware patch before flashing a board. Load the baseline and candidate images into separate emulator instances, apply the same inputs, and compare the results your application cares about.
+Cortex-emu is a portable C99 microcontroller emulator (native C library + WebAssembly build for Node.js and browsers) supporting **ARM Cortex-M**, **RISC-V (RV32)**, **Xtensa**, and **MCS-51 (1T 8051)** firmware. Load baseline and candidate binaries into separate instances with identical inputs to catch functional and timing regressions before flashing hardware.
 
-The emulator is a portable C99 library with a native C API and a WebAssembly build for Node.js and the browser. Device profiles supply the memory map and peripheral behavior. The companion [Cortex-probe](https://github.com/Jozo132/cortex-probe) project measures real MCUs and supplies hardware fixtures for checking those models.
-
-The N76E003AT20 profile supports 8051 execution, on-chip memory, GPIO, and Timer 0–3. It also models pin interrupts, input capture, six PWM channels, software and triggered ADC conversions, SPI, I²C master, asynchronous UART0/UART1, run-mode wake-up and watchdog timers, sampled brown-out detection, internal clock switching and APROM programming. The WCET tool accepts APROM binaries through `--mcu n76e003` and uses annotated tasks for conditional response-time analysis. The peripheral record lists the modes compared with silicon and their observed timing differences. [N76E003AT20 peripheral evidence](coverage/n76e003-peripheral-evidence.md)
-
-The N76E003AT20 AF inventory counts each peripheral signal and physical TSSOP-20 pad once. Remapped pins count individually. The capture entries follow the CAPCON3/CAPCON4 selection tables, where IC0 selects P1.2. The pin-description table also mentions IC0 on P1.3, which has no capture mux selection. AF status describes the emulator route. Debug transport evidence is recorded separately in Cortex-probe. [AF inventory](coverage/n76e003-matrix.json) · [Nuvoton datasheet, rev. 1.10](https://www.nuvoton.com.cn/export/resource-files/DS_N76E003_EN_Rev1.10.pdf)
+The companion [Cortex-probe](https://github.com/Jozo132/cortex-probe) project measures physical MCUs and supplies recorded silicon fixtures for calibrating and validating these models.
 
 ## What can it catch?
 
-Consider a firmware change that copies 256 bytes using DMA and must finish within 1,000 cycles. In an STM32F103 test, the emulator predicted that the byte-wide implementation would miss the deadline and the word-wide implementation would meet it. Both predictions were recorded before either firmware image ran on the board.
+In an STM32F103 DMA test (256-byte copy against a 1,000-cycle deadline, SRAM at 8 MHz), Cortex-emu predicted the deadline miss before either image ran on hardware:
 
 | Firmware | Predicted cycles | Measured cycles | Deadline |
 | --- | ---: | ---: | --- |
 | Baseline: 256 byte transfers | 1,610 | 1,635 | Missed |
 | Candidate: 64 word transfers | 410 | 419 | Met |
 
-Both versions copied the data correctly. A test that checked only the destination buffer would have missed the regression. These were synthetic firmware examples running from SRAM at 8 MHz. [Experiment, firmware conditions, and silicon results](https://github.com/Jozo132/cortex-probe/blob/5bafeba01ce921b9203fbfad412b80c0afea1d0e/docs/profile-a-downstream-prediction-20261205.md)
+[Experiment and silicon results](https://github.com/Jozo132/cortex-probe/blob/master/docs/profile-a-downstream-prediction-20261205.md)
 
-## Quick start: replay a hardware fixture
+## Architectures, features, and limitations
 
-From the repository root, with Node.js, npm, LLVM Clang, and `wasm-ld` installed:
+| Architecture | Cores / targets | Key features | Known limitations |
+| --- | --- | --- | --- |
+| **ARM Cortex-M** | M0, M0+, M3, M4, M7, M33, M55, M85 (STM32C0/F1/F4/G4/H7/WB/N6, MM32F0010, RP2350A, Air105, RA8M1) | Thumb/Thumb-2 execution, NVIC, SysTick, runtime family/device profiles, optional single-precision FPU (`configureFpu`), hybrid WCET/RTA | M7 cache, TCM, double-precision FPU and M7-specific timing are unmodeled; peripheral depth varies by target (see matrix below). |
+| **RISC-V (RV32)** | QingKe V2A/V4F (CH32V003, CH32V307), RV32IMC (ESP32-C3), Hazard3 (RP2350) | RV32I/M/C + vendor extensions, PFIC/PLIC interrupts, DMA/timers/serial peripherals, WCET/RTA | Compressed and concurrent CH32V003 timing remain partially calibrated; CH32V307/ESP32-C3/Hazard3 timing is datasheet-estimated. |
+| **MCS-51 (1T)** | Nuvoton N76E003AT20 (255 opcodes) | Timers 0–3, input capture, 6-ch PWM + `PWMINTC`/brake, ADC + PWM/pin triggers, SPI, I²C master/slave/`I2TOC`, UART0/1 (incl. Mode 0), WKT/WDT, BOD, `CLO`/`CKEN`, IAP, Idle/PD wake, WCET/RTA | Analog voltage accuracy, bandgap settling, VDD ramps, and PVT corners are unqualified; WCET/RTA bounds assume fixed clock and annotated tasks. [N76E003 evidence](coverage/n76e003-peripheral-evidence.md) |
+| **Xtensa** | LX106 (ESP8266EX), LX6 (ESP32) | Core instruction groups, timers, serial/peripheral subsets, static CFG/WCET | Partial peripheral models and datasheet-estimated timing. |
+
+For detailed instruction auditing, runtime profiles, and WCET/RTA analysis options, see the [instruction inventory](coverage/instructions.json), [public C API](include/cortex_emu.h), [JavaScript wrapper](wasm/cortex_emu.js), and [WCET analyzer](scripts/wcet.cjs).
+
+## Quick start
+
+Build WASM and replay the recorded STM32C011 silicon fixtures (Node.js 22+, Clang, `wasm-ld`):
 
 ```sh
 npm run build
 npm run test:hardware
 ```
 
-The build produces `wasm/dist/cortex_emu.wasm`. The replay runs four recorded STM32C011 SRAM probe images and compares **261 observations** with results captured on silicon. It also checks **16 timing assertions** against measured tolerances (including buffered APB writes). The fixtures include the probe images, so replay needs neither a connected board nor an Arm cross-compiler. [Hardware fixtures & HIL calibration guide](tests/hardware/README.md) · [Replay runner](scripts/test_hardware.js)
-
-For a native build, use CMake and a C compiler:
+Build and test the native C library (CMake + C99 compiler):
 
 ```sh
 cmake -S . -B build
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
-
-Link the `cortex_emu` static library and include [`cortex_emu.h`](include/cortex_emu.h) to embed it in a native test runner or application.
-
-## Running your own firmware
-
-Choose the CPU core and device profile explicitly. The core controls instruction execution. The device profile determines what firmware sees when it accesses clocks, GPIO, timers, DMA, and other peripherals. Choose flash and SRAM sizes, addresses, and clock settings that match your target.
-
-This Node.js example loads a raw STM32F103C8 firmware image linked at `0x08000000`, resets the machine, and runs it with a cycle budget:
-
-```js
-import { readFile } from 'node:fs/promises'
-import CortexEmu from './wasm/cortex_emu.js'
-
-const firmware = await readFile('./firmware.bin')
-const emu = await new CortexEmu('./wasm/dist/cortex_emu.wasm').initialize()
-const target = emu.create()
-
-try {
-    emu.configure(target, CortexEmu.CORE_M3,
-        0x08000000, 64 * 1024,  // Flash base and size
-        0x20000000, 20 * 1024,  // SRAM base and size
-        8_000_000)              // Initial clock in Hz
-
-    if (emu.setDevice(target, CortexEmu.DEVICE_STM32F103) !== 0 ||
-        emu.loadDeviceProfile(target) !== 0) {
-        throw new Error('Could not configure the STM32F103 profile')
-    }
-
-    emu.loadFirmware(target, firmware)
-    emu.reset(target)
-    emu.run(target, 100_000)
-    console.log(`PC = 0x${emu.getReg(target, 15).toString(16)}`)
-} finally {
-    emu.destroy(target)
-}
-```
-
-For a regression test, give the firmware an observable result: a completion word in SRAM, a transmitted byte, or a GPIO transition. Define the expected value and a completion budget before running either image. Cortex-probe includes a [baseline-versus-candidate ELF walkthrough](https://github.com/Jozo132/cortex-probe/blob/5bafeba01ce921b9203fbfad412b80c0afea1d0e/docs/characterization.md#offline-baseline-versus-candidate-elf) with a standalone CLI and CI exit codes.
 
 ## Device and calibration coverage
 
@@ -100,7 +67,7 @@ Fractions count applicable inventory entries marked `implemented` or `verified`.
 | [Air105 (MH1903S)](coverage/mcu-matrix.json) | cortex-m | M4 | 5/7 | 4/31 | 0/22 | 27 | [Device cases](coverage/offline-test-report.md#air105-native-c) | — | — | datasheet-estimated |
 | [STM32N657X0](coverage/mcu-matrix.json) | cortex-m | M55 | 4/8 | 8/28 | 0/10 | 20 | [Device cases](coverage/offline-test-report.md#stm32n657x0-native-c) | — | — | datasheet-estimated |
 | [Renesas RA8M1 (R7FA8M1AF)](coverage/mcu-matrix.json) | cortex-m | M85 | 4/9 | 4/29 | 0/11 | 25 | [Device cases](coverage/offline-test-report.md#ra8m1-native-c) | — | — | datasheet-estimated |
-| [N76E003AT20](coverage/n76e003-matrix.json) | mcs51 | 8051 (1T) | [255 opcode encodings](coverage/n76e003-matrix.json) | 9/18 · 9 partial | 51/57 | 9 | [Device cases](coverage/offline-test-report.md#n76e003-native-c) | [Device cases](coverage/offline-test-report.md#n76e003-wasm) | [Recorded cases](coverage/n76e003-peripheral-evidence.md) | partial-silicon-calibration |
+| [N76E003AT20](coverage/n76e003-matrix.json) | mcs51 | 8051 (1T) | [255 opcode encodings](coverage/n76e003-matrix.json) | 10/18 · 8 partial | 52/57 | 8 | [Device cases](coverage/offline-test-report.md#n76e003-native-c) | [Device cases](coverage/offline-test-report.md#n76e003-wasm) | [Recorded cases](coverage/n76e003-peripheral-evidence.md) | partial-silicon-calibration |
 | [RP2350 (Hazard3)](coverage/riscv-instructions.json) | riscv32 | Hazard3 | [18 configured extensions](coverage/riscv-instructions.json) | — | — | — | [Core cases](coverage/offline-test-report.md#rp2350-rv-native-c) | [Device cases](coverage/offline-test-report.md#rp2350-rv-wasm) | — | datasheet-estimated |
 | [WCH CH32V003](coverage/ch32v003-matrix.json) | riscv32 | QingKe V2A | [5 configured extensions](coverage/riscv-instructions.json) | 21/21 | 44/97 | 0 | [Device cases](coverage/offline-test-report.md#ch32v003-native-c) | [Device cases](coverage/offline-test-report.md#ch32v003-wasm) | [Partial comparison](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) | partial-silicon-calibration |
 | [WCH CH32V307VCT6](coverage/ch32v307-matrix.json) | riscv32 | QingKe V4F | [9 configured extensions](coverage/riscv-instructions.json) | 15/25 | — | 10 | [Device cases](coverage/offline-test-report.md#ch32v307vct6-native-c) | [Device cases](coverage/offline-test-report.md#ch32v307vct6-wasm) | — | datasheet-estimated |
@@ -114,98 +81,28 @@ Regenerate with `node scripts/unified-matrix.cjs --generate`.
 
 <!-- unified-support:end -->
 
-Cortex-emu has Cortex-M0, M0+, M3, M4, M7 and M33 core selectors, plus an experimental RP2350A execution path. Support depends on the selected device and the operations the firmware uses. M7 execution is partial; cache, TCM, optional double-precision FPU and M7-specific timing are not modeled.
-
-CPU instruction and architecture coverage is incomplete. The [machine-readable inventory](coverage/instructions.json) records the first audited encoding variants and separates implementation, conformance, differential and silicon evidence. Run `node scripts/cpu-coverage.cjs` to generate its tables. No architecture-wide percentage is available until the specification inventory is complete. The current M33 selector retains a legacy DSP-enabled default; optional feature configuration and discovery are not complete.
-
-Generic M4, M7 and M33 instances can opt into the experimental single-precision FPU with `cortex_emu_configure_fpu` or the JavaScript wrapper's `configureFpu`, after configuration and before reset. STM32F401 M4 retains its enabled capability by default. Firmware must still grant access through CPACR. Single-precision add, subtract, multiply, divide, square root, fused and non-fused multiply-add variants, integer conversions, and 16/32-bit fixed-point conversions use deterministic software arithmetic and cumulative exception flags. Arithmetic and integer conversions support FPSCR rounding; fixed-point conversions use their instruction-defined rounding modes. Comparisons, default NaN and flush-to-zero are also modeled. This remains partial FPU support: many operations, exception handling and complete context stacking are not implemented. Native compilers and runtimes must support thread-local storage.
-
-With that FPU enabled, immediate `VLDR` and `VSTR`, core-register pair `VMOV`, and writeback `VLDMIA`/`VSTMDB` (including stack aliases) also transfer D0-D15 as pairs of single-precision registers. These register transfers do not enable double-precision arithmetic; other multiple-transfer forms and fault behavior remain incomplete.
-
-Hosts can enable `cortex_emu_configure_unimplemented_stop` (JavaScript: `configureUnimplementedStop`) after selecting a core and device. Unclassified Thumb-32 execution then halts outside the guest, with `getExecutionStop` and `getExecutionStopAddress` identifying the stop. This category includes both unimplemented and undecoded instructions; it does not assert that every encoding is architecturally valid. Reset after a stop, since instruction state may have changed before the fallback. The RP2350 multicore profile does not support this option. Without it, the legacy HardFault fallback remains. Recognized FPU operations with disabled or denied coprocessor access report `CORTEX_EMU_FAULT_NO_COPROCESSOR` as a guest fault.
-
-For an offline target inventory, `node scripts/wicro-targets.cjs` reads Wicro board manifests from a neighboring `wicro` checkout and, when available, the parent project's pinned `tools/mcu_data_generated/data` catalog. Set `WICRO_DIR` or `MCU_CATALOGUE` to override those locations. Core identities missing from the catalog remain unknown. With Wicro's cached LLVM WASM toolchain and a built emulator WASM module, `node scripts/wicro-targets.cjs --build` compiles one freestanding arithmetic workload for each distinct known core and executes it on the corresponding generic emulator core when supported. Set `WICRO_LLVM` to override the cached compiler path. Results are shared by core, not individual device builds; they do not exercise board SDKs, peripheral profiles, optional-feature combinations, silicon or timing. Unavailable cores and failed builds are reported separately.
-
 ### Recorded Cortex-M calibration
 
-| Target | What is exercised | Calibration limits |
+| Target | Calibrated scope | Open limits |
 | --- | --- | --- |
-| **STM32C011** | Exact silicon observations for CPU operations, exceptions, GPIO, timers, ADC, USART, CRC, EXTI, and DMA. Timing fixtures cover selected SRAM instruction windows, APB reads, buffered APB writes, timer scaling, and SysTick. | Timing tolerances apply to the measured configurations. Flash fetch timing and general bus contention remain open. |
-| **STM32F103C8** | GPIO and EXTI, timer output and input capture, selected USART and SPI routes, ADC scan, and DMA. Profile A2 adds seeded CPU, TIM1/TIM2 register, SRAM, and DMA agreement. Profile A has **37 of 43 defined routes** with matching silicon observations. | Sustained aligned TIM1/TIM2 word access from SRAM is partially calibrated. SRAM DMA timing was previously calibrated at 8 MHz. Mixed contention, peripheral DMA timing, and analog accuracy remain open. [STM32F103 timing evidence](docs/stm32f103-timing.md) |
-| **STM32F401** | An experimental profile covers selected startup and clock registers, GPIO, TIM2 update interrupts, USART2 TX, CRC, and a DMA2 SRAM-copy subset. Selected CRC behavior was measured on STM32F401RC. | Coverage is register- and mode-specific. USB enumeration, general timer capture/compare, and peripheral DMA requests remain outside the modeled subset. |
-| **MM32F0010** | A Cortex-M0 profile with its own memory geometry, clock selection, GPIO, timer and UART mappings, interrupt routing, and native/WASM regression tests. | Selected CPU, IRQ, SysTick, GPIO, ADC and timer behaviors match [archived SRAM probe results](https://github.com/Jozo132/cortex-probe/blob/2086704/docs/mm32-sweep.md). The inventory also records pin-level timer capture and break, EXTI, and scratch-page flash program and erase agreement. Scratch-page program and erase timing, word loads and two instruction fetch patterns are calibrated at 8, 24 and 48 MHz. Absolute timing and untested flash modes and alternate functions remain open. |
-| **RP2350A** | The Cortex-probe firmware exercises dual-core startup, virtual USB enumeration, PIO/DMA capture, streaming, and modeled watchdog recovery. | The Cortex-M33 path supports the exercised firmware subset. Full power-on boot, TrustZone transitions, arbitrary partial resets, and silicon timing remain open. |
-| **Generic / legacy** | A starting point for custom devices and compatibility with existing users of the original peripheral map. | Select an explicit device profile when a test depends on vendor-specific behavior. |
+| **STM32C011** | CPU, exceptions, GPIO, timers, ADC, USART, CRC, EXTI, DMA; 261 silicon observations + 16 SRAM/APB timing assertions. | Flash fetch timing and general bus contention. [Fixtures](tests/hardware/README.md) |
+| **STM32F103C8** | GPIO/EXTI, TIM1/TIM2 PWM & capture, USART/SPI, ADC scan, DMA; 37/43 Profile A routes matched on silicon. | Mixed contention, peripheral DMA timing, analog accuracy. [Timing](docs/stm32f103-timing.md) |
+| **STM32F401** | Startup/clock registers, GPIO, TIM2, USART2 TX, CRC, DMA2 SRAM copy. | Register/mode-specific subset; USB and peripheral DMA unmodeled. [Timing](docs/stm32f401-timing.md) |
+| **MM32F0010** | CPU/IRQ, SysTick, GPIO, timers, capture/break, EXTI, ADC, scratch-page flash program/erase at 8/24/48 MHz. | Untested flash modes, alternate functions, absolute timing. [Sweep](https://github.com/Jozo132/cortex-probe/blob/master/docs/mm32-sweep.md) |
+| **RP2350A** | Dual-core startup, virtual USB, PIO/DMA capture/streaming, watchdog recovery for Cortex-probe firmware. | Full boot, TrustZone, partial resets, silicon timing. |
 
-The **43-route count** refers to routes wired on one STM32F103 bench. The **261 observations** refer to a separate STM32C011 fixture set. For either device, use the underlying cases to decide whether your firmware’s particular mode, interrupt path, or deadline has been measured. [STM32F103 route matrix](https://github.com/Jozo132/cortex-probe/blob/5bafeba01ce921b9203fbfad412b80c0afea1d0e/host/targets/profile-a-gpio-af-matrix.json) · [STM32C011 fixtures](tests/hardware/)
+## Development and validation
 
-## Runtime family and device profiles
-
-A **family profile** defines peripheral address ranges and their default handlers. A **device profile** inherits those handlers and can add an instance, replace it, disable it, or override an individual operation. This lets two related devices share a timer implementation while differing in one register operation or IRQ route.
-
-JavaScript hosts install these profiles with `loadRuntimeProfile(handle, family, device)` on a configured Generic machine. Native hosts use `cortex_emu_load_profile`. Each emulator instance has its own peripheral state. Board wiring and external stimuli belong to the test fixture.
-
-**Behavior expressible through the runtime callbacks can change without rebuilding WASM.** The current interface supports register reads and writes, reset, clock advancement, and explicit IRQ routing. New CPU instructions or internal DMA connections require emulator support. On STM32F103, ADC1 has a registered runtime handler; several other peripheral ranges still use the built-in compatibility implementation. [Public C API](include/cortex_emu.h) · [JavaScript profile API](wasm/cortex_emu.js)
-
-## Developing and validating changes
-
-| Task | Entry point |
+| Task | Command / link |
 | --- | --- |
-| Embed the emulator in C or C++ | [Public header](include/cortex_emu.h) |
-| Use it from Node.js or a browser | [JavaScript wrapper](wasm/cortex_emu.js) |
-| Inspect CPU and peripheral implementations | [Emulator source](src/) |
-| Run native and WASM regression checks | `npm run test:native` |
-| Build WASM and run the JavaScript regression suite | `npm test` |
-| Compare packed DSP and selected floating-point operations with QEMU | `npm run test:differential` (requires QEMU system Arm and Wicro cached LLVM WASM) |
-| Compile and execute DSP and hardware-FPU workloads | `npm run test:wicro-extensions` (requires Wicro cached LLVM WASM and GNU Arm objdump) |
-| Replay collected STM32C011 silicon observations | `npm run test:hardware` after `npm run build` |
-| Collect physical evidence or compare two firmware images | [Cortex-probe](https://github.com/Jozo132/cortex-probe) |
-
-The differential reference images and hard-float workload are built with Wicro's LLVM WASM toolchain. With an existing emulator WASM module, use `npm run test:differential:skip-build` and `npm run test:wicro-extensions:skip-build` to avoid rebuilding it. Wicro's currently cached LLVM does not include the WebAssembly code-generation backend needed to build the emulator module itself.
-
-For a peripheral change, keep device-specific behavior in the appropriate profile and retain a regression for existing callers. For a calibration change, preserve the physical measurements and validate the model on separate cases. Native/WASM agreement checks that the two builds behave consistently. Silicon replay checks whether that behavior matches the measured device.
-
-## Local Git checks
-
-With Node 22 and clang-format 21.1.7 installed, run `node scripts/git-checks.cjs install`
-once in each clone, including a clone used as a submodule. Set `CLANG_FORMAT` before
-setup if that formatter is not on the normal Git client's `PATH`; use an executable
-path that works from any directory. Setup keeps and chains existing `commit-msg`
-and `pre-push` hooks in the active hooks directory. Rerun setup after moving the
-clone or changing the Node or formatter installation.
-
-An ordinary push lists outgoing commit SHAs and scans each message and added text.
-It then runs `node scripts/ci.cjs` in a clean checkout of each outgoing tip. New
-refs use advertised remote refs to distinguish published history. Formatting
-violations are warnings in local CI; formatter failures and other checks still
-block a push. Run `npm run format:check` for a strict formatting check. GitHub
-branch protection and checks are configured separately from local hooks.
+| Build WASM & run full JS/WASM test suite | `npm test` (or `npm run test:skip-build`) |
+| Run native C + offline regression suite | `npm run test:native` |
+| Run WCET / RTA suite | `npm run test:wcet` |
+| Regenerate & check support matrices | `npm run matrix:generate && npm run test:matrix` |
+| Strict formatting check (requires `clang-format` 21.1.7) | `npm run format:check` |
+| Install local Git hooks | `node scripts/git-checks.cjs install` |
+| Hardware fixtures & companion bench | [Hardware fixtures](tests/hardware/README.md) · [Cortex-probe](https://github.com/Jozo132/cortex-probe) |
 
 ## License
 
-MIT. The included Berkeley SoftFloat sources have a separate [license](third_party/softfloat/COPYING.txt), which also applies to binary distributions.
-
-### WCH firmware tests
-
-Use Clang and LLD with Xwchc support (tested with LLVM 22.1.8).
-Set `WCH_LLVM_BIN` to their binary directory or put the pair in
-`build/llvm22/bin`. Otherwise the suites search PATH. Run
-`node --test tests/ch32v003.test.cjs tests/ch32v307.test.cjs` and check
-that both suites run without skips. These tests compile firmware for the
-emulator. They do not measure silicon timing.
-
-### Annotated RISC-V and Xtensa response times
-
-Pass `tasks` in the WCET model for a fixed-priority task set. For example,
-`{"tasks":[{"id":"sample","core":0,"entryPc":8,"priority":0,"periodCycles":1000}]}`
-binds a task to the analyzed routine at address 8 on CPU 0. Use a numeric
-entry address. Add `exception` to distinguish contexts sharing an address.
-Smaller priorities run first. Supply minimum interarrival times, all
-interfering tasks, and any `blockingCycles`, `jitterCycles` or
-`deadlineCycles` in CPU cycles. A missing deadline defaults to the period.
-
-Analysis uses the hybrid WCET for each matching routine. Missing or
-ambiguous routines, execution faults and invalid annotations leave bounds
-unresolved. Each core has its own queue. Results are conditional on the
-supplied workload, priority order and timing model, including cross-core
-contention. There is no automatic RTOS task discovery or migration analysis.
+MIT. Included Berkeley SoftFloat sources carry their own [license](third_party/softfloat/COPYING.txt).
