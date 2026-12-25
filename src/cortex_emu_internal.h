@@ -845,6 +845,7 @@ void emu_adc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 uint32_t emu_flash_read(cortex_emu_t *emu, uint32_t addr);
 void emu_flash_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_flash_reset(cortex_emu_t *emu);
+void emu_f103_program16(cortex_emu_t *emu, uint32_t offset, uint16_t value);
 void emu_mm32_flash_program16(cortex_emu_t *emu, uint32_t offset, uint16_t value);
 void emu_flash_program32(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_flash_tick(cortex_emu_t *emu, uint32_t cycles);

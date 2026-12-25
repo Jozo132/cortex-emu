@@ -800,8 +800,8 @@
           "irqs": [
             4
           ],
-          "status": "partial",
-          "notes": "ACR wait states, sequential prefetch and aligned/unaligned forward refills checked on silicon; erase/program open"
+          "status": "implemented",
+          "notes": "Main array unlock, halfword programming, page and mass erase, BSY/EOP, error and CPU stalls. DS5319 maximum durations, no silicon busy traces or option-byte model. Existing ACR fetch captures retained."
         },
         {
           "id": "CRC",

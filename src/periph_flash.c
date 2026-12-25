@@ -24,6 +24,7 @@ void emu_flash_reset(cortex_emu_t *emu) {
                      : emu->device_type == CORTEX_EMU_DEVICE_MM32F0010 ? 0x38u
                                                                        : 0u;
     emu->flash_cr = emu->device_type == CORTEX_EMU_DEVICE_MM32F0010 ? MM32_FLASH_LOCK : FLASH_LOCK | FLASH_OPTLOCK;
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) emu->flash_cr = 0x80u;
     emu->flash_sr = 0u;
     emu->flash_key_stage = 0u;
     emu->flash_optkey_stage = 0u;
@@ -46,10 +47,87 @@ static void mm32_finish_erase(cortex_emu_t *emu) {
     emu->flash_sr = (emu->flash_sr & ~1u) | MM32_FLASH_EOP;
 }
 
+enum { F1_PROGRAM = 1, F1_PAGE = 2, F1_MASS = 4, F1_PAGE_SIZE = 1024 };
+
+static void f103_status(cortex_emu_t *emu, uint32_t flag) {
+    emu->flash_sr |= flag;
+    if (emu->flash_cr & (flag == 0x20u ? 0x1000u : 0x400u)) emu_set_pending_exception(emu, 20u);
+}
+
+static void f103_start(cortex_emu_t *emu, unsigned operation) {
+    /* DS5319 maximum durations in us, not measured latencies. */
+    unsigned us = operation == F1_PROGRAM ? 70u : 40000u;
+    uint32_t hz = emu->clock_hclk_hz ? emu->clock_hclk_hz : 8000000u;
+    emu->flash_busy_cycles = (uint32_t)(((uint64_t)hz * us + 999999u) / 1000000u);
+    emu->flash_pending = operation;
+    emu->flash_sr |= 1u;
+}
+
+void emu_f103_program16(cortex_emu_t *emu, uint32_t offset, uint16_t value) {
+    if (emu->flash_busy_cycles || (emu->flash_cr & 0x87u) != F1_PROGRAM) return;
+    if ((offset & 1u) || offset + 2u > emu->flash_size ||
+        (value && mem_load16(emu->mem, CORTEX_EMU_FLASH_OFFSET + offset) != 0xffffu)) {
+        f103_status(emu, 4u);
+        return;
+    }
+    emu->flash_pending_address = emu->flash_base + offset;
+    emu->flash_pending_value = value;
+    f103_start(emu, F1_PROGRAM);
+}
+
+static void f103_control(cortex_emu_t *emu, emu_reg_offset_t reg, uint32_t value) {
+    if (emu->flash_busy_cycles) return;
+    if (reg == 0x0c) {
+        emu->flash_sr &= ~(value & 0x34u);
+        return;
+    }
+    if (emu->flash_cr & 0x80u) {
+        if (reg != 0x04 || emu->flash_key_stage == 2u) return;
+        if (!emu->flash_key_stage && value == 0x45670123u)
+            emu->flash_key_stage = 1;
+        else if (emu->flash_key_stage && value == 0xcdef89abu) {
+            emu->flash_key_stage = 0;
+            emu->flash_cr &= ~0x80u;
+        } else {
+            emu->flash_key_stage = 2;
+            if (emu->in_cpu_exec) {
+                emu->pending_bus_fault = 1;
+                emu->pending_bus_fault_addr = 0x40022004u;
+            }
+        }
+        return;
+    }
+    if (reg == 0x14) emu->flash_pending_address = value;
+    if (reg != 0x10) return;
+    emu->flash_cr = value & 0x1487u;
+    if ((value & 0xc0u) != 0x40u) return;
+    unsigned op = value & 7u;
+    uint32_t page = (emu->flash_pending_address - emu->flash_base) & ~(F1_PAGE_SIZE - 1u);
+    if (op == F1_MASS || (op == F1_PAGE && emu->flash_size >= F1_PAGE_SIZE && page <= emu->flash_size - F1_PAGE_SIZE))
+        f103_start(emu, op);
+    else
+        f103_status(emu, 4u);
+}
+
 void emu_flash_tick(cortex_emu_t *emu, uint32_t cycles) {
     if (!emu->flash_busy_cycles) return;
     if (cycles >= emu->flash_busy_cycles) {
         emu->flash_busy_cycles = 0u;
+        if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+            uint32_t offset = emu->flash_pending_address - emu->flash_base;
+            uint8_t *flash = emu->mem + CORTEX_EMU_FLASH_OFFSET;
+            if (emu->flash_pending == F1_PROGRAM)
+                mem_store16(flash, offset, emu->flash_pending_value);
+            else if (emu->flash_pending == F1_PAGE)
+                memset(flash + (offset & ~(F1_PAGE_SIZE - 1u)), 0xff, F1_PAGE_SIZE);
+            else if (emu->flash_pending == F1_MASS)
+                memset(flash, 0xff, emu->flash_size);
+            emu->flash_pending = 0;
+            emu->flash_sr &= ~1u;
+            emu->flash_fetch_last_word = UINT32_MAX;
+            f103_status(emu, 0x20u);
+            return;
+        }
         if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
             mm32_finish_erase(emu);
             return;
@@ -197,7 +275,7 @@ uint32_t emu_flash_read(cortex_emu_t *emu, uint32_t addr) {
             default: return 0xFFFFFFFFu;
         }
     }
-    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010 || emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
         switch (addr & 0x3ffu) {
             case 0x00: return emu->flash_acr;
             case 0x0c: return emu->flash_sr;
@@ -222,6 +300,10 @@ uint32_t emu_flash_read(cortex_emu_t *emu, uint32_t addr) {
 }
 
 void emu_flash_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (addr & 0x3ffu)) {
+        f103_control(emu, addr & 0x3ffu, val);
+        return;
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         mm32_flash_write(emu, addr & 0x3ffu, val);
         return;

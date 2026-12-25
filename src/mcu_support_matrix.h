@@ -168,7 +168,7 @@ static const cortex_emu_periph_cap_t cortex_emu_stm32f103c8_peripherals[] = {
     {"USART1", 0x40013800u, 0x0400u, CORTEX_EMU_SUPPORT_VERIFIED},
     {"DMA1", 0x40020000u, 0x0400u, CORTEX_EMU_SUPPORT_VERIFIED},
     {"RCC", 0x40021000u, 0x0400u, CORTEX_EMU_SUPPORT_VERIFIED},
-    {"FLASH", 0x40022000u, 0x0400u, CORTEX_EMU_SUPPORT_PARTIAL},
+    {"FLASH", 0x40022000u, 0x0400u, CORTEX_EMU_SUPPORT_IMPLEMENTED},
     {"CRC", 0x40023000u, 0x0400u, CORTEX_EMU_SUPPORT_IMPLEMENTED},
 };
 
@@ -735,7 +735,7 @@ static const cortex_emu_mcu_support_t cortex_emu_mcu_matrix[] = {
         6u,
         cortex_emu_stm32f103c8_peripherals,
         30u,
-        20u,
+        21u,
         cortex_emu_stm32f103c8_afs,
         24u,
         20u,
