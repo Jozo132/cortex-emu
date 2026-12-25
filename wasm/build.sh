@@ -80,6 +80,7 @@ SOURCES=(
     "$REPO_DIR/src/periph_dma.c"
     "$REPO_DIR/src/periph_uart.c"
     "$REPO_DIR/src/periph_spi_i2c.c"
+    "$REPO_DIR/src/periph_can.c"
     "$REPO_DIR/src/periph_misc.c"
     "$REPO_DIR"/third_party/softfloat/source/*.c
     "$SCRIPT_DIR/wasm_glue.c"

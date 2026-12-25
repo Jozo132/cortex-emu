@@ -126,6 +126,7 @@ int cortex_emu_load_device_profile(cortex_emu_t *emu) {
         F1_COMPAT(0x40004400u),
         F1_COMPAT(0x40004800u),
         F1_COMPAT(0x40005400u),
+        F1_COMPAT(0x40006400u),
         F1_COMPAT(0x40007000u),
         F1_COMPAT(0x40010000u),
         F1_COMPAT(0x40010400u),
@@ -1008,6 +1009,7 @@ void cortex_emu_reset(cortex_emu_t *emu) {
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32WB55) emu->rcc_cr = 0x00000061u;
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32G431) emu->rcc_cr = 0x00000500u;
     emu_timer_reset(emu);
+    emu_can_reset(emu);
     emu_uart_reset(emu);
     emu_spi_reset(emu);
     emu_i2c_reset(emu);
@@ -2739,6 +2741,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
             emu_timer_tick(emu, 1);
             emu_uart_tick(emu, 1);
             emu_spi_tick(emu, 1);
+            if (emu->can.remaining) emu_can_tick(emu, 1);
             if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
                 emu_adc_tick(emu, 1);
                 emu_dma_tick(emu);
@@ -2786,6 +2789,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
             if (emu->tim_active_mask) emu_timer_tick(emu, entry_cycles);
             if (emu->uart_cr1[0] | emu->uart_cr1[1] | emu->uart_rx_wave_active) emu_uart_tick(emu, entry_cycles);
             if (emu->spi_tx_remaining || emu->spi2_countdown) emu_spi_tick(emu, entry_cycles);
+            if (emu->can.remaining) emu_can_tick(emu, entry_cycles);
             if (!emu->profile_active && (emu->adc_conversion_cycles || emu->adc2_cycles)) emu_adc_tick(emu, entry_cycles);
             if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && emu->flash_busy_cycles) emu_flash_tick(emu, entry_cycles);
             emu->total_cycles += entry_cycles;
@@ -2872,6 +2876,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
             if (emu->tim_active_mask) emu_timer_tick(emu, cycles);
             if (emu->uart_cr1[0] | emu->uart_cr1[1] | emu->uart_rx_wave_active) emu_uart_tick(emu, cycles);
             if (emu->spi_tx_remaining || emu->spi2_countdown) emu_spi_tick(emu, cycles);
+            if (emu->can.remaining) emu_can_tick(emu, cycles);
             if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
                 if (emu->adc_conversion_cycles) emu_adc_tick(emu, cycles);
                 if (emu->rcc_ahbenr & 1u) emu_dma_tick(emu);
@@ -3025,6 +3030,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
     if (emu->tim_active_mask) emu_timer_tick(emu, cycles);
     if (emu->uart_cr1[0] | emu->uart_cr1[1] | emu->uart_rx_wave_active) emu_uart_tick(emu, cycles);
     if (emu->spi_tx_remaining || emu->spi2_countdown) emu_spi_tick(emu, cycles);
+    if (emu->can.remaining) emu_can_tick(emu, cycles);
     emu->total_cycles += (uint64_t)cycles;
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 || emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
         if (emu->flash_busy_cycles) emu_flash_tick(emu, cycles);

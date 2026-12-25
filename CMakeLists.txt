@@ -44,6 +44,7 @@ set(SOURCES
     src/periph_dma.c
     src/periph_uart.c
     src/periph_spi_i2c.c
+    src/periph_can.c
     src/periph_misc.c
 )
 

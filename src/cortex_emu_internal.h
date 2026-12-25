@@ -145,7 +145,15 @@ typedef struct {
 /* ── Full emulator state ─────────────────────────────────────────────── */
 #include "rp2350_device.h"
 
+typedef struct {
+    uint32_t mcr, msr, tsr, ier, btr, fmr, list, scale, fifo, active;
+    uint32_t filter[14][2], tx[3][4], rx[2][3][4], status[2];
+    uint32_t remaining;
+    unsigned mailbox;
+} bxcan_t;
+
 struct cortex_emu {
+    bxcan_t can;
     uint32_t exception_return_penalty;
     uint32_t stack_limit;
     uint32_t stack_top;
@@ -881,6 +889,10 @@ void emu_uart_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint3
 uint32_t emu_spi_read(cortex_emu_t *emu, uint32_t addr);
 void emu_spi_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_spi_reset(cortex_emu_t *emu);
+void emu_can_reset(cortex_emu_t *emu);
+uint32_t emu_can_read(cortex_emu_t *emu, uint32_t reg);
+void emu_can_write(cortex_emu_t *emu, uint32_t reg, uint32_t value);
+void emu_can_tick(cortex_emu_t *emu, uint32_t cycles);
 void emu_spi2_reset(cortex_emu_t *emu);
 void emu_spi_tick(cortex_emu_t *emu, uint32_t cycles);
 void emu_spi_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint32_t pins);

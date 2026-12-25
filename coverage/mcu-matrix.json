@@ -637,8 +637,8 @@
             21,
             22
           ],
-          "status": "unimplemented",
-          "notes": "bxCAN controller"
+          "status": "implemented",
+          "notes": "Internal loopback only. Three TX mailboxes, 32-bit mask/list filters, two RX FIFOs and IRQ requests. A2 functional replay, frame timing estimated. No external bus, error confinement or arbitration."
         },
         {
           "id": "BKP",

@@ -221,6 +221,7 @@ void emu_rcc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             if (rising & 2u) emu_timer_reset_one(emu, 1);
             if (rising & 4u) emu_timer_reset_one(emu, 4);
             if (rising & (1u << 14)) emu_spi2_reset(emu);
+            if (rising & (1u << 25)) emu_can_reset(emu);
         }
         emu->rcc_apb1rstr = val;
         return;
