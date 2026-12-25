@@ -608,7 +608,7 @@ struct cortex_emu {
     /* ── WWDG ───────────────────────────────────────────────────────── */
     uint32_t wwdg_cr;
     uint32_t wwdg_cfr;
-    uint32_t wwdg_sr;
+    uint32_t wwdg_sr, wwdg_phase, watchdog_cause;
 
     /* ── EXTI ───────────────────────────────────────────────────────── */
     uint32_t exti_imr;
@@ -1010,6 +1010,7 @@ uint32_t emu_tim1_reference_state(const cortex_emu_t *emu);
 uint32_t emu_tim1_output_state(const cortex_emu_t *emu);
 uint32_t emu_tim1_output_enable(const cortex_emu_t *emu);
 void emu_uart_reset_one(cortex_emu_t *emu, int32_t uart);
+void emu_f103_watchdogs(cortex_emu_t *emu, uint32_t cycles);
 void emu_iwdg_tick(cortex_emu_t *emu, uint32_t cycles);
 void emu_debug_scope_sample(cortex_emu_t *emu);
 

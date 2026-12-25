@@ -117,17 +117,17 @@
         },
         "wasm": {
           "suite": "tests/regression.test.cjs",
-          "scope": "SRAM and Flash ELF execution, Flash and DMA timing, timer and NVIC avalanche replay, and SPI1/SPI2 plus USART1/2 traffic, SPI2 master DMA, ADC2 regular and dual conversion, Flash programming and erase, CAN1 internal loopback",
+          "scope": "SRAM and Flash ELF execution, Flash and DMA timing, timer and NVIC avalanche replay, and SPI1/SPI2 plus USART1/2 traffic, SPI2 master DMA, ADC2 regular and dual conversion, Flash programming and erase, CAN1 internal loopback and watchdog resets",
           "label": "Device cases"
         }
       },
       "peripheralInventory": {
         "total": 30,
         "verified": 15,
-        "implemented": 8,
-        "partial": 5,
+        "implemented": 10,
+        "partial": 3,
         "unimplemented": 2,
-        "ready": 23
+        "ready": 25
       },
       "alternateFunctionInventory": {
         "total": 24,

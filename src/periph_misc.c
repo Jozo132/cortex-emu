@@ -11,6 +11,7 @@ static void update_halls(cortex_emu_t *emu, double electrical_angle);
 /* ── IWDG ─────────────────────────────────────────────────────────────── */
 
 uint32_t emu_iwdg_read(cortex_emu_t *emu, uint32_t addr) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (addr == 0x40003000u || addr >= 0x40003010u)) return 0;
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu_reg_offset_t reg = addr - 0x40003000u;
         if (reg == 0x00) return emu->iwdg_kr;
@@ -30,6 +31,22 @@ uint32_t emu_iwdg_read(cortex_emu_t *emu, uint32_t addr) {
 }
 
 void emu_iwdg_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+        if (addr >= 0x40003010u) return;
+        val &= 0xffffu;
+        if (addr == 0x40003000u) {
+            if (val == 0xcccc) {
+                emu->iwdg_running = 1;
+                emu->rcc_csr |= 2u;
+            }
+            if (val == 0xaaaa) {
+                emu->iwdg_counter = emu->iwdg_rlr;
+                emu->iwdg_prescaler_remainder = 0;
+            }
+            emu->iwdg_unlocked = val == 0x5555;
+            return;
+        }
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu_reg_offset_t reg = addr - 0x40003000u;
         if (reg == 0x00) {
@@ -90,6 +107,8 @@ void emu_iwdg_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
 }
 
 void emu_iwdg_reset(cortex_emu_t *emu) {
+    emu->iwdg_cycle_remainder = emu->iwdg_prescaler_remainder = 0;
+    emu->watchdog_cause = 0;
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu->iwdg_kr = 0;
         emu->iwdg_pr = 0;
@@ -115,7 +134,12 @@ void emu_iwdg_reset(cortex_emu_t *emu) {
 
 /* ── WWDG ─────────────────────────────────────────────────────────────── */
 
+static int wwdg_clocked(const cortex_emu_t *emu) {
+    return (emu->rcc_apb1enr & (1u << 11)) && !(emu->rcc_apb1rstr & (1u << 11));
+}
+
 uint32_t emu_wwdg_read(cortex_emu_t *emu, uint32_t addr) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && !wwdg_clocked(emu)) return 0;
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu_reg_offset_t reg = addr - 0x40002C00u;
         if (reg == 0x00) return emu->wwdg_cr;
@@ -131,6 +155,18 @@ uint32_t emu_wwdg_read(cortex_emu_t *emu, uint32_t addr) {
 }
 
 void emu_wwdg_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+        if (!wwdg_clocked(emu)) return;
+        if (addr == 0x40002c00u) {
+            if ((emu->wwdg_cr & 0x80u) && (emu->wwdg_cr & 0x7fu) > (emu->wwdg_cfr & 0x7fu)) emu->watchdog_cause = 1u << 30;
+            if (((val | emu->wwdg_cr) & 0x80u) && !(val & 0x40u)) emu->watchdog_cause = 1u << 30;
+        }
+        if (addr == 0x40002c04u) val |= emu->wwdg_cfr & 0x200u;
+        if (addr == 0x40002c08u) {
+            emu->wwdg_sr &= val & 1u;
+            return;
+        }
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu_reg_offset_t reg = addr - 0x40002C00u;
         if (reg == 0x00) {
@@ -165,6 +201,7 @@ void emu_wwdg_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
 }
 
 void emu_wwdg_reset(cortex_emu_t *emu) {
+    emu->wwdg_phase = 0;
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu->wwdg_cr = 0x7F;
         emu->wwdg_cfr = 0x7F;
@@ -805,6 +842,37 @@ void emu_bkp_reset(cortex_emu_t *emu) {
     emu->bkp_rtccr = 0;
     emu->bkp_cr = 0;
     emu->bkp_csr = 0;
+}
+
+void emu_f103_watchdogs(cortex_emu_t *emu, uint32_t cycles) {
+    if ((emu->wwdg_cr & 0x80u) && wwdg_clocked(emu)) {
+        unsigned ppre = (emu->rcc_cfgr >> 8) & 7u;
+        unsigned period = 4096u << (((emu->wwdg_cfr >> 7) & 3u) + (ppre < 4u ? 0u : ppre - 3u));
+        emu->wwdg_phase += cycles;
+        while (emu->wwdg_phase >= period) {
+            emu->wwdg_phase -= period;
+            if ((emu->wwdg_cr & 0x7fu) <= 0x40u) {
+                emu->watchdog_cause = 1u << 30;
+                return;
+            }
+            if (--emu->wwdg_cr == 0xc0u) {
+                emu->wwdg_sr |= 1u;
+                if (emu->wwdg_cfr & 0x200u) emu_set_pending_exception(emu, 16u);
+            }
+        }
+    }
+    if (!emu->iwdg_running) return;
+    /* Nominal 40 kHz LSI. Preserve fractional phase at non-integral ratios. */
+    unsigned per_ms = emu->systick_calib ? emu->systick_calib : 8000u;
+    uint64_t phase = emu->iwdg_cycle_remainder + (uint64_t)cycles * 40u;
+    unsigned divider = 4u << (emu->iwdg_pr < 6u ? emu->iwdg_pr : 6u);
+    unsigned ticks = emu->iwdg_prescaler_remainder + (unsigned)(phase / per_ms);
+    emu->iwdg_cycle_remainder = (uint32_t)(phase % per_ms);
+    emu->iwdg_prescaler_remainder = ticks % divider;
+    if (ticks / divider > emu->iwdg_counter)
+        emu->watchdog_cause = 1u << 29;
+    else
+        emu->iwdg_counter -= ticks / divider;
 }
 
 void emu_iwdg_tick(cortex_emu_t *emu, uint32_t cycles) {

@@ -713,11 +713,17 @@ uint32_t cortex_emu_get_unhandled_peripheral(const cortex_emu_t *emu) { return e
  *  Reset
  * ═══════════════════════════════════════════════════════════════════════ */
 
+static void reset_device_state(cortex_emu_t *emu);
+
 void cortex_emu_reset(cortex_emu_t *emu) {
     ++emu->production_generation;
     emu_machine_destroy(emu->production_machine);
     emu->production_machine = NULL;
     emu->production_core1_bound = 0;
+    reset_device_state(emu);
+}
+
+static void reset_device_state(cortex_emu_t *emu) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu->reset_count++;
 
@@ -2595,7 +2601,7 @@ static uint32_t f401_sram_cycles(cortex_emu_t *emu, uint32_t pc, uint32_t hw, ui
     return cycles + (!sequential && (pc & 2u));
 }
 
-static uint32_t step_cpu(cortex_emu_t *emu) {
+static uint32_t execute_step(cortex_emu_t *emu) {
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         if (emu->halted || emu->lockup) return 0;
         if (emu->sleeping) {
@@ -3043,6 +3049,23 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
         profile_lifecycle(emu, CORTEX_EMU_CUSTOM_TICK, cycles);
     else if (emu->device_type == CORTEX_EMU_DEVICE_CUSTOM)
         custom_event(emu, CORTEX_EMU_CUSTOM_TICK, 0, 0, cycles);
+    return cycles;
+}
+
+static uint32_t step_cpu(cortex_emu_t *emu) {
+    uint32_t cycles = execute_step(emu);
+    if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (emu->iwdg_running || (emu->wwdg_cr & 0x80u) || emu->watchdog_cause)) {
+        emu_f103_watchdogs(emu, cycles);
+        if (emu->watchdog_cause) {
+            /* The scheduler owns the running machine. Reset the device in place,
+               retaining SRAM, elapsed machine time and sticky reset flags. */
+            uint64_t elapsed = emu->total_cycles;
+            uint32_t flags = (emu->rcc_csr & 0xfc000000u) | emu->watchdog_cause | (1u << 26);
+            reset_device_state(emu);
+            emu->total_cycles = elapsed;
+            emu->rcc_csr = flags;
+        }
+    }
     return cycles;
 }
 

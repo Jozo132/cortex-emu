@@ -553,16 +553,16 @@
           "irqs": [
             0
           ],
-          "status": "partial",
-          "notes": "Register subset"
+          "status": "implemented",
+          "notes": "APB1 counter, window refresh, IRQ0 and reset cause. A2 warning and reset verified at three divisors. Debug freeze unqualified."
         },
         {
           "id": "IWDG",
           "base": "0x40003000",
           "size": "0x0400",
           "irqs": [],
-          "status": "partial",
-          "notes": "Key/prescaler/reload subset"
+          "status": "implemented",
+          "notes": "Protected reload and reset cause verified on A2. Nominal 40 kHz LSI only. Synchronization and oscillator bounds unqualified."
         },
         {
           "id": "SPI2",
