@@ -2739,7 +2739,12 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
                 emu_dma_tick(emu);
             }
             if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401) emu_f401_dma_advance(emu, 1u);
-            if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) emu_f103_dma_advance(emu, 1, 0, 0, 0);
+            if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
+                if (emu->flash_busy_cycles) emu_flash_tick(emu, 1);
+                if (!emu->profile_active && (emu->adc_conversion_cycles || emu->adc2_cycles)) emu_adc_tick(emu, 1);
+                emu_f103_dma_advance(emu, 1, 0, 0, 0);
+                if (emu->rcc_ahbenr & 1u) emu_dma_tick(emu);
+            }
             emu->total_cycles++;
             if (emu->profile_active)
                 profile_lifecycle(emu, CORTEX_EMU_CUSTOM_TICK, 1);
