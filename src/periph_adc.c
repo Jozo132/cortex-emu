@@ -1,9 +1,13 @@
 #include "cortex_emu_internal.h"
-static uint32_t f103_slot_cycles(const cortex_emu_t *emu, uint32_t channel, uint32_t smpr) {
-    static const uint16_t half_cycles[] = {28, 40, 52, 82, 108, 136, 168, 504};
+static unsigned f103_adc_divider(const cortex_emu_t *emu) {
     unsigned apb = (emu->rcc_cfgr >> 11) & 7u;
     unsigned divider = apb < 4u ? 1u : 1u << (apb - 3u);
-    return half_cycles[(smpr >> (3u * (channel % 10u))) & 7u] * divider * (1u + ((emu->rcc_cfgr >> 14) & 3u));
+    return divider * (2u + 2u * ((emu->rcc_cfgr >> 14) & 3u));
+}
+
+static uint32_t f103_slot_cycles(const cortex_emu_t *emu, uint32_t channel, uint32_t smpr) {
+    static const uint16_t cycles[] = {14, 20, 26, 41, 54, 68, 84, 252};
+    return cycles[(smpr >> (3u * (channel % 10u))) & 7u] * f103_adc_divider(emu);
 }
 
 static int f103_regular_dual(const cortex_emu_t *emu) { return ((emu->adc_ier >> 16) & 15u) == 6u; }
@@ -175,7 +179,13 @@ void emu_adc_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             if (!(val & 1u)) emu->adc2_cycles = 0;
             if ((val & 0x005e0001u) == 0x005e0001u && !f103_regular_dual(emu)) {
                 registers[2] &= ~(1u << 22);
-                f103_adc2_start(emu, 0);
+                if (!emu->adc2_cycles) {
+                    f103_adc2_start(emu, 0);
+                    /* The SRAM software-trigger window includes CR2 delivery and
+                       synchronization. Model two ADCCLK periods before slot 0. */
+                    if (emu->in_cpu_exec && emu->adc2_cycles)
+                        emu->adc2_cycles += 2u * f103_adc_divider(emu);
+                }
             }
         }
         return;

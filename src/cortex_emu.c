@@ -1553,13 +1553,18 @@ static void stm32c0_account_flash_read(cortex_emu_t *emu, uint32_t address) {
     }
 }
 
-static inline void stm32f103_account_timer_word(cortex_emu_t *emu, uint32_t addr, int write) {
+static inline void stm32f103_account_apb_word(cortex_emu_t *emu, uint32_t addr, int write) {
     if (!emu->in_cpu_exec || emu->device_type != CORTEX_EMU_DEVICE_STM32F103 || (addr & 3u)) return;
+    /* DMA1 ISR polls from SRAM take one more HCLK than ordinary loads. */
+    if (!write && addr == 0x40020000u) {
+        ++emu->instruction_bus_cycles;
+        return;
+    }
     unsigned shift;
-    if (addr - 0x40000000u < 0x400u)
-        shift = 8; /* TIM2 on APB1 */
-    else if (addr - 0x40012c00u < 0x400u || addr - 0x40010800u < 0x1c00u)
-        shift = 11; /* TIM1 and GPIOA-G on APB2 */
+    if (addr - 0x40000000u < 0x400u || addr - 0x40003800u < 0x400u)
+        shift = 8; /* TIM2 and SPI2 on APB1 */
+    else if (addr - 0x40012400u < 0xc00u || addr - 0x40010800u < 0x1c00u)
+        shift = 11; /* TIM1, ADC1/2 and GPIOA-G on APB2 */
     else
         return;
 
@@ -1840,7 +1845,7 @@ uint32_t cortex_emu_read16(cortex_emu_t *emu, uint32_t addr) {
 uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
     if (emu->in_cpu_exec) f103_flash_wait(emu, addr);
     if (emu_mpu_reject_data(emu, addr, 4, 0)) return 0;
-    stm32f103_account_timer_word(emu, addr, 0);
+    stm32f103_account_apb_word(emu, addr, 0);
     if (stm32f103_cpu_sram_access(emu, addr)) emu->f103_sram_read = 1;
     if (emu->in_cpu_exec && emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && !(addr & 3u)) {
         if (addr - emu->sram_base < emu->sram_size)
@@ -2124,7 +2129,7 @@ void cortex_emu_write16(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
 
 void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (emu_mpu_reject_data(emu, addr, 4, 1)) return;
-    stm32f103_account_timer_word(emu, addr, 1);
+    stm32f103_account_apb_word(emu, addr, 1);
     if (stm32f103_cpu_sram_access(emu, addr)) emu->f103_sram_write = 1;
     if (emu->in_cpu_exec && emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && !(addr & 3u) && addr - emu->sram_base < emu->sram_size)
         ++emu->f103_sram_word_writes;

@@ -317,18 +317,23 @@ void emu_spi_tick(cortex_emu_t *emu, uint32_t cycles) {
             emu->spi2_sck ^= 1u;
             unsigned leading = emu->spi2_sck ^ ((emu->spi2_cr1 >> 1) & 1u);
             unsigned phase = emu->spi2_cr1 & 1u;
-            if (leading != phase)
+            if (leading != phase) {
                 emu->spi2_rx_shift |= ((emu->gpio_idr[1] >> 14) & 1u) << spi2_position(emu);
-            else if (leading)
+                /* RXNE follows the last sample. BSY lasts through the trailing edge. */
+                if (emu->spi2_bits + 1u == spi2_width(emu)) {
+                    if (emu->spi2_sr & 1u)
+                        emu->spi2_sr |= 1u << 6;
+                    else {
+                        emu->spi2_rx_data = emu->spi2_rx_shift;
+                        emu->spi2_sr |= 1u;
+                    }
+                    spi2_irq(emu);
+                }
+            } else if (leading) {
                 emu->spi2_mosi = (emu->spi2_tx_shift >> spi2_position(emu)) & 1u;
+            }
             if (leading) continue;
             if (++emu->spi2_bits == spi2_width(emu)) {
-                if (emu->spi2_sr & 1u)
-                    emu->spi2_sr |= 1u << 6;
-                else {
-                    emu->spi2_rx_data = emu->spi2_rx_shift;
-                    emu->spi2_sr |= 1u;
-                }
                 emu->spi2_countdown = 0;
                 emu->spi2_sr &= ~0x80u;
                 spi2_irq(emu);

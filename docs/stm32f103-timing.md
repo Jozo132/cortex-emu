@@ -255,7 +255,7 @@ The parent repository retains the fixture and compact evidence in
 tested status transitions, dual ADC packing relation and Flash readback.
 Analog voltages and SPI pin traffic were uncontrolled.
 
-| DWT polling window | Silicon cycles | Emulator cycles |
+| DWT polling window | Silicon cycles | Initial emulator cycles |
 | --- | ---: | ---: |
 | SPI2 /16, all four modes and both bit orders, 8 / 16 bits | 162 / 294 | 161 / 294 |
 | SPI2 DMA1 CH4/5 halfword | 319 | 288 |
@@ -270,3 +270,30 @@ was performed. Flash uses [DS5319](https://www.st.com/resource/en/datasheet/stm3
 maximum operation durations and [PM0075](https://www.st.com/resource/en/programming_manual/pm0075-stm32f10xxx-flash-memory-microcontrollers-stmicroelectronics.pdf)
 programming semantics. These observations cannot establish a calibrated
 WCET for polling, DMA service or interrupt response.
+
+### ADC2 and SPI2 DMA polling follow-up
+
+With the original SRAM image, the updated model takes 308 cycles for SPI2
+DMA (silicon 319), 74, 74, 95, 116, 137, 179, 200 and 536 cycles for ADC2,
+and 538 cycles for the dual conversion. The CPU now accounts for APB
+accesses, DMA status reads, SRAM grants and software-trigger delivery.
+SPI2 publishes RXNE at the last sample, which can precede BSY clearing.
+
+A separate SRAM image times 8 and 40 identical status polls, then eight
+ADC2 sample settings and six SPI2 BR settings. The difference between the
+fixed loops gives 22 cycles per ADC2 poll and 20 per DMA ISR poll on both
+silicon and the emulator. The fixed loops themselves are eight cycles
+shorter in emulation. The request service delay is empirical, including
+an extra four HCLK on divided APB1. It is not a measured bus transaction
+latency. Initial APB1 /2 results missed the DMA limit by up to four cycles
+and were reclassified as calibration before adjusting this term.
+
+The separate validation image reverses the ADC order and uses SPI mode 2
+LSB first. Across twelve runs at 8 MHz HSI, APB1 /1, /2 and /4, and ADC
+/2, /4 and /8, the largest absolute DWT window differences were 21 cycles
+for ADC2 and 19 for DMA. Including one DWT tick of resolution, these fit
+the one-poll limits. The comparisons cover software-visible completion
+only. No bus contention sweep, external pin timing, other HCLK or absolute
+conversion edge is qualified. The parent test and compact observations
+are in `host/tests/f103-peripheral-sram.test.js` and
+`evidence/stm32f103/peripheral-latency-20261225.json`.

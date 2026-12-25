@@ -572,7 +572,7 @@
             36
           ],
           "status": "implemented",
-          "notes": "Software-NSS master, all four modes, 8/16 bits, both orders, IRQ requests and DMA1 CH4/5. A2 internal SR and DMA completion matched. DMA polling took 319 cycles versus 288 modeled. Slave, CRC and wire timing unqualified."
+          "notes": "Software-NSS master, all four modes, 8/16 bits, both orders, IRQ requests and DMA1 CH4/5. A2 internal SR and DMA completion matched. A2 held-out DMA completion within one 20-cycle poll at 8 MHz HSI. Slave, CRC and wire timing unqualified."
         },
         {
           "id": "USART2",
@@ -732,7 +732,7 @@
             18
           ],
           "status": "implemented",
-          "notes": "Timed regular scans, alignment, EOC, IRQ18 and regular simultaneous ADC1 DMA packing. Injected modes and calibration delay unmodeled. A2 EOC, DR clearing and dual packing matched. Poll latency underestimated by up to 18 cycles."
+          "notes": "Timed regular scans, alignment, EOC, IRQ18 and regular simultaneous ADC1 DMA packing. Injected modes and calibration delay unmodeled. A2 EOC, DR clearing and dual packing matched. A2 held-out independent conversion within one 22-cycle poll at 8 MHz HSI."
         },
         {
           "id": "TIM1",

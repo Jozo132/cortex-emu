@@ -199,7 +199,7 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
                            enable write. A recent pipeline refill does not. */
                         ++first_grant;
                     }
-                    emu->dma_next_cycle[ch] = emu->total_cycles + first_grant;
+                    emu->dma_next_cycle[ch] = (val & 0x4000u) ? emu->total_cycles + first_grant : 0;
                 }
                 emu->dma_ccr[ch] = val;
                 if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && !(val & 1u) &&
@@ -227,7 +227,7 @@ void emu_dma_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     }
 }
 
-static int dma_request_ready(const cortex_emu_t *emu, dma_request_mode_t mode, uint32_t channel, uint64_t now) {
+static int dma_request_ready(cortex_emu_t *emu, dma_request_mode_t mode, uint32_t channel, uint64_t now) {
     uint32_t control = emu->dma_ccr[channel];
     if (!(control & 1u) || !emu->dma_cndtr[channel]) return 0;
     if (control & 0x4000u) {
@@ -236,9 +236,20 @@ static int dma_request_ready(const cortex_emu_t *emu, dma_request_mode_t mode, u
         return 1;
     }
     if (mode == DMA_REQUEST_FIXED && emu->dma_cpar[channel] == 0x4000380cu) {
-        if (!(emu->rcc_apb1enr & (1u << 14)) || (emu->rcc_apb1rstr & (1u << 14)) || !(emu->spi2_cr1 & 0x40u)) return 0;
-        if (control & 0x10u) return channel == 4u && (emu->spi2_cr2 & emu->spi2_sr & 2u);
-        return channel == 3u && (emu->spi2_cr2 & emu->spi2_sr & 1u);
+        unsigned request = control & 0x10u ? 2u : 1u;
+        if (!(emu->rcc_apb1enr & (1u << 14)) || (emu->rcc_apb1rstr & (1u << 14)) || !(emu->spi2_cr1 & 0x40u) ||
+            channel != 2u + request || !(emu->spi2_cr2 & emu->spi2_sr & request)) {
+            emu->dma_next_cycle[channel] = 0;
+            return 0;
+        }
+        /* Empirical request-to-service delay from SRAM polling at APB1 /1, /2 and /4.
+           Include the bridge clock phase separately from the SRAM grant. */
+        if (!emu->dma_next_cycle[channel]) {
+            unsigned ppre = (emu->rcc_cfgr >> 8) & 7u;
+            unsigned divider = ppre < 4u ? 1u : 1u << (ppre - 3u);
+            emu->dma_next_cycle[channel] = now + F103_DMA_ELEMENT_CYCLES + 4u * divider + (divider > 1u ? 4u : 0u);
+        }
+        return now >= emu->dma_next_cycle[channel] && now >= emu->dma_bus_free_cycle;
     }
     if (mode == DMA_REQUEST_FIXED)
         return !channel && !(control & 0x10u) && emu->dma_cpar[channel] == 0x4001244cu && (emu->adc_cr & 0x101u) == 0x101u &&
@@ -278,6 +289,7 @@ static void dma_tick_at(cortex_emu_t *emu, uint64_t now, int memory_only) {
             }
             if (selected == channels) break;
             uint32_t channel = selected;
+            if (profile.request_mode == DMA_REQUEST_FIXED && !(emu->dma_ccr[channel] & 0x4000u)) emu->dma_next_cycle[channel] = 0;
             uint32_t control = emu->dma_ccr[channel];
             uint32_t count = emu->dma_cndtr[channel];
             uint32_t peripheral = emu->dma_cpar[channel];
@@ -349,6 +361,10 @@ static void dma_tick_at(cortex_emu_t *emu, uint64_t now, int memory_only) {
                         beat_cycles = 6u;
                     }
                     emu->dma_bus_free_cycle = start + beat_cycles;
+                }
+                if (profile.request_mode == DMA_REQUEST_FIXED && !(control & 0x4000u) && peripheral == 0x4000380cu) {
+                    emu->sram_dma_start_cycle = now;
+                    emu->sram_dma_free_cycle = now + F103_DMA_SRAM_GRANT_CYCLES;
                 }
                 if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && (control & 0x4000u)) {
                     emu->dma_bus_free_cycle = now + F103_DMA_ELEMENT_CYCLES;

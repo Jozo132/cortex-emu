@@ -2066,3 +2066,31 @@ test('STM32F103 ADC2 counts interrupt entry once with a runtime profile', async 
     }
     assert.equal(read(0x40012800), 18)
 })
+
+test('STM32F103 SPI2 waits for DMA service and raises RXNE before the final idle edge', async context => {
+    const { emu, handle, read, write, step } = await create(context, 2, 4, 8000000)
+    for (let i = 0; i < 640; i += 4) write(0x20000800 + i, 0xbf00bf00)
+    emu.cortex_emu_set_reg(handle, 15, 0x20000800)
+    write(0x40021014, 1)
+    write(0x4002101c, 1 << 14)
+    write(0x40003800, 0xb5c)
+    write(0x4002005c, 1)
+    write(0x40020060, 0x4000380c)
+    write(0x40020064, 0x20001000)
+    write(0x40020058, 0x511)
+    write(0x40003804, 2)
+    for (let i = 0; i < 10; ++i) step()
+    assert.equal(read(0x4002005c), 1)
+    step()
+    assert.equal(read(0x4002005c), 0)
+    let elapsed = 0
+    while (elapsed < 248) {
+        assert.equal(read(0x40003808), 0x82)
+        const cycles = step()
+        assert.ok(cycles > 0)
+        elapsed += cycles
+    }
+    assert.equal(read(0x40003808), 0x83)
+    for (let i = 0; i < 8; ++i) step()
+    assert.equal(read(0x40003808), 3)
+})
