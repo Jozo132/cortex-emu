@@ -247,9 +247,9 @@ function evaluateInsnTiming(meta, timing) {
             unresolved: true,
         };
     }
-    const icache = effectiveIcachePenalty(timing);
-    const memContention = effectiveMemContention(timing);
     const region = Array.isArray(timing.memoryRegions) ? timing.memoryRegions.find(reg => meta.pc >= reg.start && meta.pc < reg.end) : null;
+    const icache = (region && region.icache === false) ? 0 : effectiveIcachePenalty(timing);
+    const memContention = effectiveMemContention(timing);
     const fetchExtra = region ? region.fetchWaitStates || 0 : (timing.fetchWaitMultiplier ?? 1) * (timing.flashWaitStates || 0);
     const memOps = meta.memOps || 0;
     const base = Math.max(meta.baseCycles || 1, meta.size === 4 ? region?.thumb32MinCycles || 0 : 0);
