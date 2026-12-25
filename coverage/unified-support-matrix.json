@@ -117,7 +117,7 @@
         },
         "wasm": {
           "suite": "tests/regression.test.cjs",
-          "scope": "SRAM and Flash ELF execution, Flash and DMA timing, timer and NVIC avalanche replay, and SPI1/SPI2 plus USART1/2 traffic",
+          "scope": "SRAM and Flash ELF execution, Flash and DMA timing, timer and NVIC avalanche replay, and SPI1/SPI2 plus USART1/2 traffic, SPI2 master DMA, ADC2 regular and dual conversion, Flash programming and erase",
           "label": "Device cases"
         }
       },

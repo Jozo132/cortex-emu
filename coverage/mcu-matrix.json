@@ -572,7 +572,7 @@
             36
           ],
           "status": "implemented",
-          "notes": "Software-NSS master, all four modes, 8/16 bits, both orders, IRQ requests and DMA1 CH4/5. Parallel traffic replay passes. Slave, CRC and wire timing unqualified."
+          "notes": "Software-NSS master, all four modes, 8/16 bits, both orders, IRQ requests and DMA1 CH4/5. A2 internal SR and DMA completion matched. DMA polling took 319 cycles versus 288 modeled. Slave, CRC and wire timing unqualified."
         },
         {
           "id": "USART2",
@@ -732,7 +732,7 @@
             18
           ],
           "status": "implemented",
-          "notes": "Timed regular scans, alignment, EOC, IRQ18 and regular simultaneous ADC1 DMA packing. Injected modes and calibration delay unmodeled. ADC2 silicon and timing untested."
+          "notes": "Timed regular scans, alignment, EOC, IRQ18 and regular simultaneous ADC1 DMA packing. Injected modes and calibration delay unmodeled. A2 EOC, DR clearing and dual packing matched. Poll latency underestimated by up to 18 cycles."
         },
         {
           "id": "TIM1",
@@ -801,7 +801,7 @@
             4
           ],
           "status": "implemented",
-          "notes": "Main array unlock, halfword programming, page and mass erase, BSY/EOP, error and CPU stalls. DS5319 maximum durations, no silicon busy traces or option-byte model. Existing ACR fetch captures retained."
+          "notes": "Main array unlock, halfword programming, page and mass erase, BSY/EOP, error and CPU stalls. DS5319 maximum durations. A2 halfword, page and relock matched, polling duration overestimated. No option-byte model. Existing ACR fetch captures retained."
         },
         {
           "id": "CRC",

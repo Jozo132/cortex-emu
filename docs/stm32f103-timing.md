@@ -245,3 +245,28 @@ through APB divide-by-four. Unmeasured Flash paths, residual SRAM/DMA timing dif
 unmeasured exception paths limit the scope of the estimate. The default
 produces an estimated bound and the `--require-calibrated` check rejects
 it. The APB, execution, and residency evidence paths are included in WCET reports.
+
+## SRAM peripheral polling at 8 MHz HSI
+
+Six A2 runs on 2026-12-25 used the same SRAM binary (SHA-256
+`ad4f82abc85d1e340cafa7a3a66333076ad1fcb39591534c95f2ed957db06a0b`).
+The parent repository retains the fixture and compact evidence in
+`evidence/stm32f103/peripheral-sram-20261225.json`. All six matched the
+tested status transitions, dual ADC packing relation and Flash readback.
+Analog voltages and SPI pin traffic were uncontrolled.
+
+| DWT polling window | Silicon cycles | Emulator cycles |
+| --- | ---: | ---: |
+| SPI2 /16, all four modes and both bit orders, 8 / 16 bits | 162 / 294 | 161 / 294 |
+| SPI2 DMA1 CH4/5 halfword | 319 | 288 |
+| ADC2 sample time codes 0 through 7 | 75, 75, 97, 119, 141, 185, 207, 537 | 63, 63, 81, 117, 135, 171, 189, 531 |
+| ADC1/2 regular simultaneous | 538 | 533 |
+| Flash halfword program / 1 KiB erase | 471 / 176168 | 588 / 320030 |
+
+DWT resolves one core cycle. The windows include polling and instrumentation.
+The comparisons leave an uncertainty of up to a poll interval for the
+internal completion edge. No absolute clock calibration or wire capture
+was performed. Flash uses [DS5319](https://www.st.com/resource/en/datasheet/stm32f103t8.pdf)
+maximum operation durations and [PM0075](https://www.st.com/resource/en/programming_manual/pm0075-stm32f10xxx-flash-memory-microcontrollers-stmicroelectronics.pdf)
+programming semantics. These observations cannot establish a calibrated
+WCET for polling, DMA service or interrupt response.
