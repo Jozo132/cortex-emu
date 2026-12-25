@@ -75,6 +75,9 @@ typedef struct rp2350_device_s {
     uint64_t rp2350_mtime_phase;
     uint64_t rp2350_mtimecmp[2];
     uint32_t rp2350_archsel;
+    uint32_t rp2350_interp_accum[2][2][2];
+    uint32_t rp2350_interp_base[2][2][3];
+    uint32_t rp2350_interp_ctrl[2][2][2];
     uint64_t prev_irq_lines[2];
     uint8_t prev_mtip[2];
     uint8_t prev_msip[2];

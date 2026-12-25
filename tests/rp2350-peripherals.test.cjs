@@ -140,6 +140,22 @@ test('RP2350A silicon-calibrated peripherals: SHA256, TRNG, PWM, UART, SPI, I2C,
         wr(0x40010000, (1 << 11) | (5 << 5));
         assert.equal(rd(0x40010004), 1200 << 16);
         assert.equal(rd(0x40010000), (1 << 11) | (5 << 5));
+
+        // 10. TrustZone SAU registers (8 regions) + SIO INTERP0
+        assert.equal(rd(0xe000edd4), 8, 'SAU_TYPE reports 8 regions');
+        wr(0xe000edd8, 0);
+        wr(0xe000eddc, 0x20020000);
+        wr(0xe000ede0, 0x20020fe1);
+        wr(0xe000edd0, 1);
+        assert.equal(rd(0xe000edd0), 1);
+        assert.equal(rd(0xe000eddc), 0x20020000);
+        assert.equal(rd(0xe000ede0), 0x20020fe1);
+        wr(0xe000edd0, 0);
+
+        wr(0xd00000ac, (31 << 10)); // INTERP0 CTRL_LANE0
+        wr(0xd0000080, 100);        // ACCUM0
+        wr(0xd0000088, 23);         // BASE0
+        assert.equal(rd(0xd00000a0), 123, 'SIO INTERP0 PEEK_LANE0 == 123');
     } finally {
         ex.cortex_emu_destroy(h);
     }

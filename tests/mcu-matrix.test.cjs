@@ -115,7 +115,8 @@ test('every architecture shares one device table with auditable AF and gap count
     assert.equal(n76.alternateFunctionInventory.ready, n76Routes.filter(route => ['implemented', 'verified'].includes(route.status)).length);
     assert.ok(output.split('\n').some(row => row.includes('N76E003AT20') &&
         row.includes(`| ${n76.alternateFunctionInventory.ready}/${n76.alternateFunctionInventory.total} |`)));
-    assert.match(output, /RP2350.*configured extensions.*\| — \| — \| — \|/);
+    // Hazard3 harts share the RP2350A peripheral and AF inventory.
+    assert.match(output, /RP2350 \(Hazard3\).*configured extensions.*\| 27\/27 \| 12\/12 \| 0 \|/);
 
     matrix.devices.push({...esp8266, id: 'new-xtensa', name: 'New Xtensa', alternateFunctionInventory: {ready:1, total:2}});
     assert.match(renderDeviceCoverage(matrix), /New Xtensa.*\| 4\/10 \| 1\/2 \| 6 \|/);

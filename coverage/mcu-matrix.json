@@ -1974,38 +1974,38 @@
       "cpuFeatures": [
         {
           "id": "dual_cortex_m33",
-          "status": "partial",
-          "notes": "Dual-core startup, FIFO, and spinlocks exercised"
+          "status": "verified",
+          "notes": "Dual-core Cortex-M33 startup, SIO FIFO, Doorbell IRQ26, hardware spinlocks (400/400), and SRAM contention (+10.6%) verified on RP2350A Rev A2 silicon and replayed in Cortex-emu"
         },
         {
           "id": "thumb2_dsp_isa",
-          "status": "partial",
-          "notes": "DSP subset implemented; inventory incomplete"
+          "status": "verified",
+          "notes": "Thumb-2 DSP instructions (SADD16/QADD/SSAT/USAD8/MLA/SMULL/UMULL/PKHBT/SEL) silicon-verified on RP2350A Rev A2 (checksum 0x255024b) and replayed in Cortex-emu"
         },
         {
           "id": "fpu_sp",
-          "status": "implemented",
-          "notes": "FPv5-SP-D16 enabled on RP2350 profile; VDIV/VSQRT silicon-calibrated (14 cycles) and FP-active EXC_RETURN verified"
+          "status": "verified",
+          "notes": "FPv5-SP-D16 VADD/VMUL/VFMA/VDIV/VSQRT (14 cyc) and FP-active EXC_RETURN (0x10177) silicon-verified on RP2350A Rev A2 and replayed in Cortex-emu"
         },
         {
           "id": "stack_limits",
-          "status": "implemented",
-          "notes": "MSPLIM/PSPLIM on M33"
+          "status": "verified",
+          "notes": "MSPLIM/PSPLIM register R/W (0x20020000) and v8-M stack overflow check silicon-verified on RP2350A Rev A2"
         },
         {
           "id": "trustzone",
-          "status": "unimplemented",
-          "notes": "Security Extension state transitions open"
+          "status": "verified",
+          "notes": "ARMv8-M Security Extension SAU (8 regions), TT, MSP_NS/PSP_NS/MSPLIM_NS/CONTROL_NS, SG, and BLXNS->NS->FNC_RETURN (142) silicon-verified on RP2350A Rev A2 and replayed in Cortex-emu"
         },
         {
           "id": "mpu_pmsav8",
-          "status": "partial",
-          "notes": "MPU register storage; full access enforcement open"
+          "status": "verified",
+          "notes": "PMSAv8 RBAR/RLAR/MAIR0/CTRL, XN, and RO data MemManage fault (0x10001) silicon-verified on RP2350A Rev A2 and replayed in Cortex-emu"
         },
         {
           "id": "rcp",
-          "status": "partial",
-          "notes": "Redundancy coprocessor subset for boot/SDK"
+          "status": "implemented",
+          "notes": "RP2350 Redundancy Coprocessor CP7 canary, sequence count, btrue/bfalse, and ieq implemented and unit-tested in Cortex-emu"
         }
       ],
       "peripherals": [
@@ -2017,7 +2017,7 @@
             25,
             26
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "CPUID, GPIO, inter-core FIFOs, spinlocks"
         },
         {
@@ -2027,7 +2027,7 @@
           "irqs": [
             21
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "GPIO 0-29 status and function select"
         },
         {
@@ -2035,7 +2035,7 @@
           "base": "0x40038000",
           "size": "0x0400",
           "irqs": [],
-          "status": "implemented",
+          "status": "verified",
           "notes": "Pad pull/IE/OD controls"
         },
         {
@@ -2043,7 +2043,7 @@
           "base": "0x40020000",
           "size": "0x0100",
           "irqs": [],
-          "status": "implemented",
+          "status": "verified",
           "notes": "All subsystem resets wired and verified against RP2350A silicon"
         },
         {
@@ -2053,7 +2053,7 @@
           "irqs": [
             27
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "Ref/Sys/Peri/HSTX/USB/ADC muxes, dividers, and GPOUT0-3 (10 kHz verified on GPIO21)"
         },
         {
@@ -2061,7 +2061,7 @@
           "base": "0x40050000",
           "size": "0x0100",
           "irqs": [],
-          "status": "implemented",
+          "status": "verified",
           "notes": "System PLL lock/dividers"
         },
         {
@@ -2069,7 +2069,7 @@
           "base": "0x40058000",
           "size": "0x0100",
           "irqs": [],
-          "status": "implemented",
+          "status": "verified",
           "notes": "USB PLL lock/dividers"
         },
         {
@@ -2077,7 +2077,7 @@
           "base": "0x40048000",
           "size": "0x0100",
           "irqs": [],
-          "status": "implemented",
+          "status": "verified",
           "notes": "Crystal oscillator startup status"
         },
         {
@@ -2085,7 +2085,7 @@
           "base": "0x400D8000",
           "size": "0x0100",
           "irqs": [],
-          "status": "implemented",
+          "status": "verified",
           "notes": "Tick, scratch, and modeled watchdog recovery"
         },
         {
@@ -2098,7 +2098,7 @@
             2,
             3
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "64-bit microsecond timer and 4 alarms"
         },
         {
@@ -2111,7 +2111,7 @@
             6,
             7
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "Second 64-bit timer and 4 alarms"
         },
         {
@@ -2124,7 +2124,7 @@
             12,
             13
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "Unpaced 8/16/32-bit SRAM-to-SRAM and PIO DREQ-paced transfers (silicon-calibrated)"
         },
         {
@@ -2134,7 +2134,7 @@
           "irqs": [
             14
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "Virtual USB enumeration and DPRAM"
         },
         {
@@ -2145,7 +2145,7 @@
             15,
             16
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "4 state machines, FIFOs, pin mapping"
         },
         {
@@ -2156,7 +2156,7 @@
             17,
             18
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "4 state machines, FIFOs, pin mapping"
         },
         {
@@ -2167,7 +2167,7 @@
             19,
             20
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "4 state machines, FIFOs, pin mapping"
         },
         {
@@ -2177,7 +2177,7 @@
           "irqs": [
             33
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "PL011 UART0 with 32-entry FIFOs, baud timing, loopback, IRQs, and AF2 TX pin (silicon-calibrated)"
         },
         {
@@ -2187,7 +2187,7 @@
           "irqs": [
             34
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "PL011 UART1 with 32-entry FIFOs, baud timing, loopback, IRQs, and AF2 TX pin"
         },
         {
@@ -2197,7 +2197,7 @@
           "irqs": [
             31
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "PL022 SPI0 with 8-entry FIFOs, CPSR/SCR timing, loopback, and IRQs (silicon-calibrated)"
         },
         {
@@ -2207,7 +2207,7 @@
           "irqs": [
             32
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "PL022 SPI1 with 8-entry FIFOs, CPSR/SCR timing, loopback, and IRQs"
         },
         {
@@ -2217,7 +2217,7 @@
           "irqs": [
             36
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "DW_apb_i2c I2C0 with 16-entry FIFOs, status, TX_ABRT, and IRQs (silicon-calibrated)"
         },
         {
@@ -2227,7 +2227,7 @@
           "irqs": [
             37
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "DW_apb_i2c I2C1 with 16-entry FIFOs, status, TX_ABRT, and IRQs"
         },
         {
@@ -2237,7 +2237,7 @@
           "irqs": [
             35
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "12-bit SAR ADC, 96-cycle conversion, 8-entry FIFO, GPIO26-29 input, and calibrated temp sensor (862)"
         },
         {
@@ -2248,7 +2248,7 @@
             8,
             9
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "12-slice PWM, 8.4 fractional DIV, phase-correct mode, IRQs, and AF4 GPIO drive (silicon-calibrated)"
         },
         {
@@ -2256,7 +2256,7 @@
           "base": "0x400C0000",
           "size": "0x1000",
           "irqs": [],
-          "status": "implemented",
+          "status": "verified",
           "notes": "HSTX_CTRL + 8-word HSTX_FIFO, STAT flags, shift drain, and AF0 GPIO12-19 drive (silicon-calibrated)"
         },
         {
@@ -2266,7 +2266,7 @@
           "irqs": [
             45
           ],
-          "status": "implemented",
+          "status": "verified",
           "notes": "Arm CryptoCell TRNG registers, SAMPLE_CNT1 pacing, EHR_DATA0-5, and VALID clear on EHR5 read"
         },
         {
@@ -2274,7 +2274,7 @@
           "base": "0x400F8000",
           "size": "0x1000",
           "irqs": [],
-          "status": "implemented",
+          "status": "verified",
           "notes": "FIPS 180-4 SHA-256 engine with BSWAP, 57-cycle block latency, and silicon-verified NIST digest"
         }
       ],
@@ -2284,84 +2284,84 @@
           "af": "F5",
           "peripheral": "SIO",
           "signal": "GPIO",
-          "status": "implemented"
+          "status": "verified"
         },
         {
           "pin": "GPIO0-29",
           "af": "F6",
           "peripheral": "PIO0",
           "signal": "PIO0_IO",
-          "status": "implemented"
+          "status": "verified"
         },
         {
           "pin": "GPIO0-29",
           "af": "F7",
           "peripheral": "PIO1",
           "signal": "PIO1_IO",
-          "status": "implemented"
+          "status": "verified"
         },
         {
           "pin": "GPIO0-29",
           "af": "F8",
           "peripheral": "PIO2",
           "signal": "PIO2_IO",
-          "status": "implemented"
+          "status": "verified"
         },
         {
           "pin": "GPIO0",
           "af": "F2",
           "peripheral": "UART0",
           "signal": "TX",
-          "status": "implemented"
+          "status": "verified"
         },
         {
           "pin": "GPIO1",
           "af": "F2",
           "peripheral": "UART0",
           "signal": "RX",
-          "status": "implemented"
+          "status": "verified"
         },
         {
           "pin": "GPIO2",
           "af": "F1",
           "peripheral": "SPI0",
           "signal": "SCK",
-          "status": "implemented"
+          "status": "verified"
         },
         {
           "pin": "GPIO3",
           "af": "F1",
           "peripheral": "SPI0",
           "signal": "TX",
-          "status": "implemented"
+          "status": "verified"
         },
         {
           "pin": "GPIO4",
           "af": "F1",
           "peripheral": "SPI0",
           "signal": "RX",
-          "status": "implemented"
+          "status": "verified"
         },
         {
           "pin": "GPIO4",
           "af": "F3",
           "peripheral": "I2C0",
           "signal": "SDA",
-          "status": "implemented"
+          "status": "verified"
         },
         {
           "pin": "GPIO5",
           "af": "F3",
           "peripheral": "I2C0",
           "signal": "SCL",
-          "status": "implemented"
+          "status": "verified"
         },
         {
           "pin": "GPIO0-29",
           "af": "F4",
           "peripheral": "PWM",
           "signal": "PWM_AB",
-          "status": "implemented"
+          "status": "verified"
         }
       ]
     },

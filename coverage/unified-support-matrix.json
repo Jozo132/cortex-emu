@@ -10,7 +10,7 @@
       "instructionEntries": 103,
       "implementation": "implemented",
       "independentConformance": "compiler-differential-arm-none-eabi-gcc (qemu-system-arm not provisioned locally)",
-      "timingCalibration": "Scope-specific silicon calibration for STM32C011, STM32F103, STM32F401 and MM32F0010",
+      "timingCalibration": "Scope-specific silicon calibration for STM32C011, STM32F103, STM32F401, MM32F0010 and RP2350A",
       "nativeAndWasmParity": "verified"
     },
     {
@@ -22,7 +22,7 @@
       "extensionGroups": 21,
       "implementation": "implemented",
       "independentConformance": "compiler-differential-clang-rv32-vs-x86_64-gcc (sail/spike/qemu-system-riscv32 not provisioned locally)",
-      "timingCalibration": "CH32V003 selected 32-bit branch and load windows only",
+      "timingCalibration": "RP2350A Hazard3 dual-core silicon calibration and CH32V003 selected 32-bit branch/load windows",
       "nativeAndWasmParity": "verified"
     },
     {
@@ -244,38 +244,44 @@
       "core": "CORTEX_EMU_CORE_M33",
       "cpuInventory": {
         "total": 7,
-        "verified": 0,
-        "implemented": 2,
-        "partial": 4,
-        "unimplemented": 1,
-        "ready": 2
+        "verified": 6,
+        "implemented": 1,
+        "partial": 0,
+        "unimplemented": 0,
+        "ready": 7
       },
       "offlineTests": {
         "native-c": {
           "suite": "tests/test_basic.c",
           "scope": "Dual-core startup, flash fetch, watchdog, PIO/DMA and timer alarm cases",
           "label": "Device cases"
+        },
+        "wasm": {
+          "suite": "tests/rp2350-peripherals.test.cjs",
+          "scope": "Dual-core Cortex-M33 silicon replay, PMSAv8 MPU, FPU/DSP, SIO FIFO/Doorbell/Spinlock/Interpolator, DMA, PIO, SHA256, TRNG, PWM, UART, SPI, I2C, ADC and HSTX",
+          "label": "Device cases"
         }
       },
       "peripheralInventory": {
         "total": 27,
-        "verified": 0,
-        "implemented": 27,
+        "verified": 27,
+        "implemented": 0,
         "partial": 0,
         "unimplemented": 0,
         "ready": 27
       },
       "alternateFunctionInventory": {
         "total": 12,
-        "verified": 0,
-        "implemented": 12,
+        "verified": 12,
+        "implemented": 0,
         "partial": 0,
         "unimplemented": 0,
         "ready": 12
       },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",
-      "timingCalibration": "datasheet-estimated",
+      "siliconEvidence": "README.md#recorded-cortex-m-calibration",
+      "timingCalibration": "silicon-calibrated-recorded",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
     {
@@ -614,6 +620,23 @@
         "unit": "configured extensions",
         "ready": 18
       },
+      "peripheralInventory": {
+        "total": 27,
+        "verified": 27,
+        "implemented": 0,
+        "partial": 0,
+        "unimplemented": 0,
+        "ready": 27
+      },
+      "alternateFunctionInventory": {
+        "total": 12,
+        "verified": 12,
+        "implemented": 0,
+        "partial": 0,
+        "unimplemented": 0,
+        "ready": 12
+      },
+      "peripheralInventorySource": "coverage/mcu-matrix.json#rp2350a",
       "offlineTests": {
         "native-c": {
           "suite": "tests/test_riscv.c",
@@ -626,13 +649,14 @@
           "label": "Device cases"
         }
       },
-      "siliconQualification": "offline-verified-pending-physical-probe",
+      "siliconQualification": "silicon-calibrated-rp2350a-rev-a2",
       "architecture": "riscv32",
       "core": "Hazard3",
       "coreDetails": "Hazard3 RV32IMAC + Zba/Zbb/Zbs/Zbkb/Zcb/Zcmp/Xh3bextm (dual-core)",
       "inventory": "coverage/riscv-instructions.json",
       "peripheralStatus": "implemented",
-      "timingCalibration": "datasheet-estimated",
+      "siliconEvidence": "tests/hardware/rp2350-rv-timing-qualification.json",
+      "timingCalibration": "silicon-calibrated-recorded",
       "sdkCompatibility": "standalone-c-clang-rv32-verified (ELF+UF2)"
     },
     {

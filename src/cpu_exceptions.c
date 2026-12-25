@@ -60,7 +60,7 @@ static uint32_t emu_enter_hard_fault(cortex_emu_t *emu, uint32_t code) {
 
 uint32_t emu_raise_configurable_fault(cortex_emu_t *emu, int32_t fault_exc, uint32_t cfsr_bit, uint32_t fault_addr, int addr_valid,
                                       uint32_t legacy_code) {
-    if (emu->core_type <= CORTEX_EMU_CORE_M0PLUS || emu->device_type == CORTEX_EMU_DEVICE_RP2350)
+    if (emu->core_type <= CORTEX_EMU_CORE_M0PLUS)
         return emu_enter_hard_fault(emu, legacy_code);
     emu->scb_cfsr |= cfsr_bit;
     if (addr_valid) {
@@ -274,7 +274,8 @@ static void emu_set_exception_target(cortex_emu_t *emu, int32_t exc_num, uint32_
 }
 
 void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num) {
-    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && exc_num != 15 && (exc_num < 16 || exc_num >= 16 + emu_irq_count(emu))) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && exc_num != 4 && exc_num != 5 && exc_num != 6 && exc_num != 11 &&
+        exc_num != 14 && exc_num != 15 && (exc_num < 16 || exc_num >= 16 + emu_irq_count(emu))) {
         emu->exception_entry_count++;
         emu->rp2350_stop[0] = CORTEX_EMU_RP2350_STOP_EXCEPTION;
         emu->rp2350_stop[1] = emu->regs[15];

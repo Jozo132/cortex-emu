@@ -404,9 +404,11 @@ int cortex_emu_load_rp2350_rom(cortex_emu_t *emu, const uint8_t *image, uint32_t
 uint32_t cortex_emu_get_rp2350_stop(const cortex_emu_t *emu, uint32_t field) { return emu && field < 4 ? emu->rp2350_stop[field] : 0; }
 
 int cortex_emu_start_rp2350_core1(cortex_emu_t *emu, uint32_t rom_thumb_entry) {
-    if (!emu || emu->device_type != CORTEX_EMU_DEVICE_RP2350 || emu->rp2350_owner || !emu->rp2350_hw->rp2350_rom_loaded ||
-        !(rom_thumb_entry & 1u) || rom_thumb_entry >= sizeof(emu->rp2350_hw->rp2350_rom))
-        return -1;
+    if (!emu || emu->device_type != CORTEX_EMU_DEVICE_RP2350 || emu->rp2350_owner || !(rom_thumb_entry & 1u)) return -1;
+    uint32_t entry_addr = rom_thumb_entry & ~1u;
+    int in_rom = emu->rp2350_hw->rp2350_rom_loaded && entry_addr < sizeof(emu->rp2350_hw->rp2350_rom);
+    int in_sram = entry_addr >= emu->sram_base && entry_addr < emu->sram_base + emu->sram_size;
+    if (!in_rom && !in_sram) return -1;
     cortex_emu_t *core = emu->rp2350_core1;
     if (!core) {
         core = cortex_emu_create();
@@ -431,8 +433,9 @@ int cortex_emu_start_rp2350_core1(cortex_emu_t *emu, uint32_t rom_thumb_entry) {
     core->systick_calib = emu->systick_calib;
     core->total_cycles = emu->rp2350_time;
     core->scb_ccr = 0x200u;
+    core->regs[13] = in_sram ? (emu->sram_base + 0x34000u) : 0u;
     core->regs[14] = UINT32_MAX;
-    core->regs[15] = rom_thumb_entry & ~1u;
+    core->regs[15] = entry_addr;
     core->xpsr = 0x01000000u;
     emu->rp2350_core1_entry = rom_thumb_entry;
     emu->production_dirty = 1;
@@ -489,7 +492,7 @@ static uint8_t *rp2350_usb_ram(cortex_emu_t *emu, uint32_t addr, uint32_t width)
     return emu->rp2350_hw->rp2350_usb_dpram + offset;
 }
 static emu_result_t rp2350_compat_access(cortex_emu_t *emu, uint32_t core, emu_access_t op, uint32_t addr, uint64_t *value) {
-    if (!((addr >= 0x40000000u && addr < 0x60000000u) || (addr >= 0xd0000000u && addr < 0xd0000180u))) return EMU_UNSUPPORTED;
+    if (!((addr >= 0x40000000u && addr < 0x60000000u) || (addr >= 0xd0000000u && addr < 0xd0000200u))) return EMU_UNSUPPORTED;
     emu->rp2350_hw->clock_now = emu->total_cycles;
     if (emu->production_machine) return emu_machine_access(emu->production_machine, core, op, addr, 4, value);
     return rp2350_device_ops.access(emu->rp2350_hw, core, op, addr, 4, value);
@@ -1052,6 +1055,16 @@ void cortex_emu_reset(cortex_emu_t *emu) {
         emu->scb_vtor = emu->flash_base;
         rp2350_device_reset(emu->rp2350_hw);
         emu->rp2350_rcp_sequence = 0;
+        emu->rp2350_rcp_salt[0] = 0x89abcdefu;
+        emu->rp2350_rcp_salt[1] = 0x01234567u;
+        emu->tz_nonsecure = 0;
+        emu->tz_fnc_ret_addr = 0;
+        emu->sau_ctrl = 0;
+        emu->sau_rnr = 0;
+        memset(emu->sau_rbar, 0, sizeof(emu->sau_rbar));
+        memset(emu->sau_rlar, 0, sizeof(emu->sau_rlar));
+        emu->msp_ns = emu->psp_ns = emu->msplim_ns = emu->psplim_ns = 0;
+        emu->primask_ns = emu->basepri_ns = emu->faultmask_ns = emu->control_ns = 0;
         emu->rp2350_exclusive_width = 0;
         emu->rp2350_actlr = 0;
         emu->regs[14] = UINT32_MAX;
@@ -1379,7 +1392,38 @@ static int emu_mpu_check(const cortex_emu_t *emu, uint32_t addr, uint32_t width,
 }
 
 static int emu_mpu_reject_data(cortex_emu_t *emu, uint32_t addr, uint32_t width, int write) {
-    if (!emu->in_cpu_exec || !(emu->mpu_ctrl & 1u)) return 0;
+    if (!emu->in_cpu_exec) return 0;
+    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
+        if (!(emu->rp2350_mpu_ctrl & 1u)) return 0;
+        if ((emu->active_exception == 2 || emu->active_exception == 3) && !(emu->rp2350_mpu_ctrl & 2u)) return 0;
+        if (addr >= 0xE0000000u) return 0;
+        int privileged = (emu->active_exception != 0) || !(emu->control & 1u);
+        unsigned matches = 0;
+        int allowed = 0;
+        for (unsigned r = 0; r < 8u; ++r) {
+            uint32_t rbar = emu->rp2350_mpu_rbar[r];
+            uint32_t rlar = emu->rp2350_mpu_rlar[r];
+            if (!(rlar & 1u)) continue;
+            uint32_t base = rbar & ~31u;
+            uint32_t limit = rlar | 31u;
+            if (addr >= base && addr + width - 1u <= limit) {
+                ++matches;
+                uint32_t ap = (rbar >> 1) & 3u;
+                if (ap == 0u) allowed = privileged;
+                else if (ap == 1u) allowed = 1;
+                else if (ap == 2u) allowed = privileged && !write;
+                else allowed = !write;
+            }
+        }
+        int ok = (matches == 1u) ? allowed : (matches == 0u && privileged && (emu->rp2350_mpu_ctrl & 4u));
+        if (ok) return 0;
+        if (!emu->pending_mem_fault) {
+            emu->pending_mem_fault = 1;
+            emu->pending_mem_fault_addr = addr;
+        }
+        return 1;
+    }
+    if (!(emu->mpu_ctrl & 1u)) return 0;
     if (emu_mpu_check(emu, addr, width, write, 0)) return 0;
     if (!emu->pending_mem_fault) {
         emu->pending_mem_fault = 1;
@@ -1824,6 +1868,7 @@ uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
         if (addr == 0xe0001000u || addr == 0xe0001004u || addr == 0xe000edfcu) return emu_periph_read(cpu, addr);
         if (addr == 0xe000e008u) return cpu->rp2350_actlr;
         if (addr == 0xe000ed00u) return 0x411fd210u;
+        if (addr == 0xe000ed04u || addr == 0xe000ed08u || addr == 0xe000ed24u || addr == 0xe000ed28u) return emu_scb_read(cpu, addr);
         if (addr == 0xe000ed10u) return cpu->rp2350_scr;
         if (addr == 0xe000ed88u) return cpu->fpu_cpacr;
         if (addr == 0xe000ed90u) return 8u << 8;
@@ -1831,6 +1876,12 @@ uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
         if (addr == 0xe000ed98u) return cpu->rp2350_mpu_rnr;
         if (addr == 0xe000ed9cu) return cpu->rp2350_mpu_rbar[cpu->rp2350_mpu_rnr];
         if (addr == 0xe000eda0u) return cpu->rp2350_mpu_rlar[cpu->rp2350_mpu_rnr];
+        if (addr == 0xe000edc0u || addr == 0xe000edc4u) return emu_periph_read(cpu, addr);
+        if (addr == 0xe000edd0u) return cpu->sau_ctrl;
+        if (addr == 0xe000edd4u) return 8u; /* SAU_TYPE: 8 regions on RP2350 Cortex-M33 */
+        if (addr == 0xe000edd8u) return cpu->sau_rnr;
+        if (addr == 0xe000eddcu) return cpu->sau_rbar[cpu->sau_rnr];
+        if (addr == 0xe000ede0u) return cpu->sau_rlar[cpu->sau_rnr];
         if (addr >= 0xe000e010u && addr <= 0xe000e01cu && !(addr & 3u)) return emu_systick_read(cpu, addr);
         if (rp2350_nvic_word(addr)) return emu_nvic_read(cpu, addr);
         if (addr == 0x40018004u) return owner->rp2350_core1_off;
@@ -1896,6 +1947,14 @@ void cortex_emu_write8(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     uint8_t *usb = rp2350_usb_ram(emu, addr, 1);
     if (usb) {
         *usb = val;
+        return;
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 && addr >= 0xe000e400u && addr < 0xe000e440u) {
+        uint32_t aligned = addr & ~3u;
+        uint32_t shift = (addr & 3u) * 8u;
+        uint32_t cur = emu_nvic_read(emu, aligned);
+        cur = (cur & ~(0xffu << shift)) | (((uint32_t)val & 0xf0u) << shift);
+        emu_nvic_write(emu, aligned, cur);
         return;
     }
     if (rp2350_reject_access(emu, addr, 1, 1, val)) return;
@@ -2103,6 +2162,27 @@ void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             cpu->fpu_cpacr = val & 0x00f0ffffu;
             return;
         }
+        if (addr == 0xe000ed04u || addr == 0xe000ed08u || addr == 0xe000ed24u || addr == 0xe000ed28u) {
+            emu_scb_write(cpu, addr, val);
+            return;
+        }
+        if (addr == 0xe000edc0u || addr == 0xe000edc4u) return;
+        if (addr == 0xe000edd0u) {
+            cpu->sau_ctrl = val & 3u;
+            return;
+        }
+        if (addr == 0xe000edd8u && val < 8u) {
+            cpu->sau_rnr = val;
+            return;
+        }
+        if (addr == 0xe000eddcu) {
+            cpu->sau_rbar[cpu->sau_rnr] = val & ~31u;
+            return;
+        }
+        if (addr == 0xe000ede0u) {
+            cpu->sau_rlar[cpu->sau_rnr] = val & ~28u;
+            return;
+        }
         if (addr == 0xe000ed10u) {
             cpu->rp2350_scr = val & 0x16u;
             return;
@@ -2139,6 +2219,7 @@ void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     }
     if (rp2350_reject_access(emu, addr, 4, 1, val)) return;
     if (emu->extended_memory && addr < 0x40000000u) {
+        if (emu_mpu_reject_data(emu, addr, 4, 1)) return;
         uint8_t *memory = extended_ptr(emu, addr, 4, 1);
         if (memory) mem_store32(memory, 0, val);
         if (emu->watch_enabled && addr == emu->watch_addr) emu->watch_triggered = 1;
@@ -3082,7 +3163,7 @@ static int production_sync(cortex_emu_t *emu) {
              (emu->rp2350_hw->rp2350_rom_loaded && emu_machine_map_memory(emu->production_machine, 0, emu->rp2350_hw->rp2350_rom,
                                                                           sizeof(emu->rp2350_hw->rp2350_rom), 0) != EMU_OK) ||
              emu_machine_map_device(emu->production_machine, 0x40000000u, 0x20000000u, &rp2350_device_ops, emu->rp2350_hw) != EMU_OK ||
-             emu_machine_map_device(emu->production_machine, 0xd0000000u, 0x180, &rp2350_device_ops, emu->rp2350_hw) != EMU_OK)) {
+             emu_machine_map_device(emu->production_machine, 0xd0000000u, 0x200, &rp2350_device_ops, emu->rp2350_hw) != EMU_OK)) {
             emu_machine_destroy(emu->production_machine);
             emu->production_machine = NULL;
             return 0;

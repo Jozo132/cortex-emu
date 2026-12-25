@@ -308,6 +308,140 @@ async function replayMm32TimingQualification() {
     console.log(`PASS MM32F0010 48MHz timing qualification: ${checks} assertions across 3 calibration + 3 held-out captures (150 raw observations)`);
 }
 
+async function replayRp2350ArmTimingQualification() {
+    const fixture = JSON.parse(fs.readFileSync(path.join(root, 'tests/hardware/rp2350a-timing-qualification.json'), 'utf8'));
+    const digest = data => crypto.createHash('sha256').update(data).digest('hex');
+    const image = Buffer.from(fixture.probe.imageHex, 'hex');
+    assert.equal(digest(image), fixture.probe.imageSha256, 'RP2350A ARM qualification probe image hash');
+    const textDigest = rel => digest(fs.readFileSync(path.join(root, rel), 'utf8').replaceAll('\r\n', '\n'));
+    assert.equal(textDigest(fixture.probe.source), fixture.probe.sourceSha256, 'RP2350A ARM qualification source hash');
+    assert.equal(textDigest(fixture.probe.linker), fixture.probe.linkerSha256, 'RP2350A ARM qualification linker hash');
+    assert.equal(fixture.calibration.length, 3, 'RP2350A ARM 3 calibration captures');
+    assert.equal(fixture.heldOut.length, 3, 'RP2350A ARM 3 held-out captures');
+
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(root, 'wasm/dist/cortex_emu.wasm')), {
+        env: { cortex_emu_custom_v1: () => 0 },
+    });
+    const api = instance.exports;
+    api.initialize();
+
+    const exactIds = new Set(['0x7000', '0x7001', '0x7017', '0x7018', '0x7410', '0x7407', '0x7406', '0x7501', '0x7502', '0x7610']);
+    const entry0 = image.readUInt32LE(4) >>> 0;
+    const entry1 = image.readUInt32LE(79 * 4) >>> 0;
+    let checks = 0;
+
+    for (const [splitName, runs] of [['calibration', fixture.calibration], ['heldOut', fixture.heldOut]]) {
+        for (const run of runs) {
+            const seed = Number.parseInt(run.seed, 16) >>> 0;
+            const h = api.cortex_emu_create();
+            try {
+                assert.equal(api.cortex_emu_configure_rp2350(h, 256 * 1024), 0);
+                api.cortex_emu_load_flash(h, 0, image.readUInt32LE(0));
+                api.cortex_emu_load_flash(h, 4, entry0);
+                api.cortex_emu_reset(h);
+                for (let i = 0; i < image.length; i++) api.cortex_emu_write8(h, 0x20000000 + i, image[i]);
+                api.cortex_emu_write32(h, 0x20010800, seed);
+                api.cortex_emu_write32(h, 0x20010804, 1);
+                api.cortex_emu_set_reg(h, 13, image.readUInt32LE(0));
+                api.cortex_emu_set_reg(h, 15, entry0 & ~1);
+                assert.equal(api.cortex_emu_start_rp2350_core1(h, entry1 | 1), 0);
+                for (let b = 0; b < 500000; b += 256) {
+                    for (let s = 0; s < 256; s++) api.cortex_emu_step(h);
+                    if ((api.cortex_emu_read32(h, 0x20010004) >>> 0) >= 2) break;
+                }
+                assert.equal(api.cortex_emu_read32(h, 0x20010000) >>> 0, 0xC011CAFE);
+                assert.equal(api.cortex_emu_read32(h, 0x20010004) >>> 0, 2);
+                assert.equal(api.cortex_emu_read32(h, 0x2001000C) >>> 0, 0);
+                assert.equal(api.cortex_emu_read32(h, 0x20010008) >>> 0, run.observations.length);
+                for (let i = 0; i < run.observations.length; i++) {
+                    const obs = run.observations[i];
+                    const emuId = '0x' + (api.cortex_emu_read32(h, 0x20010010 + i * 8) >>> 0).toString(16).toUpperCase();
+                    const emuVal = api.cortex_emu_read32(h, 0x20010014 + i * 8) >>> 0;
+                    assert.equal(emuId, obs.id);
+                    if (exactIds.has(obs.id)) {
+                        assert.equal(emuVal, obs.value, `RP2350A ARM ${splitName} ${run.seed} ${obs.id}`);
+                        checks++;
+                    } else if (obs.id === '0x7503') {
+                        assert.ok(emuVal >= 1, `RP2350A ARM ${splitName} ${run.seed} Doorbell IRQ26 fired`);
+                        checks++;
+                    }
+                }
+            } finally {
+                api.cortex_emu_destroy(h);
+            }
+        }
+    }
+    console.log(`PASS RP2350A ARM Cortex-M33 dual-core qualification: ${checks} assertions across 3 calibration + 3 held-out captures (186 raw observations)`);
+}
+
+async function replayRp2350RvTimingQualification() {
+    const { pathToFileURL } = require('node:url');
+    const { EmuMachine } = await import(pathToFileURL(path.join(root, 'wasm/emu_machine.mjs')).href);
+    const fixture = JSON.parse(fs.readFileSync(path.join(root, 'tests/hardware/rp2350-rv-timing-qualification.json'), 'utf8'));
+    const digest = data => crypto.createHash('sha256').update(data).digest('hex');
+    const image = Buffer.from(fixture.probe.imageBase64, 'base64');
+    assert.equal(digest(image), fixture.probe.imageSha256, 'RP2350-RV Hazard3 qualification probe image hash');
+    const textDigest = rel => digest(fs.readFileSync(path.join(root, rel), 'utf8').replaceAll('\r\n', '\n'));
+    assert.equal(textDigest(fixture.probe.source), fixture.probe.sourceSha256, 'RP2350-RV Hazard3 qualification source hash');
+    assert.equal(textDigest(fixture.probe.linker), fixture.probe.linkerSha256, 'RP2350-RV Hazard3 qualification linker hash');
+    assert.equal(fixture.calibration.length, 3, 'RP2350-RV Hazard3 3 calibration captures');
+    assert.equal(fixture.heldOut.length, 3, 'RP2350-RV Hazard3 3 held-out captures');
+
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(root, 'wasm/dist/cortex_emu.wasm')), {
+        env: { cortex_emu_custom_v1: () => 0 },
+    });
+    const ex = instance.exports;
+    ex.initialize();
+
+    const exactIds = new Set([
+        '0x8000', '0x8001', '0x8002', '0x8003', '0x8004', '0x8006', '0x8007',
+        '0x8008', '0x8018', '0x8009', '0x8019', '0x801A', '0x8104',
+        '0x8410', '0x8501', '0x8504', '0x8502', '0x8503', '0x8610',
+    ]);
+    const tightBounds = new Map([['0x8005', 2], ['0x800A', 3], ['0x8101', 2], ['0x8102', 2]]);
+    let checks = 0;
+
+    for (const [splitName, runs] of [['calibration', fixture.calibration], ['heldOut', fixture.heldOut]]) {
+        for (const run of runs) {
+            const seed = Number.parseInt(run.seed, 16) >>> 0;
+            const m = EmuMachine.createRp2350Rv(ex, 256 * 1024, 0x20000000, 0);
+            try {
+                for (let i = 0; i < image.length; i++) m.write(0, 0x20000000 + i, 1, BigInt(image[i]));
+                m.write(0, 0x20010800, 4, BigInt(seed));
+                m.write(0, 0x20010804, 4, 1n);
+                m.resetCpu(0, 0x20000000);
+                assert.equal(m.startCore1(0x20000000), 0);
+                for (let b = 0; b < 500000; b += 256) {
+                    for (let s = 0; s < 256; s++) m.step();
+                    if (Number(m.read(0, 0x20010004, 4)) >= 2) break;
+                }
+                assert.equal(Number(m.read(0, 0x20010000, 4)), 0xC011CAFE);
+                assert.equal(Number(m.read(0, 0x20010004, 4)), 2);
+                assert.equal(Number(m.read(0, 0x2001000C, 4)), 0);
+                assert.equal(Number(m.read(0, 0x20010008, 4)), run.observations.length);
+                for (let i = 0; i < run.observations.length; i++) {
+                    const obs = run.observations[i];
+                    const emuId = '0x' + Number(m.read(0, 0x20010010 + i * 8, 4)).toString(16).toUpperCase();
+                    const emuVal = Number(m.read(0, 0x20010014 + i * 8, 4));
+                    assert.equal(emuId, obs.id);
+                    if (exactIds.has(obs.id)) {
+                        assert.equal(emuVal, obs.value, `RP2350-RV ${splitName} ${run.seed} ${obs.id}`);
+                        checks++;
+                    } else if (tightBounds.has(obs.id)) {
+                        const tol = tightBounds.get(obs.id);
+                        const delta = Math.abs(emuVal - obs.value);
+                        assert.ok(delta <= tol, `RP2350-RV ${splitName} ${run.seed} ${obs.id}: emu=${emuVal} hw=${obs.value} (|delta|=${delta} > ${tol})`);
+                        checks++;
+                    }
+                }
+            } finally {
+                m.destroy();
+            }
+        }
+    }
+    console.log(`PASS RP2350-RV Hazard3 dual-core qualification: ${checks} assertions across 3 calibration + 3 held-out captures (192 raw observations)`);
+}
+
 async function replayFixture() {
     await replayFixtureFile('stm32c011-observations.json', 112);
     await replayFixtureFile('stm32c011-io-observations.json', 69);
@@ -318,6 +452,8 @@ async function replayFixture() {
     await replayTimingCalibration();
     await replayTimingQualification();
     await replayMm32TimingQualification();
+    await replayRp2350ArmTimingQualification();
+    await replayRp2350RvTimingQualification();
     await replayF103Avalanche();
 }
 

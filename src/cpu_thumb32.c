@@ -211,7 +211,7 @@ static uint32_t rp2350_exec_rcp(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
     uint32_t reg = hw2 >> 12;
     if (emu->control & 1u || reg >= 13u) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
     if (operation == 0 && opcode2 == 1) {
-        const uint64_t salt = UINT64_C(0x0123456789abcdef);
+        uint64_t salt = ((uint64_t)emu->rp2350_rcp_salt[1] << 32) | emu->rp2350_rcp_salt[0];
         uint32_t expanded = tag | (((~tag & 0xffu) << 8)) | (tag << 16);
         uint32_t canary = ((expanded & (0xff0000u | ((uint32_t)(salt >> 24) & 0xffffu))) ^ (uint32_t)salt) << 8;
         if (read)
@@ -223,6 +223,11 @@ static uint32_t rp2350_exec_rcp(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
     } else if (!read && operation == 5 && opcode2 == 1 && reg == 0) {
         if (emu->rp2350_rcp_sequence != tag) return emu_hard_fault(emu, CORTEX_EMU_FAULT_RCP);
         emu->rp2350_rcp_sequence = (tag + 1) & 0xffu;
+    } else if (!read && operation == 0 && opcode2 == 0 && (tag == 0u || tag == 1u)) {
+        /* RCP_BTRUE (tag=0) / RCP_BFALSE (tag=1) validity check */
+        uint32_t v = emu->regs[reg];
+        uint32_t expected = (tag == 0u) ? 0xa500a500u : 0x00c300c3u;
+        if (v != expected) return emu_hard_fault(emu, CORTEX_EMU_FAULT_RCP);
     } else {
         return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
     }
@@ -230,6 +235,17 @@ static uint32_t rp2350_exec_rcp(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
 }
 
 uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
+    /* ARMv8-M TrustZone SG (Secure Gateway): 0xE97F 0xE97F */
+    if (emu_is_v8m(emu) && hw1 == 0xe97fu && hw2 == 0xe97fu) {
+        if (emu->tz_nonsecure) {
+            uint32_t ns_sp = emu->regs[13];
+            if (emu->control_ns & 2u) emu->psp_ns = ns_sp;
+            else emu->msp_ns = ns_sp;
+            emu->tz_nonsecure = 0;
+            emu->regs[13] = (emu->control & 2u) ? emu->psp : emu->msp;
+        }
+        return 1;
+    }
     uint32_t multiply_op = hw1 & 0xfff0u;
     if ((multiply_op == 0xfb30u || multiply_op == 0xfb50u || multiply_op == 0xfb60u) && !(hw2 & 0x00e0u)) {
         uint32_t rn = hw1 & 15u, rm = hw2 & 15u, rd = (hw2 >> 8) & 15u, ra = hw2 >> 12;
@@ -1930,14 +1946,53 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
             val = emu->faultmask;
         else if (sysreg == 20)
             val = emu->control;
+        else if (emu_is_v8m(emu) && !emu->tz_nonsecure) {
+            if (sysreg == 0x88u) val = emu->msp_ns;
+            else if (sysreg == 0x89u) val = emu->psp_ns;
+            else if (sysreg == 0x8au) val = emu->msplim_ns;
+            else if (sysreg == 0x8bu) val = emu->psplim_ns;
+            else if (sysreg == 0x90u) val = emu->primask_ns;
+            else if (sysreg == 0x91u || sysreg == 0x92u) val = emu->basepri_ns;
+            else if (sysreg == 0x93u) val = emu->faultmask_ns;
+            else if (sysreg == 0x94u) val = emu->control_ns;
+        }
         emu->regs[rd] = val;
         return 2;
     }
-    if (emu->core_type == CORTEX_EMU_CORE_M33 && (hw1 & 0xfff0u) == 0xe840u && (hw2 & 0xf0ffu) == 0xf000u) {
+    /* ARMv8-M TT / TTT / TTA / TTAT (Test Target) */
+    if (emu_is_v8m(emu) && (hw1 & 0xfff0u) == 0xe840u && (hw2 & 0xf03fu) == 0xf000u) {
         uint32_t address = emu->regs[hw1 & 0xfu];
         uint32_t destination = (hw2 >> 8) & 0xfu;
-        if (address != 0 || emu->control & 1u || destination >= 13u) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
-        emu->regs[destination] = 0x00430000u;
+        if (destination >= 13u) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNIMPL_32);
+        if (address == 0 && !(emu->sau_ctrl & 3u)) {
+            emu->regs[destination] = 0x00430000u;
+            return 1;
+        }
+        uint32_t tt = 0x00030000u; /* R | RW */
+        int is_secure = 1;
+        int sr_valid = 0;
+        uint32_t sregion = 0;
+        if (emu->sau_ctrl & 1u) {
+            for (unsigned r = 0; r < 8u; ++r) {
+                uint32_t rlar = emu->sau_rlar[r];
+                if (!(rlar & 1u)) continue;
+                uint32_t base = emu->sau_rbar[r] & ~31u;
+                uint32_t limit = rlar | 31u;
+                if (address >= base && address <= limit) {
+                    sr_valid = 1;
+                    sregion = r;
+                    is_secure = (rlar & 2u) != 0; /* NSC bit: 1=Secure NSC, 0=Non-Secure */
+                    break;
+                }
+            }
+        } else if (emu->sau_ctrl & 2u) {
+            /* ALLNS = 1 */
+            is_secure = 0;
+        }
+        if (is_secure) tt |= (1u << 22); /* S bit */
+        else tt |= (3u << 20);           /* NSR | NSRW */
+        if (sr_valid) tt |= (1u << 17) | ((sregion & 0xffu) << 8); /* SRVALID | SREGION */
+        emu->regs[destination] = tt;
         return 1;
     }
     /* MSR */
@@ -1981,6 +2036,15 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
                 }
             }
             emu->control = val & ((emu->cpu_features & EMU_FEATURE_FPU) ? 7u : 3u);
+        } else if (emu_is_v8m(emu) && !emu->tz_nonsecure) {
+            if (sysreg == 0x88u) emu->msp_ns = val;
+            else if (sysreg == 0x89u) emu->psp_ns = val;
+            else if (sysreg == 0x8au) emu->msplim_ns = val & ~7u;
+            else if (sysreg == 0x8bu) emu->psplim_ns = val & ~7u;
+            else if (sysreg == 0x90u) emu->primask_ns = val & 1u;
+            else if (sysreg == 0x91u) emu->basepri_ns = val & 0xffu;
+            else if (sysreg == 0x93u) emu->faultmask_ns = val & 1u;
+            else if (sysreg == 0x94u) emu->control_ns = val & 7u;
         }
         return 2;
     }

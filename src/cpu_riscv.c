@@ -1061,12 +1061,12 @@ static unsigned zcmp_decode_rlist(uint32_t rlist, uint32_t spimm, uint8_t regs[1
 /* ── Hazard3 divider cycle estimate ───────────────────────────────────── */
 
 static uint32_t rv_div_cycles(const emu_riscv_cpu_t *cpu, uint32_t dividend, uint32_t divisor, int is_signed) {
+    (void)dividend;
+    (void)is_signed;
     if (!rv_is_hazard3(cpu)) return 1u;
     if (divisor == 0u) return 2u;
-    uint32_t mag = is_signed && (int32_t)dividend < 0 ? (uint32_t)(-(int64_t)(int32_t)dividend) : dividend;
-    uint32_t bits = mag ? (32u - rv_clz32(mag)) : 1u;
-    /* Hazard3 radix-4 (2 bits/cycle) iterative divider: 2 + ceil(bits/2) cycles (max 18) */
-    return 2u + ((bits + 1u) >> 1);
+    /* Hazard3 radix-4 (2 bits/cycle) iterative divider: silicon-calibrated constant 19 cycles on RP2350A */
+    return 19u;
 }
 
 /* ── Authoritative static instruction metadata decoder ────────────────── */
@@ -2549,7 +2549,7 @@ static void rv_exec_32(emu_riscv_cpu_t *cpu, uint32_t pc, uint32_t insn, emu_exe
                     return;
                 }
                 next_pc = target;
-                if (hazard3) cyc += 1u;
+                if (hazard3) cyc += 2u;
                 if (qkv2) {
                     uint32_t wait = qk_fetch_extra(cpu, next_pc);
                     /* V2A 32-bit backwards branches refill across a word boundary
@@ -2849,6 +2849,7 @@ static void rv_exec_32(emu_riscv_cpu_t *cpu, uint32_t pc, uint32_t insn, emu_exe
                     cpu->x[rd] = val;
                     new_load_rd = rd;
                 }
+                if (hazard3) cyc += 1u;
             } else if (f5 == 0x03u) { /* SC.W */
                 if (cpu->lr_valid && cpu->lr_addr == addr) {
                     if (rv_mem_write(cpu, addr, 4u, cpu->x[rs2]) != EMU_OK) {
@@ -2862,6 +2863,7 @@ static void rv_exec_32(emu_riscv_cpu_t *cpu, uint32_t pc, uint32_t insn, emu_exe
                     cpu->lr_valid = 0u;
                     if (rd) cpu->x[rd] = 1u;
                 }
+                if (hazard3) cyc += 1u;
             } else {
                 uint32_t old_val = 0;
                 if (rv_mem_read(cpu, addr, 4u, &old_val) != EMU_OK) {
@@ -2889,7 +2891,7 @@ static void rv_exec_32(emu_riscv_cpu_t *cpu, uint32_t pc, uint32_t insn, emu_exe
                     cpu->x[rd] = old_val;
                     new_load_rd = rd;
                 }
-                cyc = 2u;
+                cyc = hazard3 ? 4u : 2u;
             }
             break;
         }

@@ -359,6 +359,15 @@ struct cortex_emu {
     rp2350_device_t *rp2350_hw;
     uint32_t rp2350_stop[4];
     uint32_t rp2350_rcp_sequence;
+    uint32_t rp2350_rcp_salt[2];
+    uint8_t tz_nonsecure;
+    uint32_t tz_fnc_ret_addr;
+    uint32_t sau_ctrl;
+    uint32_t sau_rnr;
+    uint32_t sau_rbar[8];
+    uint32_t sau_rlar[8];
+    uint32_t msp_ns, psp_ns, msplim_ns, psplim_ns;
+    uint32_t primask_ns, basepri_ns, faultmask_ns, control_ns;
     uint32_t rp2350_exclusive_address;
     uint32_t rp2350_exclusive_width;
     uint32_t rp2350_actlr;

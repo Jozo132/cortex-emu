@@ -30,6 +30,7 @@ const cortexWasmTests = {
     stm32f103c8: deviceCases('tests/regression.test.cjs', 'SRAM and Flash ELF execution, Flash and DMA timing, timer and NVIC avalanche replay, and SPI1/SPI2 plus USART1/2 traffic'),
     stm32f401rc: deviceCases('tests/regression.test.cjs', 'HSI SRAM, branch and IRQ timing, precise fault, FPU, DMA and UART polling, CRC, SPI and timer modes'),
     mm32f0010: deviceCases('scripts/test.js', 'Clock and IRQ behavior, TIM14 and instruction trace parity'),
+    rp2350a: deviceCases('tests/rp2350-peripherals.test.cjs', 'Dual-core Cortex-M33 silicon replay, PMSAv8 MPU, FPU/DSP, SIO FIFO/Doorbell/Spinlock/Interpolator, DMA, PIO, SHA256, TRNG, PWM, UART, SPI, I2C, ADC and HSTX'),
 };
 const testBackends = {'native-c': 'Native C', wasm: 'WASM'};
 
@@ -65,7 +66,7 @@ function buildUnifiedMatrix() {
     const esp8266 = readJson('esp8266-matrix.json');
     const esp32 = readJson('esp32-matrix.json');
     const n76e003 = readJson('n76e003-matrix.json');
-    const cortexCalibration = new Set(['stm32c011', 'stm32f103c8', 'mm32f0010']);
+    const cortexCalibration = new Set(['stm32c011', 'stm32f103c8', 'mm32f0010', 'rp2350a']);
 
     const riscvExtensionList = Object.values(riscvInsns.extensions || {});
     const riscvInstructionCount = riscvExtensionList.reduce(
@@ -95,7 +96,7 @@ function buildUnifiedMatrix() {
                 instructionEntries: Array.isArray(cortexInsns.entries) ? cortexInsns.entries.length : 0,
                 implementation: 'implemented',
                 independentConformance: 'compiler-differential-arm-none-eabi-gcc (qemu-system-arm not provisioned locally)',
-                timingCalibration: 'Scope-specific silicon calibration for STM32C011, STM32F103, STM32F401 and MM32F0010',
+                timingCalibration: 'Scope-specific silicon calibration for STM32C011, STM32F103, STM32F401, MM32F0010 and RP2350A',
                 nativeAndWasmParity: 'verified',
             },
             {
@@ -107,7 +108,7 @@ function buildUnifiedMatrix() {
                 extensionGroups: riscvExtensionList.length,
                 implementation: 'implemented',
                 independentConformance: 'compiler-differential-clang-rv32-vs-x86_64-gcc (sail/spike/qemu-system-riscv32 not provisioned locally)',
-                timingCalibration: 'CH32V003 selected 32-bit branch and load windows only',
+                timingCalibration: 'RP2350A Hazard3 dual-core silicon calibration and CH32V003 selected 32-bit branch/load windows',
                 nativeAndWasmParity: 'verified',
             },
             {
@@ -176,6 +177,9 @@ function buildUnifiedMatrix() {
                 id: 'rp2350-rv',
                 name: 'RP2350 (Hazard3)',
                 cpuInventory: riscvCpu('hazard3'),
+                // Hazard3 harts share the RP2350A peripheral bus, pads and AF routing.
+                ...deviceInventories(cortexMcu.mcus.find(m => m.id === 'rp2350a')),
+                peripheralInventorySource: 'coverage/mcu-matrix.json#rp2350a',
                 offlineTests: {
                     'native-c': coreCases('tests/test_riscv.c', 'Hazard3 instruction execution, atomics and interrupt handling'),
                     wasm: deviceCases('tests/riscv-rp2350.test.cjs', 'Hazard3 execution, ELF/UF2 boot, peripherals and dual-core synchronization'),
@@ -186,7 +190,8 @@ function buildUnifiedMatrix() {
                 coreDetails: 'Hazard3 RV32IMAC + Zba/Zbb/Zbs/Zbkb/Zcb/Zcmp/Xh3bextm (dual-core)',
                 inventory: 'coverage/riscv-instructions.json',
                 peripheralStatus: 'implemented',
-                timingCalibration: 'datasheet-estimated',
+                siliconEvidence: 'tests/hardware/rp2350-rv-timing-qualification.json',
+                timingCalibration: 'silicon-calibrated-recorded',
                 sdkCompatibility: 'standalone-c-clang-rv32-verified (ELF+UF2)',
             },
             {

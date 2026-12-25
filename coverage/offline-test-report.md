@@ -53,7 +53,7 @@ Core suite: [test_basic.c](../tests/test_basic.c).
 **Native C.** Dual-core startup, flash fetch, watchdog, PIO/DMA and timer alarm cases. [test_basic.c](../tests/test_basic.c)
 
 <a id="rp2350a-wasm"></a>
-**WASM.** Device coverage unrecorded.
+**WASM.** Dual-core Cortex-M33 silicon replay, PMSAv8 MPU, FPU/DSP, SIO FIFO/Doorbell/Spinlock/Interpolator, DMA, PIO, SHA256, TRNG, PWM, UART, SPI, I2C, ADC and HSTX. [rp2350-peripherals.test.cjs](../tests/rp2350-peripherals.test.cjs)
 
 <a id="stm32h743vit6"></a>
 ### STM32H743VIT6

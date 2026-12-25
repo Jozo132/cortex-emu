@@ -53,7 +53,53 @@ emu_result_t rp2350_sio_access(void *context, uint32_t core, emu_access_t op, ui
             }
         } else if (address == 0xd000005cu)
             *value = d->rp2350_spinlocks;
-        else if (address >= 0xd0000100u && address < 0xd0000180u && !(address & 3u)) {
+        else if (address >= 0xd0000080u && address < 0xd0000100u && !(address & 3u)) {
+            uint32_t idx = (address >= 0xd00000c0u) ? 1u : 0u;
+            uint32_t off = (address - 0xd0000080u) & 0x3fu;
+            uint32_t *acc = d->rp2350_interp_accum[core][idx];
+            uint32_t *base = d->rp2350_interp_base[core][idx];
+            uint32_t *ctrl = d->rp2350_interp_ctrl[core][idx];
+            /* Compute lane0 & lane1 results */
+            uint32_t lane[2], full;
+            for (unsigned l = 0; l < 2u; ++l) {
+                uint32_t c = ctrl[l];
+                uint32_t in = (c & (1u << 16)) ? acc[l ^ 1u] : acc[l];
+                uint32_t shift = c & 31u;
+                uint32_t lsb = (c >> 5) & 31u;
+                uint32_t msb = (c >> 10) & 31u;
+                uint32_t raw = in >> shift;
+                uint32_t width_bits = (msb >= lsb) ? (msb - lsb + 1u) : 1u;
+                uint32_t mask = width_bits >= 32u ? 0xFFFFFFFFu : (((1u << width_bits) - 1u) << lsb);
+                uint32_t masked = raw & mask;
+                if ((c & (1u << 15)) && (masked & (1u << msb))) {
+                    masked |= ~((1u << (msb + 1u)) - 1u);
+                }
+                lane[l] = (c & (1u << 18)) ? masked : (masked + base[l]);
+            }
+            full = (lane[0] - base[0]) + (lane[1] - base[1]) + base[2];
+            switch (off) {
+                case 0x00u: *value = acc[0]; break;
+                case 0x04u: *value = acc[1]; break;
+                case 0x08u: *value = base[0]; break;
+                case 0x0cu: *value = base[1]; break;
+                case 0x10u: *value = base[2]; break;
+                case 0x14u: /* POP_LANE0 */
+                case 0x18u: /* POP_LANE1 */
+                case 0x1cu: /* POP_FULL */
+                    *value = (off == 0x14u) ? lane[0] : (off == 0x18u ? lane[1] : full);
+                    acc[0] = (ctrl[0] & (1u << 17)) ? lane[1] : lane[0];
+                    acc[1] = (ctrl[1] & (1u << 17)) ? lane[0] : lane[1];
+                    break;
+                case 0x20u: *value = lane[0]; break;
+                case 0x24u: *value = lane[1]; break;
+                case 0x28u: *value = full; break;
+                case 0x2cu: *value = ctrl[0]; break;
+                case 0x30u: *value = ctrl[1]; break;
+                case 0x34u: *value = lane[0] - base[0]; break;
+                case 0x38u: *value = lane[1] - base[1]; break;
+                default: *value = 0; break;
+            }
+        } else if (address >= 0xd0000100u && address < 0xd0000180u && !(address & 3u)) {
             uint32_t lock = 1u << ((address - 0xd0000100u) >> 2);
             *value = d->rp2350_spinlocks & lock ? 0 : lock;
             d->rp2350_spinlocks |= lock;
@@ -103,6 +149,29 @@ emu_result_t rp2350_sio_access(void *context, uint32_t core, emu_access_t op, ui
         else {
             d->rp2350_fifo[peer][(d->rp2350_fifo_head[peer] + count) & 7u] = (uint32_t)*value;
             ++d->rp2350_fifo_count[peer];
+        }
+    } else if (address >= 0xd0000080u && address < 0xd0000100u && !(address & 3u)) {
+        uint32_t idx = (address >= 0xd00000c0u) ? 1u : 0u;
+        uint32_t off = (address - 0xd0000080u) & 0x3fu;
+        uint32_t v = (uint32_t)*value;
+        uint32_t *acc = d->rp2350_interp_accum[core][idx];
+        uint32_t *base = d->rp2350_interp_base[core][idx];
+        uint32_t *ctrl = d->rp2350_interp_ctrl[core][idx];
+        switch (off) {
+            case 0x00u: acc[0] = v; break;
+            case 0x04u: acc[1] = v; break;
+            case 0x08u: base[0] = v; break;
+            case 0x0cu: base[1] = v; break;
+            case 0x10u: base[2] = v; break;
+            case 0x2cu: ctrl[0] = v; break;
+            case 0x30u: ctrl[1] = v; break;
+            case 0x34u: acc[0] += v; break;
+            case 0x38u: acc[1] += v; break;
+            case 0x3cu:
+                base[0] = (uint32_t)(int32_t)(int16_t)(v & 0xFFFFu);
+                base[1] = (uint32_t)(int32_t)(int16_t)(v >> 16);
+                break;
+            default: break;
         }
     } else if (address >= 0xd0000100u && address < 0xd0000180u && !(address & 3u))
         d->rp2350_spinlocks &= ~(1u << ((address - 0xd0000100u) >> 2));
@@ -715,11 +784,11 @@ int rp2350_register_read(rp2350_device_t *d, uint32_t core, uint64_t now, uint32
         *out = d->rp2350_timer_armed[(addr >> 15) & 1u];
         return 1;
     }
-    if (addr == 0x400b0024u || addr == 0x400b8024u) {
+    if (addr == 0x400b0008u || addr == 0x400b8008u || addr == 0x400b0024u || addr == 0x400b8024u) {
         *out = (uint32_t)(d->rp2350_timer_count[(addr >> 15) & 1u] >> 32);
         return 1;
     }
-    if (addr == 0x400b0028u || addr == 0x400b8028u) {
+    if (addr == 0x400b000cu || addr == 0x400b800cu || addr == 0x400b0028u || addr == 0x400b8028u) {
         *out = (uint32_t)d->rp2350_timer_count[(addr >> 15) & 1u];
         return 1;
     }
@@ -793,11 +862,11 @@ int rp2350_register_read(rp2350_device_t *d, uint32_t core, uint64_t now, uint32
             return 1;
         }
     }
-    if (addr == 0x40060158u) {
+    if (addr == 0x40060158u || addr == 0x40120158u) {
         *out = d->rp2350_archsel & 3u;
         return 1;
     }
-    if (addr == 0x4006015cu) {
+    if (addr == 0x4006015cu || addr == 0x4012015cu) {
         *out = d->is_riscv_mode ? 3u : 0u;
         return 1;
     }
@@ -1008,7 +1077,7 @@ int rp2350_register_write(rp2350_device_t *d, uint32_t core, uint64_t now, uint3
         uint64_t value = val;
         if (rp2350_sio_access(d, core, EMU_WRITE, addr, 4, &value) == EMU_OK) return 1;
     }
-    if (normal == 0x40060158u) {
+    if (normal == 0x40060158u || normal == 0x40120158u) {
         d->rp2350_archsel = rp2350_atomic_write(addr, d->rp2350_archsel, val) & 3u;
         return 1;
     }

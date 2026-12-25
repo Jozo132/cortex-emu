@@ -554,7 +554,33 @@ uint32_t emu_exec_thumb16(cortex_emu_t *emu, uint32_t hw, int in_it_block) {
             if (rd == 15) emu->regs[15] &= ~(uint32_t)1;
         } else {
             uint32_t target = rmVal;
-            if (hw & 0x80) emu->regs[14] = pc | 1; /* BLX */
+            int is_blx = (hw & 0x80) != 0;
+            int is_ns_branch = emu_is_v8m(emu) && ((hw & 0x7u) == 0x4u);
+            if (emu_is_v8m(emu) && emu->tz_nonsecure && target == 0xFEFFFFFFu) {
+                /* ARMv8-M FNC_RETURN: return from Non-Secure function back to Secure caller */
+                uint32_t ns_sp = emu->regs[13];
+                if (emu->control_ns & 2u) emu->psp_ns = ns_sp;
+                else emu->msp_ns = ns_sp;
+                emu->tz_nonsecure = 0;
+                emu->regs[13] = (emu->control & 2u) ? emu->psp : emu->msp;
+                emu->regs[15] = emu->tz_fnc_ret_addr & ~(uint32_t)1;
+                return 3;
+            }
+            if (is_ns_branch && !emu->tz_nonsecure && !(target & 1u)) {
+                /* ARMv8-M BXNS / BLXNS transition from Secure to Non-Secure */
+                uint32_t s_sp = emu->regs[13];
+                if (emu->control & 2u) emu->psp = s_sp;
+                else emu->msp = s_sp;
+                if (is_blx) {
+                    emu->tz_fnc_ret_addr = pc | 1u;
+                    emu->regs[14] = 0xFEFFFFFFu; /* FNC_RETURN */
+                }
+                emu->tz_nonsecure = 1;
+                emu->regs[13] = (emu->control_ns & 2u) ? emu->psp_ns : emu->msp_ns;
+                emu->regs[15] = target & ~(uint32_t)1;
+                return 3;
+            }
+            if (is_blx) emu->regs[14] = pc | 1; /* BLX */
             emu->regs[15] = target & ~(uint32_t)1;
             if ((target & 0xFFFFFFE0u) == 0xFFFFFFE0u) emu_exit_exception(emu, target);
             return 3;

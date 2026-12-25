@@ -19,8 +19,8 @@
       "pmpRegions": 8,
       "externalIrqs": 52,
       "priorityLevels": 16,
-      "timingCalibration": "datasheet-estimated",
-      "siliconQualification": "offline-verified-pending-physical-probe"
+      "timingCalibration": "silicon-calibrated",
+      "siliconQualification": "silicon-calibrated-rp2350a-rev-a2"
     },
     "qingke-v2a": {
       "modelId": 2,

@@ -1839,3 +1839,59 @@ test('QingKe RTA resolves annotated service costs and fails closed on missing ta
             tasks: [{ ...task, core: 1 }] }), /valid core/);
     }
 });
+
+test('RP2350A (ARM Cortex-M33) and RP2350-RV (Hazard3) expose silicon-calibrated WCET and dual-core RTA', async () => {
+    const armTiming = getTimingModel('rp2350a');
+    assert.equal(armTiming.calibration, 'silicon-calibrated');
+    assert.equal(armTiming.calibrationEvidence, 'tests/hardware/rp2350a-timing-qualification.json');
+    assert.equal(armTiming.mmioWaitStates, 2);
+    assert.equal(armTiming.irqEntryCycles, 17);
+    assert.ok(armTiming.busContentionPerMemAccess > 0);
+
+    const rvTiming = getTimingModel('rp2350-rv');
+    assert.equal(rvTiming.calibration, 'silicon-calibrated');
+    assert.equal(rvTiming.calibrationEvidence, 'tests/hardware/rp2350-rv-timing-qualification.json');
+    assert.equal(rvTiming.takenBranchPenalty, 2);
+    assert.equal(rvTiming.mmioWaitStates, 2);
+    assert.ok(rvTiming.busContentionPerMemAccess > 0);
+
+    // Verify RP2350-RV dual-core RTA resolves bounded tasks on Core 0 with silicon-calibrated model
+    const rvCode = Buffer.alloc(16);
+    rvCode.writeUInt32LE(0x008000ef, 0); // JAL ra, +8 (calls worker at 0x10000008)
+    rvCode.writeUInt32LE(0x0000006f, 4); // J . (idle)
+    rvCode.writeUInt32LE(0x00150513, 8); // ADDI a0, a0, 1
+    rvCode.writeUInt32LE(0x00008067, 12); // RET
+    // Minimal 32-bit RISC-V ELF32 (52-byte ehdr + 32-byte phdr + 16-byte code at offset 0x60)
+    const rvElf = Buffer.alloc(0x70);
+    rvElf.set([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1, 0], 0); // ELF32 LE
+    rvElf.writeUInt16LE(2, 16); // ET_EXEC
+    rvElf.writeUInt16LE(243, 18); // EM_RISCV
+    rvElf.writeUInt32LE(1, 20); // EV_CURRENT
+    rvElf.writeUInt32LE(0x10000000, 24); // e_entry
+    rvElf.writeUInt32LE(52, 28); // e_phoff
+    rvElf.writeUInt16LE(52, 40); // e_ehsize
+    rvElf.writeUInt16LE(32, 42); // e_phentsize
+    rvElf.writeUInt16LE(1, 44); // e_phnum
+    // Program header: PT_LOAD at 0x10000000
+    rvElf.writeUInt32LE(1, 52 + 0); // PT_LOAD
+    rvElf.writeUInt32LE(0x60, 52 + 4); // p_offset
+    rvElf.writeUInt32LE(0x10000000, 52 + 8); // p_vaddr
+    rvElf.writeUInt32LE(0x10000000, 52 + 12); // p_paddr
+    rvElf.writeUInt32LE(rvCode.length, 52 + 16); // p_filesz
+    rvElf.writeUInt32LE(rvCode.length, 52 + 20); // p_memsz
+    rvElf.writeUInt32LE(5, 52 + 24); // PF_R | PF_X
+    rvCode.copy(rvElf, 0x60);
+
+    const rvReport = await analyzeFirmware({
+        mcu: 'rp2350-rv',
+        firmware: rvElf,
+        cycles: 200,
+        tasks: [
+            { id: 'hart0_worker', core: 0, entryPc: 0x10000008, priority: 0, periodCycles: 1000 },
+        ],
+    });
+    assert.equal(rvReport.faults, 0);
+    assert.equal(rvReport.timingModel.calibration, 'silicon-calibrated');
+    const r0 = rvReport.rta.find(t => t.id === 'hart0_worker');
+    assert.ok(r0 && r0.schedulable && r0.responseCycles > 0);
+});
