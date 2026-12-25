@@ -3701,13 +3701,16 @@ uint32_t cortex_emu_get_gpio_output(const cortex_emu_t *e, uint32_t port) {
                     output = (output & ~(1u << pin)) | ((level ^ ((control >> 1) & 1u)) << pin);
                 }
             }
-            for (unsigned uart = 0; uart < UART_COUNT; ++uart) {
-                unsigned pin = uart ? 2 : 9;
-                uint32_t config = (pin < 8 ? e->gpio_crl[0] : e->gpio_crh[0]) >> (4 * (pin % 8));
-                if (!(config & 3u) || (config & 12u) != 8u || (e->uart_cr1[uart] & 0x2008u) != 0x2008u) continue;
-                uint32_t level = !e->uart_tx_shift_active[uart] || e->uart_tx_level[uart];
-                output = (output & ~(1u << pin)) | (level << pin);
-            }
+        }
+        static const unsigned tx_pins[] = {9, 2, 10};
+        for (unsigned uart = 0; uart < sizeof(tx_pins) / sizeof(tx_pins[0]); ++uart) {
+            if (port != (uart == 2u)) continue;
+            if (uart == 2u && (!(e->rcc_apb1enr & (1u << 18)) || (e->afio_mapr & (3u << 4)))) continue;
+            unsigned pin = tx_pins[uart];
+            uint32_t config = (pin < 8 ? e->gpio_crl[port] : e->gpio_crh[port]) >> (4 * (pin % 8));
+            if (!(config & 3u) || (config & 12u) != 8u || (e->uart_cr1[uart] & 0x2008u) != 0x2008u) continue;
+            uint32_t level = !e->uart_tx_shift_active[uart] || e->uart_tx_level[uart];
+            output = (output & ~(1u << pin)) | (level << pin);
         }
         if ((e->rcc_apb2enr & (1u << 11)) && (e->tim_bdtr[0] & (1u << 15)) && !e->tim_psc[0]) {
             unsigned remap = (e->afio_mapr >> 6) & 3u;

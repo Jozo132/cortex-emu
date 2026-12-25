@@ -1436,6 +1436,36 @@ static void test_rtc_bkp_syscfg_and_custom_cores(void) {
     cortex_emu_destroy(f4);
 }
 
+static void test_f103_usart3(void) {
+    cortex_emu_t *emu = cortex_emu_create();
+    if (!emu) die("USART3 allocation");
+    cortex_emu_configure(emu, CORTEX_EMU_CORE_M3, 0x08000000, 65536, 0x20000000, 20480, 8000000);
+    if (cortex_emu_set_device(emu, CORTEX_EMU_DEVICE_STM32F103)) die("USART3 profile");
+    cortex_emu_reset(emu);
+    const uint32_t base = 0x40004800u, tx = 1u << 10, rx = 1u << 11;
+    cortex_emu_write32(emu, 0x40021018u, 8);
+    cortex_emu_write32(emu, 0x40010c04u, 0x44444b44u);
+    cortex_emu_write32(emu, 0x4002101cu, 1u << 17);
+    cortex_emu_write32(emu, base + 8, 32);
+    cortex_emu_write32(emu, 0x4002101cu, 3u << 17);
+    if (cortex_emu_read32(emu, base + 8)) die("USART3 accepted gated write");
+    cortex_emu_write32(emu, base + 8, 16);
+    cortex_emu_write32(emu, base + 12, 0x200cu);
+    if (!(cortex_emu_get_gpio_output(emu, 1) & tx)) die("USART3 PB10 idle");
+    cortex_emu_set_gpio_input(emu, 1, rx);
+    cortex_emu_write32(emu, base + 4, 0xa5);
+    for (unsigned bit = 0; bit < 10; ++bit) {
+        unsigned level = !!(cortex_emu_get_gpio_output(emu, 1) & tx);
+        if (level != (((0x100u | 0xa5u) << 1 >> bit) & 1u)) die("USART3 PB10 frame");
+        cortex_emu_set_gpio_input(emu, 1, level ? rx : 0);
+        emu_uart_tick(emu, 16);
+    }
+    if ((cortex_emu_read32(emu, base) & 0xefu) != 0xe0u || cortex_emu_read32(emu, base + 4) != 0xa5 ||
+        (cortex_emu_read32(emu, base) & 0x20u) || cortex_emu_read32(emu, 0x40004408u))
+        die("USART3 PB11 receive, RXNE clear or USART2 isolation");
+    cortex_emu_destroy(emu);
+}
+
 static void test_f103_gpio_lock(void) {
     cortex_emu_t *machine = cortex_emu_create();
     if (!machine) die("F103 GPIO allocation");
@@ -2551,6 +2581,7 @@ int main(int argc, char **argv) {
     test_f103_input_capture_counter_wrap();
     test_f103_adc_profile();
     test_f103_gpio_lock();
+    test_f103_usart3();
     test_mm32f0010();
     test_v7m_configurable_faults();
     test_m33_stack_limit_and_basepri_max();

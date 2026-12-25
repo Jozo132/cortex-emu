@@ -23,7 +23,8 @@ static const uart_profile_t generic_uarts[UART_COUNT] = {{.base = 0x40013800u}, 
 static const uart_profile_t stm32c0_uarts[UART_COUNT] = {{0x40013800u, 1u << 14, 1, 6, 0, UART_FIFO, UART_CLOCK_APB2}, {0}};
 static const uart_profile_t stm32f401_uarts[UART_COUNT] = {{0}, {0x40004400u, 1u << 17, 0, 2, 7, UART_CAPTURE, UART_CLOCK_APB1}};
 static const uart_profile_t stm32f103_uarts[UART_COUNT] = {{0x40013800u, 1u << 14, 0, 10, 0, UART_PIN_SERIAL, UART_CLOCK_APB2},
-                                                           {0x40004400u, 1u << 17, 0, 3, 0, UART_PIN_SERIAL, UART_CLOCK_APB1}};
+                                                           {0x40004400u, 1u << 17, 0, 3, 0, UART_PIN_SERIAL, UART_CLOCK_APB1},
+                                                           {0x40004800u, 1u << 18, 1, 11, 0, UART_PIN_SERIAL, UART_CLOCK_APB1}};
 static const uart_profile_t mm32f0010_uarts[UART_COUNT] = {{0x40013800u, 1u << 16, 0, 0, 0, UART_BUFFERED, UART_CLOCK_APB1},
                                                            {0x40004400u, 1u << 17, 0, 0, 0, UART_BUFFERED, UART_CLOCK_APB1}};
 static const uart_profile_t absent_uarts[UART_COUNT] = {{0}};
@@ -60,6 +61,7 @@ void emu_uart_pins_changed(cortex_emu_t *emu, uint32_t port, uint32_t old, uint3
     for (unsigned uart = 0; uart < UART_COUNT; ++uart) {
         const uart_profile_t *profile = &profiles[uart];
         uint32_t rx_port = profile->gpio_port, rx_pin = profile->gpio_pin;
+        if (uart == 2u && (emu->afio_mapr & (3u << 4))) continue;
         if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && uart == 0u && (emu->afio_mapr & (1u << 2))) {
             rx_port = 1u;
             rx_pin = 7u; /* USART1_REMAP=1 -> PB7 */
@@ -876,7 +878,7 @@ void emu_uart_reset_one(cortex_emu_t *emu, int32_t u) {
     emu->uart_tx_bit[u] = 0;
     emu->uart_tx_level[u] = 1;
     emu->uart_tx_phase[u] = 0;
-    if (u == UART_COUNT - 1) {
+    if (u == 1) { /* MM32 USART2 reset also clears the input waveform. */
         emu->uart_rx_wave_head = emu->uart_rx_wave_tail = emu->uart_rx_wave_count = 0;
         emu->uart_rx_wave_active = emu->uart_rx_wave_bit = 0;
         emu->uart_rx_wave_level = 1;

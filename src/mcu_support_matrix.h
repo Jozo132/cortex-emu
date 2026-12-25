@@ -148,7 +148,7 @@ static const cortex_emu_periph_cap_t cortex_emu_stm32f103c8_peripherals[] = {
     {"IWDG", 0x40003000u, 0x0400u, CORTEX_EMU_SUPPORT_PARTIAL},
     {"SPI2", 0x40003800u, 0x0400u, CORTEX_EMU_SUPPORT_PARTIAL},
     {"USART2", 0x40004400u, 0x0400u, CORTEX_EMU_SUPPORT_VERIFIED},
-    {"USART3", 0x40004800u, 0x0400u, CORTEX_EMU_SUPPORT_PARTIAL},
+    {"USART3", 0x40004800u, 0x0400u, CORTEX_EMU_SUPPORT_IMPLEMENTED},
     {"I2C1", 0x40005400u, 0x0400u, CORTEX_EMU_SUPPORT_PARTIAL},
     {"I2C2", 0x40005800u, 0x0400u, CORTEX_EMU_SUPPORT_UNIMPLEMENTED},
     {"USB", 0x40005C00u, 0x0400u, CORTEX_EMU_SUPPORT_UNIMPLEMENTED},
@@ -195,8 +195,8 @@ static const cortex_emu_af_cap_t cortex_emu_stm32f103c8_afs[] = {
     {"PB13", "DEFAULT", "TIM1", "CH1N", CORTEX_EMU_SUPPORT_VERIFIED},
     {"PB14", "DEFAULT", "TIM1", "CH2N", CORTEX_EMU_SUPPORT_VERIFIED},
     {"PB15", "DEFAULT", "TIM1", "CH3N", CORTEX_EMU_SUPPORT_VERIFIED},
-    {"PB10", "DEFAULT", "USART3", "TX", CORTEX_EMU_SUPPORT_PARTIAL},
-    {"PB11", "DEFAULT", "USART3", "RX", CORTEX_EMU_SUPPORT_PARTIAL},
+    {"PB10", "DEFAULT", "USART3", "TX", CORTEX_EMU_SUPPORT_IMPLEMENTED},
+    {"PB11", "DEFAULT", "USART3", "RX", CORTEX_EMU_SUPPORT_IMPLEMENTED},
 };
 
 static const cortex_emu_periph_cap_t cortex_emu_stm32f401rc_peripherals[] = {
@@ -735,10 +735,10 @@ static const cortex_emu_mcu_support_t cortex_emu_mcu_matrix[] = {
         6u,
         cortex_emu_stm32f103c8_peripherals,
         30u,
-        18u,
+        19u,
         cortex_emu_stm32f103c8_afs,
         24u,
-        18u,
+        20u,
     },
     {
         "stm32f401rc",

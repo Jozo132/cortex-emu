@@ -591,8 +591,8 @@
           "irqs": [
             39
           ],
-          "status": "partial",
-          "notes": "Basic UART instance"
+          "status": "implemented",
+          "notes": "Default PB10/PB11 8N1 loopback, APB1 gate, BRR and SR/DR unit-tested. Remaps, IRQ and DMA unsupported. Silicon agreement and timing untested."
         },
         {
           "id": "I2C1",
@@ -972,14 +972,14 @@
           "af": "DEFAULT",
           "peripheral": "USART3",
           "signal": "TX",
-          "status": "partial"
+          "status": "implemented"
         },
         {
           "pin": "PB11",
           "af": "DEFAULT",
           "peripheral": "USART3",
           "signal": "RX",
-          "status": "partial"
+          "status": "implemented"
         }
       ]
     },

@@ -124,18 +124,18 @@
       "peripheralInventory": {
         "total": 30,
         "verified": 15,
-        "implemented": 3,
-        "partial": 8,
+        "implemented": 4,
+        "partial": 7,
         "unimplemented": 4,
-        "ready": 18
+        "ready": 19
       },
       "alternateFunctionInventory": {
         "total": 24,
         "verified": 18,
-        "implemented": 0,
-        "partial": 4,
+        "implemented": 2,
+        "partial": 2,
         "unimplemented": 2,
-        "ready": 18
+        "ready": 20
       },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",

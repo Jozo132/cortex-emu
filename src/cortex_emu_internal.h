@@ -56,7 +56,7 @@ typedef struct {
     uart_rx_state_t state;
 } uart_serial_rx_t;
 #define TIM_N 8 /* TIM1, TIM3, TIM15, TIM2, TIM4, TIM14, TIM17, TIM16 */
-#define UART_COUNT 2
+#define UART_COUNT 3
 #define UART_TX_BUF_SIZE 16
 #define ADC_CHANNELS 16
 #define GPIO_TRACE_MAX 256
