@@ -8,6 +8,7 @@ set(SOURCES
     src/emu_machine.c
     src/emu_wcet.c
     src/rp2350_device.c
+    src/rp2350_periph.c
     src/rp2350_rv.c
     src/ch32v003_device.c
     src/ch32v003.c

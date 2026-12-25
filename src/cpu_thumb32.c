@@ -1377,7 +1377,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
             } else {
                 emu->regs[rd] = emu->regs[rn] / div;
             }
-            return 2;
+            return emu->device_type == CORTEX_EMU_DEVICE_RP2350 ? (div ? (uint32_t)(2 + ((u32_clz(div) > u32_clz(emu->regs[rn]) ? (u32_clz(div) - u32_clz(emu->regs[rn])) : 0) * 3) / 8) : 2u) : 2u;
         }
         if ((hw1 & 0xFFF0u) == 0xFB90u && (hw2 & 0xF0F0u) == 0xF0F0u) {
             uint32_t rn = hw1 & 0xF, rd = (hw2 >> 8) & 0xF, rm = hw2 & 0xF;
@@ -1578,9 +1578,10 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         if (fp_sqrt || fp_compare) {
             uint32_t destination = (((hw2 >> 12) & 15u) << 1) | ((hw1 >> 6) & 1u);
             uint32_t source = ((hw2 & 15u) << 1) | ((hw2 >> 5) & 1u);
-            if (fp_sqrt)
+            if (fp_sqrt) {
                 emu->fpu_registers[destination] = fpu_arithmetic32(emu, 4u, emu->fpu_registers[source], 0u, 0u);
-            else {
+                return emu->device_type == CORTEX_EMU_DEVICE_RP2350 ? 14u : 1u;
+            } else {
                 if ((hw1 & 1u) && (hw2 & 0x2fu)) return emu_hard_fault(emu, CORTEX_EMU_FAULT_UNDEFINED_INSN);
                 fpu_compare32(emu, emu->fpu_registers[destination], hw1 & 1u ? 0u : emu->fpu_registers[source], (hw2 & 0x80u) != 0);
             }
@@ -1653,7 +1654,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         uint32_t binary_op = operation == 0xee30u ? ((hw2 & 0x40u) ? 1u : 0u) : operation == 0xee20u ? 2u : 3u;
         emu->fpu_registers[destination] = fpu_arithmetic32(emu, binary_op, emu->fpu_registers[left], emu->fpu_registers[right], 0u);
         if (operation == 0xee20u && (hw2 & 0x40u)) emu->fpu_registers[destination] ^= 0x80000000u;
-        return 1;
+        return (binary_op == 3u && emu->device_type == CORTEX_EMU_DEVICE_RP2350) ? 14u : 1u;
     }
 
     /* BL / B.W — hw1[15:11] == 0b11110 */

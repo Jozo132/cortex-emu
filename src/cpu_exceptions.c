@@ -355,10 +355,12 @@ void emu_enter_exception(cortex_emu_t *emu, int32_t exc_num) {
 }
 
 void emu_exit_exception(cortex_emu_t *emu, uint32_t exc_return) {
-    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350 &&
-        (emu->active_exception == 0 || (exc_return != 0xfffffff1u && exc_return != 0xfffffff9u && exc_return != 0xfffffffdu))) {
-        emu_hard_fault(emu, CORTEX_EMU_FAULT_INVALID_PC);
-        return;
+    if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
+        uint32_t normalized = (emu->cpu_features & EMU_FEATURE_FPU) ? (exc_return | 0x10u) : exc_return;
+        if (emu->active_exception == 0 || (normalized != 0xfffffff1u && normalized != 0xfffffff9u && normalized != 0xfffffffdu)) {
+            emu_hard_fault(emu, CORTEX_EMU_FAULT_INVALID_PC);
+            return;
+        }
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010) {
         emu->exception_exit_count++;

@@ -159,6 +159,8 @@ uint32_t rp2350_gpio_status(const rp2350_device_t *d, unsigned pin) {
             direction = (pio->pin_dirs >> (pin - pio->gpio_base)) & 1u;
             value = (pio->pin_values >> (pin - pio->gpio_base)) & 1u;
         }
+    } else if (!sio) {
+        rp2350_periph_gpio_drive(&d->periph, pin, function, &direction, &value);
     }
     unsigned oe = rp2350_gpio_override(direction, (ctrl >> 14) & 3u);
     unsigned out = rp2350_gpio_override(value, (ctrl >> 12) & 3u);
@@ -375,6 +377,33 @@ int rp2350_advance_io(rp2350_device_t *d, uint64_t cycles, const emu_bus_t *bus,
         uint32_t *regs = d->rp2350_dma_channel[channel];
         if (!(ready & (1u << channel)) || !(regs[3] & 1u)) continue;
         unsigned dreq = (regs[3] >> 17) & 63u;
+        if (dreq == 0x3fu) {
+            unsigned size_code = (regs[3] >> 2) & 3u;
+            unsigned width = size_code == 0 ? 1u : size_code == 1 ? 2u : 4u;
+            uint64_t burst = cycles ? cycles : 1u;
+            if (burst > regs[2]) burst = regs[2];
+            for (uint64_t step = 0; step < burst; ++step) {
+                uint64_t transfer = 0;
+                if (bus->access(bus->context, 0, EMU_READ, regs[0], width, &transfer) != EMU_OK) {
+                    *fault = (rp2350_io_fault_t){0, regs[0], width, 0};
+                    return -1;
+                }
+                if (bus->access(bus->context, 0, EMU_WRITE, regs[1], width, &transfer) != EMU_OK) {
+                    *fault = (rp2350_io_fault_t){1, regs[1], width, (uint32_t)transfer};
+                    return -1;
+                }
+                if (regs[3] & 0x10u) regs[0] += width;
+                if (regs[3] & 0x40u) regs[1] += width;
+                if (--regs[2] == 0) {
+                    d->rp2350_dma_busy &= ~(1u << channel);
+                    if (!(regs[3] & 0x800000u)) d->rp2350_dma_intr |= 1u << channel;
+                    unsigned peer = (regs[3] >> 13) & 15u;
+                    if (peer != channel) rp2350_dma_trigger(d, peer);
+                    break;
+                }
+            }
+            continue;
+        }
         unsigned block = dreq >> 3, index = dreq & 3u;
         int receive = (dreq & 4u) != 0;
         uint32_t fifo = 0x50200010u + (block << 20) + index * 4u + (receive ? 0x10u : 0);
@@ -482,11 +511,13 @@ uint32_t rp2350_watchdog_tick_count(const rp2350_device_t *d) {
 int rp2350_timed_active(const rp2350_device_t *d) {
     return ((d->rp2350_ticks[2][0] | d->rp2350_ticks[3][0] | d->rp2350_ticks[4][0]) & 1u) || (d->rp2350_mtime_ctrl & 1u) ||
            (!(d->rp2350_reset & (1u << 28)) && (d->rp2350_usb_regs[0x40 / 4] & 1u) && (d->rp2350_sie_ctrl & 0x10000u) &&
-            (d->rp2350_usb_regs[0x50 / 4] & 0x10000u));
+            (d->rp2350_usb_regs[0x50 / 4] & 0x10000u)) ||
+           rp2350_periph_active(&d->periph);
 }
 
 void rp2350_advance_timers(rp2350_device_t *d, uint64_t cycles) {
     if (!cycles) return;
+    rp2350_periph_advance(d, cycles);
     uint32_t sys_num, sys_den;
     rp2350_timer_clock_ratio(d, &sys_num, &sys_den);
     if (!sys_num || !sys_den) return;
@@ -941,6 +972,8 @@ int rp2350_register_read(rp2350_device_t *d, uint32_t core, uint64_t now, uint32
         }
     }
 
+    if (rp2350_periph_read(d, addr, out)) return 1;
+
     return 0;
 }
 int rp2350_register_write(rp2350_device_t *d, uint32_t core, uint64_t now, uint32_t addr, uint32_t val) {
@@ -1063,6 +1096,7 @@ int rp2350_register_write(rp2350_device_t *d, uint32_t core, uint64_t now, uint3
     if (normal == 0x40020000u) {
         uint32_t previous = d->rp2350_reset;
         d->rp2350_reset = rp2350_atomic_write(addr, previous, val) & 0x1fffffffu;
+        rp2350_periph_handle_resets(&d->periph, d->rp2350_reset & ~previous);
         if ((d->rp2350_reset & ~previous) & (1u << 28)) rp2350_usb_reset(d);
         if ((d->rp2350_reset & ~previous) & 4u) rp2350_dma_reset(d);
         for (unsigned pio = 0; pio < 3; ++pio) {
@@ -1223,6 +1257,8 @@ int rp2350_register_write(rp2350_device_t *d, uint32_t core, uint64_t now, uint3
         return 1;
     }
 
+    if (rp2350_periph_write(d, addr, val)) return 1;
+
     return 0;
 }
 
@@ -1247,6 +1283,7 @@ void rp2350_device_reset(rp2350_device_t *d) {
         d->rp2350_gpio_pad[pin] = 0x116u;
     }
     d->rp2350_reset = 0x1fffffffu & ~((1u << 7) | (1u << 10));
+    rp2350_periph_reset_all(&d->periph);
     rp2350_usb_reset(d);
     for (unsigned pio = 0; pio < 3; ++pio) rp2350_pio_reset(&d->rp2350_pio[pio]);
     rp2350_dma_reset(d);
@@ -1318,13 +1355,13 @@ static void device_reset(void *context) { rp2350_device_reset(context); }
 static void device_prepare_core(void *context, const emu_bus_t *bus, uint32_t core) {
     rp2350_device_t *d = context;
     if (!bus->interrupt || core > 1) return;
-    uint32_t lines = rp2350_cached_interrupt_lines(d, core);
+    uint64_t lines = rp2350_cached_interrupt_lines(d, core);
     if (!d->is_riscv_mode) {
         for (unsigned source = 0; lines; ++source, lines >>= 1)
             if (lines & 1u) bus->interrupt(bus->context, core, source, 1);
         return;
     }
-    uint32_t changed = lines ^ d->prev_irq_lines[core];
+    uint64_t changed = lines ^ d->prev_irq_lines[core];
     for (unsigned source = 0; changed; ++source, changed >>= 1) {
         if (changed & 1u) bus->interrupt(bus->context, core, source, (int)((lines >> source) & 1u));
     }

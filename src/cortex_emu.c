@@ -377,7 +377,7 @@ int cortex_emu_configure_rp2350(cortex_emu_t *emu, uint32_t flash_size) {
     if (!emu->rp2350_hw) return -1;
     emu->core_type = CORTEX_EMU_CORE_M33;
     emu->cpu_architecture = EMU_ARCH_V8M_MAIN;
-    emu->cpu_features = EMU_FEATURE_DSP;
+    emu->cpu_features = EMU_FEATURE_DSP | EMU_FEATURE_FPU;
     emu->external_irq_count = 52;
     emu->device_type = CORTEX_EMU_DEVICE_RP2350;
     emu->rp2350_hw->rp2350_rom_loaded = 0;
@@ -1821,6 +1821,7 @@ uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
     if (usb) return mem_load32(usb, 0);
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
         cortex_emu_t *cpu = emu, *owner = cpu->rp2350_owner ? cpu->rp2350_owner : cpu;
+        if (addr == 0xe0001000u || addr == 0xe0001004u || addr == 0xe000edfcu) return emu_periph_read(cpu, addr);
         if (addr == 0xe000e008u) return cpu->rp2350_actlr;
         if (addr == 0xe000ed00u) return 0x411fd210u;
         if (addr == 0xe000ed10u) return cpu->rp2350_scr;
@@ -2084,6 +2085,15 @@ void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             owner->rp2350_hw->core1_off = owner->rp2350_core1_off;
             owner->production_dirty = 1;
             if (owner->rp2350_core1_off || !previous || !cortex_emu_start_rp2350_core1(owner, owner->rp2350_core1_entry)) return;
+        }
+        if (addr == 0xe0001000u || addr == 0xe0001004u || addr == 0xe000edfcu) {
+            emu_periph_write(cpu, addr, val);
+            return;
+        }
+        if (addr == 0xe000ef00u) {
+            unsigned irq = val & 0x1ffu;
+            if (irq < 64u) cpu->nvic_pending |= UINT64_C(1) << irq;
+            return;
         }
         if (addr == 0xe000e008u && !(val & ~0x20000000u)) {
             cpu->rp2350_actlr = val;
@@ -2924,9 +2934,9 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
 uint32_t emu_cortex_step_local(cortex_emu_t *emu) { return step_cpu(emu); }
 static uint32_t rp2350_step_core(cortex_emu_t *emu, cortex_emu_t *cpu) {
     uint32_t core = cpu != emu;
-    uint32_t lines = rp2350_cached_interrupt_lines(emu->rp2350_hw, core);
+    uint64_t lines = rp2350_cached_interrupt_lines(emu->rp2350_hw, core);
     if ((cpu->active_exception >= 16 && cpu->active_exception < 24) || cpu->active_exception == 30)
-        lines &= ~(1u << (cpu->active_exception - 16));
+        lines &= ~(UINT64_C(1) << (cpu->active_exception - 16));
     if (emu->rp2350_hw->rp2350_fifo_count[core] || emu->rp2350_hw->rp2350_fifo_errors[core]) {
         const uint64_t fifo_irq = UINT64_C(1) << 25;
         if (!(cpu->nvic_pending & fifo_irq) && (cpu->rp2350_scr & 16u)) {
@@ -2936,8 +2946,8 @@ static uint32_t rp2350_step_core(cortex_emu_t *emu, cortex_emu_t *cpu) {
     }
     while (lines) {
         unsigned irq = 0;
-        uint32_t bit = lines & (0u - lines);
-        while ((bit >> irq) != 1u) ++irq;
+        uint64_t bit = lines & (0ull - lines);
+        while ((bit >> irq) != 1ull) ++irq;
         emu_machine_interrupt(emu->production_machine, core, irq, 1);
         lines &= lines - 1;
     }

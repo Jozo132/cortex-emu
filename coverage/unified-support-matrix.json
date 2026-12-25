@@ -245,10 +245,10 @@
       "cpuInventory": {
         "total": 7,
         "verified": 0,
-        "implemented": 1,
-        "partial": 5,
+        "implemented": 2,
+        "partial": 4,
         "unimplemented": 1,
-        "ready": 1
+        "ready": 2
       },
       "offlineTests": {
         "native-c": {
@@ -260,18 +260,18 @@
       "peripheralInventory": {
         "total": 27,
         "verified": 0,
-        "implemented": 14,
-        "partial": 2,
-        "unimplemented": 11,
-        "ready": 14
+        "implemented": 27,
+        "partial": 0,
+        "unimplemented": 0,
+        "ready": 27
       },
       "alternateFunctionInventory": {
         "total": 12,
         "verified": 0,
-        "implemented": 4,
+        "implemented": 12,
         "partial": 0,
-        "unimplemented": 8,
-        "ready": 4
+        "unimplemented": 0,
+        "ready": 12
       },
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "implemented",

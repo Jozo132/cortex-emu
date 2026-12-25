@@ -3,6 +3,7 @@
 #define RP2350_DEVICE_H
 #include <stdint.h>
 #include "emu_machine.h"
+#include "rp2350_periph.h"
 
 typedef struct {
     uint32_t clkdiv, execctrl, shiftctrl, pinctrl;
@@ -18,7 +19,7 @@ typedef struct {
 } rp2350_pio_t;
 
 /* Physical state shared by both processors, independent of the ISA. */
-typedef struct {
+typedef struct rp2350_device_s {
     uint64_t clock_now;
     unsigned io_fault_pending;
     uint32_t io_fault_kind, io_fault_address, io_fault_width, io_fault_value;
@@ -53,7 +54,8 @@ typedef struct {
     uint32_t rp2350_watchdog_scratch[8], rp2350_watchdog_select, rp2350_watchdog_pending;
     uint32_t rp2350_run_control;
     uint32_t core1_off, core1_power_pending;
-    uint32_t irq_cache[2], irq_valid;
+    uint64_t irq_cache[2];
+    uint32_t irq_valid;
     uint64_t rp2350_watchdog_phase;
     uint32_t rp2350_gpio_ctrl[30];
     uint32_t rp2350_gpio_pad[30];
@@ -73,10 +75,11 @@ typedef struct {
     uint64_t rp2350_mtime_phase;
     uint64_t rp2350_mtimecmp[2];
     uint32_t rp2350_archsel;
-    uint32_t prev_irq_lines[2];
+    uint64_t prev_irq_lines[2];
     uint8_t prev_mtip[2];
     uint8_t prev_msip[2];
     uint8_t is_riscv_mode;
+    rp2350_periph_state_t periph;
 } rp2350_device_t;
 /* SIO access independent of the processor implementation. */
 emu_result_t rp2350_sio_access(void *, uint32_t core, emu_access_t, uint64_t address, unsigned width, uint64_t *value);
@@ -106,19 +109,20 @@ int rp2350_register_read(rp2350_device_t *, uint32_t core, uint64_t now, uint32_
 int rp2350_register_write(rp2350_device_t *, uint32_t core, uint64_t now, uint32_t address, uint32_t value);
 void rp2350_device_reset(rp2350_device_t *);
 extern const emu_device_ops_t rp2350_device_ops;
-static inline uint32_t rp2350_interrupt_lines(const rp2350_device_t *d, uint32_t core) {
+static inline uint64_t rp2350_interrupt_lines(const rp2350_device_t *d, uint32_t core) {
     uint32_t usb = (d->rp2350_usb_regs[0x50 / 4] & 0x80000u ? 0x1000u : 0) | (d->rp2350_usb_regs[0x50 / 4] & 0x20000u ? 0x10000u : 0) |
                    (d->rp2350_usb_regs[0x58 / 4] ? 0x10u : 0) | (d->rp2350_usb_sof_pending ? 0x20000u : 0);
-    uint32_t lines = ((usb & d->rp2350_usb_regs[0x90 / 4]) | d->rp2350_usb_regs[0x94 / 4]) ? 1u << 14 : 0;
+    uint64_t lines = ((usb & d->rp2350_usb_regs[0x90 / 4]) | d->rp2350_usb_regs[0x94 / 4]) ? (UINT64_C(1) << 14) : 0;
     for (unsigned timer = 0; timer < 2; ++timer)
-        lines |= (((d->rp2350_timer_intr[timer] & d->rp2350_timer_inte[timer]) | d->rp2350_timer_intf[timer]) & 15u) << (timer * 4);
+        lines |= (uint64_t)(((d->rp2350_timer_intr[timer] & d->rp2350_timer_inte[timer]) | d->rp2350_timer_intf[timer]) & 15u) << (timer * 4);
     for (unsigned dma_irq = 0; dma_irq < 4; ++dma_irq)
-        if (d->rp2350_dma_intr & d->rp2350_dma_inte[dma_irq]) lines |= 1u << (10u + dma_irq);
-    if (d->rp2350_fifo_count[core] || d->rp2350_fifo_errors[core]) lines |= 1u << 25;
-    if (d->rp2350_doorbell[core]) lines |= 1u << 26;
+        if (d->rp2350_dma_intr & d->rp2350_dma_inte[dma_irq]) lines |= UINT64_C(1) << (10u + dma_irq);
+    if (d->rp2350_fifo_count[core] || d->rp2350_fifo_errors[core]) lines |= UINT64_C(1) << 25;
+    if (d->rp2350_doorbell[core]) lines |= UINT64_C(1) << 26;
+    lines |= rp2350_periph_irq_lines(&d->periph);
     return lines;
 }
-static inline uint32_t rp2350_cached_interrupt_lines(rp2350_device_t *d, uint32_t core) {
+static inline uint64_t rp2350_cached_interrupt_lines(rp2350_device_t *d, uint32_t core) {
     if (!(d->irq_valid & (1u << core))) {
         d->irq_cache[core] = rp2350_interrupt_lines(d, core);
         d->irq_valid |= 1u << core;
