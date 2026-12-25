@@ -2048,3 +2048,21 @@ test('STM32F103 SRAM WFI keeps Flash, ADC2 and SPI2 DMA progressing', async cont
     assert.equal(read(0x4002200c), 32)
     assert.equal(read(0xe000e200) & 0x40010, 0x40010)
 })
+
+test('STM32F103 ADC2 counts interrupt entry once with a runtime profile', async context => {
+    const { emu, handle, read, write, step, active } = await create(context, 2, 4, 8000000)
+    assert.equal(emu.cortex_emu_load_device_profile(handle), 0)
+    write(0x40021018, 1 << 10)
+    write(0x40012808, 0x5e0001)
+    write(0xe000e100, 1 << 28)
+    write(0xe000e200, 1 << 28)
+    let elapsed = step()
+    assert.equal(active(), 44)
+    while (elapsed < 28) {
+        assert.equal(read(0x40012800), 16)
+        const cycles = step()
+        assert.ok(cycles > 0)
+        elapsed += cycles
+    }
+    assert.equal(read(0x40012800), 18)
+})

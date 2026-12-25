@@ -2781,7 +2781,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
             if (emu->tim_active_mask) emu_timer_tick(emu, entry_cycles);
             if (emu->uart_cr1[0] | emu->uart_cr1[1] | emu->uart_rx_wave_active) emu_uart_tick(emu, entry_cycles);
             if (emu->spi_tx_remaining || emu->spi2_countdown) emu_spi_tick(emu, entry_cycles);
-            if (emu->adc_conversion_cycles || emu->adc2_cycles) emu_adc_tick(emu, entry_cycles);
+            if (!emu->profile_active && (emu->adc_conversion_cycles || emu->adc2_cycles)) emu_adc_tick(emu, entry_cycles);
             if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && emu->flash_busy_cycles) emu_flash_tick(emu, entry_cycles);
             emu->total_cycles += entry_cycles;
             if (f401_hsi)
