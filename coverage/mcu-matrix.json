@@ -731,8 +731,8 @@
           "irqs": [
             18
           ],
-          "status": "unimplemented",
-          "notes": "Dual-ADC slave/independent converter"
+          "status": "implemented",
+          "notes": "Timed regular scans, alignment, EOC, IRQ18 and regular simultaneous ADC1 DMA packing. Injected modes and calibration delay unmodeled. ADC2 silicon and timing untested."
         },
         {
           "id": "TIM1",

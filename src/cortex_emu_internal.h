@@ -194,6 +194,7 @@ struct cortex_emu {
     uint8_t adc_legacy_layout;
     uint32_t adc_internal_values[2];
     uint32_t adc_secondary_regs[20];
+    uint32_t adc2_cycles, adc2_sample, adc2_slot;
     uint32_t adc_channel_results[9];
     uint32_t adc_conversion_cycles;
     uint32_t adc_sample_value;

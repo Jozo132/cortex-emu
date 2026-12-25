@@ -979,6 +979,7 @@ void cortex_emu_reset(cortex_emu_t *emu) {
         for (int i = 0; i < ADC_CHANNELS; i++) emu->adc_channel_values[i] = 512;
     }
     emu->adc_internal_values[0] = emu->adc_internal_values[1] = 512;
+    emu->adc2_cycles = 0;
     memset(emu->adc_secondary_regs, 0, sizeof emu->adc_secondary_regs);
 
     emu->flash_acr = 0;
@@ -2775,7 +2776,8 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
             if (emu->tim_active_mask) emu_timer_tick(emu, entry_cycles);
             if (emu->uart_cr1[0] | emu->uart_cr1[1] | emu->uart_rx_wave_active) emu_uart_tick(emu, entry_cycles);
             if (emu->spi_tx_remaining || emu->spi2_countdown) emu_spi_tick(emu, entry_cycles);
-            if (emu->adc_conversion_cycles) emu_adc_tick(emu, entry_cycles);
+            if (emu->adc_conversion_cycles || emu->adc2_cycles) emu_adc_tick(emu, entry_cycles);
+            if (emu->device_type == CORTEX_EMU_DEVICE_STM32F103 && emu->flash_busy_cycles) emu_flash_tick(emu, entry_cycles);
             emu->total_cycles += entry_cycles;
             if (f401_hsi)
                 emu_f401_dma_advance(emu, entry_cycles);
@@ -2852,7 +2854,9 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
                 emu->f103_sram_next_pc = code_in_sram ? emu->regs[15] : 0;
                 uint32_t offset = pc >= emu->flash_base ? pc - emu->flash_base : pc;
                 if (offset < emu->flash_size) cycles = stm32f103_flash_insn_cycles(emu, offset, (hw >> 11) >= 0x1du, 0, cycles);
-                cycles = emu_f103_dma_advance(emu, cycles, code_in_sram, 0, 0);
+                cycles = emu_f103_dma_advance(emu, cycles + (uint32_t)emu->instruction_bus_cycles, code_in_sram, 0, 0);
+                if (emu->flash_busy_cycles) emu_flash_tick(emu, cycles);
+                if (!emu->profile_active && (emu->adc_conversion_cycles || emu->adc2_cycles)) emu_adc_tick(emu, cycles);
             }
             if ((emu->systick_ctrl & 1u) || emu->device_type == CORTEX_EMU_DEVICE_STM32C0) emu_systick_tick(emu, cycles);
             if (emu->tim_active_mask) emu_timer_tick(emu, cycles);
@@ -3014,7 +3018,7 @@ static uint32_t step_cpu(cortex_emu_t *emu) {
     emu->total_cycles += (uint64_t)cycles;
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 || emu->device_type == CORTEX_EMU_DEVICE_STM32F103) {
         if (emu->flash_busy_cycles) emu_flash_tick(emu, cycles);
-        if (!emu->profile_active && emu->adc_conversion_cycles) emu_adc_tick(emu, cycles);
+        if (!emu->profile_active && (emu->adc_conversion_cycles || emu->adc2_cycles)) emu_adc_tick(emu, cycles);
         if (emu->rcc_ahbenr & 1u) emu_dma_tick(emu);
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && (emu->dma_stream_control & 1u)) emu_f401_dma_advance(emu, cycles);
