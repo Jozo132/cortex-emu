@@ -13,18 +13,32 @@ static int spi_pins_disconnected(const cortex_emu_t *emu) {
     return 1;
 }
 
+static void spi2_irq(cortex_emu_t *emu) {
+    uint32_t mask = emu->spi2_cr2;
+    if (((mask & 0x80u) && (emu->spi2_sr & 2u)) || ((mask & 0x40u) && (emu->spi2_sr & 1u)) ||
+        ((mask & 0x20u) && (emu->spi2_sr & 0x40u)))
+        emu_set_pending_exception(emu, 16u + 36u);
+}
+
+static unsigned spi2_width(const cortex_emu_t *emu) { return emu->spi2_cr1 & 0x800u ? 16u : 8u; }
+
+static unsigned spi2_position(const cortex_emu_t *emu) {
+    return emu->spi2_cr1 & 0x80u ? emu->spi2_bits : spi2_width(emu) - 1u - emu->spi2_bits;
+}
+
 static void spi2_start(cortex_emu_t *emu) {
     uint32_t divider = (emu->rcc_cfgr >> 8) & 7u;
     divider = divider < 4u ? 1u : 1u << (divider - 3u);
     emu->spi2_half_cycles = divider << ((emu->spi2_cr1 >> 3) & 7u);
     emu->spi2_countdown = emu->spi2_half_cycles;
-    emu->spi2_tx_shift = emu->spi2_dr & 0xffu;
+    emu->spi2_tx_shift = emu->spi2_dr;
     emu->spi2_rx_shift = 0;
     emu->spi2_bits = 0;
-    emu->spi2_sck = 0;
-    emu->spi2_mosi = (emu->spi2_tx_shift >> ((emu->spi2_cr1 & 0x80u) ? 0u : 7u)) & 1u;
+    emu->spi2_sck = (emu->spi2_cr1 >> 1) & 1u;
+    if (!(emu->spi2_cr1 & 1u)) emu->spi2_mosi = (emu->spi2_tx_shift >> spi2_position(emu)) & 1u;
     emu->spi2_tx_pending = 0;
     emu->spi2_sr |= 0x82u;
+    spi2_irq(emu);
 }
 
 static uint32_t spi2_read(cortex_emu_t *emu, uint32_t addr) {
@@ -49,15 +63,20 @@ static uint32_t spi2_read(cortex_emu_t *emu, uint32_t addr) {
 static void spi2_write(cortex_emu_t *emu, uint32_t addr, uint32_t value) {
     if (!(emu->rcc_apb1enr & (1u << 14)) || (emu->rcc_apb1rstr & (1u << 14))) return;
     switch (addr - 0x40003800u) {
-        case 0x00: emu->spi2_cr1 = value; return;
-        case 0x04: emu->spi2_cr2 = value; return;
+        case 0x00:
+            if (!emu->spi2_countdown) {
+                emu->spi2_cr1 = value;
+                emu->spi2_sck = (value >> 1) & 1u;
+            }
+            return;
+        case 0x04: emu->spi2_cr2 = value; spi2_irq(emu); return;
         case 0x0c:
-            if ((emu->spi2_cr1 & 0x344u) != 0x344u || (emu->spi2_cr1 & 0xfc03u) || emu->spi2_cr2 || !(emu->spi2_sr & 2u)) {
+            if ((emu->spi2_cr1 & 0x344u) != 0x344u || (emu->spi2_cr1 & 0xf400u) || (emu->spi2_cr2 & ~0xe3u) || !(emu->spi2_sr & 2u)) {
                 emu->unhandled_peripheral = addr;
                 emu->halted = 1;
                 return;
             }
-            emu->spi2_dr = value & 0xffu;
+            emu->spi2_dr = value & (spi2_width(emu) == 16u ? 0xffffu : 0xffu);
             emu->spi2_sr &= ~2u;
             emu->spi2_tx_pending = 1;
             if (!emu->spi2_countdown) spi2_start(emu);
@@ -296,10 +315,14 @@ void emu_spi_tick(cortex_emu_t *emu, uint32_t cycles) {
             cycles -= emu->spi2_countdown;
             emu->spi2_countdown = emu->spi2_half_cycles;
             emu->spi2_sck ^= 1u;
-            if (emu->spi2_sck) {
-                unsigned position = (emu->spi2_cr1 & 0x80u) ? emu->spi2_bits : 7u - emu->spi2_bits;
-                emu->spi2_rx_shift |= ((emu->gpio_idr[1] >> 14) & 1u) << position;
-            } else if (++emu->spi2_bits == 8u) {
+            unsigned leading = emu->spi2_sck ^ ((emu->spi2_cr1 >> 1) & 1u);
+            unsigned phase = emu->spi2_cr1 & 1u;
+            if (leading != phase)
+                emu->spi2_rx_shift |= ((emu->gpio_idr[1] >> 14) & 1u) << spi2_position(emu);
+            else if (leading)
+                emu->spi2_mosi = (emu->spi2_tx_shift >> spi2_position(emu)) & 1u;
+            if (leading) continue;
+            if (++emu->spi2_bits == spi2_width(emu)) {
                 if (emu->spi2_sr & 1u)
                     emu->spi2_sr |= 1u << 6;
                 else {
@@ -308,10 +331,10 @@ void emu_spi_tick(cortex_emu_t *emu, uint32_t cycles) {
                 }
                 emu->spi2_countdown = 0;
                 emu->spi2_sr &= ~0x80u;
+                spi2_irq(emu);
                 if (emu->spi2_tx_pending) spi2_start(emu);
-            } else {
-                unsigned position = (emu->spi2_cr1 & 0x80u) ? emu->spi2_bits : 7u - emu->spi2_bits;
-                emu->spi2_mosi = (emu->spi2_tx_shift >> position) & 1u;
+            } else if (!phase) {
+                emu->spi2_mosi = (emu->spi2_tx_shift >> spi2_position(emu)) & 1u;
             }
         }
         if (emu->spi2_countdown) emu->spi2_countdown -= cycles;

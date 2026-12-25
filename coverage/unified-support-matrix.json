@@ -124,10 +124,10 @@
       "peripheralInventory": {
         "total": 30,
         "verified": 15,
-        "implemented": 4,
-        "partial": 7,
+        "implemented": 5,
+        "partial": 6,
         "unimplemented": 4,
-        "ready": 19
+        "ready": 20
       },
       "alternateFunctionInventory": {
         "total": 24,

@@ -235,6 +235,11 @@ static int dma_request_ready(const cortex_emu_t *emu, dma_request_mode_t mode, u
             return 0;
         return 1;
     }
+    if (mode == DMA_REQUEST_FIXED && emu->dma_cpar[channel] == 0x4000380cu) {
+        if (!(emu->rcc_apb1enr & (1u << 14)) || (emu->rcc_apb1rstr & (1u << 14)) || !(emu->spi2_cr1 & 0x40u)) return 0;
+        if (control & 0x10u) return channel == 4u && (emu->spi2_cr2 & emu->spi2_sr & 2u);
+        return channel == 3u && (emu->spi2_cr2 & emu->spi2_sr & 1u);
+    }
     if (mode == DMA_REQUEST_FIXED)
         return !channel && !(control & 0x10u) && emu->dma_cpar[channel] == 0x4001244cu && (emu->adc_cr & 0x101u) == 0x101u &&
                (emu->adc_isr & 2u);

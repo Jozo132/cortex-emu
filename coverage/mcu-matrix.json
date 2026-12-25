@@ -571,8 +571,8 @@
           "irqs": [
             36
           ],
-          "status": "partial",
-          "notes": "8-bit mode-0 software-NSS master, buffered TX and sampled RX; other modes, IRQ and DMA unsupported. Pin timing not silicon-qualified; parallel-traffic firmware replay completes."
+          "status": "implemented",
+          "notes": "Software-NSS master, all four modes, 8/16 bits, both orders, IRQ requests and DMA1 CH4/5. Parallel traffic replay passes. Slave, CRC and wire timing unqualified."
         },
         {
           "id": "USART2",

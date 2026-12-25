@@ -265,13 +265,64 @@ test('STM32F103 SPI2 shifts MSB-first on PB13 and PB15 and samples PB14', async 
     assert.equal(read(spi + 8) & 1, 0)
 })
 
+test('STM32F103 SPI2 master phases, polarity, bit order and RX interrupt', async context => {
+    const { emu, handle, read, write, step } = await create(context, 2, 4)
+    const spi = 0x40003800
+    write(0x4002101c, 1 << 14)
+    write(0x40010c04, 0xa0a00000)
+    for (let i = 0; i < 128; i += 4) write(0x20000800 + i, 0xbf00bf00)
+    for (const width of [8, 16]) for (const lsb of [0, 1]) for (let mode = 0; mode < 4; mode++) {
+        emu.cortex_emu_set_reg(handle, 15, 0x20000800)
+        write(spi, 0x344 | mode | (lsb << 7) | (width === 16 ? 0x800 : 0))
+        write(spi + 4, 0x40)
+        write(spi + 12, 0xb496)
+        for (let i = 0; i < width; i++) {
+            const bit = lsb ? i : width - i - 1
+            for (let edge = 0; edge < 2; edge++) {
+                const pins = emu.cortex_emu_get_gpio_output(handle, 1)
+                assert.equal((pins >>> 13) & 1, (mode >> 1) ^ edge)
+                const sample = edge === (mode & 1)
+                if (sample) assert.equal((pins >>> 15) & 1, (0xb496 >> bit) & 1)
+                emu.cortex_emu_set_gpio_input(handle, 1, (((0x39ac >> bit) & 1) ^ +!sample) << 14)
+                step()
+            }
+        }
+        assert.equal(read(0xe000e204) & 16, 16)
+        assert.equal(read(spi + 12), width === 16 ? 0x39ac : 0xac)
+        write(0xe000e284, 16)
+    }
+})
+
+test('STM32F103 SPI2 DMA1 channels 4 and 5 transfer a halfword', async context => {
+    const { emu, handle, read, write, step } = await create(context, 2, 4)
+    write(0x40021014, 1)
+    write(0x4002101c, 1 << 14)
+    write(0x40003800, 0xb44)
+    write(0x20001000, 0x5678)
+    emu.cortex_emu_set_gpio_input(handle, 1, 1 << 14)
+    for (const [channel, dir] of [[4, 0], [5, 16]]) {
+        const base = 0x40020008 + (channel - 1) * 20
+        write(base + 4, 1)
+        write(base + 8, 0x4000380c)
+        write(base + 12, dir ? 0x20001000 : 0x20001004)
+        write(base, 0x501 | dir)
+    }
+    step()
+    assert.equal(read(0x4002005c), 1)
+    write(0x40003804, 3)
+    for (let i = 0; i < 48; i++) step()
+    assert.equal(read(0x4002005c), 0)
+    assert.equal(read(0x40020048), 0)
+    assert.equal(read(0x20001004), 0xffff)
+})
+
 test('STM32F103 SPI2 profile rejects unsupported master modes', async context => {
     const { emu, handle, read, write } = await create(context, 2, 4)
     const spi = 0x40003800
     assert.equal(emu.cortex_emu_load_device_profile(handle), 0)
     write(0x4002101c, 1 << 14)
     assert.equal(read(spi + 8), 2)
-    write(spi, 0x345)
+    write(spi, 0x4344)
     write(spi + 12, 0x55)
     assert.equal(emu.cortex_emu_is_halted(handle), 1)
     assert.equal(emu.cortex_emu_get_unhandled_peripheral(handle) >>> 0, spi + 12)
