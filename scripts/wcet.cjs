@@ -123,7 +123,7 @@ const MCU_TIMING_MODELS = {
     rp2350a: {
         calibration: 'silicon-calibrated',
         calibrationEvidence: 'tests/hardware/rp2350a-timing-qualification.json',
-        calibrationNotes: 'DWT_CYCCNT dual-core silicon qualification on live RP2350A Rev A2 (CHIP_ID 0x20004927, CPUID 0x411fd210) at 12 MHz XOSC covering CPU ALU/MUL/UDIV/branch/call/DSP/FPv5-SP-D16, SRAM/SIO/APB reads (+2 APB WS), NVIC single/tail-chained/nested/FP-active interrupts, PMSAv8 MPU RO MemManage, MSPLIM, Core 0+Core 1 SIO FIFO/Doorbell/Spinlock/SRAM contention (+10.6%), DMA, and all 12 peripheral groups across 3 calibration + 3 held-out seeds (186 observations).',
+        calibrationNotes: 'DWT_CYCCNT dual-core silicon qualification on live RP2350A Rev A2 (CHIP_ID 0x20004927, CPUID 0x411fd210) at 12 MHz XOSC and 150 MHz PLL_SYS covering CPU ALU/MUL/UDIV/branch/call/DSP/FPv5-SP-D16, SRAM/SIO/APB reads (+2 APB WS), XIP QSPI cached hit (0-WS, 11 cyc/8 words) vs uncached 0x14000000 miss (203 cyc/8 words = 25 cyc/word @ 150 MHz QMI clkdiv=2; 289 cyc/8 words @ 12 MHz), NVIC single/tail-chained/nested/FP-active interrupts, PMSAv8 MPU, TrustZone SAU/BLXNS, Core 0+Core 1 SIO FIFO/Doorbell/Spinlock/SRAM contention (+10.6%), DMA, and all 12 peripheral groups across 3 calibration + 3 held-out seeds (186 observations).',
         flashWaitStates: 0,
         sramWaitStates: 0,
         mmioWaitStates: 2,
@@ -132,13 +132,13 @@ const MCU_TIMING_MODELS = {
         irqEntryCycles: 17,
         irqExitCycles: 15,
         busContentionPerMemAccess: 0.11,
-        cacheMissPenalty: 8,
+        cacheMissPenalty: 25,
         cacheMissProbability: 0.05,
     },
     'rp2350-rv': {
         calibration: 'silicon-calibrated',
         calibrationEvidence: 'tests/hardware/rp2350-rv-timing-qualification.json',
-        calibrationNotes: 'mcycle dual-core silicon qualification on live RP2350A Rev A2 in Hazard3 RISC-V mode (ARCHSEL=0x3, misa 0x40901105, marchid 0x1b, mimpid 0x86fc4e3f) at 12 MHz XOSC covering RV32IMAC + Zba/Zbb/Zbs/Zbkb/Zcb/Zcmp/A-ext atomics, SRAM/SIO/APB reads (+2 APB WS), MSIP/MTIP/Xh3irq/ecall traps, Hart 0+Hart 1 SIO FIFO/MSIP/Spinlock/AMOADD.W/SRAM contention (+8.7%), DMA, and all 12 peripheral groups across 3 calibration + 3 held-out seeds (192 observations).',
+        calibrationNotes: 'mcycle dual-core silicon qualification on live RP2350A Rev A2 in Hazard3 RISC-V mode (ARCHSEL=0x3, misa 0x40901105, marchid 0x1b, mimpid 0x86fc4e3f) at 12 MHz XOSC plus 150 MHz PLL_SYS XIP QSPI calibration (0-WS cached hit, 25 cyc/word uncached miss @ QMI clkdiv=2) covering RV32IMAC + Zba/Zbb/Zbs/Zbkb/Zcb/Zcmp/A-ext atomics, SRAM/SIO/APB reads (+2 APB WS), MSIP/MTIP/Xh3irq/ecall traps, Hart 0+Hart 1 SIO FIFO/MSIP/Spinlock/AMOADD.W/SRAM contention (+8.7%), DMA, and all 12 peripheral groups across 3 calibration + 3 held-out seeds (192 observations).',
         architecture: 'riscv32',
         pipelineStages: 3,
         flashWaitStates: 0,
@@ -150,7 +150,7 @@ const MCU_TIMING_MODELS = {
         irqEntryCycles: 4,
         irqExitCycles: 3,
         busContentionPerMemAccess: 0.09,
-        cacheMissPenalty: 8,
+        cacheMissPenalty: 25,
         cacheMissProbability: 0.05,
     },
     ch32v003: {

@@ -2636,7 +2636,10 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         } else {
             emu->regs[rd] = emu->regs[rn] / div;
         }
-        return 2;
+        return emu->device_type == CORTEX_EMU_DEVICE_RP2350
+                   ? (div ? (uint32_t)(2 + ((u32_clz(div) > u32_clz(emu->regs[rn]) ? (u32_clz(div) - u32_clz(emu->regs[rn])) : 0) * 3) / 8)
+                          : 2u)
+                   : 2u;
     }
     if ((hw1 & 0xFFF0u) == 0xFB90u && (hw2 & 0xF0F0u) == 0xF0F0u) {
         uint32_t rn = hw1 & 0xF, rd = (hw2 >> 8) & 0xF, rm = hw2 & 0xF;
@@ -2653,7 +2656,7 @@ uint32_t emu_exec_thumb32(cortex_emu_t *emu, uint32_t hw1, uint32_t hw2) {
         } else {
             emu->regs[rd] = (uint32_t)(num / div);
         }
-        return 2;
+        return emu->device_type == CORTEX_EMU_DEVICE_RP2350 ? (div ? 10u : 2u) : 2u;
     }
     if ((hw1 & 0xFFF0u) == 0xFAB0u && (hw2 & 0xF0F0u) == 0xF080u) {
         uint32_t rd = (hw2 >> 8) & 0xF, rm = hw2 & 0xF;
