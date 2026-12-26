@@ -47,7 +47,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 <!-- unified-support:start -->
 
-[Unified support matrix](coverage/unified-support-matrix.json) · 4 architectures and 19 device profiles
+[Unified support matrix](coverage/unified-support-matrix.json) · 4 architectures and 20 device profiles
 
 Fractions count applicable inventory entries marked `implemented` or `verified`. Peripheral gaps count partial or unimplemented entries, including virtual interfaces with limited coverage. RISC-V CPU features count configured extensions. Xtensa CPU features count applicable instruction groups.
 
@@ -71,6 +71,7 @@ Fractions count applicable inventory entries marked `implemented` or `verified`.
 | [RP2350 (Hazard3)](coverage/riscv-instructions.json) | riscv32 | Hazard3 | [18 configured extensions](coverage/riscv-instructions.json) | 27/27 | 12/12 | 0 | [Core cases](coverage/offline-test-report.md#rp2350-rv-native-c) | [Device cases](coverage/offline-test-report.md#rp2350-rv-wasm) | [Recorded cases](tests/hardware/rp2350-rv-timing-qualification.json) | silicon-calibrated-recorded |
 | [WCH CH32V003](coverage/ch32v003-matrix.json) | riscv32 | QingKe V2A | [5 configured extensions](coverage/riscv-instructions.json) | 21/21 | 44/97 | 0 | [Device cases](coverage/offline-test-report.md#ch32v003-native-c) | [Device cases](coverage/offline-test-report.md#ch32v003-wasm) | [Partial comparison](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) | partial-silicon-calibration |
 | [WCH CH32V307VCT6](coverage/ch32v307-matrix.json) | riscv32 | QingKe V4F | [9 configured extensions](coverage/riscv-instructions.json) | 17/25 | — | 8 | [Device cases](coverage/offline-test-report.md#ch32v307vct6-native-c) | [Device cases](coverage/offline-test-report.md#ch32v307vct6-wasm) | — | datasheet-estimated |
+| [WCH CH32V208WBU6](coverage/ch32v208-matrix.json) | riscv32 | QingKe V4C | [8 configured extensions](coverage/riscv-instructions.json) | 13/16 | — | 3 | [Device cases](coverage/offline-test-report.md#ch32v208wbu6-native-c) | [Device cases](coverage/offline-test-report.md#ch32v208wbu6-wasm) | — | datasheet-estimated |
 | [Espressif ESP32-C3](coverage/esp32c3-matrix.json) | riscv32 | RV32IMC | [7 configured extensions](coverage/riscv-instructions.json) | 20/29 | — | 9 | [Device cases](coverage/offline-test-report.md#esp32c3-native-c) | [Device cases](coverage/offline-test-report.md#esp32c3-wasm) | — | datasheet-estimated |
 | [Espressif ESP8266EX](coverage/esp8266-matrix.json) | xtensa | LX106 | [5/8 instruction groups](coverage/xtensa-instructions.json) | 4/10 | — | 6 | [Core cases](coverage/offline-test-report.md#esp8266-native-c) | [Device cases](coverage/offline-test-report.md#esp8266-wasm) | [Recorded cases](docs/esp8266-iq-estimator.md#silicon-evidence) | datasheet-estimated |
 | [Espressif ESP32 (Original)](coverage/esp32-matrix.json) | xtensa | LX6 | [13/13 instruction groups](coverage/xtensa-instructions.json) | 9/11 | — | 2 | [Core cases](coverage/offline-test-report.md#esp32-native-c) | [Device cases](coverage/offline-test-report.md#esp32-wasm) | — | datasheet-estimated |

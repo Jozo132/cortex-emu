@@ -51,6 +51,17 @@
       "misa": "0x40801125",
       "enabledExtensions": ["I", "M", "A", "F", "C", "Zicsr", "Zifencei", "Xwchc", "QingKe-PFIC"],
       "excludedExtensions": ["D", "E", "U", "S", "Zcb", "Zcmp"],
+      "notes": "QingKe V4F core (CH32V307VCT6): RV32IMACF + Xwchc + 104-IRQ PFIC"
+    },
+    "qingke-v4c": {
+      "modelId": 5,
+      "targetDevice": "ch32v208wbu6",
+      "abi": "ilp32",
+      "gprs": 32,
+      "fprs": 0,
+      "misa": "0x40901105",
+      "enabledExtensions": ["I", "M", "A", "C", "Zicsr", "Zifencei", "Xwchc", "QingKe-PFIC"],
+      "excludedExtensions": ["F", "D", "E", "U", "S", "Zcb", "Zcmp"],
       "pmpRegions": 4,
       "externalIrqs": 104,
       "priorityLevels": 16,

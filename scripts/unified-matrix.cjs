@@ -61,6 +61,7 @@ function buildUnifiedMatrix() {
     const riscvInsns = readJson('riscv-instructions.json');
     const xtensaInsns = readJson('xtensa-instructions.json');
     const ch32v003 = readJson('ch32v003-matrix.json');
+    const ch32v208 = readJson('ch32v208-matrix.json');
     const ch32v307 = readJson('ch32v307-matrix.json');
     const esp32c3 = readJson('esp32c3-matrix.json');
     const esp8266 = readJson('esp8266-matrix.json');
@@ -230,6 +231,24 @@ function buildUnifiedMatrix() {
                 peripheralStatus: 'implemented-with-partial-hs-bus',
                 timingCalibration: 'datasheet-estimated',
                 sdkCompatibility: 'standalone-c-clang-rv32imacf-xwchc-verified',
+            },
+            {
+                id: ch32v208.id,
+                name: ch32v208.name,
+                cpuInventory: riscvCpu(ch32v208.processorModel),
+                offlineTests: {
+                    'native-c': deviceCases('tests/test_riscv.c', 'QingKe V4C RV32IMAC register file and instruction cases'),
+                    wasm: deviceCases('tests/ch32v307.test.cjs', 'Shared QingKe V4 peripheral, ETH, SPI, I2C, and watchdog cases'),
+                },
+                ...deviceInventories(ch32v208),
+                siliconQualification: ch32v208.siliconQualification,
+                architecture: 'riscv32',
+                core: 'QingKe V4C',
+                coreDetails: ch32v208.core || 'QingKe V4C (RV32IMAC + Xwchc)',
+                inventory: 'coverage/ch32v208-matrix.json',
+                peripheralStatus: 'implemented-with-open-ble-rf',
+                timingCalibration: 'datasheet-estimated',
+                sdkCompatibility: 'standalone-c-clang-rv32imac-xwchc-verified',
             },
             {
                 id: esp32c3.id,
