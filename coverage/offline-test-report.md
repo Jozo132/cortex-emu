@@ -155,6 +155,17 @@ QingKe V4F (RV32IMACF + Xwchc)
 <a id="ch32v307vct6-wasm"></a>
 **WASM.** QingKe V4F execution and device peripheral cases. [ch32v307.test.cjs](../tests/ch32v307.test.cjs)
 
+<a id="ch32v208wbu6"></a>
+### WCH CH32V208WBU6
+
+QingKe V4C (RV32IMAC + Xwchc)
+
+<a id="ch32v208wbu6-native-c"></a>
+**Native C.** QingKe V4C RV32IMAC register file and instruction cases. [test_riscv.c](../tests/test_riscv.c)
+
+<a id="ch32v208wbu6-wasm"></a>
+**WASM.** QingKe V4C execution, CH579 ETH/USBD peripherals, and WCET/RTA cases. [ch32v208.test.cjs](../tests/ch32v208.test.cjs)
+
 <a id="esp32c3"></a>
 ### Espressif ESP32-C3
 
