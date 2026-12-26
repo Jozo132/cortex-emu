@@ -83,6 +83,13 @@ test('WinnerMicro W600: 1 MiB QSPI Flash, 288 KiB SRAM, Bit-Band, CLK, DMA, Cryp
             assert.equal(ex.cortex_emu_read32(h, 0x20001340 + i * 4) >>> 0, ct[i], `AES-128 ECB word ${i}`);
         }
 
+        ex.cortex_emu_write32(h, 0x40003200, 0x20001340);
+        ex.cortex_emu_write32(h, 0x40003204, 0x20001380);
+        ex.cortex_emu_write32(h, 0x40003208, (3 << 16) | (1 << 26) | (1 << 20) | 16);
+        ex.cortex_emu_write32(h, 0x4000320c, 1);
+        for (let i = 0; i < 4; i++)
+            assert.equal(ex.cortex_emu_read32(h, 0x20001380 + i * 4) >>> 0, pt[i], 'AES decrypt');
+
         // 7. Hardware Crypto: SHA-1 ("abc")
         const shaBlk = Buffer.alloc(64, 0);
         shaBlk.write('abc', 0); shaBlk[3] = 0x80; shaBlk[63] = 24;
@@ -100,6 +107,25 @@ test('WinnerMicro W600: 1 MiB QSPI Flash, 288 KiB SRAM, Bit-Band, CLK, DMA, Cryp
         assert.equal(ex.cortex_emu_read32(h, 0x4000323c) >>> 0, 0xba3e2571);
         assert.equal(ex.cortex_emu_read32(h, 0x40003240) >>> 0, 0x7850c26c);
         assert.equal(ex.cortex_emu_read32(h, 0x40003244) >>> 0, 0x9cd0d89d);
+
+        // MD5 uses a little-endian bit length for the same padded "abc".
+        ex.cortex_emu_write32(h, 0x20001438, 24);
+        ex.cortex_emu_write32(h, 0x2000143c, 0);
+        const initial = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476];
+        initial.forEach((v, i) => ex.cortex_emu_write32(h, 0x40003234 + 4*i, v));
+        ex.cortex_emu_write32(h, 0x40003208, (7 << 16) | 64);
+        ex.cortex_emu_write32(h, 0x4000320c, 1);
+        assert.deepEqual(initial.map((_, i) => ex.cortex_emu_read32(h, 0x40003234 + 4*i) >>> 0),
+            [0x98500190, 0xb04fd23c, 0x7d3f96d6, 0x727fe128]);
+
+        // Emulator-only seeded RNG width and state progression.
+        ex.cortex_emu_write32(h, 0x40003210, 12345);
+        ex.cortex_emu_write32(h, 0x40003208, 3 << 28);
+        const first = ex.cortex_emu_read32(h, 0x40003248) >>> 0;
+        assert.ok(first > 0xffff);
+        assert.notEqual(ex.cortex_emu_read32(h, 0x40003248) >>> 0, first);
+        ex.cortex_emu_write32(h, 0x40003208, 2 << 28);
+        assert.equal(ex.cortex_emu_read32(h, 0x40003248), first & 0xffff);
     } finally {
         ex.cortex_emu_destroy(h);
     }
