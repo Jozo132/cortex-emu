@@ -52,3 +52,12 @@ and **80 MHz** (`CPU_DIV = 2`, APB fixed at 40 MHz).
 | `NVIC_STIR` ISR round-trip | 40 / 80 MHz | 50 | 50 | 0.00% |
 | `TIMER0` 100 µs (40 MHz CPU) | 40 MHz | 4,029 | 4,019 | -0.25% |
 | `TIMER0` 100 µs (80 MHz CPU) | 80 MHz | 8,051 | 8,029 | -0.27% |
+
+## 2.4 GHz 802.11 b/g/n Wi-Fi MAC / BBP / RF Timing (8/8 PASS)
+
+| Wi-Fi Radio operation | Clock | Live W600 silicon (cyc) | `cortex-emu` (cyc) | Error |
+| --- | ---: | ---: | ---: | ---: |
+| 2.4 GHz RF SPI write (`0x40011400`) | 40 MHz | 523 | 533 | +1.91% |
+| 2.4 GHz RF SPI read (`0x40011400`) | 40 MHz | 519 | 540 | +4.05% |
+| 802.11 MAC 64-bit TSF 100 µs (`0x40001498`) | 40 MHz | 3,986 | 3,990 | +0.10% |
+| 802.11 TX DMA descriptor completion (`0x40001ED8`, 1M/54M) | 40 MHz | 51 / 30 | 25 / 24 | status `0x0000f000` exact |

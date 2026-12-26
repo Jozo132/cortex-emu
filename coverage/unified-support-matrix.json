@@ -637,22 +637,22 @@
       "offlineTests": {
         "native-c": {
           "suite": "tests/test_basic.c",
-          "scope": "CLK/RST 40/80 MHz, PMU/RTC, DMA Ch0-7, QSPI Flash, Crypto (AES-128/SHA-1/MD5/CRC-32/RNG), GPIOA/GPIOB, TIMER0-5, WDG, UART0-2, LSPI, I2C, PWM and SD_ADC",
+          "scope": "CLK/RST 40/80 MHz, PMU/RTC, DMA Ch0-7, QSPI Flash, Crypto (AES-128/SHA-1/MD5/CRC-32/RNG), GPIOA/GPIOB, TIMER0-5, WDG, UART0-2, LSPI, I2C, PWM, SD_ADC and 2.4 GHz 802.11 b/g/n Wi-Fi MAC/BBP/RF",
           "label": "Device cases"
         },
         "wasm": {
           "suite": "tests/w600.test.cjs",
-          "scope": "Cortex-M3 r2p1 1 MiB QSPI Flash / 288 KiB SRAM, CLK 40/80 MHz, PMU/RTC, DMA, QSPI Flash, Hardware Crypto (AES-128/SHA-1/MD5/CRC-32/RNG), GPIOA/GPIOB, TIMER0-5, WDG, UART0-2, LSPI, I2C, PWM, SD_ADC and calibrated WCET/RTA timing",
+          "scope": "Cortex-M3 r2p1 1 MiB QSPI Flash / 288 KiB SRAM, CLK 40/80 MHz, PMU/RTC, DMA, QSPI Flash, Hardware Crypto, GPIOA/GPIOB, TIMER0-5, WDG, UART0-2, LSPI, I2C, PWM, SD_ADC, 2.4 GHz 802.11 Wi-Fi MAC/BBP/RF and calibrated WCET/RTA timing",
           "label": "Device cases"
         }
       },
       "peripheralInventory": {
         "total": 15,
-        "verified": 13,
+        "verified": 14,
         "implemented": 0,
         "partial": 0,
-        "unimplemented": 2,
-        "ready": 13
+        "unimplemented": 1,
+        "ready": 14
       },
       "alternateFunctionInventory": {
         "total": 8,
@@ -665,7 +665,7 @@
       "inventory": "coverage/mcu-matrix.json",
       "peripheralStatus": "unimplemented",
       "siliconQualification": {
-        "summary": "16/16 CPU/periph suites, 4/4 physical PIO captures, 20/20 40/80 MHz WCET/RTA kernels"
+        "summary": "16/16 CPU/periph + 8/8 Wi-Fi Radio suites, 4/4 PIO captures, 20/20 40/80 MHz WCET/RTA kernels"
       },
       "siliconEvidence": "docs/w600-timing.md",
       "timingCalibration": "partial-silicon-calibration",

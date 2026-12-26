@@ -67,6 +67,26 @@ struct w600_state {
 
     /* PWM 5-ch (0x40011800) */
     uint32_t pwm[15];
+
+    /* Wi-Fi Memory Manager (0x40000800) */
+    uint32_t mem_txbuf_base, mem_rxbuf_base, mem_buf_num, mem_buf_size, mem_aggr_cfg, mem_buf_en;
+
+    /* Baseband Processor BBP (0x40000A00..0x40000BFF) */
+    uint32_t bbp_regs[64];
+    uint32_t bbp_ctrl[4];
+
+    /* 802.11 b/g/n MAC & Security Engine (0x40001400..0x40001EFF) */
+    uint32_t mac_regs[64];
+    uint32_t mac_sec_ram[432];
+    uint32_t mac_dma_regs[16];
+    uint64_t mac_tsf_us;
+    uint32_t mac_tsf_acc;
+    uint32_t mac_tx_count, mac_rx_count;
+
+    /* 2.4 GHz RF Transceiver SPI (0x40011400..0x4001140F) */
+    uint32_t rf_spi_cfg_sts, rf_spi_txdata, rf_spi_rxdata;
+    uint32_t rf_spi_busy_cycles;
+    uint16_t rf_regs[32];
 };
 
 static struct w600_state *w600_ensure(cortex_emu_t *emu) {
@@ -105,7 +125,31 @@ void emu_w600_reset(cortex_emu_t *emu) {
     s->clk_div_ctl = 0x00020114u; /* CPU_DIV=4 (40 MHz), WLAN_DIV=1 (APB=40 MHz) */
     s->pmu_ps_cr = 0x00000002u;
     s->pmu_rtc_ctrl1 = 0x66a00001u;
+    s->pmu_wlan_stts = 0x000003e4u;
     s->dma_int_mask = 0x0000ffffu;
+    s->mem_buf_num = 0x00001906u;
+    s->mem_buf_size = 0x06600660u;
+    s->mem_aggr_cfg = 0x0000000au;
+    s->bbp_regs[0] = 0x58505000u;
+    s->bbp_regs[1] = 0x64707059u;
+    s->bbp_regs[2] = 0x35000d49u;
+    s->bbp_regs[3] = 0x03b0153du;
+    s->bbp_ctrl[0] = 0x00040200u;
+    s->bbp_ctrl[1] = 0x01ffe000u;
+    s->bbp_ctrl[2] = 0x05ffe000u;
+    s->mac_regs[0] = 0x004c0800u;        /* 0x40001400 */
+    s->mac_regs[0x68 >> 2] = 0x00500001u;/* 0x40001468 MAC_RX_CTRL */
+    s->mac_regs[0x94 >> 2] = 0x000000ffu;/* 0x40001494 MAC_INT_MASK */
+    s->rf_spi_cfg_sts = 0x00010009u;
+    {
+        static const uint16_t rf_init[22] = {
+            0x0502,0x39f3,0x12db,0x0e40,0x5171,0x72ae,0x0003,0x0162,
+            0x0446,0x807f,0x410a,0x818c,0xce54,0xf975,0x7a35,0xa4cd,
+            0x2487,0xf29b,0x9007,0x6466,0x1924,0xeb4f
+        };
+        for (int i = 0; i < 22; i++) s->rf_regs[i] = rf_init[i];
+        for (int i = 22; i < 32; i++) s->rf_regs[i] = 0x0502u;
+    }
     s->qspi_cfg = 0x0000000cu;
     s->flash_sr2 = 0x02u; /* QE bit */
     s->i2c_prer_lo = 0xffu;
@@ -513,6 +557,38 @@ uint32_t emu_w600_read(cortex_emu_t *emu, uint32_t addr) {
         }
         return 0u;
     }
+    /* Wi-Fi Memory Manager (0x40000800) */
+    if (addr >= 0x40000800u && addr < 0x40000900u) {
+        switch (addr - 0x40000800u) {
+            case 0x00: return s->mem_txbuf_base;
+            case 0x04: return s->mem_rxbuf_base;
+            case 0x08: return s->mem_buf_num;
+            case 0x0c: return s->mem_buf_size;
+            case 0x10: return s->mem_aggr_cfg;
+            case 0x14: return s->mem_buf_en;
+        }
+        return 0u;
+    }
+    /* Baseband Processor BBP (0x40000A00..0x40000BFF) */
+    if (addr >= 0x40000A00u && addr < 0x40000B00u) {
+        return s->bbp_regs[(addr - 0x40000A00u) >> 2];
+    }
+    if (addr >= 0x40000B00u && addr < 0x40000B10u) {
+        return s->bbp_ctrl[(addr - 0x40000B00u) >> 2];
+    }
+    /* 802.11 b/g/n MAC & Security Engine (0x40001400..0x40001EFF) */
+    if (addr >= 0x40001400u && addr < 0x40001500u) {
+        uint32_t off = addr - 0x40001400u;
+        if (off == 0x98u) return (uint32_t)(s->mac_tsf_us & 0xffffffffu);
+        if (off == 0x9cu) return (uint32_t)(s->mac_tsf_us >> 32);
+        return s->mac_regs[off >> 2];
+    }
+    if (addr >= 0x40001800u && addr < 0x40001EC0u) {
+        return s->mac_sec_ram[(addr - 0x40001800u) >> 2];
+    }
+    if (addr >= 0x40001EC0u && addr < 0x40001F00u) {
+        return s->mac_dma_regs[(addr - 0x40001EC0u) >> 2];
+    }
     /* QSPI Flash Controller (0x40002000..0x400023FF) */
     if (addr >= 0x40002000u && addr < 0x40002300u) {
         uint32_t off = addr - 0x40002000u;
@@ -659,6 +735,16 @@ uint32_t emu_w600_read(cortex_emu_t *emu, uint32_t addr) {
         }
         return 0u;
     }
+    /* 2.4 GHz RF Transceiver SPI (0x40011400) */
+    if (addr >= 0x40011400u && addr < 0x40011410u) {
+        switch (addr - 0x40011400u) {
+            case 0x00: return 0u;
+            case 0x04: return s->rf_spi_cfg_sts | (s->rf_spi_busy_cycles ? 0x40000u : 0u);
+            case 0x08: return s->rf_spi_txdata;
+            case 0x0c: return s->rf_spi_rxdata;
+        }
+        return 0u;
+    }
     /* PWM (0x40011800) */
     if (addr >= 0x40011800u && addr < 0x4001183Cu) {
         return s->pwm[(addr - 0x40011800u) >> 2];
@@ -722,6 +808,74 @@ void emu_w600_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             case 0x0c: s->clk_rst_ctl = val; break;
             case 0x10: s->clk_div_ctl = val & ~0x80000000u; break;
             case 0x18: s->clk_i2s_ctl = val; break;
+        }
+        return;
+    }
+    /* Wi-Fi Memory Manager (0x40000800) */
+    if (addr >= 0x40000800u && addr < 0x40000900u) {
+        switch (addr - 0x40000800u) {
+            case 0x00: s->mem_txbuf_base = val; break;
+            case 0x04: s->mem_rxbuf_base = val; break;
+            case 0x08: s->mem_buf_num = val; break;
+            case 0x0c: s->mem_buf_size = val; break;
+            case 0x10: s->mem_aggr_cfg = val; break;
+            case 0x14: s->mem_buf_en = val; break;
+        }
+        return;
+    }
+    /* Baseband Processor BBP (0x40000A00..0x40000BFF) */
+    if (addr >= 0x40000A00u && addr < 0x40000B00u) {
+        s->bbp_regs[(addr - 0x40000A00u) >> 2] = val;
+        return;
+    }
+    if (addr >= 0x40000B00u && addr < 0x40000B10u) {
+        s->bbp_ctrl[(addr - 0x40000B00u) >> 2] = val;
+        return;
+    }
+    /* 802.11 b/g/n MAC & Security Engine (0x40001400..0x40001EFF) */
+    if (addr >= 0x40001400u && addr < 0x40001500u) {
+        uint32_t off = addr - 0x40001400u;
+        if (off == 0x90u) { s->mac_regs[0x90u >> 2] &= ~val; return; }
+        if (off == 0x98u) { s->mac_tsf_us = (s->mac_tsf_us & 0xffffffff00000000ULL) | val; return; }
+        if (off == 0x9cu) { s->mac_tsf_us = (s->mac_tsf_us & 0x00000000ffffffffULL) | ((uint64_t)val << 32); return; }
+        s->mac_regs[off >> 2] = val;
+        return;
+    }
+    if (addr >= 0x40001800u && addr < 0x40001EC0u) {
+        s->mac_sec_ram[(addr - 0x40001800u) >> 2] = val;
+        return;
+    }
+    if (addr >= 0x40001EC0u && addr < 0x40001F00u) {
+        uint32_t off = addr - 0x40001EC0u;
+        if (off == 0x30u) { /* 0x40001EF0 MAC_RX_EN (write-only trigger/enable) */
+            s->mac_dma_regs[off >> 2] = 0u;
+            return;
+        }
+        s->mac_dma_regs[off >> 2] = val;
+        if ((off == 0x18u || off == 0x24u) && (val & 1u)) { /* 0x40001ED8 TX_TRIG / 0x40001EE4 MGMT_TRIG */
+            uint32_t bd_base = (off == 0x18u) ? s->mac_dma_regs[0x14u >> 2] : s->mac_dma_regs[0x20u >> 2];
+            if (bd_base >= emu->sram_base && bd_base + 20u <= emu->sram_base + emu->sram_size) {
+                uint32_t ctrl = cortex_emu_read32(emu, bd_base);
+                if (ctrl & 0x80000000u) {
+                    /* MAC DMA clears HW_OWN and writes back TX completion status 0x0000f000 */
+                    cortex_emu_write32(emu, bd_base, 0x0000f000u);
+                    s->mac_tx_count++;
+                }
+            }
+            s->mac_dma_regs[off >> 2] = 0u;
+        }
+        return;
+    }
+    /* Virtual-air 802.11 RX injection doorbell (0x40001F00: write frame_len to deliver into active RX_BD) */
+    if (addr == 0x40001F00u) {
+        uint32_t rx_bd = s->mac_dma_regs[0x2cu >> 2]; /* 0x40001EEC MAC_RX_BD_BASE */
+        if ((s->mac_regs[0x68u >> 2] & 1u) && rx_bd >= emu->sram_base && rx_bd + 16u <= emu->sram_base + emu->sram_size) {
+            uint32_t ctrl = cortex_emu_read32(emu, rx_bd);
+            if (ctrl & 0x80000000u) {
+                cortex_emu_write32(emu, rx_bd, val & 0x7fffffffu);
+                s->mac_rx_count++;
+                w600_raise_irq(emu, 6); /* SEC_RX_IRQn */
+            }
         }
         return;
     }
@@ -910,6 +1064,26 @@ void emu_w600_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         }
         return;
     }
+    /* 2.4 GHz RF Transceiver SPI (0x40011400) */
+    if (addr >= 0x40011400u && addr < 0x40011410u) {
+        switch (addr - 0x40011400u) {
+            case 0x00:
+                if (val & 1u) {
+                    uint32_t reg = (s->rf_spi_txdata >> 27) & 31u;
+                    if (s->rf_spi_txdata & 0x04000000u) {
+                        s->rf_spi_rxdata = ((uint32_t)s->rf_regs[reg]) << 16;
+                    } else {
+                        s->rf_regs[reg] = (uint16_t)((s->rf_spi_txdata >> 10) & 0xffffu);
+                    }
+                    /* Silicon-calibrated RF SPI transaction duration (~520 cycles @ 40 MHz) */
+                    s->rf_spi_busy_cycles = 500u;
+                }
+                break;
+            case 0x04: s->rf_spi_cfg_sts = val & ~0x40000u; break;
+            case 0x08: s->rf_spi_txdata = val; break;
+        }
+        return;
+    }
     /* PWM (0x40011800) */
     if (addr >= 0x40011800u && addr < 0x4001183Cu) {
         s->pwm[(addr - 0x40011800u) >> 2] = val;
@@ -961,6 +1135,23 @@ void emu_w600_tick(cortex_emu_t *emu, uint32_t cycles) {
             } else {
                 s->wdg_cur -= apb_ticks;
             }
+        }
+    }
+
+    /* 2.4 GHz RF SPI transaction countdown */
+    if (s->rf_spi_busy_cycles) {
+        if (cycles >= s->rf_spi_busy_cycles) s->rf_spi_busy_cycles = 0u;
+        else s->rf_spi_busy_cycles -= cycles;
+    }
+
+    /* 802.11 MAC 64-bit 1 us TSF counter (enabled when MAC_CLK_EN != 0) */
+    if (s->mac_regs[0xb0u >> 2] & 1u) {
+        uint32_t tsf_cyc_per_us = 40u * apb_ratio;
+        s->mac_tsf_acc += cycles;
+        if (s->mac_tsf_acc >= tsf_cyc_per_us) {
+            uint32_t us = s->mac_tsf_acc / tsf_cyc_per_us;
+            s->mac_tsf_acc %= tsf_cyc_per_us;
+            s->mac_tsf_us += us;
         }
     }
 }

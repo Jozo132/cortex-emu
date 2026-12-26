@@ -131,3 +131,71 @@ test('WinnerMicro W600: silicon-calibrated SRAM/Flash/APB WCET cycle timing', as
         ex.cortex_emu_destroy(h);
     }
 });
+
+test('WinnerMicro W600 2.4 GHz Wi-Fi Radio: RF SPI Ch 1/6/11/14, BBP, MEM, 1 us MAC TSF, TX DMA, and virtual-air RX IRQ #6', async () => {
+    const ex = await loadWasm();
+    const h = ex.cortex_emu_create();
+    try {
+        assert.equal(ex.cortex_emu_configure_memory(h, 2, 0x08000000, 1024 * 1024, 0x20000000, 288 * 1024, 40000000), 0);
+        assert.equal(ex.cortex_emu_set_device(h, 15), 0);
+
+        const rfWrite = (val22) => {
+            ex.cortex_emu_write32(h, 0x40011408, (val22 << 10) >>> 0);
+            ex.cortex_emu_write32(h, 0x40011400, 1);
+            for (let i = 0; i < 600 && (ex.cortex_emu_read32(h, 0x40011404) & 0x40000); i++) ex.cortex_emu_step(h);
+        };
+        const rfRead = (reg) => {
+            ex.cortex_emu_write32(h, 0x40011408, ((reg << 27) | 0x04000000) >>> 0);
+            ex.cortex_emu_write32(h, 0x40011400, 1);
+            for (let i = 0; i < 600 && (ex.cortex_emu_read32(h, 0x40011404) & 0x40000); i++) ex.cortex_emu_step(h);
+            return ex.cortex_emu_read32(h, 0x4001140c) >>> 16;
+        };
+
+        // 1. RF SPI identity & 2.4 GHz channel tuning (Ch 1, 6, 11, 14)
+        ex.cortex_emu_write16(h, 0x20004000, 0xe7fe); // b . loop for stepping
+        ex.cortex_emu_set_reg(h, 13, 0x20010000);
+        ex.cortex_emu_set_reg(h, 15, 0x20004000);
+        ex.cortex_emu_set_reg(h, 16, 0x01000000);
+
+        assert.equal(rfRead(0), 0x0502, 'RF[0] identity must match live silicon');
+        for (const [r1, r2] of [[0xa203, 0x3333], [0xa209, 0xdddd], [0xa600, 0x8888], [0xa606, 0x6666]]) {
+            rfWrite(0x00020000 | r1);
+            rfWrite(0x00040000 | r2);
+            assert.equal(rfRead(1), r1);
+            assert.equal(rfRead(2), r2);
+        }
+
+        // 2. BBP, Wi-Fi MEM, MAC Address & Security Key RAM
+        assert.equal(ex.cortex_emu_read32(h, 0x40000a00) >>> 0, 0x58505000);
+        assert.equal(ex.cortex_emu_read32(h, 0x40000b00) >>> 0, 0x00040200);
+        ex.cortex_emu_write32(h, 0x40000800, 0x20028000);
+        ex.cortex_emu_write32(h, 0x40001414, 0x11223344);
+        ex.cortex_emu_write32(h, 0x40001800, 0xdeadbeef);
+        assert.equal(ex.cortex_emu_read32(h, 0x40000800) >>> 0, 0x20028000);
+        assert.equal(ex.cortex_emu_read32(h, 0x40001414) >>> 0, 0x11223344);
+        assert.equal(ex.cortex_emu_read32(h, 0x40001800) >>> 0, 0xdeadbeef);
+
+        // 3. 1 us 64-bit MAC TSF counter
+        ex.cortex_emu_write32(h, 0x400014b0, 7);
+        ex.cortex_emu_write32(h, 0x40001498, 0);
+        for (let i = 0; i < 100; i++) ex.cortex_emu_step(h);
+        assert.ok((ex.cortex_emu_read32(h, 0x40001498) >>> 0) >= 10, 'MAC TSF must advance at 1 MHz');
+
+        // 4. 802.11 TX DMA descriptor completion
+        ex.cortex_emu_write32(h, 0x20028000, 0x80000000);
+        ex.cortex_emu_write32(h, 0x40001ed4, 0x20028000);
+        ex.cortex_emu_write32(h, 0x40001ed0, 1);
+        ex.cortex_emu_write32(h, 0x40001ed8, 1);
+        assert.equal(ex.cortex_emu_read32(h, 0x20028000) >>> 0, 0x0000f000, 'TX DMA must clear HW_OWN and write status 0xf000');
+
+        // 5. Virtual-air 802.11 RX injection & SEC_RX_IRQn (#6)
+        ex.cortex_emu_write32(h, 0x20029000, 0x80000000);
+        ex.cortex_emu_write32(h, 0x40001eec, 0x20029000);
+        ex.cortex_emu_write32(h, 0x40001468, 0x00500001);
+        ex.cortex_emu_write32(h, 0x40001f00, 64); // inject 64-byte frame
+        assert.equal(ex.cortex_emu_read32(h, 0x20029000) >>> 0, 64, 'RX DMA must clear HW_OWN and record injected frame length');
+        assert.equal((ex.cortex_emu_read32(h, 0xe000e200) >>> 6) & 1, 1, 'SEC_RX_IRQn (#6) must pend on virtual-air RX');
+    } finally {
+        ex.cortex_emu_destroy(h);
+    }
+});
