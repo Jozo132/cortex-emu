@@ -199,3 +199,52 @@ test('WinnerMicro W600 2.4 GHz Wi-Fi Radio: RF SPI Ch 1/6/11/14, BBP, MEM, 1 us 
         ex.cortex_emu_destroy(h);
     }
 });
+
+test('W600 RSA Montgomery commands, shared QSPI data and IRQ 38', async () => {
+    const ex = await loadWasm();
+    const h = ex.cortex_emu_create();
+    try {
+        assert.equal(ex.cortex_emu_configure_memory(h, 2, 0x08000000, 1048576, 0x20000000, 288 * 1024, 40000000), 0);
+        assert.equal(ex.cortex_emu_set_device(h, 15), 0);
+        const read = addr => ex.cortex_emu_read32(h, addr) >>> 0;
+        const write = (addr, x) => ex.cortex_emu_write32(h, addr, x);
+        const A = 0x40002200, B = A + 256, M = B + 256, D = M + 256, C = D + 256;
+        for (const n of [4, 8, 16, 32, 64]) {
+            const R = 1n << BigInt(32 * n);
+            function put(addr, x) {
+                for (let i = 0; i < n; i++, x >>= 32n) write(addr + 4*i, Number(x & 0xffffffffn));
+            }
+            function run(cmd, addr, expected) {
+                assert.equal(read(0xe000e204) & 64, 0);
+                write(C, cmd);
+                assert.equal(read(C), (cmd & 12) | 1);
+                assert.equal(read(0xe000e204) & 64, 64);
+                for (let i = 0; i < n; i++, expected >>= 32n)
+                    assert.equal(read(addr + 4*i), Number(expected & 0xffffffffn), 'word ' + i);
+                write(C, 0);
+                write(0xe000e284, 64);
+                assert.equal(read(C), 0);
+            }
+            write(C + 8, n);
+            write(C + 4, 1);
+            put(M, R - 1n);
+            put(A, 3n);
+            put(B, 5n);
+            run(0x24, D, 15n);
+            run(0x20, A, 225n);
+            run(0x2c, D, 50625n);
+            run(0x28, A, 253125n);
+
+            // With M = R - 59, Montgomery one is 59.
+            write(C + 4, 2693454067);
+            put(M, R - 59n);
+            put(A, R - 62n);
+            put(B, 59n);
+            run(0x24, D, R - 62n);
+            put(A, R - 118n);
+            run(0x2c, D, 59n);
+        }
+    } finally {
+        ex.cortex_emu_destroy(h);
+    }
+});

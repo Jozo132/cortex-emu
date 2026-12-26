@@ -33,6 +33,7 @@ struct w600_state {
     /* QSPI Flash Controller (0x40002000) */
     uint32_t qspi_cmd, qspi_start, qspi_cfg;
     uint8_t qspi_buf[256];
+    uint32_t rsa_b[64], rsa_m[64], rsa_d[64], rsa_con, rsa_mc, rsa_n;
     uint8_t flash_sr1, flash_sr2, flash_wren;
 
     /* Crypto Engine (0x40003200) */
@@ -499,6 +500,55 @@ static void w600_run_dma(cortex_emu_t *emu, struct w600_state *s, int ch) {
     }
 }
 
+/* The SDK alternates A and D as accumulators. A shares the flash data
+ * window. Model functional completion only, for reduced operands and
+ * the caller-supplied Montgomery constant -M[0]^-1 mod 2^32. */
+static void w600_rsa_command(cortex_emu_t *emu, struct w600_state *s, uint32_t cmd) {
+    uint32_t n = s->rsa_n;
+    s->rsa_con = 0;
+    if (n < 4 || n > 64) return;
+    uint32_t a[64];
+    memcpy(a, s->qspi_buf, n * sizeof(uint32_t));
+    const uint32_t *x, *y;
+    switch (cmd) {
+        case 0x20: x = y = s->rsa_d; break;
+        case 0x24: x = a; y = s->rsa_b; break;
+        case 0x28: x = s->rsa_d; y = s->rsa_b; break;
+        case 0x2c: x = y = a; break;
+        default: return;
+    }
+
+    /* Add one product row, then cancel its low word with a multiple
+     * of M. Keep the extra carry through the final subtraction. */
+    uint32_t t[130] = {0};
+    for (uint32_t i = 0; i < n; ++i) {
+        for (int pass = 0; pass < 2; ++pass) {
+            uint32_t factor = pass ? t[i] * s->rsa_mc : x[i];
+            const uint32_t *row = pass ? s->rsa_m : y;
+            uint64_t carry = 0;
+            for (uint32_t j = 0; j < n; ++j) {
+                carry += (uint64_t)factor * row[j] + t[i+j];
+                t[i+j] = (uint32_t)carry;
+                carry >>= 32;
+            }
+            carry += t[i+n];
+            t[i+n] = (uint32_t)carry;
+            t[i+n+1] += (uint32_t)(carry >> 32);
+        }
+    }
+    uint32_t reduced[64], borrow = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        uint64_t diff = (uint64_t)t[n+i] - s->rsa_m[i] - borrow;
+        reduced[i] = (uint32_t)diff;
+        borrow = (uint32_t)(diff >> 63);
+    }
+    const uint32_t *result = t[2*n] || !borrow ? reduced : t+n;
+    if (cmd & 4u) memcpy(s->rsa_d, result, n * sizeof(uint32_t));
+    else memcpy(s->qspi_buf, result, n * sizeof(uint32_t));
+    s->rsa_con = (cmd & 12u) | 1u;
+    w600_raise_irq(emu, 38);
+}
+
 uint32_t emu_w600_read(cortex_emu_t *emu, uint32_t addr) {
     struct w600_state *s = w600_ensure(emu);
     if (!s) return 0u;
@@ -601,6 +651,15 @@ uint32_t emu_w600_read(cortex_emu_t *emu, uint32_t addr) {
                    ((uint32_t)s->qspi_buf[i+2] << 16) | ((uint32_t)s->qspi_buf[i+3] << 24);
         }
         return 0u;
+    }
+    if (addr >= 0x40002300u && addr <= 0x40002608u) {
+        uint32_t i = (addr >> 2) & 63u;
+        if (addr < 0x40002400u) return s->rsa_b[i];
+        if (addr < 0x40002500u) return s->rsa_m[i];
+        if (addr < 0x40002600u) return s->rsa_d[i];
+        if (addr == 0x40002600u) return s->rsa_con;
+        if (addr == 0x40002604u) return s->rsa_mc;
+        if (addr == 0x40002608u) return s->rsa_n;
     }
     /* Hardware Crypto Engine (0x40003200) */
     if (addr >= 0x40003200u && addr < 0x40003300u) {
@@ -896,6 +955,16 @@ void emu_w600_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
             s->qspi_buf[i+2] = (uint8_t)((val >> 16) & 0xffu);
             s->qspi_buf[i+3] = (uint8_t)((val >> 24) & 0xffu);
         }
+        return;
+    }
+    if (addr >= 0x40002300u && addr <= 0x40002608u) {
+        uint32_t i = (addr >> 2) & 63u;
+        if (addr < 0x40002400u) s->rsa_b[i] = val;
+        else if (addr < 0x40002500u) s->rsa_m[i] = val;
+        else if (addr < 0x40002600u) s->rsa_d[i] = val;
+        else if (addr == 0x40002600u) w600_rsa_command(emu, s, val);
+        else if (addr == 0x40002604u) s->rsa_mc = val;
+        else if (addr == 0x40002608u) s->rsa_n = val;
         return;
     }
     /* Hardware Crypto Engine (0x40003200) */
