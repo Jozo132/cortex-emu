@@ -155,7 +155,8 @@ function buildUnifiedMatrix() {
                 peripheralStatus: m.status || 'unimplemented',
                 ...(m.siliconQualification ? { siliconQualification: m.siliconQualification } : {}),
                 siliconEvidence: m.id === 'stm32f103c8' ? 'docs/stm32f103-timing.md' :
-                    m.id === 'stm32f401rc' ? 'docs/stm32f401-timing.md' : cortexCalibration.has(m.id)
+                    m.id === 'stm32f401rc' ? 'docs/stm32f401-timing.md' :
+                    m.id === 'nrf52840' ? 'docs/nrf52840-timing.md' : cortexCalibration.has(m.id)
                     ? 'README.md#recorded-cortex-m-calibration' : undefined,
                 timingCalibration: ['stm32f401rc', 'nrf52840'].includes(m.id) ? 'partial-silicon-calibration' :
                     cortexCalibration.has(m.id) ? 'silicon-calibrated-recorded' : 'datasheet-estimated',
