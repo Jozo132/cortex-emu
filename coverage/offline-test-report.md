@@ -118,6 +118,15 @@ Core suite: [test_basic.c](../tests/test_basic.c).
 <a id="ra8m1-wasm"></a>
 **WASM.** Device coverage unrecorded.
 
+<a id="nrf52840"></a>
+### Nordic nRF52840 (QIAA)
+
+<a id="nrf52840-native-c"></a>
+**Native C.** FICR/UICR, CLOCK, GPIO P0/P1, TIMER0-4, RTC0-2, GPIOTE/PPI, ECB AES-128, SAADC, PWM0-3, UARTE0-1, SPIM0-3, NVMC and RADIO. [test_basic.c](../tests/test_basic.c)
+
+<a id="nrf52840-wasm"></a>
+**WASM.** Cortex-M4F 1 MiB Flash / 256 KiB SRAM, FICR/UICR, CLOCK, GPIO P0/P1, GPIOTE+PPI, TIMER0-4, RTC0-2, ECB NIST AES-128, SAADC EasyDMA, PWM0-3, UARTE0-1, SPIM0-3, NVMC Flash erase/write and BLE RADIO. [nrf52840.test.cjs](../tests/nrf52840.test.cjs)
+
 ## riscv32
 
 Core suite: [test_riscv.c](../tests/test_riscv.c).

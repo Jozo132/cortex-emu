@@ -680,6 +680,7 @@ struct cortex_emu {
     uint32_t ra8m1_sckscr;
     uint32_t ra8m1_sckdivcr;
     uint32_t ra8m1_oscsf;
+    struct nrf52840_state *nrf52840;
     uint32_t ra8m1_port_pdr[12];
     uint32_t ra8m1_port_podr[12];
     uint32_t ra8m1_ielsr[96];
@@ -926,6 +927,15 @@ uint32_t emu_bkp_read(cortex_emu_t *emu, uint32_t addr);
 void emu_bkp_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_bkp_reset(cortex_emu_t *emu);
 
+typedef struct nrf52840_state nrf52840_state_t;
+int nrf52840_icache_enabled(const cortex_emu_t *emu);
+void emu_nrf52840_reset(cortex_emu_t *emu);
+void emu_nrf52840_free(cortex_emu_t *emu);
+uint32_t emu_nrf52840_read(cortex_emu_t *emu, uint32_t addr);
+void emu_nrf52840_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+int emu_nrf52840_flash_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val);
+void emu_nrf52840_tick(cortex_emu_t *emu, uint32_t cycles);
+
 /* Exception handling */
 static inline int emu_is_v8m(const cortex_emu_t *emu) {
     return emu->core_type == CORTEX_EMU_CORE_M33 || emu->core_type == CORTEX_EMU_CORE_M55 || emu->core_type == CORTEX_EMU_CORE_M85;
@@ -941,6 +951,7 @@ static inline int32_t emu_irq_count(const cortex_emu_t *emu) {
     if (emu->device_type == CORTEX_EMU_DEVICE_AIR105) return AIR105_IRQ_COUNT;
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32N657) return N657_IRQ_COUNT;
     if (emu->device_type == CORTEX_EMU_DEVICE_RA8M1) return RA8M1_IRQ_COUNT;
+    if (emu->device_type == CORTEX_EMU_DEVICE_NRF52840) return 48;
     return emu->device_type == CORTEX_EMU_DEVICE_STM32F103 ? F103_IRQ_COUNT : MAX_IRQ;
 }
 

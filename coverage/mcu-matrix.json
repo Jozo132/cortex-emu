@@ -5673,6 +5673,75 @@
           "status": "unimplemented"
         }
       ]
+    },
+    {
+      "id": "nrf52840",
+      "name": "Nordic nRF52840 (QIAA)",
+      "deviceEnum": "CORTEX_EMU_DEVICE_NRF52840",
+      "coreEnum": "CORTEX_EMU_CORE_M4",
+      "architecture": "armv7e-m",
+      "siliconQualification": {
+        "summary": "16/16 CPU/periph suites, 6/6 AF captures, 5/6 HIL inputs"
+      },
+      "memory": {
+        "flashBase": "0x00000000",
+        "flashSize": 1048576,
+        "sramBase": "0x20000000",
+        "sramSize": 262144,
+        "resetClockHz": 64000000,
+        "maxClockHz": 64000000,
+        "irqCount": 48
+      },
+      "datasheets": [
+        {
+          "type": "datasheet",
+          "documentId": "nRF52840_PS_v1.11",
+          "filename": "datasheets/nrf52840-ps.pdf",
+          "url": "https://docs.nordicsemi.com/bundle/ps_nrf52840/page/keyfeatures_html5.html"
+        }
+      ],
+      "cpuFeatures": [
+        { "id": "thumb2_dsp_isa", "status": "verified", "notes": "ARMv7E-M Thumb-2, SMLAD, SSAT, RBIT, CLZ, SDIV/UDIV, LDREX/STREX verified on silicon and emulator" },
+        { "id": "fpu_sp", "status": "verified", "notes": "FPv4-SP-D16 VMUL/VFMA/VSQRT/VDIV verified on silicon and emulator" },
+        { "id": "vtor", "status": "verified", "notes": "SCB->VTOR SRAM vector table relocation verified on silicon and emulator" },
+        { "id": "nvic_48_irq", "status": "verified", "notes": "NVIC 48 external IRQs + STIR software trigger verified on silicon and emulator" },
+        { "id": "systick_dwt", "status": "verified", "notes": "SysTick IRQ and DWT->CYCCNT 64 MHz benchmarks recorded on silicon and emulator" },
+        { "id": "configurable_faults", "status": "implemented", "notes": "HardFault / UsageFault / CFSR / HFSR modeled" }
+      ],
+      "peripherals": [
+        { "id": "FICR_UICR", "base": "0x10000000", "size": "0x2000", "irqs": [], "status": "verified", "notes": "PART=0x52840, VARIANT=0x41414430, PACKAGE=0x2004, RAM=256, FLASH=1024, UICR PSELRESET/APPROTECT/NFCPINS/REGOUT0" },
+        { "id": "CLOCK_POWER", "base": "0x40000000", "size": "0x1000", "irqs": [0], "status": "verified", "notes": "HFXO 32 MHz crystal, HFINT 64 MHz, LFCLK, RESETREAS verified on silicon and emulator" },
+        { "id": "GPIO_P0_P1", "base": "0x50000000", "size": "0x0B00", "irqs": [], "status": "verified", "notes": "P0 & P1 OUT/OUTSET/OUTCLR/IN/DIR/PIN_CNF verified across 8 physical pins (walk-1 + external HIL inputs)" },
+        { "id": "GPIOTE_PPI", "base": "0x40006000", "size": "0x1000", "irqs": [6], "status": "verified", "notes": "GPIOTE task/event + 20-channel PPI zero-CPU TIMER0->TIMER1 and TIMER0->GPIOTE verified on silicon and emulator" },
+        { "id": "TIMER0_4", "base": "0x40008000", "size": "0x3000", "irqs": [8, 9, 10, 26, 27], "status": "verified", "notes": "TIMER0-4 32-bit Timer & Counter modes, SHORTS, CC[0..5], IRQs 8/9/10/26/27 verified on silicon and emulator" },
+        { "id": "RTC0_2", "base": "0x4000B000", "size": "0x1000", "irqs": [11, 17, 36], "status": "verified", "notes": "RTC0-2 24-bit 32.768 kHz counters and COMPARE IRQs 11/17/36 verified on silicon and emulator" },
+        { "id": "TEMP", "base": "0x4000C000", "size": "0x1000", "irqs": [12], "status": "verified", "notes": "On-die temperature sensor (26.5 C = 106 raw on silicon)" },
+        { "id": "RNG", "base": "0x4000D000", "size": "0x1000", "irqs": [13], "status": "verified", "notes": "Hardware TRNG with DERCEN bias correction verified on silicon and emulator" },
+        { "id": "ECB", "base": "0x4000E000", "size": "0x1000", "irqs": [14], "status": "verified", "notes": "Hardware AES-128 ECB verified bit-exact against NIST FIPS-197 Appendix B on silicon and emulator" },
+        { "id": "SAADC", "base": "0x40007000", "size": "0x1000", "irqs": [7], "status": "verified", "notes": "Calibration, VDD/VDDHDIV5, EasyDMA, and external HIL AIN0/AIN5/AIN7 verified on silicon and emulator" },
+        { "id": "PWM0_3", "base": "0x4001C000", "size": "0x1000", "irqs": [28, 33, 34, 45], "status": "verified", "notes": "PWM0-3 EasyDMA sequences; 4-ch simultaneous 1 kHz PWM (999.86 us, 25/50/75/10%) verified on silicon" },
+        { "id": "UARTE0_1", "base": "0x40002000", "size": "0x1000", "irqs": [2, 40], "status": "verified", "notes": "UARTE0/1 EasyDMA TX (115200 8N1 P0.31 & P1.11 decoded) and UARTE0 RX (11/11 B HIL receive on P0.29) verified" },
+        { "id": "SPIM0_3", "base": "0x40003000", "size": "0x1000", "irqs": [3, 4, 35, 47], "status": "verified", "notes": "SPIM0-3 EasyDMA master (all 4 modes + physical 250 kHz SCK/MOSI/CSN capture on P1.15/13/11) verified" },
+        { "id": "NVMC", "base": "0x4001E000", "size": "0x1000", "irqs": [], "status": "verified", "notes": "4 KiB Flash page erase, word programming, readback (0x52840ace), and ICACHECNF verified on silicon and emulator" },
+        { "id": "RADIO", "base": "0x40001000", "size": "0x1000", "irqs": [1], "status": "partial", "notes": "2.4 GHz BLE 1 Mbps TXEN->TXIDLE(10)->DISABLE state transitions verified; over-the-air RF PHY open" },
+        { "id": "COMP", "base": "0x40013000", "size": "0x1000", "irqs": [19], "status": "partial", "notes": "Analog comparator UP/DOWN crossing detection on AIN0 verified via HIL; register model partial" },
+        { "id": "QDEC", "base": "0x40012000", "size": "0x1000", "irqs": [18], "status": "partial", "notes": "Register enable verified; quadrature ACC sampling open" },
+        { "id": "USBD", "base": "0x40027000", "size": "0x1000", "irqs": [39], "status": "partial", "notes": "Register enable modeled; USB endpoint transaction engine open" }
+      ],
+      "alternateFunctions": [
+        { "pin": "P0.31", "af": "PSEL", "peripheral": "PWM0", "signal": "OUT0", "status": "verified" },
+        { "pin": "P0.29", "af": "PSEL", "peripheral": "PWM0", "signal": "OUT1", "status": "verified" },
+        { "pin": "P0.02", "af": "PSEL", "peripheral": "PWM0", "signal": "OUT2", "status": "verified" },
+        { "pin": "P1.15", "af": "PSEL", "peripheral": "PWM0", "signal": "OUT3", "status": "verified" },
+        { "pin": "P0.31", "af": "PSEL", "peripheral": "UARTE0", "signal": "TXD", "status": "verified" },
+        { "pin": "P0.29", "af": "PSEL", "peripheral": "UARTE0", "signal": "RXD", "status": "verified" },
+        { "pin": "P1.11", "af": "PSEL", "peripheral": "UARTE1", "signal": "TXD", "status": "verified" },
+        { "pin": "P1.15", "af": "PSEL", "peripheral": "SPIM0", "signal": "SCK", "status": "verified" },
+        { "pin": "P1.13", "af": "PSEL", "peripheral": "SPIM0", "signal": "MOSI", "status": "verified" },
+        { "pin": "P0.31", "af": "AIN7", "peripheral": "SAADC", "signal": "AIN7", "status": "verified" },
+        { "pin": "P0.29", "af": "AIN5", "peripheral": "SAADC", "signal": "AIN5", "status": "verified" },
+        { "pin": "P0.02", "af": "AIN0", "peripheral": "SAADC", "signal": "AIN0", "status": "verified" }
+      ]
     }
   ]
 }

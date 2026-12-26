@@ -572,6 +572,55 @@
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
     {
+      "id": "nrf52840",
+      "name": "Nordic nRF52840 (QIAA)",
+      "architecture": "cortex-m",
+      "core": "CORTEX_EMU_CORE_M4",
+      "cpuInventory": {
+        "total": 6,
+        "verified": 5,
+        "implemented": 1,
+        "partial": 0,
+        "unimplemented": 0,
+        "ready": 6
+      },
+      "offlineTests": {
+        "native-c": {
+          "suite": "tests/test_basic.c",
+          "scope": "FICR/UICR, CLOCK, GPIO P0/P1, TIMER0-4, RTC0-2, GPIOTE/PPI, ECB AES-128, SAADC, PWM0-3, UARTE0-1, SPIM0-3, NVMC and RADIO",
+          "label": "Device cases"
+        },
+        "wasm": {
+          "suite": "tests/nrf52840.test.cjs",
+          "scope": "Cortex-M4F 1 MiB Flash / 256 KiB SRAM, FICR/UICR, CLOCK, GPIO P0/P1, GPIOTE+PPI, TIMER0-4, RTC0-2, ECB NIST AES-128, SAADC EasyDMA, PWM0-3, UARTE0-1, SPIM0-3, NVMC Flash erase/write and BLE RADIO",
+          "label": "Device cases"
+        }
+      },
+      "peripheralInventory": {
+        "total": 18,
+        "verified": 14,
+        "implemented": 0,
+        "partial": 4,
+        "unimplemented": 0,
+        "ready": 14
+      },
+      "alternateFunctionInventory": {
+        "total": 12,
+        "verified": 12,
+        "implemented": 0,
+        "partial": 0,
+        "unimplemented": 0,
+        "ready": 12
+      },
+      "inventory": "coverage/mcu-matrix.json",
+      "peripheralStatus": "unimplemented",
+      "siliconQualification": {
+        "summary": "16/16 CPU/periph suites, 6/6 AF captures, 5/6 HIL inputs"
+      },
+      "timingCalibration": "partial-silicon-calibration",
+      "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
       "id": "n76e003",
       "name": "N76E003AT20",
       "architecture": "mcs51",

@@ -13,7 +13,7 @@ static int32_t debug_scope_value(const cortex_emu_t *e, uint32_t type, uint32_t 
 #include <stdlib.h>
 #include <string.h>
 
-typedef char cortex_emu_matrix_count_check[(CORTEX_EMU_MCU_MATRIX_COUNT == 12u) ? 1 : -1];
+typedef char cortex_emu_matrix_count_check[(CORTEX_EMU_MCU_MATRIX_COUNT == 13u) ? 1 : -1];
 typedef char cortex_emu_mm32_flash_check[(CORTEX_EMU_MCU_MM32F0010_FLASH_SIZE == 16384u) ? 1 : -1];
 typedef char cortex_emu_mm32_sram_check[(CORTEX_EMU_MCU_MM32F0010_SRAM_SIZE == 2048u) ? 1 : -1];
 typedef char cortex_emu_air105_flash_check[(CORTEX_EMU_MCU_AIR105_FLASH_SIZE == 4194304u) ? 1 : -1];
@@ -241,6 +241,7 @@ cortex_emu_t *cortex_emu_create(void) {
 }
 
 void cortex_emu_destroy(cortex_emu_t *emu) {
+    if (emu) emu_nrf52840_free(emu);
     if (emu) emu_machine_destroy(emu->production_machine);
     if (emu) free(emu->rp2350_core1);
     if (emu) free(emu->rp2350_hw);
@@ -645,9 +646,9 @@ int cortex_emu_load_uf2_flash(cortex_emu_t *emu, const uint8_t *image, uint32_t 
 }
 
 int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device) {
-    if (!emu || device > CORTEX_EMU_DEVICE_RA8M1 || device == CORTEX_EMU_DEVICE_RP2350) return -1;
+    if (!emu || device > CORTEX_EMU_DEVICE_NRF52840 || device == CORTEX_EMU_DEVICE_RP2350) return -1;
     int extended_allowed =
-        device == CORTEX_EMU_DEVICE_GENERIC || (device >= CORTEX_EMU_DEVICE_STM32H743 && device <= CORTEX_EMU_DEVICE_RA8M1);
+        device == CORTEX_EMU_DEVICE_GENERIC || (device >= CORTEX_EMU_DEVICE_STM32H743 && device <= CORTEX_EMU_DEVICE_NRF52840);
     if (emu->extended_memory && !extended_allowed) return -1;
     if (device == CORTEX_EMU_DEVICE_CUSTOM && emu->core_type > CORTEX_EMU_CORE_M85) return -1;
 #if !defined(__wasm__)
@@ -655,7 +656,8 @@ int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device) {
 #endif
     if (device == CORTEX_EMU_DEVICE_STM32F103 && emu->core_type != CORTEX_EMU_CORE_M3) return -1;
     if ((device == CORTEX_EMU_DEVICE_STM32H743 || device == CORTEX_EMU_DEVICE_STM32H723) && emu->core_type != CORTEX_EMU_CORE_M7) return -1;
-    if ((device == CORTEX_EMU_DEVICE_STM32G431 || device == CORTEX_EMU_DEVICE_STM32WB55 || device == CORTEX_EMU_DEVICE_AIR105) &&
+    if ((device == CORTEX_EMU_DEVICE_STM32G431 || device == CORTEX_EMU_DEVICE_STM32WB55 || device == CORTEX_EMU_DEVICE_AIR105 ||
+         device == CORTEX_EMU_DEVICE_NRF52840) &&
         emu->core_type != CORTEX_EMU_CORE_M4)
         return -1;
     if (device == CORTEX_EMU_DEVICE_STM32N657 && emu->core_type != CORTEX_EMU_CORE_M55) return -1;
@@ -668,9 +670,10 @@ int cortex_emu_set_device(cortex_emu_t *emu, uint32_t device) {
     emu->device_type = device;
     if (previous_device == CORTEX_EMU_DEVICE_STM32F401 && device != previous_device) emu->cpu_features &= ~EMU_FEATURE_FPU;
     if ((device == CORTEX_EMU_DEVICE_STM32F401 || device == CORTEX_EMU_DEVICE_STM32G431 || device == CORTEX_EMU_DEVICE_STM32WB55 ||
-         device == CORTEX_EMU_DEVICE_AIR105) &&
+         device == CORTEX_EMU_DEVICE_AIR105 || device == CORTEX_EMU_DEVICE_NRF52840) &&
         emu->core_type == CORTEX_EMU_CORE_M4)
         emu->cpu_features |= EMU_FEATURE_FPU;
+    if (device == CORTEX_EMU_DEVICE_NRF52840) emu_nrf52840_reset(emu);
     if ((device == CORTEX_EMU_DEVICE_STM32H743 || device == CORTEX_EMU_DEVICE_STM32H723) && emu->core_type == CORTEX_EMU_CORE_M7)
         emu->cpu_features |= EMU_FEATURE_FPU;
     if ((device == CORTEX_EMU_DEVICE_STM32N657 && emu->core_type == CORTEX_EMU_CORE_M55) ||
@@ -1469,6 +1472,10 @@ static inline int emu_fetch16_fast(const cortex_emu_t *emu, uint32_t pc, uint32_
         *out_hw = mem_load16(emu->sram_ptr, off);
         return 1;
     }
+    if (emu->device_type == CORTEX_EMU_DEVICE_NRF52840 && pc >= 0x00800000u && pc - 0x00800000u + 2u <= emu->sram_size) {
+        *out_hw = mem_load16(emu->sram_ptr, pc - 0x00800000u);
+        return 1;
+    }
     if (!emu->extended_memory && pc + 2u <= emu->flash_size) {
         if (emu->device_type == CORTEX_EMU_DEVICE_MM32F0010 && (emu->syscfg_cfgr1 & 3u) == 3u && pc + 2u <= emu->sram_size) {
             *out_hw = mem_load16(emu->sram_ptr, pc);
@@ -1729,6 +1736,9 @@ uint32_t cortex_emu_read8(cortex_emu_t *emu, uint32_t addr) {
     if (stm32f103_nvic_priority_lane(emu, addr, 1u)) return (emu_nvic_read(emu, addr & ~3u) >> ((addr & 3u) * 8u)) & 0xffu;
     if (stm32f103_cpu_sram_access(emu, addr)) emu->f103_sram_read = 1;
     if (addr < 0x40000000u && !emu->machine_watch && !emu->profile_active) {
+        if (emu->device_type == CORTEX_EMU_DEVICE_NRF52840 && addr >= 0x00800000u && addr - 0x00800000u < emu->sram_size) {
+            return emu->sram_ptr[addr - 0x00800000u];
+        }
         uint32_t off = addr - emu->sram_base;
         if (off < emu->sram_size) {
             stm32c0_account_sram_contention(emu);
@@ -1792,6 +1802,9 @@ uint32_t cortex_emu_read16(cortex_emu_t *emu, uint32_t addr) {
     if (stm32f103_nvic_priority_lane(emu, addr, 2u)) return (emu_nvic_read(emu, addr & ~3u) >> ((addr & 3u) * 8u)) & 0xffffu;
     if (stm32f103_cpu_sram_access(emu, addr)) emu->f103_sram_read = 1;
     if (addr < 0x40000000u && !emu->machine_watch && !emu->profile_active) {
+        if (emu->device_type == CORTEX_EMU_DEVICE_NRF52840 && addr >= 0x00800000u && addr - 0x00800000u + 2u <= emu->sram_size) {
+            return mem_load16(emu->sram_ptr, addr - 0x00800000u);
+        }
         uint32_t off = addr - emu->sram_base;
         if (off < emu->sram_size && 2u <= emu->sram_size - off) {
             stm32c0_account_sram_contention(emu);
@@ -1836,6 +1849,9 @@ uint32_t cortex_emu_read16(cortex_emu_t *emu, uint32_t addr) {
         return (uint32_t)mem_load16(emu->mem, (uint32_t)off);
     }
 
+    if (emu->device_type == CORTEX_EMU_DEVICE_NRF52840 && addr >= 0x00800000u && addr - 0x00800000u + 2u <= emu->sram_size) {
+        return (uint32_t)mem_load16(emu->sram_ptr, addr - 0x00800000u);
+    }
     if (emu_reject_sram_access(emu, addr, 2)) return 0;
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && addr >= 0x40000000u && addr < 0x60000000u) {
         emu->unhandled_peripheral = addr;
@@ -1861,7 +1877,13 @@ uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
         else if (addr - emu->flash_base < emu->flash_size || addr < emu->flash_size)
             ++emu->f103_flash_word_reads;
     }
+    if (emu->in_cpu_exec && emu->device_type == CORTEX_EMU_DEVICE_NRF52840 && addr == 0xe0001004u) {
+        emu->instruction_bus_cycles -= 1;
+    }
     if (addr < 0x40000000u && !emu->machine_watch && !emu->profile_active) {
+        if (emu->device_type == CORTEX_EMU_DEVICE_NRF52840 && addr >= 0x00800000u && addr - 0x00800000u + 4u <= emu->sram_size) {
+            return mem_load32(emu->sram_ptr, addr - 0x00800000u);
+        }
         uint32_t off = addr - emu->sram_base;
         if (off < emu->sram_size && 4u <= emu->sram_size - off) {
             stm32c0_account_sram_contention(emu);
@@ -1915,6 +1937,8 @@ uint32_t cortex_emu_read32(cortex_emu_t *emu, uint32_t addr) {
     }
     if (rp2350_reject_access(emu, addr, 4, 0, 0)) return 0;
     if (emu->extended_memory && addr < 0x40000000u) {
+        if (emu->device_type == CORTEX_EMU_DEVICE_NRF52840 && addr >= 0x10000000u && addr < 0x10002000u)
+            return emu_nrf52840_read(emu, addr);
         uint8_t *memory = extended_ptr(emu, addr, 4, 0);
         return memory ? mem_load32(memory, 0) : 0;
     }
@@ -2249,6 +2273,9 @@ void cortex_emu_write32(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
     if (rp2350_reject_access(emu, addr, 4, 1, val)) return;
     if (emu->extended_memory && addr < 0x40000000u) {
         if (emu_mpu_reject_data(emu, addr, 4, 1)) return;
+        if (emu->device_type == CORTEX_EMU_DEVICE_NRF52840 && addr < emu->flash_size &&
+            emu_nrf52840_flash_write32(emu, addr, val))
+            return;
         uint8_t *memory = extended_ptr(emu, addr, 4, 1);
         if (memory) mem_store32(memory, 0, val);
         if (emu->watch_enabled && addr == emu->watch_addr) emu->watch_triggered = 1;
@@ -2888,6 +2915,7 @@ static uint32_t execute_step(cortex_emu_t *emu) {
                 if (emu->rcc_ahbenr & 1u) emu_dma_tick(emu);
             }
             if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && (emu->dma_stream_control & 1u)) emu_f401_dma_advance(emu, cycles);
+            if (emu->device_type == CORTEX_EMU_DEVICE_NRF52840) emu_nrf52840_tick(emu, cycles);
             emu->total_cycles += cycles;
             if (emu->profile_active) profile_lifecycle(emu, CORTEX_EMU_CUSTOM_TICK, cycles);
             return cycles;
@@ -2947,6 +2975,25 @@ static uint32_t execute_step(cortex_emu_t *emu) {
             emu->f401_release_cycles = emu->f401_deferred_irq = 0;
         else
             emu->f401_release_cycles -= cycles;
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_NRF52840) {
+        uint32_t seq_pc = pc + (is_thumb32 ? 4u : 2u);
+        int taken = (emu->regs[15] != seq_pc);
+        if (pc >= emu->sram_base && pc - emu->sram_base < emu->sram_size) {
+            /* nRF52840 SRAM at 0x20000000 sits on the System AHB bus (2-cycle 32-bit fetch, +2-cycle branch refill) */
+            if (is_thumb32 && cycles < 2u && emu->flash_fetch_last_word != 1u) cycles = 2u;
+            if (taken) cycles += 2u;
+            emu->flash_fetch_last_word = (!is_thumb32 && !taken && cycles >= 2u) ? 1u : 0u;
+        } else {
+            /* ICode bus: Flash (0x00000000) or Code RAM alias (0x00800000) */
+            if (taken && cycles == 3u) cycles = 2u;
+            if (pc < emu->flash_size && !nrf52840_icache_enabled(emu)) {
+                if (is_thumb32 && cycles == 1u && (pc & 4u)) cycles += 1u;
+            }
+            emu->flash_fetch_last_word = 0u;
+        }
+        int32_t adjusted = (int32_t)cycles + emu->instruction_bus_cycles;
+        cycles = adjusted > 1 ? (uint32_t)adjusted : 1u;
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0) {
         uint32_t flash_ws = 0u;
@@ -3044,6 +3091,7 @@ static uint32_t execute_step(cortex_emu_t *emu) {
         if (emu->rcc_ahbenr & 1u) emu_dma_tick(emu);
     }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32F401 && (emu->dma_stream_control & 1u)) emu_f401_dma_advance(emu, cycles);
+    if (emu->device_type == CORTEX_EMU_DEVICE_NRF52840) emu_nrf52840_tick(emu, cycles);
     if (emu->wcet_enabled) emu_wcet_instruction(emu, pc, hw, hw2, is_thumb32, cycles);
     if (emu->profile_active)
         profile_lifecycle(emu, CORTEX_EMU_CUSTOM_TICK, cycles);

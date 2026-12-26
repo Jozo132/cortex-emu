@@ -46,6 +46,7 @@ set(SOURCES
     src/periph_spi_i2c.c
     src/periph_can.c
     src/periph_misc.c
+    src/periph_nrf52840.c
 )
 
 

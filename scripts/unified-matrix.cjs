@@ -23,6 +23,7 @@ const cortexOfflineScopes = {
     air105: 'Clock divisors, GPIO, UART status and IRQ dispatch',
     stm32n657x0: 'CPUID, clock and power readiness, GPIO readback and IRQ dispatch',
     ra8m1: 'CPUID, protected clocks, ICU, GPIO, SCI status and IRQ dispatch',
+    nrf52840: 'FICR/UICR, CLOCK, GPIO P0/P1, TIMER0-4, RTC0-2, GPIOTE/PPI, ECB AES-128, SAADC, PWM0-3, UARTE0-1, SPIM0-3, NVMC and RADIO',
 };
 
 const cortexWasmTests = {
@@ -31,6 +32,7 @@ const cortexWasmTests = {
     stm32f401rc: deviceCases('tests/regression.test.cjs', 'HSI SRAM, branch and IRQ timing, precise fault, FPU, DMA and UART polling, CRC, SPI and timer modes'),
     mm32f0010: deviceCases('scripts/test.js', 'Clock and IRQ behavior, TIM14 and instruction trace parity'),
     rp2350a: deviceCases('tests/rp2350-peripherals.test.cjs', 'Dual-core Cortex-M33 silicon replay, PMSAv8 MPU, FPU/DSP, SIO FIFO/Doorbell/Spinlock/Interpolator, DMA, PIO, SHA256, TRNG, PWM, UART, SPI, I2C, ADC and HSTX'),
+    nrf52840: deviceCases('tests/nrf52840.test.cjs', 'Cortex-M4F 1 MiB Flash / 256 KiB SRAM, FICR/UICR, CLOCK, GPIO P0/P1, GPIOTE+PPI, TIMER0-4, RTC0-2, ECB NIST AES-128, SAADC EasyDMA, PWM0-3, UARTE0-1, SPIM0-3, NVMC Flash erase/write and BLE RADIO'),
 };
 const testBackends = {'native-c': 'Native C', wasm: 'WASM'};
 
@@ -151,10 +153,11 @@ function buildUnifiedMatrix() {
                 ...deviceInventories(m),
                 inventory: 'coverage/mcu-matrix.json',
                 peripheralStatus: m.status || 'unimplemented',
+                ...(m.siliconQualification ? { siliconQualification: m.siliconQualification } : {}),
                 siliconEvidence: m.id === 'stm32f103c8' ? 'docs/stm32f103-timing.md' :
                     m.id === 'stm32f401rc' ? 'docs/stm32f401-timing.md' : cortexCalibration.has(m.id)
                     ? 'README.md#recorded-cortex-m-calibration' : undefined,
-                timingCalibration: ['stm32f401rc'].includes(m.id) ? 'partial-silicon-calibration' :
+                timingCalibration: ['stm32f401rc', 'nrf52840'].includes(m.id) ? 'partial-silicon-calibration' :
                     cortexCalibration.has(m.id) ? 'silicon-calibrated-recorded' : 'datasheet-estimated',
                 sdkCompatibility: 'standalone-c-arm-none-eabi-gcc-verified',
             })),

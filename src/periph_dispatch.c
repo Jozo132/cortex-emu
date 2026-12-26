@@ -55,6 +55,13 @@ static void f401_gpio_write(cortex_emu_t *emu, uint32_t port, emu_reg_offset_t r
 }
 
 uint32_t emu_periph_read(cortex_emu_t *emu, uint32_t addr) {
+    if (emu->device_type == CORTEX_EMU_DEVICE_NRF52840) {
+        if ((addr >= 0x10000000u && addr < 0x10002000u) ||
+            (addr >= 0x40000000u && addr < 0x40040000u) ||
+            (addr >= 0x50000000u && addr < 0x50000B00u)) {
+            return emu_nrf52840_read(emu, addr);
+        }
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && addr >= 0x40021800u && addr < 0x40021900u) return emu_exti_read(emu, addr);
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && addr >= 0x40020800u && addr < 0x4002080Cu) return emu_dma_read(emu, addr);
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 &&
@@ -297,6 +304,17 @@ uint32_t emu_periph_read(cortex_emu_t *emu, uint32_t addr) {
 }
 
 int emu_periph_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    if (addr == 0xE000EF00u) {
+        cortex_emu_trigger_irq(emu, val & 0x1FFu);
+        return 1;
+    }
+    if (emu->device_type == CORTEX_EMU_DEVICE_NRF52840) {
+        if ((addr >= 0x40000000u && addr < 0x40040000u) ||
+            (addr >= 0x50000000u && addr < 0x50000B00u)) {
+            emu_nrf52840_write(emu, addr, val);
+            return 1;
+        }
+    }
     if (emu->device_type == CORTEX_EMU_DEVICE_STM32C0 && addr >= 0x40021800u && addr < 0x40021900u) {
         emu_exti_write(emu, addr, val);
         return 1;
