@@ -74,6 +74,7 @@ typedef struct {
     emu_machine_t *machine;
     emu_riscv_cpu_t *cpu;
 
+    uint32_t variant; /* 0 = CH32V307VCT6 (QingKe V4F), 1 = CH32V208WBU6 (QingKe V4C) */
     uint32_t sram_cfg;
     uint32_t flash_size;
     uint32_t sram_size;
@@ -146,6 +147,11 @@ typedef struct {
     uint32_t pwr_ctlr, pwr_csr;
     uint32_t iwdg_pscr, iwdg_rldr, iwdg_cnt, iwdg_unlocked, iwdg_running, iwdg_acc;
     uint32_t wwdg_ctlr, wwdg_cfgr, wwdg_statr, wwdg_acc;
+    uint32_t exten_ctr;
+    uint32_t usbd_ep[8], usbd_cntr, usbd_istr, usbd_fnr, usbd_daddr, usbd_btable;
+    uint32_t eth208_eie, eth208_eir, eth208_estat, eth208_econ1, eth208_econ2;
+    uint32_t eth208_etxst, eth208_etxln, eth208_erxst, eth208_erxln;
+    uint32_t eth208_macon1, eth208_macon2, eth208_mamxfl, eth208_maadr[6];
     uint32_t dm_data0, dm_data1;
 } ch32v307_device_t;
 

@@ -761,8 +761,8 @@
           "label": "Device cases"
         },
         "wasm": {
-          "suite": "tests/ch32v307.test.cjs",
-          "scope": "Shared QingKe V4 peripheral, ETH, SPI, I2C, and watchdog cases",
+          "suite": "tests/ch32v208.test.cjs",
+          "scope": "QingKe V4C execution, CH579 ETH/USBD peripherals, and WCET/RTA cases",
           "label": "Device cases"
         }
       },

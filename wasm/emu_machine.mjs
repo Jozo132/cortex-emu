@@ -84,6 +84,12 @@ export class EmuMachine {
         if (!handle) throw Error("CH32V307 machine allocation failed");
         return new EmuMachine(exports, 144000000, handle);
     }
+    /** @param {Record<string, Function>} exports @param {number} [bootMode] */
+    static createCh32v208(exports, bootMode = 0) {
+        const handle = exports.emu_ch32v208_create(bootMode);
+        if (!handle) throw Error("CH32V208 machine allocation failed");
+        return new EmuMachine(exports, 144000000, handle);
+    }
     /** @param {Record<string, Function>} exports @param {number} [flashSize] @param {number} [cpuHz] */
     static createEsp8266(exports, flashSize = 1024 * 1024, cpuHz = 80000000) {
         const handle = exports.emu_esp8266_create(flashSize, cpuHz);
@@ -359,6 +365,10 @@ export class EmuMachine {
         new Uint8Array(this.exports.memory.buffer, ptr, bytes.length).set(bytes);
         const r = this.exports.emu_ch32v307_load_flash(this.handle, offset, ptr, bytes.length);
         if (r) throw Error("CH32V307 flash load failed: " + r);
+    }
+    /** @param {number} offset @param {Uint8Array} bytes */
+    loadCh32v208Flash(offset, bytes) {
+        return this.loadCh32v307Flash(offset, bytes);
     }
     /** @param {Uint8Array} bytes */
     loadCh32v307BootRom(bytes) {

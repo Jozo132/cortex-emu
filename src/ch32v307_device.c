@@ -91,6 +91,12 @@ void ch32v307_device_reset(ch32v307_device_t *hw, uint32_t reset_flags) {
     hw->iwdg_cnt = 0x0FFFu;
     hw->wwdg_ctlr = 0x7Fu;
     hw->wwdg_cfgr = 0x7Fu;
+    hw->usbd_cntr = 0x0003u; /* FRES | PDWN */
+    hw->usbd_istr = 0u;
+    hw->usbd_daddr = 0u;
+    hw->usbd_btable = 0u;
+    hw->eth208_estat = 0x01u; /* CLKRDY */
+    hw->eth208_mamxfl = 1536u;
 }
 
 uint32_t ch32v307_gpio_read_indr(const ch32v307_device_t *hw, unsigned p) {
@@ -208,7 +214,7 @@ static emu_result_t ch307_access_sysinfo(ch32v307_device_t *hw, emu_access_t op,
     if (op == EMU_WRITE) return EMU_FAULT;
     uint32_t v = 0u;
     switch (addr & ~3u) {
-        case 0x1FFFF704u: v = 0x30700518u; break; /* CH32V307VCT6 CHIPID */
+        case 0x1FFFF704u: v = hw->variant ? 0x2080053cu : 0x30700518u; break; /* CHIPID */
         case 0x1FFFF7E0u: v = hw->flash_size >> 10; break;
         case 0x1FFFF7E8u: v = hw->uid[0]; break;
         case 0x1FFFF7ECu: v = hw->uid[1]; break;
@@ -879,6 +885,90 @@ static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, 
             hw->usb_int_fg &= ~(uint32_t)*value;
         else if (reg == 0x08u)
             hw->usb_dev_addr = (uint32_t)*value & 0x7Fu;
+        return EMU_OK;
+    }
+    /* EXTEN (0x40023800) & USBD_FS (0x40005C00) */
+    if (base == 0x40023800u) {
+        if (op == EMU_READ)
+            *value = ch307_pack(reg == 0x00u ? hw->exten_ctr : 0u, off, width);
+        else if (reg == 0x00u)
+            hw->exten_ctr = (uint32_t)*value;
+        return EMU_OK;
+    }
+    if (base == 0x40005C00u) {
+        if (op == EMU_READ) {
+            uint32_t v = (reg < 0x20u)     ? hw->usbd_ep[reg >> 2]
+                         : (reg == 0x40u)  ? hw->usbd_cntr
+                         : (reg == 0x44u)  ? hw->usbd_istr
+                         : (reg == 0x48u)  ? hw->usbd_fnr
+                         : (reg == 0x4Cu)  ? hw->usbd_daddr
+                         : (reg == 0x50u)  ? hw->usbd_btable
+                                           : 0u;
+            *value = ch307_pack(v, off, width);
+        } else if (reg < 0x20u) {
+            hw->usbd_ep[reg >> 2] = (uint32_t)*value & 0xFFFFu;
+        } else if (reg == 0x40u) {
+            hw->usbd_cntr = (uint32_t)*value & 0xFFFFu;
+        } else if (reg == 0x44u) {
+            hw->usbd_istr &= (uint32_t)*value & 0xFFFFu;
+        } else if (reg == 0x4Cu) {
+            hw->usbd_daddr = (uint32_t)*value & 0x00FFu;
+        } else if (reg == 0x50u) {
+            hw->usbd_btable = (uint32_t)*value & 0xFFF8u;
+        }
+        return EMU_OK;
+    }
+    if (hw->variant == 1u && addr >= 0x40028000u && addr < 0x40029400u) {
+        /* CH32V208 CH579-style 10M ETH MAC/PHY register block */
+        uint32_t eo = (addr - 0x40028000u) & ~3u;
+        if (op == EMU_READ) {
+            uint32_t v = (eo == 0x00u)   ? hw->eth208_eie
+                         : (eo == 0x04u) ? hw->eth208_eir
+                         : (eo == 0x08u) ? (hw->eth208_estat | 0x01u)
+                         : (eo == 0x0Cu) ? hw->eth208_econ1
+                         : (eo == 0x10u) ? hw->eth208_econ2
+                         : (eo == 0x14u) ? hw->eth208_etxst
+                         : (eo == 0x18u) ? hw->eth208_etxln
+                         : (eo == 0x1Cu) ? hw->eth208_erxst
+                         : (eo == 0x20u) ? hw->eth208_erxln
+                         : (eo == 0x24u) ? hw->eth208_macon1
+                         : (eo == 0x28u) ? hw->eth208_macon2
+                         : (eo == 0x2Cu) ? hw->eth208_mamxfl
+                                         : 0u;
+            *value = ch307_pack(v, addr, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (eo == 0x00u) hw->eth208_eie = wv;
+        else if (eo == 0x04u) hw->eth208_eir &= ~wv;
+        else if (eo == 0x0Cu) {
+            hw->eth208_econ1 = wv;
+            /* TXRTS (bit 3): complete TX immediately and loop back into RX buffer if RXEN (bit 2) */
+            if (wv & (1u << 3)) {
+                hw->eth208_econ1 &= ~(1u << 3);
+                hw->eth208_eir |= (1u << 3); /* TXIF */
+                hw->eth_tx_frames++;
+                uint32_t len = hw->eth208_etxln & 0xFFFFu;
+                if ((hw->eth208_econ1 & (1u << 2)) && len > 0u && len <= 1536u &&
+                    hw->eth208_etxst >= CH32V307_SRAM_BASE && hw->eth208_erxst >= CH32V307_SRAM_BASE &&
+                    (hw->eth208_etxst - CH32V307_SRAM_BASE) + len <= hw->sram_size &&
+                    (hw->eth208_erxst - CH32V307_SRAM_BASE) + len <= hw->sram_size) {
+                    memcpy(hw->sram + (hw->eth208_erxst - CH32V307_SRAM_BASE),
+                           hw->sram + (hw->eth208_etxst - CH32V307_SRAM_BASE), len);
+                    hw->eth208_erxln = len;
+                    hw->eth208_eir |= (1u << 0); /* RXIF */
+                    hw->eth_rx_frames++;
+                }
+                if (hw->eth208_eie & hw->eth208_eir) ch307_irq(hw, CH32V307_IRQ_ETH, 1);
+            }
+        } else if (eo == 0x10u) hw->eth208_econ2 = wv;
+        else if (eo == 0x14u) hw->eth208_etxst = wv;
+        else if (eo == 0x18u) hw->eth208_etxln = wv & 0xFFFFu;
+        else if (eo == 0x1Cu) hw->eth208_erxst = wv;
+        else if (eo == 0x20u) hw->eth208_erxln = wv & 0xFFFFu;
+        else if (eo == 0x24u) hw->eth208_macon1 = wv;
+        else if (eo == 0x28u) hw->eth208_macon2 = wv;
+        else if (eo == 0x2Cu) hw->eth208_mamxfl = wv & 0xFFFFu;
         return EMU_OK;
     }
     if (addr >= 0x40028000u && addr < 0x40029400u) {

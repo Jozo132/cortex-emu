@@ -238,7 +238,7 @@ function buildUnifiedMatrix() {
                 cpuInventory: riscvCpu(ch32v208.processorModel),
                 offlineTests: {
                     'native-c': deviceCases('tests/test_riscv.c', 'QingKe V4C RV32IMAC register file and instruction cases'),
-                    wasm: deviceCases('tests/ch32v307.test.cjs', 'Shared QingKe V4 peripheral, ETH, SPI, I2C, and watchdog cases'),
+                    wasm: deviceCases('tests/ch32v208.test.cjs', 'QingKe V4C execution, CH579 ETH/USBD peripherals, and WCET/RTA cases'),
                 },
                 ...deviceInventories(ch32v208),
                 siliconQualification: ch32v208.siliconQualification,

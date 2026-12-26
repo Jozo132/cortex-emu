@@ -62,6 +62,10 @@ extern "C" {
 #define EMU_RISCV_QINGKE_V4F_FEATURES                                                                                                      \
     (EMU_RISCV_FEATURE_M | EMU_RISCV_FEATURE_A | EMU_RISCV_FEATURE_F | EMU_RISCV_FEATURE_C | EMU_RISCV_FEATURE_ZICSR |                     \
      EMU_RISCV_FEATURE_ZIFENCEI | EMU_RISCV_FEATURE_XW | EMU_RISCV_FEATURE_QINGKE_PFIC)
+/* Exact CH32V208 QingKe V4C feature set: RV32IMAC + Zicsr + Zifencei + XW + QingKe PFIC/HPE/VTF. No FPU. */
+#define EMU_RISCV_QINGKE_V4C_FEATURES                                                                                                      \
+    (EMU_RISCV_FEATURE_M | EMU_RISCV_FEATURE_A | EMU_RISCV_FEATURE_C | EMU_RISCV_FEATURE_ZICSR | EMU_RISCV_FEATURE_ZIFENCEI |              \
+     EMU_RISCV_FEATURE_XW | EMU_RISCV_FEATURE_QINGKE_PFIC)
 /* Exact ESP32-C3 feature set: RV32IMC + Zicsr + Zifencei + PMP + Espressif 31-line INTC. No A/F/U/XW/Xh3. */
 #define EMU_RISCV_ESP32C3_FEATURES                                                                                                         \
     (EMU_RISCV_FEATURE_M | EMU_RISCV_FEATURE_C | EMU_RISCV_FEATURE_ZICSR | EMU_RISCV_FEATURE_ZIFENCEI | EMU_RISCV_FEATURE_PMP |            \
@@ -357,6 +361,7 @@ uint32_t emu_esp32c3_get_rom_missing(const emu_machine_t *);
 uint32_t emu_esp32c3_get_reset_cause(const emu_machine_t *);
 /* Production CH32V307VCT6 machine setup (QingKe V4F RV32IMACF + XW + 104-IRQ PFIC). */
 emu_machine_t *emu_ch32v307_create(uint32_t sram_cfg, uint32_t boot_mode);
+emu_machine_t *emu_ch32v208_create(uint32_t boot_mode);
 emu_result_t emu_ch32v307_load_flash(emu_machine_t *, uint32_t offset, const void *, size_t);
 emu_result_t emu_ch32v307_load_boot_rom(emu_machine_t *, const void *, size_t);
 emu_result_t emu_ch32v307_set_gpio_input(emu_machine_t *, uint32_t port, uint32_t mask, uint32_t levels);

@@ -291,6 +291,30 @@ const MCU_TIMING_MODELS = {
             { name: 'sram', start: 0x20000000, end: 0x20020000, fetchWaitStates: 0 },
         ],
     },
+    ch32v208: {
+        calibration: 'datasheet-estimated',
+        architecture: 'riscv32',
+        abi: 'ilp32',
+        processorModel: 'qingke-v4c',
+        pipelineStages: 3,
+        flashWaitStates: 0,
+        sramWaitStates: 0,
+        mmioWaitStates: 1,
+        takenBranchPenalty: 1,
+        callPenalty: 1,
+        returnPenalty: 1,
+        irqEntryCycles: 4,
+        irqExitCycles: 2,
+        busContentionPerMemAccess: 0,
+        dmaContentionPerMemAccess: 1,
+        cacheMissPenalty: 0,
+        cacheMissProbability: 0,
+        memoryRegions: [
+            { name: 'flash_alias', start: 0x00000000, end: 0x00020000, fetchWaitStates: 0 },
+            { name: 'flash', start: 0x08000000, end: 0x08020000, fetchWaitStates: 0 },
+            { name: 'sram', start: 0x20000000, end: 0x20010000, fetchWaitStates: 0 },
+        ],
+    },
     stm32h743vit6: {
         calibration: 'datasheet-estimated',
         flashWaitStates: 4,
@@ -731,6 +755,15 @@ const RISCV_MCUS = {
         vectorKind: 'qingke',
         vtfCount: 4,
     },
+    ch32v208: {
+        id: 'ch32v208',
+        architecture: 'riscv32',
+        memory: { flashBase: '0x00000000', flashSize: 128 * 1024, sramBase: '0x20000000', sramSize: 64 * 1024, resetClockHz: 144000000, irqCount: 104 },
+        codeRange: { start: 0x00000000, end: 0x08020000 },
+        mtvecReg: 36,
+        vectorKind: 'qingke',
+        vtfCount: 4,
+    },
     esp8266: {
         id: 'esp8266',
         architecture: 'xtensa',
@@ -749,6 +782,7 @@ const RISCV_MCUS = {
     },
 };
 RISCV_MCUS.ch32v307vct6 = RISCV_MCUS.ch32v307;
+RISCV_MCUS.ch32v208wbu6 = RISCV_MCUS.ch32v208;
 RISCV_MCUS.esp8266ex = RISCV_MCUS.esp8266;
 
 function loadMcuDescriptor(mcuId) {
@@ -808,6 +842,7 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
         m = EmuMachine.createEsp8266(ex, flashSize, clockHz === 160000000 ? 160000000 : 80000000);
     }
     else if (mcu.id === 'esp32') m = EmuMachine.createEsp32(ex, 2, 4 * 1024 * 1024, 0, clockHz);
+    else if (mcu.id === 'ch32v208') m = EmuMachine.createCh32v208(ex, 0);
     else m = EmuMachine.createCh32v307(ex, 0, 0);
 
     const prof = new EmuWcetProfiler(ex);
@@ -839,6 +874,8 @@ async function analyzeRiscvFirmware(options, mcu, firmwareBytes, ex) {
             m.loadCh32Flash(0, new Uint8Array(firmwareBytes));
         } else if (mcu.id === 'ch32v307') {
             m.loadCh32v307Flash(0, new Uint8Array(firmwareBytes));
+        } else if (mcu.id === 'ch32v208') {
+            m.loadCh32v208Flash(0, new Uint8Array(firmwareBytes));
         } else if (mcu.id === 'esp32c3') {
             m.loadEsp32c3Flash(0, new Uint8Array(firmwareBytes));
         } else if (mcu.id === 'esp8266') {

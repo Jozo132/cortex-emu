@@ -86,6 +86,68 @@ emu_machine_t *emu_ch32v307_create(uint32_t sram_cfg, uint32_t boot_mode) {
     return m;
 }
 
+emu_machine_t *emu_ch32v208_create(uint32_t boot_mode) {
+    if (boot_mode > EMU_CH32V003_BOOT_SYSTEM) return NULL;
+    /* CH32V208WBU6: 128 KiB zero-wait flash + 64 KiB SRAM, QingKe V4C (RV32IMAC, no FPU) */
+    const uint32_t flash_size = 128u * 1024u;
+    const uint32_t sram_size = 64u * 1024u;
+
+    emu_machine_t *m = emu_machine_create(CH32V307_MAX_HZ);
+    if (!m) return NULL;
+
+    ch32v307_device_t *hw = calloc(1, sizeof(*hw));
+    uint8_t *flash = malloc(flash_size);
+    uint8_t *sram = calloc(1, sram_size);
+    uint8_t *boot_rom = malloc(CH32V307_BOOT_ROM_SIZE);
+    if (!hw || !flash || !sram || !boot_rom) {
+        free(flash);
+        free(sram);
+        free(boot_rom);
+        free(hw);
+        emu_machine_destroy(m);
+        return NULL;
+    }
+    memset(flash, 0xFF, flash_size);
+    memset(boot_rom, 0xFF, CH32V307_BOOT_ROM_SIZE);
+    ch32v307_device_init(hw, flash, flash_size, sram, sram_size, boot_rom, 0u, boot_mode);
+    hw->variant = 1u;
+    hw->machine = m;
+    m->owned_device = hw;
+    m->owned_device_free = ch32v307_free_hw;
+
+    if (emu_machine_map_device(m, 0x00000000u, flash_size, &ch32v307_flash_ops, hw) != EMU_OK ||
+        emu_machine_map_device(m, CH32V307_FLASH_BASE, flash_size, &ch32v307_flash_ops, hw) != EMU_OK ||
+        emu_machine_map_device(m, CH32V307_BOOT_ROM_BASE, 0x8000u, &ch32v307_device_ops, hw) != EMU_OK ||
+        emu_machine_map_memory(m, CH32V307_SRAM_BASE, hw->sram, sram_size, 1) != EMU_OK ||
+        emu_machine_map_device(m, 0x40000000u, 0x40000u, &ch32v307_device_ops, hw) != EMU_OK ||
+        emu_machine_map_device(m, 0x50000000u, 0x70000u, &ch32v307_device_ops, hw) != EMU_OK ||
+        emu_machine_map_device(m, 0xA0000000u, 0x01000u, &ch32v307_device_ops, hw) != EMU_OK ||
+        emu_machine_map_device(m, 0xE0000000u, 0x10000u, &ch32v307_device_ops, hw) != EMU_OK) {
+        emu_machine_destroy(m);
+        return NULL;
+    }
+    m->region[0].ram = hw->flash;
+    m->region[1].ram = hw->flash;
+
+    emu_cpu_config_t cfg = {
+        .architecture = EMU_ARCH_RISCV,
+        .model = EMU_RISCV_MODEL_QINGKE_V4,
+        .features = EMU_RISCV_QINGKE_V4C_FEATURES,
+        .clock_hz = CH32V307_MAX_HZ,
+        .code_base = CH32V307_FLASH_BASE,
+        .data_base = CH32V307_SRAM_BASE,
+        .code_size = flash_size,
+        .data_size = sram_size,
+    };
+    uint32_t core_id = 0u;
+    if (emu_machine_add_cpu(m, emu_riscv_backend(), &cfg, 0x00000000u, &core_id) != EMU_OK) {
+        emu_machine_destroy(m);
+        return NULL;
+    }
+    hw->cpu = (emu_riscv_cpu_t *)emu_machine_cpu_state(m, 0u);
+    return m;
+}
+
 emu_result_t emu_ch32v307_load_flash(emu_machine_t *m, uint32_t offset, const void *data, size_t size) {
     ch32v307_device_t *hw = ch32v307_hw(m);
     if (!hw || !hw->flash || !data || !size || offset >= hw->flash_size || size > hw->flash_size - offset) return EMU_INVALID;
