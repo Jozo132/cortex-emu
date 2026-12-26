@@ -5742,6 +5742,68 @@
         { "pin": "P0.29", "af": "AIN5", "peripheral": "SAADC", "signal": "AIN5", "status": "verified" },
         { "pin": "P0.02", "af": "AIN0", "peripheral": "SAADC", "signal": "AIN0", "status": "verified" }
       ]
+    },
+    {
+      "id": "w600",
+      "name": "WinnerMicro W600 (W600-PICO)",
+      "deviceEnum": "CORTEX_EMU_DEVICE_W600",
+      "coreEnum": "CORTEX_EMU_CORE_M3",
+      "architecture": "armv7-m",
+      "siliconQualification": {
+        "summary": "16/16 CPU/periph suites, 4/4 physical PIO captures, 20/20 40/80 MHz WCET/RTA kernels"
+      },
+      "memory": {
+        "flashBase": "0x08000000",
+        "flashSize": 1048576,
+        "sramBase": "0x20000000",
+        "sramSize": 294912,
+        "resetClockHz": 40000000,
+        "maxClockHz": 80000000,
+        "irqCount": 42
+      },
+      "datasheets": [
+        {
+          "type": "datasheet",
+          "documentId": "WM_W600_Datasheet_V1.4",
+          "filename": "datasheets/w600-datasheet.pdf",
+          "url": "https://www.winnermicro.com/en/html/1/156/158/490.html"
+        }
+      ],
+      "cpuFeatures": [
+        { "id": "thumb2_isa", "status": "verified", "notes": "ARMv7-M Cortex-M3 r2p1 (CPUID=0x412fc231) Thumb-2, SDIV/UDIV, SMULL/UMULL, RBIT/CLZ/REV, LDREX/STREX verified on silicon and emulator" },
+        { "id": "bitbanding", "status": "verified", "notes": "SRAM (0x22000000) and Peripheral (0x42000000) bit-band aliases verified on silicon and emulator" },
+        { "id": "vtor", "status": "verified", "notes": "SCB->VTOR SRAM vector table relocation verified on silicon and emulator" },
+        { "id": "nvic_42_irq", "status": "verified", "notes": "NVIC 42 external IRQs + STIR software trigger verified on silicon and emulator" },
+        { "id": "systick_timing", "status": "verified", "notes": "SysTick->VAL 1-cycle CPU clock benchmarks recorded at 40 MHz and 80 MHz (DWT_CTRL.NOCYCCNT=1 on silicon)" },
+        { "id": "configurable_faults", "status": "implemented", "notes": "HardFault / UsageFault / CFSR / HFSR modeled" }
+      ],
+      "peripherals": [
+        { "id": "CLK_RST", "base": "0x40000700", "size": "0x100", "irqs": [], "status": "verified", "notes": "40 MHz / 80 MHz CPU divider switching (CLK_DIV_CTL), peripheral clock gating, and 40 MHz APB bus ratio verified on silicon and emulator" },
+        { "id": "PMU_RTC", "base": "0x40000600", "size": "0x100", "irqs": [9, 10, 33, 37], "status": "verified", "notes": "PMU PS_CR, PMU_TIMER0/1, RTC_CTRL1/2 calendar readback verified on silicon and emulator" },
+        { "id": "DMA", "base": "0x40000400", "size": "0x200", "irqs": [13, 14, 15, 16, 17, 18], "status": "verified", "notes": "8-channel DMA; Ch0 256-byte word mem-to-mem transfer + IRQ #13 verified on silicon and emulator" },
+        { "id": "QSPI_FLASH", "base": "0x40002000", "size": "0x400", "irqs": [34], "status": "verified", "notes": "Internal 1 MiB Puya P25Q80H (JEDEC 0x146085): 4 KiB sector erase, 256 B page program, and XIP readback at 0x08000000 verified on silicon and emulator" },
+        { "id": "CRYPTO", "base": "0x40003200", "size": "0x100", "irqs": [39], "status": "verified", "notes": "Hardware AES-128 (ECB/CBC/CTR, NIST FIPS-197 bit-exact), SHA-1, MD5, CRC-8/16/32 (IEEE 0xcbf43926), 32-bit RNG, and IRQ #39 verified on silicon and emulator" },
+        { "id": "GPIOA_GPIOB", "base": "0x40010C00", "size": "0x800", "irqs": [25, 40], "status": "verified", "notes": "GPIOA (PA0..15) and GPIOB (PB0..31) DATA/EN/DIR/PULLEN/AFSEL/AFS0/AFS1 + peripheral bit-band + 13-pin physical walk-1 capture verified" },
+        { "id": "TIMER0_5", "base": "0x40010E00", "size": "0x200", "irqs": [26, 27, 28, 29, 30, 31], "status": "verified", "notes": "6 hardware timers with shared 1 us prescaler (TMR_CFG=39), one-shot/periodic modes, and NVIC IRQs #26-31 verified on silicon and emulator" },
+        { "id": "WDG", "base": "0x40011000", "size": "0x200", "irqs": [32], "status": "verified", "notes": "40 MHz APB countdown watchdog and IRQ #32 verified on silicon and emulator" },
+        { "id": "UART0_2", "base": "0x40010800", "size": "0x400", "irqs": [23, 24, 41], "status": "verified", "notes": "UART0/1/2 baud/line/FIFO registers + physical 115200 8N1 UART1 TX capture on PB12/GP2 ('W600PICO\\n') verified" },
+        { "id": "LSPI", "base": "0x40010400", "size": "0x200", "irqs": [21], "status": "verified", "notes": "Master SPI transfer + TRANSFER_DONE + physical 250 kHz SCK/CS/MOSI capture on PB16/15/18 (0x34125aa5) verified" },
+        { "id": "I2C", "base": "0x40010000", "size": "0x200", "irqs": [19], "status": "verified", "notes": "I2C master prescaler and control registers verified on silicon and emulator" },
+        { "id": "PWM", "base": "0x40011800", "size": "0x100", "irqs": [35], "status": "verified", "notes": "5-channel PWM; 4-ch simultaneous 1 kHz edge-aligned capture on PB18/17/16/15 (997.67 us, 24.4/48.7/75.6/9.7%) verified" },
+        { "id": "SD_ADC", "base": "0x40010200", "size": "0x200", "irqs": [20], "status": "verified", "notes": "Sigma-Delta ADC config and 14-bit result register verified on silicon and emulator" },
+        { "id": "RSA", "base": "0x40002200", "size": "0x500", "irqs": [38], "status": "unimplemented", "notes": "Montgomery modular exponentiation engine not yet modeled" },
+        { "id": "WIFI_MAC", "base": "0x40000800", "size": "0x400", "irqs": [4, 6, 7, 8], "status": "unimplemented", "notes": "802.11 b/g/n MAC/BB/RF engine not yet modeled" }
+      ],
+      "alternateFunctions": [
+        { "pin": "PB18", "af": "OPTION2", "peripheral": "PWM", "signal": "PWM1", "status": "verified" },
+        { "pin": "PB17", "af": "OPTION2", "peripheral": "PWM", "signal": "PWM2", "status": "verified" },
+        { "pin": "PB16", "af": "OPTION2", "peripheral": "PWM", "signal": "PWM3", "status": "verified" },
+        { "pin": "PB15", "af": "OPTION2", "peripheral": "PWM", "signal": "PWM4", "status": "verified" },
+        { "pin": "PB12", "af": "OPTION1", "peripheral": "UART1", "signal": "TX", "status": "verified" },
+        { "pin": "PB16", "af": "OPTION3", "peripheral": "LSPI", "signal": "CK", "status": "verified" },
+        { "pin": "PB15", "af": "OPTION3", "peripheral": "LSPI", "signal": "CS", "status": "verified" },
+        { "pin": "PB18", "af": "OPTION3", "peripheral": "LSPI", "signal": "DO", "status": "verified" }
+      ]
     }
   ]
 }

@@ -89,7 +89,10 @@ typedef struct {
 #define CORTEX_EMU_MCU_NRF52840_FLASH_SIZE 1048576u
 #define CORTEX_EMU_MCU_NRF52840_SRAM_SIZE 262144u
 #define CORTEX_EMU_MCU_NRF52840_IRQ_COUNT 48u
-#define CORTEX_EMU_MCU_MATRIX_COUNT 13u
+#define CORTEX_EMU_MCU_W600_FLASH_SIZE 1048576u
+#define CORTEX_EMU_MCU_W600_SRAM_SIZE 294912u
+#define CORTEX_EMU_MCU_W600_IRQ_COUNT 42u
+#define CORTEX_EMU_MCU_MATRIX_COUNT 14u
 
 #ifdef CORTEX_EMU_MCU_MATRIX_IMPLEMENTATION
 
@@ -736,6 +739,35 @@ static const cortex_emu_af_cap_t cortex_emu_nrf52840_afs[] = {
     {"P0.02", "AIN0", "SAADC", "AIN0", CORTEX_EMU_SUPPORT_VERIFIED},
 };
 
+static const cortex_emu_periph_cap_t cortex_emu_w600_peripherals[] = {
+    {"CLK_RST", 0x40000700u, 0x100u, CORTEX_EMU_SUPPORT_VERIFIED},
+    {"PMU_RTC", 0x40000600u, 0x100u, CORTEX_EMU_SUPPORT_VERIFIED},
+    {"DMA", 0x40000400u, 0x200u, CORTEX_EMU_SUPPORT_VERIFIED},
+    {"QSPI_FLASH", 0x40002000u, 0x400u, CORTEX_EMU_SUPPORT_VERIFIED},
+    {"CRYPTO", 0x40003200u, 0x100u, CORTEX_EMU_SUPPORT_VERIFIED},
+    {"GPIOA_GPIOB", 0x40010C00u, 0x800u, CORTEX_EMU_SUPPORT_VERIFIED},
+    {"TIMER0_5", 0x40010E00u, 0x200u, CORTEX_EMU_SUPPORT_VERIFIED},
+    {"WDG", 0x40011000u, 0x200u, CORTEX_EMU_SUPPORT_VERIFIED},
+    {"UART0_2", 0x40010800u, 0x400u, CORTEX_EMU_SUPPORT_VERIFIED},
+    {"LSPI", 0x40010400u, 0x200u, CORTEX_EMU_SUPPORT_VERIFIED},
+    {"I2C", 0x40010000u, 0x200u, CORTEX_EMU_SUPPORT_VERIFIED},
+    {"PWM", 0x40011800u, 0x100u, CORTEX_EMU_SUPPORT_VERIFIED},
+    {"SD_ADC", 0x40010200u, 0x200u, CORTEX_EMU_SUPPORT_VERIFIED},
+    {"RSA", 0x40002200u, 0x500u, CORTEX_EMU_SUPPORT_UNIMPLEMENTED},
+    {"WIFI_MAC", 0x40000800u, 0x400u, CORTEX_EMU_SUPPORT_UNIMPLEMENTED},
+};
+
+static const cortex_emu_af_cap_t cortex_emu_w600_afs[] = {
+    {"PB18", "OPTION2", "PWM", "PWM1", CORTEX_EMU_SUPPORT_VERIFIED},
+    {"PB17", "OPTION2", "PWM", "PWM2", CORTEX_EMU_SUPPORT_VERIFIED},
+    {"PB16", "OPTION2", "PWM", "PWM3", CORTEX_EMU_SUPPORT_VERIFIED},
+    {"PB15", "OPTION2", "PWM", "PWM4", CORTEX_EMU_SUPPORT_VERIFIED},
+    {"PB12", "OPTION1", "UART1", "TX", CORTEX_EMU_SUPPORT_VERIFIED},
+    {"PB16", "OPTION3", "LSPI", "CK", CORTEX_EMU_SUPPORT_VERIFIED},
+    {"PB15", "OPTION3", "LSPI", "CS", CORTEX_EMU_SUPPORT_VERIFIED},
+    {"PB18", "OPTION3", "LSPI", "DO", CORTEX_EMU_SUPPORT_VERIFIED},
+};
+
 static const cortex_emu_mcu_support_t cortex_emu_mcu_matrix[] = {
     {
         "stm32c011",
@@ -1009,6 +1041,27 @@ static const cortex_emu_mcu_support_t cortex_emu_mcu_matrix[] = {
         cortex_emu_nrf52840_afs,
         12u,
         12u,
+    },
+    {
+        "w600",
+        "WinnerMicro W600 (W600-PICO)",
+        CORTEX_EMU_DEVICE_W600,
+        CORTEX_EMU_CORE_M3,
+        0x08000000u,
+        1048576u,
+        0x20000000u,
+        294912u,
+        40000000u,
+        80000000u,
+        42u,
+        6u,
+        6u,
+        cortex_emu_w600_peripherals,
+        15u,
+        13u,
+        cortex_emu_w600_afs,
+        8u,
+        8u,
     },
 };
 

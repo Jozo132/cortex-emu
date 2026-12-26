@@ -167,7 +167,7 @@ uint32_t emu_scb_read(cortex_emu_t *emu, uint32_t addr) {
         if (reg == 0x00) {
             if (emu->core_type == CORTEX_EMU_CORE_M0) return 0x410CC200u;
             if (emu->core_type == CORTEX_EMU_CORE_M0PLUS) return 0x410CC601u;
-            if (emu->core_type == CORTEX_EMU_CORE_M3) return 0x412FC230u;
+            if (emu->core_type == CORTEX_EMU_CORE_M3) return emu->device_type == CORTEX_EMU_DEVICE_W600 ? 0x412FC231u : 0x412FC230u;
             if (emu->core_type == CORTEX_EMU_CORE_M4) return 0x410FC241u;
         }
         if (reg == 0x1C) return emu->scb_shpr2;
@@ -178,7 +178,7 @@ uint32_t emu_scb_read(cortex_emu_t *emu, uint32_t addr) {
     if (reg == 0x00) {
         if (emu->core_type == CORTEX_EMU_CORE_M0) return 0x410CC200u;
         if (emu->core_type == CORTEX_EMU_CORE_M0PLUS) return 0x410CC601u;
-        if (emu->core_type == CORTEX_EMU_CORE_M3) return 0x412FC230u;
+        if (emu->core_type == CORTEX_EMU_CORE_M3) return emu->device_type == CORTEX_EMU_DEVICE_W600 ? 0x412FC231u : 0x412FC230u;
         if (emu->core_type == CORTEX_EMU_CORE_M4) return 0x410FC241u;
         if (emu->core_type == CORTEX_EMU_CORE_M33) return 0x410FD214u;
         if (emu->core_type == CORTEX_EMU_CORE_M7) return 0x410FC270u;

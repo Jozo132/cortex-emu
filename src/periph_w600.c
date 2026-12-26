@@ -1,0 +1,966 @@
+/* SPDX-License-Identifier: MIT */
+#include "cortex_emu_internal.h"
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    uint32_t src, dst, src_wrap, dst_wrap, wrap_size, chnl_ctrl, mode, ctrl, status;
+} w600_dma_ch_t;
+
+typedef struct {
+    uint32_t data, data_en, dir, pullen, afsel, afs1, afs0;
+    uint32_t is, ibe, iev, ie, ris, ext_in;
+} w600_gpio_t;
+
+typedef struct {
+    uint32_t lc, fc, dma, fifo, baud, imask, isrc;
+    uint8_t rx_buf[32];
+    uint32_t rx_head, rx_tail;
+} w600_uart_t;
+
+struct w600_state {
+    /* Clock & Reset (0x40000700) */
+    uint32_t clk_mask, clk_soft_mask, clk_bbp_ctrl, clk_rst_ctl, clk_div_ctl, clk_i2s_ctl;
+
+    /* PMU & RTC (0x40000600) */
+    uint32_t pmu_ps_cr, pmu_timer0, pmu_timer1, pmu_rtc_ctrl1, pmu_rtc_ctrl2;
+    uint32_t pmu_int_src, pmu_int_mask, pmu_wlan_stts;
+
+    /* DMA (0x40000400) */
+    uint32_t dma_int_mask, dma_int_src, dma_chnl_sel;
+    w600_dma_ch_t dma[8];
+
+    /* QSPI Flash Controller (0x40002000) */
+    uint32_t qspi_cmd, qspi_start, qspi_cfg;
+    uint8_t qspi_buf[256];
+    uint8_t flash_sr1, flash_sr2, flash_wren;
+
+    /* Crypto Engine (0x40003200) */
+    uint32_t crypto_src, crypto_dst, crypto_cfg, crypto_ctrl, crypto_sts;
+    uint32_t crypto_key[6], crypto_iv0[2], crypto_iv1[2];
+    uint32_t crypto_dig[5], crypto_rng;
+    uint32_t crypto_pending_cycles;
+
+    /* I2C (0x40010000) */
+    uint32_t i2c_prer_lo, i2c_prer_hi, i2c_ctrl, i2c_txr, i2c_cr, i2c_sr;
+
+    /* SD_ADC (0x40010200) */
+    uint32_t adc_result, adc_config;
+
+    /* LSPI (0x40010400) */
+    uint32_t spi_chcfg, spi_spicfg, spi_clkcfg, spi_modecfg;
+    uint32_t spi_imask, spi_isrc, spi_status, spi_timeout, spi_translen, spi_slvlen;
+    uint32_t spi_rxdata;
+
+    /* UART0 (0x40010800), UART1 (0x40010A00), UART2 (0x40011C00) */
+    w600_uart_t uart[3];
+
+    /* GPIOA (0x40010C00) & GPIOB (0x40011200) */
+    w600_gpio_t gpio[2];
+
+    /* Timers 0..5 (0x40010E00) */
+    uint32_t tmr_cfg, tmr_csr;
+    uint32_t tmr_prd[6], tmr_cnt[6], tmr_acc[6];
+
+    /* Watchdog (0x40011000) */
+    uint32_t wdg_load, wdg_cur, wdg_ctrl, wdg_int_src, wdg_lock, wdg_acc;
+
+    /* PWM 5-ch (0x40011800) */
+    uint32_t pwm[15];
+};
+
+static struct w600_state *w600_ensure(cortex_emu_t *emu) {
+    if (!emu->w600) {
+        emu->w600 = (struct w600_state *)calloc(1, sizeof(struct w600_state));
+        if (emu->w600) emu_w600_reset(emu);
+    }
+    return emu->w600;
+}
+
+uint32_t w600_cpu_div(const cortex_emu_t *emu) {
+    if (!emu || !emu->w600) return 4u;
+    uint32_t d = emu->w600->clk_div_ctl & 0xfu;
+    return d ? d : 4u;
+}
+
+void emu_w600_free(cortex_emu_t *emu) {
+    if (emu && emu->w600) {
+        free(emu->w600);
+        emu->w600 = NULL;
+    }
+}
+
+void emu_w600_reset(cortex_emu_t *emu) {
+    if (!emu) return;
+    if (!emu->w600) {
+        emu->w600 = (struct w600_state *)calloc(1, sizeof(struct w600_state));
+        if (!emu->w600) return;
+    } else {
+        memset(emu->w600, 0, sizeof(struct w600_state));
+    }
+    struct w600_state *s = emu->w600;
+    s->clk_mask = 0x00007fffu;
+    s->clk_soft_mask = 0x0000007eu;
+    s->clk_rst_ctl = 0x01ffffffu;
+    s->clk_div_ctl = 0x00020114u; /* CPU_DIV=4 (40 MHz), WLAN_DIV=1 (APB=40 MHz) */
+    s->pmu_ps_cr = 0x00000002u;
+    s->pmu_rtc_ctrl1 = 0x66a00001u;
+    s->dma_int_mask = 0x0000ffffu;
+    s->qspi_cfg = 0x0000000cu;
+    s->flash_sr2 = 0x02u; /* QE bit */
+    s->i2c_prer_lo = 0xffu;
+    s->i2c_prer_hi = 0xffu;
+    s->i2c_ctrl = 0x40u;
+    s->adc_result = 8192u;
+    s->spi_spicfg = 0x04u;
+    s->uart[0].lc = 0xc3u;
+    s->gpio[0].data_en = 0x0000ffffu;
+    s->gpio[0].pullen = 0x0000ffffu;
+    s->gpio[1].data_en = 0xffffffffu;
+    s->gpio[1].pullen = 0xffffffffu;
+    s->tmr_cfg = 39u;
+    s->wdg_load = 0xffffffffu;
+    s->wdg_cur = 0xffffffffu;
+    s->crypto_rng = 0x57363030u;
+    /* W600 Cortex-M3 r2p1: CPUID=0x412fc231, DWT_CTRL.NOCYCCNT=1 (0x4f000000) */
+    emu->dwt_control = 0x4f000000u;
+}
+
+static void w600_raise_irq(cortex_emu_t *emu, int irqn) {
+    if (irqn >= 0 && irqn < 64) emu_set_pending_exception(emu, 16 + irqn);
+}
+
+/* ── Minimal FIPS-197 AES-128 (encrypt & decrypt) ──────────────────── */
+static const uint8_t aes_sbox[256] = {
+    0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
+    0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+    0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
+    0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+    0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,
+    0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+    0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,
+    0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+    0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,
+    0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+    0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,
+    0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+    0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,
+    0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+    0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,
+    0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16
+};
+
+static const uint8_t aes_rsbox[256] = {
+    0x52,0x09,0x6a,0xd5,0x30,0x36,0xa5,0x38,0xbf,0x40,0xa3,0x9e,0x81,0xf3,0xd7,0xfb,
+    0x7c,0xe3,0x39,0x82,0x9b,0x2f,0xff,0x87,0x34,0x8e,0x43,0x44,0xc4,0xde,0xe9,0xcb,
+    0x54,0x7b,0x94,0x32,0xa6,0xc2,0x23,0x3d,0xee,0x4c,0x95,0x0b,0x42,0xfa,0xc3,0x4e,
+    0x08,0x2e,0xa1,0x66,0x28,0xd9,0x24,0xb2,0x76,0x5b,0xa2,0x49,0x6d,0x8b,0xd1,0x25,
+    0x72,0xf8,0xf6,0x64,0x86,0x68,0x98,0x16,0xd4,0xa4,0x5c,0xcc,0x5d,0x65,0xb6,0x92,
+    0x6c,0x70,0x48,0x50,0xfd,0xed,0xb9,0xda,0x5e,0x15,0x46,0x57,0xa7,0x8d,0x9d,0x84,
+    0x90,0xd8,0xab,0x00,0x8c,0xbc,0xd3,0x0a,0xf7,0xe4,0x58,0x05,0xb8,0xb3,0x45,0x06,
+    0xd0,0x2c,0x1e,0x8f,0xca,0x3f,0x0f,0x02,0xc1,0xaf,0xbd,0x03,0x01,0x13,0x8a,0x6b,
+    0x3a,0x91,0x11,0x41,0x4f,0x67,0xdc,0xea,0x97,0xf2,0xcf,0xce,0xf0,0xb4,0xe6,0x73,
+    0x96,0xac,0x74,0x22,0xe7,0xad,0x35,0x85,0xe2,0xf9,0x37,0xe8,0x1c,0x75,0xdf,0x6e,
+    0x47,0xf1,0x1a,0x71,0x1d,0x29,0xc5,0x89,0x6f,0xb7,0x62,0x0e,0xaa,0x18,0xbe,0x1b,
+    0xfc,0x56,0x3e,0x4b,0xc6,0xd2,0x79,0x20,0x9a,0xdb,0xc0,0xfe,0x78,0xcd,0x5a,0xf4,
+    0x1f,0xdd,0xa8,0x33,0x88,0x07,0xc7,0x31,0xb1,0x12,0x10,0x59,0x27,0x80,0xec,0x5f,
+    0x60,0x51,0x7f,0xa9,0x19,0xb5,0x4a,0x0d,0x2d,0xe5,0x7a,0x9f,0x93,0xc9,0x9c,0xef,
+    0xa0,0xe0,0x3b,0x4d,0xae,0x2a,0xf5,0xb0,0xc8,0xeb,0xbb,0x3c,0x83,0x53,0x99,0x61,
+    0x17,0x2b,0x04,0x7e,0xba,0x77,0xd6,0x26,0xe1,0x69,0x14,0x63,0x55,0x21,0x0c,0x7d
+};
+
+static uint8_t gmul(uint8_t a, uint8_t b) {
+    uint8_t p = 0;
+    for (int i = 0; i < 8; i++) {
+        if (b & 1u) p ^= a;
+        uint8_t hi = a & 0x80u;
+        a <<= 1;
+        if (hi) a ^= 0x1bu;
+        b >>= 1;
+    }
+    return p;
+}
+
+static void aes128_expand(const uint8_t key[16], uint8_t rk[176]) {
+    static const uint8_t rcon[10] = {0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x1b,0x36};
+    memcpy(rk, key, 16);
+    for (int i = 16; i < 176; i += 4) {
+        uint8_t t[4] = {rk[i-4], rk[i-3], rk[i-2], rk[i-1]};
+        if ((i & 15) == 0) {
+            uint8_t tmp = t[0];
+            t[0] = aes_sbox[t[1]] ^ rcon[i / 16 - 1];
+            t[1] = aes_sbox[t[2]];
+            t[2] = aes_sbox[t[3]];
+            t[3] = aes_sbox[tmp];
+        }
+        for (int j = 0; j < 4; j++) rk[i + j] = rk[i - 16 + j] ^ t[j];
+    }
+}
+
+static void aes128_enc_block(const uint8_t rk[176], const uint8_t in[16], uint8_t out[16]) {
+    uint8_t st[16];
+    for (int i = 0; i < 16; i++) st[i] = in[i] ^ rk[i];
+    for (int r = 1; r <= 10; r++) {
+        uint8_t t[16];
+        for (int i = 0; i < 16; i++) st[i] = aes_sbox[st[i]];
+        t[0]=st[0]; t[1]=st[5]; t[2]=st[10]; t[3]=st[15];
+        t[4]=st[4]; t[5]=st[9]; t[6]=st[14]; t[7]=st[3];
+        t[8]=st[8]; t[9]=st[13]; t[10]=st[2]; t[11]=st[7];
+        t[12]=st[12]; t[13]=st[1]; t[14]=st[6]; t[15]=st[11];
+        if (r < 10) {
+            for (int c = 0; c < 4; c++) {
+                uint8_t *col = t + c * 4;
+                uint8_t a0 = col[0], a1 = col[1], a2 = col[2], a3 = col[3];
+                st[c*4+0] = gmul(a0,2) ^ gmul(a1,3) ^ a2 ^ a3;
+                st[c*4+1] = a0 ^ gmul(a1,2) ^ gmul(a2,3) ^ a3;
+                st[c*4+2] = a0 ^ a1 ^ gmul(a2,2) ^ gmul(a3,3);
+                st[c*4+3] = gmul(a0,3) ^ a1 ^ a2 ^ gmul(a3,2);
+            }
+        } else {
+            memcpy(st, t, 16);
+        }
+        for (int i = 0; i < 16; i++) st[i] ^= rk[r * 16 + i];
+    }
+    memcpy(out, st, 16);
+}
+
+static void aes128_dec_block(const uint8_t rk[176], const uint8_t in[16], uint8_t out[16]) {
+    uint8_t st[16];
+    for (int i = 0; i < 16; i++) st[i] = in[i] ^ rk[160 + i];
+    for (int r = 9; r >= 0; r--) {
+        uint8_t t[16];
+        t[0]=st[0]; t[5]=st[1]; t[10]=st[2]; t[15]=st[3];
+        t[4]=st[4]; t[9]=st[5]; t[14]=st[6]; t[3]=st[7];
+        t[8]=st[8]; t[13]=st[9]; t[2]=st[10]; t[7]=st[11];
+        t[12]=st[12]; t[1]=st[13]; t[6]=st[14]; t[11]=st[15];
+        for (int i = 0; i < 16; i++) st[i] = aes_rsbox[t[i]] ^ rk[r * 16 + i];
+        if (r > 0) {
+            for (int c = 0; c < 4; c++) {
+                uint8_t *col = st + c * 4;
+                uint8_t a0 = col[0], a1 = col[1], a2 = col[2], a3 = col[3];
+                t[c*4+0] = gmul(a0,14) ^ gmul(a1,11) ^ gmul(a2,13) ^ gmul(a3,9);
+                t[c*4+1] = gmul(a0,9) ^ gmul(a1,14) ^ gmul(a2,11) ^ gmul(a3,13);
+                t[c*4+2] = gmul(a0,13) ^ gmul(a1,9) ^ gmul(a2,14) ^ gmul(a3,11);
+                t[c*4+3] = gmul(a0,11) ^ gmul(a1,13) ^ gmul(a2,9) ^ gmul(a3,14);
+            }
+            memcpy(st, t, 16);
+        }
+    }
+    memcpy(out, st, 16);
+}
+
+/* ── SHA-1 & MD5 64-byte compression blocks ────────────────────────── */
+static inline uint32_t rol32(uint32_t v, unsigned n) { return (v << n) | (v >> (32u - n)); }
+
+static void sha1_compress(uint32_t state[5], const uint8_t block[64]) {
+    uint32_t w[80];
+    for (int i = 0; i < 16; i++) {
+        w[i] = ((uint32_t)block[i*4] << 24) | ((uint32_t)block[i*4+1] << 16) |
+               ((uint32_t)block[i*4+2] << 8) | (uint32_t)block[i*4+3];
+    }
+    for (int i = 16; i < 80; i++) w[i] = rol32(w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16], 1);
+    uint32_t a = state[0], b = state[1], c = state[2], d = state[3], e = state[4];
+    for (int i = 0; i < 80; i++) {
+        uint32_t f, k;
+        if (i < 20) { f = (b & c) | ((~b) & d); k = 0x5A827999u; }
+        else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1u; }
+        else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDCu; }
+        else { f = b ^ c ^ d; k = 0xCA62C1D6u; }
+        uint32_t tmp = rol32(a, 5) + f + e + k + w[i];
+        e = d; d = c; c = rol32(b, 30); b = a; a = tmp;
+    }
+    state[0] += a; state[1] += b; state[2] += c; state[3] += d; state[4] += e;
+}
+
+static void md5_compress(uint32_t state[4], const uint8_t block[64]) {
+    static const uint32_t k[64] = {
+        0xd76aa478,0xe8c7b756,0x242070db,0xc1bdceee,0xf57c0faf,0x4787c62a,0xa8304613,0xfd469501,
+        0x698098d8,0x8b44f7af,0xffff5bb1,0x895cd7be,0x6b901122,0xfd987193,0xa679438e,0x49b40821,
+        0xf61e2562,0xc040b340,0x265e5a51,0xe9b6c7aa,0xd62f105d,0x02441453,0xd8a1e681,0xe7d3fbc8,
+        0x21e1cde6,0xc33707d6,0xf4d50d87,0x455a14ed,0xa9e3e905,0xfcefa3f8,0x676f02d9,0x8d2a4c8a,
+        0xfffa3942,0x8771f681,0x6d9d6122,0xfde5380c,0xa4beea44,0x4bdecfa9,0xf6bb4b60,0xbebfbc70,
+        0x289b7ec6,0xeaa127fa,0xd4ef3085,0x04881d05,0xd9d4d039,0xe6db99e5,0x1fa27cf8,0xc4ac5665,
+        0xf4292244,0x432aff97,0xab9423a7,0xfc93a039,0x655b59c3,0x8f0ccc92,0xffeff47d,0x85845dd1,
+        0x6fa87e4f,0xfe2ce6e0,0xa3014314,0x4e0811a1,0xf7537e82,0xbd3af235,0x2ad7d2bb,0xeb86d391
+    };
+    static const uint8_t r[64] = {
+        7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,
+        5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,
+        4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,
+        6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21
+    };
+    uint32_t m[16];
+    for (int i = 0; i < 16; i++) {
+        m[i] = (uint32_t)block[i*4] | ((uint32_t)block[i*4+1] << 8) |
+               ((uint32_t)block[i*4+2] << 16) | ((uint32_t)block[i*4+3] << 24);
+    }
+    uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
+    for (int i = 0; i < 64; i++) {
+        uint32_t f, g;
+        if (i < 16) { f = (b & c) | ((~b) & d); g = (uint32_t)i; }
+        else if (i < 32) { f = (d & b) | ((~d) & c); g = (uint32_t)((5*i + 1) & 15); }
+        else if (i < 48) { f = b ^ c ^ d; g = (uint32_t)((3*i + 5) & 15); }
+        else { f = c ^ (b | (~d)); g = (uint32_t)((7*i) & 15); }
+        uint32_t tmp = d;
+        d = c; c = b; b = b + rol32(a + f + k[i] + m[g], r[i]); a = tmp;
+    }
+    state[0] += a; state[1] += b; state[2] += c; state[3] += d;
+}
+
+static uint32_t bit_reflect(uint32_t v, int bits) {
+    uint32_t out = 0;
+    for (int i = 0; i < bits; i++) {
+        if (v & (1u << i)) out |= (1u << (bits - 1 - i));
+    }
+    return out;
+}
+
+static void w600_run_crypto(cortex_emu_t *emu, struct w600_state *s) {
+    uint32_t cfg = s->crypto_cfg;
+    uint32_t method = (cfg >> 16) & 0x7u;
+    uint32_t len = cfg & 0xffffu;
+    uint32_t dec = (cfg >> 20) & 1u;
+    uint32_t mode = (cfg >> 21) & 3u;
+
+    if (method == 6u) { /* CRC */
+        uint32_t crc_type = (cfg >> 21) & 3u;
+        uint32_t crc_mode = (cfg >> 23) & 3u;
+        int width = (crc_type == 0) ? 8 : (crc_type == 3 ? 32 : 16);
+        uint32_t poly = (crc_type == 0) ? 0x07u : (crc_type == 1 ? 0x8005u : (crc_type == 2 ? 0x1021u : 0x04C11DB7u));
+        uint32_t mask = (width == 32) ? 0xffffffffu : ((1u << width) - 1u);
+        uint32_t top = 1u << (width - 1);
+        uint32_t crc = s->crypto_dig[4] & mask;
+        for (uint32_t i = 0; i < len; i++) {
+            uint8_t b = cortex_emu_read8(emu, s->crypto_src + i);
+            if (crc_mode & 2u) b = (uint8_t)bit_reflect(b, 8);
+            crc ^= ((uint32_t)b << (width - 8));
+            for (int bit = 0; bit < 8; bit++) {
+                if (crc & top) crc = ((crc << 1) ^ poly) & mask;
+                else crc = (crc << 1) & mask;
+            }
+        }
+        if (crc_mode & 1u) crc = bit_reflect(crc, width);
+        s->crypto_dig[4] = crc & mask;
+        s->crypto_pending_cycles = 64u;
+    } else if (method == 2u) { /* SHA-1 */
+        uint8_t blk[64];
+        for (uint32_t off = 0; off + 64u <= len; off += 64u) {
+            for (int i = 0; i < 64; i++) blk[i] = cortex_emu_read8(emu, s->crypto_src + off + (uint32_t)i);
+            sha1_compress(s->crypto_dig, blk);
+        }
+        s->crypto_pending_cycles = 260u;
+    } else if (method == 7u) { /* MD5 */
+        uint8_t blk[64];
+        for (uint32_t off = 0; off + 64u <= len; off += 64u) {
+            for (int i = 0; i < 64; i++) blk[i] = cortex_emu_read8(emu, s->crypto_src + off + (uint32_t)i);
+            md5_compress(s->crypto_dig, blk);
+        }
+        s->crypto_pending_cycles = 220u;
+    } else if (method == 3u) { /* AES-128 */
+        uint8_t key[16], rk[176], iv[16];
+        for (int i = 0; i < 4; i++) {
+            key[i*4+0] = (uint8_t)(s->crypto_key[i] & 0xffu);
+            key[i*4+1] = (uint8_t)((s->crypto_key[i] >> 8) & 0xffu);
+            key[i*4+2] = (uint8_t)((s->crypto_key[i] >> 16) & 0xffu);
+            key[i*4+3] = (uint8_t)((s->crypto_key[i] >> 24) & 0xffu);
+        }
+        for (int i = 0; i < 2; i++) {
+            iv[i*4+0] = (uint8_t)(s->crypto_iv0[i] & 0xffu);
+            iv[i*4+1] = (uint8_t)((s->crypto_iv0[i] >> 8) & 0xffu);
+            iv[i*4+2] = (uint8_t)((s->crypto_iv0[i] >> 16) & 0xffu);
+            iv[i*4+3] = (uint8_t)((s->crypto_iv0[i] >> 24) & 0xffu);
+            iv[8+i*4+0] = (uint8_t)(s->crypto_iv1[i] & 0xffu);
+            iv[8+i*4+1] = (uint8_t)((s->crypto_iv1[i] >> 8) & 0xffu);
+            iv[8+i*4+2] = (uint8_t)((s->crypto_iv1[i] >> 16) & 0xffu);
+            iv[8+i*4+3] = (uint8_t)((s->crypto_iv1[i] >> 24) & 0xffu);
+        }
+        aes128_expand(key, rk);
+        for (uint32_t off = 0; off + 16u <= len; off += 16u) {
+            uint8_t in[16], out[16], tmp[16];
+            for (int i = 0; i < 16; i++) in[i] = cortex_emu_read8(emu, s->crypto_src + off + (uint32_t)i);
+            if (mode == 0u) { /* ECB */
+                if (!dec) aes128_enc_block(rk, in, out);
+                else aes128_dec_block(rk, in, out);
+            } else if (mode == 1u) { /* CBC */
+                if (!dec) {
+                    for (int i = 0; i < 16; i++) tmp[i] = in[i] ^ iv[i];
+                    aes128_enc_block(rk, tmp, out);
+                    memcpy(iv, out, 16);
+                } else {
+                    aes128_dec_block(rk, in, tmp);
+                    for (int i = 0; i < 16; i++) out[i] = tmp[i] ^ iv[i];
+                    memcpy(iv, in, 16);
+                }
+            } else { /* CTR */
+                aes128_enc_block(rk, iv, tmp);
+                for (int i = 0; i < 16; i++) out[i] = in[i] ^ tmp[i];
+                for (int i = 15; i >= 0; i--) { if (++iv[i]) break; }
+            }
+            for (int i = 0; i < 16; i++) cortex_emu_write8(emu, s->crypto_dst + off + (uint32_t)i, out[i]);
+        }
+        s->crypto_pending_cycles = 80u;
+    } else {
+        s->crypto_pending_cycles = 32u;
+    }
+    s->crypto_sts |= 0x10000u;
+    w600_raise_irq(emu, 39);
+}
+
+static void w600_run_qspi(cortex_emu_t *emu, struct w600_state *s, uint32_t start_val) {
+    uint8_t opcode = (uint8_t)(s->qspi_cmd & 0xffu);
+    uint32_t flash_off = (start_val >> 8) & 0xfffffu;
+    uint32_t xfer_len = ((s->qspi_cmd >> 16) & 0xffu) + 1u;
+    if (opcode == 0x9fu) { /* RDID: Puya P25Q80H 1 MiB */
+        s->qspi_buf[0] = 0x85; s->qspi_buf[1] = 0x60; s->qspi_buf[2] = 0x14; s->qspi_buf[3] = 0x00;
+    } else if (opcode == 0x06u) {
+        s->flash_wren = 1u;
+    } else if (opcode == 0x05u) {
+        s->qspi_buf[0] = s->flash_sr1; s->qspi_buf[1] = 0; s->qspi_buf[2] = 0; s->qspi_buf[3] = 0;
+    } else if (opcode == 0x35u) {
+        s->qspi_buf[0] = s->flash_sr2; s->qspi_buf[1] = 0; s->qspi_buf[2] = 0; s->qspi_buf[3] = 0;
+    } else if (opcode == 0x01u && s->flash_wren) {
+        s->flash_sr1 = s->qspi_buf[0]; s->flash_sr2 = s->qspi_buf[1]; s->flash_wren = 0u;
+    } else if (opcode == 0x20u && s->flash_wren) { /* 4 KiB sector erase */
+        uint32_t sec = flash_off & ~0xfffu;
+        if (emu->flash_ptr && sec + 4096u <= emu->flash_size) memset(emu->flash_ptr + sec, 0xff, 4096u);
+        s->flash_wren = 0u;
+    } else if (opcode == 0x02u && s->flash_wren) { /* Page program */
+        if (emu->flash_ptr && flash_off + xfer_len <= emu->flash_size) {
+            for (uint32_t i = 0; i < xfer_len; i++) emu->flash_ptr[flash_off + i] &= s->qspi_buf[i];
+        }
+        s->flash_wren = 0u;
+    }
+    s->qspi_start = start_val & ~0x10000000u;
+}
+
+static void w600_run_dma(cortex_emu_t *emu, struct w600_state *s, int ch) {
+    w600_dma_ch_t *d = &s->dma[ch];
+    uint32_t len = (d->ctrl >> 8) & 0xffffu;
+    uint32_t width_code = (d->ctrl >> 5) & 3u;
+    uint32_t step = (width_code == 2u) ? 4u : (width_code == 1u ? 2u : 1u);
+    uint32_t src_inc = (d->ctrl >> 1) & 1u;
+    uint32_t dst_inc = (d->ctrl >> 3) & 1u;
+    uint32_t src = d->src, dst = d->dst;
+    for (uint32_t off = 0; off < len; off += step) {
+        if (step == 4u) cortex_emu_write32(emu, dst, cortex_emu_read32(emu, src));
+        else if (step == 2u) cortex_emu_write16(emu, dst, cortex_emu_read16(emu, src));
+        else cortex_emu_write8(emu, dst, cortex_emu_read8(emu, src));
+        if (src_inc) src += step;
+        if (dst_inc) dst += step;
+    }
+    d->chnl_ctrl &= ~1u;
+    s->dma_int_src |= (3u << (ch * 2));
+    if (!(s->dma_int_mask & (3u << (ch * 2)))) {
+        w600_raise_irq(emu, ch < 4 ? (13 + ch) : 17);
+    }
+}
+
+uint32_t emu_w600_read(cortex_emu_t *emu, uint32_t addr) {
+    struct w600_state *s = w600_ensure(emu);
+    if (!s) return 0u;
+
+    /* DMA (0x40000400) */
+    if (addr >= 0x40000400u && addr < 0x40000600u) {
+        uint32_t off = addr - 0x40000400u;
+        if (off == 0x00) return s->dma_int_mask;
+        if (off == 0x04) return s->dma_int_src;
+        if (off == 0x08) return s->dma_chnl_sel;
+        if (off >= 0x10u) {
+            uint32_t ch = (off - 0x10u) / 0x30u;
+            uint32_t r = (off - 0x10u) % 0x30u;
+            if (ch < 8u) {
+                w600_dma_ch_t *d = &s->dma[ch];
+                switch (r) {
+                    case 0x00: return d->src;
+                    case 0x04: return d->dst;
+                    case 0x08: return d->src_wrap;
+                    case 0x0c: return d->dst_wrap;
+                    case 0x10: return d->wrap_size;
+                    case 0x14: return d->chnl_ctrl;
+                    case 0x18: return d->mode;
+                    case 0x1c: return d->ctrl;
+                    case 0x20: return d->status;
+                    case 0x24: return d->src;
+                    case 0x28: return d->dst;
+                }
+            }
+        }
+        return 0u;
+    }
+    /* PMU & RTC (0x40000600) */
+    if (addr >= 0x40000600u && addr < 0x40000700u) {
+        switch (addr - 0x40000600u) {
+            case 0x00: return s->pmu_ps_cr;
+            case 0x04: return s->pmu_timer0;
+            case 0x08: return s->pmu_timer1;
+            case 0x0c: return s->pmu_rtc_ctrl1;
+            case 0x10: return s->pmu_rtc_ctrl2;
+            case 0x14: return s->pmu_int_src;
+            case 0x18: return s->pmu_int_mask;
+            case 0x1c: return s->pmu_wlan_stts;
+        }
+        return 0u;
+    }
+    /* Clock & Reset (0x40000700) */
+    if (addr >= 0x40000700u && addr < 0x40000800u) {
+        switch (addr - 0x40000700u) {
+            case 0x00: return s->clk_mask;
+            case 0x04: return s->clk_soft_mask;
+            case 0x08: return s->clk_bbp_ctrl;
+            case 0x0c: return s->clk_rst_ctl;
+            case 0x10: return s->clk_div_ctl;
+            case 0x18: return s->clk_i2s_ctl;
+        }
+        return 0u;
+    }
+    /* QSPI Flash Controller (0x40002000..0x400023FF) */
+    if (addr >= 0x40002000u && addr < 0x40002300u) {
+        uint32_t off = addr - 0x40002000u;
+        if (off == 0x00) return s->qspi_cmd;
+        if (off == 0x04) return s->qspi_start;
+        if (off == 0x08) return s->qspi_cfg;
+        if (off >= 0x200u && off < 0x300u) {
+            uint32_t i = off - 0x200u;
+            return (uint32_t)s->qspi_buf[i] | ((uint32_t)s->qspi_buf[i+1] << 8) |
+                   ((uint32_t)s->qspi_buf[i+2] << 16) | ((uint32_t)s->qspi_buf[i+3] << 24);
+        }
+        return 0u;
+    }
+    /* Hardware Crypto Engine (0x40003200) */
+    if (addr >= 0x40003200u && addr < 0x40003300u) {
+        uint32_t off = addr - 0x40003200u;
+        switch (off) {
+            case 0x00: return s->crypto_src;
+            case 0x04: return s->crypto_dst;
+            case 0x08: return s->crypto_cfg;
+            case 0x0c: return s->crypto_ctrl;
+            case 0x10: case 0x14: case 0x18: case 0x1c: case 0x20: case 0x24:
+                return s->crypto_key[(off - 0x10u) >> 2];
+            case 0x28: case 0x2c: return s->crypto_iv0[(off - 0x28u) >> 2];
+            case 0x30: return s->crypto_sts;
+            case 0x34: case 0x38: case 0x3c: case 0x40: case 0x44:
+                return s->crypto_dig[(off - 0x34u) >> 2];
+            case 0x48: {
+                uint32_t x = s->crypto_rng ? s->crypto_rng : 0x57363030u;
+                x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                s->crypto_rng = x;
+                return (s->crypto_cfg & (1u << 28)) ? x : (x & 0xffffu);
+            }
+        }
+        return 0u;
+    }
+    /* I2C (0x40010000) */
+    if (addr >= 0x40010000u && addr < 0x40010200u) {
+        switch (addr - 0x40010000u) {
+            case 0x00: return s->i2c_prer_lo;
+            case 0x04: return s->i2c_prer_hi;
+            case 0x08: return s->i2c_ctrl;
+            case 0x0c: return 0u;
+            case 0x10: return s->i2c_sr;
+            case 0x14: return s->i2c_txr;
+            case 0x18: return s->i2c_cr;
+        }
+        return 0u;
+    }
+    /* SD_ADC (0x40010200) */
+    if (addr >= 0x40010200u && addr < 0x40010400u) {
+        uint32_t off = addr - 0x40010200u;
+        if (off == 0x00) return s->adc_result;
+        if (off == 0x04) return s->adc_config;
+        return 0u;
+    }
+    /* LSPI (0x40010400) */
+    if (addr >= 0x40010400u && addr < 0x40010600u) {
+        switch (addr - 0x40010400u) {
+            case 0x00: return s->spi_chcfg;
+            case 0x04: return s->spi_spicfg;
+            case 0x08: return s->spi_clkcfg;
+            case 0x0c: return s->spi_modecfg;
+            case 0x10: return s->spi_imask;
+            case 0x14: return s->spi_isrc;
+            case 0x18: return s->spi_status;
+            case 0x1c: return s->spi_timeout;
+            case 0x24: return s->spi_translen;
+            case 0x28: return s->spi_slvlen;
+            case 0x30: return s->spi_rxdata;
+        }
+        return 0u;
+    }
+    /* UART0/1/2 */
+    int u_idx = -1;
+    uint32_t u_off = 0;
+    if (addr >= 0x40010800u && addr < 0x40010A00u) { u_idx = 0; u_off = addr - 0x40010800u; }
+    else if (addr >= 0x40010A00u && addr < 0x40010C00u) { u_idx = 1; u_off = addr - 0x40010A00u; }
+    else if (addr >= 0x40011C00u && addr < 0x40011E00u) { u_idx = 2; u_off = addr - 0x40011C00u; }
+    if (u_idx >= 0) {
+        w600_uart_t *u = &s->uart[u_idx];
+        switch (u_off) {
+            case 0x00: return u->lc;
+            case 0x04: return u->fc;
+            case 0x08: return u->dma;
+            case 0x0c: return u->fifo;
+            case 0x10: return u->baud;
+            case 0x14: return u->imask;
+            case 0x18: return u->isrc;
+            case 0x1c: {
+                uint32_t rxc = (u->rx_head - u->rx_tail) & 31u;
+                return (rxc << 6);
+            }
+            case 0x30: {
+                if (u->rx_head == u->rx_tail) return 0u;
+                uint8_t ch = u->rx_buf[u->rx_tail & 31u];
+                u->rx_tail = (u->rx_tail + 1u) & 31u;
+                return ch;
+            }
+        }
+        return 0u;
+    }
+    /* GPIOA (0x40010C00) & GPIOB (0x40011200) */
+    int g_idx = -1;
+    uint32_t g_off = 0;
+    if (addr >= 0x40010C00u && addr < 0x40010E00u) { g_idx = 0; g_off = addr - 0x40010C00u; }
+    else if (addr >= 0x40011200u && addr < 0x40011400u) { g_idx = 1; g_off = addr - 0x40011200u; }
+    if (g_idx >= 0) {
+        w600_gpio_t *g = &s->gpio[g_idx];
+        switch (g_off) {
+            case 0x00: return (g->data & g->dir) | (g->ext_in & ~g->dir);
+            case 0x04: return g->data_en;
+            case 0x08: return g->dir;
+            case 0x0c: return g->pullen;
+            case 0x10: return g->afsel;
+            case 0x14: return g->afs1;
+            case 0x18: return g->afs0;
+            case 0x20: return g->is;
+            case 0x24: return g->ibe;
+            case 0x28: return g->iev;
+            case 0x2c: return g->ie;
+            case 0x30: return g->ris;
+            case 0x34: return g->ris & g->ie;
+        }
+        return 0u;
+    }
+    /* TIMER0..5 (0x40010E00) */
+    if (addr >= 0x40010E00u && addr < 0x40011000u) {
+        uint32_t off = addr - 0x40010E00u;
+        if (off == 0x00) return s->tmr_cfg;
+        if (off == 0x04) return s->tmr_csr;
+        if (off >= 0x08u && off < 0x20u) return s->tmr_prd[(off - 0x08u) >> 2];
+        return 0u;
+    }
+    /* WDG (0x40011000) */
+    if (addr >= 0x40011000u && addr < 0x40011200u) {
+        switch (addr - 0x40011000u) {
+            case 0x00: return s->wdg_load;
+            case 0x04: return s->wdg_cur;
+            case 0x08: return s->wdg_ctrl;
+            case 0x10: return s->wdg_int_src;
+            case 0x14: return s->wdg_int_src & (s->wdg_ctrl & 1u);
+            case 0x40: return s->wdg_lock;
+        }
+        return 0u;
+    }
+    /* PWM (0x40011800) */
+    if (addr >= 0x40011800u && addr < 0x4001183Cu) {
+        return s->pwm[(addr - 0x40011800u) >> 2];
+    }
+    return 0u;
+}
+
+void emu_w600_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
+    struct w600_state *s = w600_ensure(emu);
+    if (!s) return;
+
+    /* DMA (0x40000400) */
+    if (addr >= 0x40000400u && addr < 0x40000600u) {
+        uint32_t off = addr - 0x40000400u;
+        if (off == 0x00) { s->dma_int_mask = val; return; }
+        if (off == 0x04) { s->dma_int_src &= ~val; return; }
+        if (off == 0x08) { s->dma_chnl_sel = val; return; }
+        if (off >= 0x10u) {
+            uint32_t ch = (off - 0x10u) / 0x30u;
+            uint32_t r = (off - 0x10u) % 0x30u;
+            if (ch < 8u) {
+                w600_dma_ch_t *d = &s->dma[ch];
+                switch (r) {
+                    case 0x00: d->src = val; break;
+                    case 0x04: d->dst = val; break;
+                    case 0x08: d->src_wrap = val; break;
+                    case 0x0c: d->dst_wrap = val; break;
+                    case 0x10: d->wrap_size = val; break;
+                    case 0x14:
+                        d->chnl_ctrl = val;
+                        if (val & 1u) w600_run_dma(emu, s, (int)ch);
+                        break;
+                    case 0x18: d->mode = val; break;
+                    case 0x1c: d->ctrl = val; break;
+                    case 0x20: d->status = val; break;
+                }
+            }
+        }
+        return;
+    }
+    /* PMU & RTC (0x40000600) */
+    if (addr >= 0x40000600u && addr < 0x40000700u) {
+        switch (addr - 0x40000600u) {
+            case 0x00: s->pmu_ps_cr = val; break;
+            case 0x04: s->pmu_timer0 = val; break;
+            case 0x08: s->pmu_timer1 = val; break;
+            case 0x0c: s->pmu_rtc_ctrl1 = val; break;
+            case 0x10: s->pmu_rtc_ctrl2 = val; break;
+            case 0x14: s->pmu_int_src &= ~val; break;
+            case 0x18: s->pmu_int_mask = val; break;
+            case 0x1c: s->pmu_wlan_stts = val; break;
+        }
+        return;
+    }
+    /* Clock & Reset (0x40000700) */
+    if (addr >= 0x40000700u && addr < 0x40000800u) {
+        switch (addr - 0x40000700u) {
+            case 0x00: s->clk_mask = val; break;
+            case 0x04: s->clk_soft_mask = val; break;
+            case 0x08: s->clk_bbp_ctrl = val; break;
+            case 0x0c: s->clk_rst_ctl = val; break;
+            case 0x10: s->clk_div_ctl = val & ~0x80000000u; break;
+            case 0x18: s->clk_i2s_ctl = val; break;
+        }
+        return;
+    }
+    /* QSPI Flash Controller (0x40002000..0x400023FF) */
+    if (addr >= 0x40002000u && addr < 0x40002300u) {
+        uint32_t off = addr - 0x40002000u;
+        if (off == 0x00) { s->qspi_cmd = val; return; }
+        if (off == 0x04) {
+            s->qspi_start = val;
+            if (val & 0x10000000u) w600_run_qspi(emu, s, val);
+            return;
+        }
+        if (off == 0x08) { s->qspi_cfg = val; return; }
+        if (off >= 0x200u && off < 0x300u) {
+            uint32_t i = off - 0x200u;
+            s->qspi_buf[i] = (uint8_t)(val & 0xffu);
+            s->qspi_buf[i+1] = (uint8_t)((val >> 8) & 0xffu);
+            s->qspi_buf[i+2] = (uint8_t)((val >> 16) & 0xffu);
+            s->qspi_buf[i+3] = (uint8_t)((val >> 24) & 0xffu);
+        }
+        return;
+    }
+    /* Hardware Crypto Engine (0x40003200) */
+    if (addr >= 0x40003200u && addr < 0x40003300u) {
+        uint32_t off = addr - 0x40003200u;
+        switch (off) {
+            case 0x00: s->crypto_src = val; break;
+            case 0x04: s->crypto_dst = val; break;
+            case 0x08:
+                s->crypto_cfg = val;
+                if (val & (1u << 29)) s->crypto_rng = s->crypto_key[0] ? s->crypto_key[0] : 0x57363030u;
+                break;
+            case 0x0c:
+                s->crypto_ctrl = val;
+                if (val & 1u) w600_run_crypto(emu, s);
+                break;
+            case 0x10: case 0x14: case 0x18: case 0x1c:
+                s->crypto_key[(off - 0x10u) >> 2] = val;
+                break;
+            case 0x20: case 0x24:
+                s->crypto_key[(off - 0x10u) >> 2] = val;
+                s->crypto_iv1[(off - 0x20u) >> 2] = val;
+                break;
+            case 0x28: case 0x2c:
+                s->crypto_iv0[(off - 0x28u) >> 2] = val;
+                break;
+            case 0x30: s->crypto_sts &= ~val; break;
+            case 0x34: case 0x38: case 0x3c: case 0x40: case 0x44:
+                s->crypto_dig[(off - 0x34u) >> 2] = val;
+                break;
+        }
+        return;
+    }
+    /* I2C (0x40010000) */
+    if (addr >= 0x40010000u && addr < 0x40010200u) {
+        switch (addr - 0x40010000u) {
+            case 0x00: s->i2c_prer_lo = val & 0xffu; break;
+            case 0x04: s->i2c_prer_hi = val & 0xffu; break;
+            case 0x08: s->i2c_ctrl = val & 0xffu; break;
+            case 0x0c: s->i2c_txr = val & 0xffu; break;
+            case 0x10: s->i2c_cr = val & 0xffu; if (val & 1u) s->i2c_sr &= ~1u; break;
+            case 0x14: s->i2c_txr = val & 0xffu; break;
+            case 0x18: s->i2c_cr = val & 0xffu; break;
+        }
+        return;
+    }
+    /* SD_ADC (0x40010200) */
+    if (addr >= 0x40010200u && addr < 0x40010400u) {
+        if (addr == 0x40010204u) {
+            s->adc_config = val;
+            if (val & 1u) s->adc_result = 8192u;
+        }
+        return;
+    }
+    /* LSPI (0x40010400) */
+    if (addr >= 0x40010400u && addr < 0x40010600u) {
+        switch (addr - 0x40010400u) {
+            case 0x00:
+                s->spi_chcfg = val & ~((1u << 22) | 1u);
+                if (val & 1u) {
+                    s->spi_isrc |= (1u << 6) | 3u; /* TRANSFER_DONE | RX/TX RDY */
+                    if (!(s->spi_imask & (1u << 6))) w600_raise_irq(emu, 21);
+                }
+                break;
+            case 0x04: s->spi_spicfg = val; break;
+            case 0x08: s->spi_clkcfg = val; break;
+            case 0x0c: s->spi_modecfg = val; break;
+            case 0x10: s->spi_imask = val; break;
+            case 0x14: s->spi_isrc &= ~val; break;
+            case 0x1c: s->spi_timeout = val; break;
+            case 0x20: s->spi_rxdata = 0u; break;
+            case 0x24: s->spi_translen = val; break;
+            case 0x28: s->spi_slvlen = val; break;
+        }
+        return;
+    }
+    /* UART0/1/2 */
+    int u_idx = -1;
+    uint32_t u_off = 0;
+    if (addr >= 0x40010800u && addr < 0x40010A00u) { u_idx = 0; u_off = addr - 0x40010800u; }
+    else if (addr >= 0x40010A00u && addr < 0x40010C00u) { u_idx = 1; u_off = addr - 0x40010A00u; }
+    else if (addr >= 0x40011C00u && addr < 0x40011E00u) { u_idx = 2; u_off = addr - 0x40011C00u; }
+    if (u_idx >= 0) {
+        w600_uart_t *u = &s->uart[u_idx];
+        switch (u_off) {
+            case 0x00: u->lc = val; break;
+            case 0x04: u->fc = val; break;
+            case 0x08: u->dma = val; break;
+            case 0x0c:
+                u->fifo = val & ~3u;
+                if (val & 2u) u->rx_head = u->rx_tail = 0u;
+                break;
+            case 0x10: u->baud = val; break;
+            case 0x14: u->imask = val; break;
+            case 0x18: u->isrc &= ~val; break;
+            case 0x20:
+                u->isrc |= 1u; /* TX_FIFO_EMPTY */
+                if (u_idx < 2) {
+                    uint32_t head = emu->uart_tx_head[u_idx] % UART_TX_BUF_SIZE;
+                    emu->uart_tx_buf[u_idx * UART_TX_BUF_SIZE + head] = (uint8_t)(val & 0xffu);
+                    emu->uart_tx_head[u_idx] = (head + 1u) % UART_TX_BUF_SIZE;
+                    if (emu->uart_tx_count[u_idx] < UART_TX_BUF_SIZE) emu->uart_tx_count[u_idx]++;
+                }
+                break;
+        }
+        return;
+    }
+    /* GPIOA (0x40010C00) & GPIOB (0x40011200) */
+    int g_idx = -1;
+    uint32_t g_off = 0;
+    if (addr >= 0x40010C00u && addr < 0x40010E00u) { g_idx = 0; g_off = addr - 0x40010C00u; }
+    else if (addr >= 0x40011200u && addr < 0x40011400u) { g_idx = 1; g_off = addr - 0x40011200u; }
+    if (g_idx >= 0) {
+        w600_gpio_t *g = &s->gpio[g_idx];
+        uint32_t pmask = g_idx == 0 ? 0xffffu : 0xffffffffu;
+        switch (g_off) {
+            case 0x00: g->data = (g->data & ~g->data_en) | (val & g->data_en & pmask); break;
+            case 0x04: g->data_en = val & pmask; break;
+            case 0x08: g->dir = val & pmask; break;
+            case 0x0c: g->pullen = val & pmask; break;
+            case 0x10: g->afsel = val & pmask; break;
+            case 0x14: g->afs1 = val & pmask; break;
+            case 0x18: g->afs0 = val & pmask; break;
+            case 0x20: g->is = val & pmask; break;
+            case 0x24: g->ibe = val & pmask; break;
+            case 0x28: g->iev = val & pmask; break;
+            case 0x2c: g->ie = val & pmask; break;
+            case 0x38: g->ris &= ~val; break;
+        }
+        return;
+    }
+    /* TIMER0..5 (0x40010E00) */
+    if (addr >= 0x40010E00u && addr < 0x40011000u) {
+        uint32_t off = addr - 0x40010E00u;
+        if (off == 0x00) { s->tmr_cfg = val & 0x3fu; return; }
+        if (off == 0x04) {
+            for (int i = 0; i < 6; i++) {
+                uint32_t shift = (uint32_t)(i * 5);
+                uint32_t clr = (val >> (shift + 4u)) & 1u;
+                uint32_t was_en = (s->tmr_csr >> (shift + 2u)) & 1u;
+                uint32_t now_en = (val >> (shift + 2u)) & 1u;
+                uint32_t bits = (val >> shift) & 0x0fu;
+                uint32_t prev_flag = (s->tmr_csr >> (shift + 4u)) & 1u;
+                uint32_t new_flag = clr ? 0u : prev_flag;
+                s->tmr_csr = (s->tmr_csr & ~(0x1fu << shift)) | ((bits | (new_flag << 4)) << shift);
+                if (!was_en && now_en) {
+                    s->tmr_cnt[i] = 0u;
+                    s->tmr_acc[i] = 0u;
+                }
+            }
+            return;
+        }
+        if (off >= 0x08u && off < 0x20u) {
+            uint32_t idx = (off - 0x08u) >> 2;
+            s->tmr_prd[idx] = val;
+        }
+        return;
+    }
+    /* WDG (0x40011000) */
+    if (addr >= 0x40011000u && addr < 0x40011200u) {
+        switch (addr - 0x40011000u) {
+            case 0x00: s->wdg_load = val; s->wdg_cur = val; s->wdg_acc = 0u; break;
+            case 0x08: s->wdg_ctrl = val; break;
+            case 0x0c: s->wdg_int_src = 0u; s->wdg_cur = s->wdg_load; break;
+            case 0x40: s->wdg_lock = val; break;
+        }
+        return;
+    }
+    /* PWM (0x40011800) */
+    if (addr >= 0x40011800u && addr < 0x4001183Cu) {
+        s->pwm[(addr - 0x40011800u) >> 2] = val;
+        return;
+    }
+}
+
+void emu_w600_tick(cortex_emu_t *emu, uint32_t cycles) {
+    struct w600_state *s = emu->w600;
+    if (!s || !cycles) return;
+    /* APB clock is fixed at 40 MHz; CPU clock is 160 MHz / cpu_div (40 MHz when div=4, 80 MHz when div=2) */
+    uint32_t cpu_div = w600_cpu_div(emu);
+    uint32_t cpu_mhz = 160u / cpu_div;
+    uint32_t apb_ratio = (cpu_mhz >= 40u) ? (cpu_mhz / 40u) : 1u; /* 1 at 40 MHz, 2 at 80 MHz */
+
+    /* TIMER0..5 */
+    uint32_t us_cycles = (s->tmr_cfg + 1u) * apb_ratio;
+    if (!us_cycles) us_cycles = 1u;
+    for (int i = 0; i < 6; i++) {
+        uint32_t shift = (uint32_t)(i * 5);
+        if (!((s->tmr_csr >> (shift + 2u)) & 1u)) continue;
+        uint32_t tick_cycles = ((s->tmr_csr >> shift) & 1u) ? (us_cycles * 1000u) : us_cycles;
+        s->tmr_acc[i] += cycles;
+        while (s->tmr_acc[i] >= tick_cycles) {
+            s->tmr_acc[i] -= tick_cycles;
+            s->tmr_cnt[i]++;
+            if (s->tmr_prd[i] > 0u && s->tmr_cnt[i] >= s->tmr_prd[i]) {
+                s->tmr_cnt[i] = 0u;
+                s->tmr_csr |= (1u << (shift + 4u)); /* INT_FLAG */
+                if ((s->tmr_csr >> (shift + 3u)) & 1u) w600_raise_irq(emu, 26 + i);
+                if ((s->tmr_csr >> (shift + 1u)) & 1u) {
+                    s->tmr_csr &= ~(1u << (shift + 2u)); /* ONE_TIME -> stop */
+                    break;
+                }
+            }
+        }
+    }
+
+    /* Watchdog (decrements at 40 MHz APB clock) */
+    if (s->wdg_ctrl & 1u) {
+        s->wdg_acc += cycles;
+        uint32_t apb_ticks = s->wdg_acc / apb_ratio;
+        s->wdg_acc %= apb_ratio;
+        if (apb_ticks > 0u) {
+            if (apb_ticks >= s->wdg_cur) {
+                s->wdg_cur = s->wdg_load;
+                s->wdg_int_src = 1u;
+                w600_raise_irq(emu, 32);
+            } else {
+                s->wdg_cur -= apb_ticks;
+            }
+        }
+    }
+}

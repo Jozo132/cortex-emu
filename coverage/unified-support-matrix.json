@@ -622,6 +622,56 @@
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
     {
+      "id": "w600",
+      "name": "WinnerMicro W600 (W600-PICO)",
+      "architecture": "cortex-m",
+      "core": "CORTEX_EMU_CORE_M3",
+      "cpuInventory": {
+        "total": 6,
+        "verified": 5,
+        "implemented": 1,
+        "partial": 0,
+        "unimplemented": 0,
+        "ready": 6
+      },
+      "offlineTests": {
+        "native-c": {
+          "suite": "tests/test_basic.c",
+          "scope": "CLK/RST 40/80 MHz, PMU/RTC, DMA Ch0-7, QSPI Flash, Crypto (AES-128/SHA-1/MD5/CRC-32/RNG), GPIOA/GPIOB, TIMER0-5, WDG, UART0-2, LSPI, I2C, PWM and SD_ADC",
+          "label": "Device cases"
+        },
+        "wasm": {
+          "suite": "tests/w600.test.cjs",
+          "scope": "Cortex-M3 r2p1 1 MiB QSPI Flash / 288 KiB SRAM, CLK 40/80 MHz, PMU/RTC, DMA, QSPI Flash, Hardware Crypto (AES-128/SHA-1/MD5/CRC-32/RNG), GPIOA/GPIOB, TIMER0-5, WDG, UART0-2, LSPI, I2C, PWM, SD_ADC and calibrated WCET/RTA timing",
+          "label": "Device cases"
+        }
+      },
+      "peripheralInventory": {
+        "total": 15,
+        "verified": 13,
+        "implemented": 0,
+        "partial": 0,
+        "unimplemented": 2,
+        "ready": 13
+      },
+      "alternateFunctionInventory": {
+        "total": 8,
+        "verified": 8,
+        "implemented": 0,
+        "partial": 0,
+        "unimplemented": 0,
+        "ready": 8
+      },
+      "inventory": "coverage/mcu-matrix.json",
+      "peripheralStatus": "unimplemented",
+      "siliconQualification": {
+        "summary": "16/16 CPU/periph suites, 4/4 physical PIO captures, 20/20 40/80 MHz WCET/RTA kernels"
+      },
+      "siliconEvidence": "docs/w600-timing.md",
+      "timingCalibration": "partial-silicon-calibration",
+      "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
       "id": "n76e003",
       "name": "N76E003AT20",
       "architecture": "mcs51",

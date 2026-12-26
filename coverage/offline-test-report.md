@@ -127,6 +127,15 @@ Core suite: [test_basic.c](../tests/test_basic.c).
 <a id="nrf52840-wasm"></a>
 **WASM.** Cortex-M4F 1 MiB Flash / 256 KiB SRAM, FICR/UICR, CLOCK, GPIO P0/P1, GPIOTE+PPI, TIMER0-4, RTC0-2, ECB NIST AES-128, SAADC EasyDMA, PWM0-3, UARTE0-1, SPIM0-3, NVMC Flash erase/write and BLE RADIO. [nrf52840.test.cjs](../tests/nrf52840.test.cjs)
 
+<a id="w600"></a>
+### WinnerMicro W600 (W600-PICO)
+
+<a id="w600-native-c"></a>
+**Native C.** CLK/RST 40/80 MHz, PMU/RTC, DMA Ch0-7, QSPI Flash, Crypto (AES-128/SHA-1/MD5/CRC-32/RNG), GPIOA/GPIOB, TIMER0-5, WDG, UART0-2, LSPI, I2C, PWM and SD_ADC. [test_basic.c](../tests/test_basic.c)
+
+<a id="w600-wasm"></a>
+**WASM.** Cortex-M3 r2p1 1 MiB QSPI Flash / 288 KiB SRAM, CLK 40/80 MHz, PMU/RTC, DMA, QSPI Flash, Hardware Crypto (AES-128/SHA-1/MD5/CRC-32/RNG), GPIOA/GPIOB, TIMER0-5, WDG, UART0-2, LSPI, I2C, PWM, SD_ADC and calibrated WCET/RTA timing. [w600.test.cjs](../tests/w600.test.cjs)
+
 ## riscv32
 
 Core suite: [test_riscv.c](../tests/test_riscv.c).

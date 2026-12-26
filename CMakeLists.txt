@@ -47,6 +47,7 @@ set(SOURCES
     src/periph_can.c
     src/periph_misc.c
     src/periph_nrf52840.c
+    src/periph_w600.c
 )
 
 
