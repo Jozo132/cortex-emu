@@ -134,7 +134,7 @@ Core suite: [test_basic.c](../tests/test_basic.c).
 **Native C.** CLK/RST 40/80 MHz, PMU/RTC, DMA Ch0-7, QSPI Flash, Crypto (AES-128/SHA-1/MD5/CRC-32/RNG), GPIOA/GPIOB, TIMER0-5, WDG, UART0-2, LSPI, I2C, PWM, SD_ADC and 2.4 GHz 802.11 b/g/n Wi-Fi MAC/BBP/RF. [test_basic.c](../tests/test_basic.c)
 
 <a id="w600-wasm"></a>
-**WASM.** Cortex-M3 r2p1 1 MiB QSPI Flash / 288 KiB SRAM, CLK 40/80 MHz, PMU/RTC, DMA, QSPI Flash, Hardware Crypto, GPIOA/GPIOB, TIMER0-5, WDG, UART0-2, LSPI, I2C, PWM, SD_ADC, 2.4 GHz 802.11 Wi-Fi MAC/BBP/RF and calibrated WCET/RTA timing. [w600.test.cjs](../tests/w600.test.cjs)
+**WASM.** Cortex-M3 r2p1 1 MiB QSPI Flash / 288 KiB SRAM, CLK 40/80 MHz, PMU/RTC, DMA, QSPI Flash, Hardware Crypto, RSA Montgomery commands and IRQ 38 (functional only), GPIOA/GPIOB, TIMER0-5, WDG, UART0-2, LSPI, I2C, PWM, SD_ADC, 2.4 GHz 802.11 Wi-Fi MAC/BBP/RF and calibrated WCET/RTA timing. [w600.test.cjs](../tests/w600.test.cjs)
 
 ## riscv32
 

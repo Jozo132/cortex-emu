@@ -642,17 +642,17 @@
         },
         "wasm": {
           "suite": "tests/w600.test.cjs",
-          "scope": "Cortex-M3 r2p1 1 MiB QSPI Flash / 288 KiB SRAM, CLK 40/80 MHz, PMU/RTC, DMA, QSPI Flash, Hardware Crypto, GPIOA/GPIOB, TIMER0-5, WDG, UART0-2, LSPI, I2C, PWM, SD_ADC, 2.4 GHz 802.11 Wi-Fi MAC/BBP/RF and calibrated WCET/RTA timing",
+          "scope": "Cortex-M3 r2p1 1 MiB QSPI Flash / 288 KiB SRAM, CLK 40/80 MHz, PMU/RTC, DMA, QSPI Flash, Hardware Crypto, RSA Montgomery commands and IRQ 38 (functional only), GPIOA/GPIOB, TIMER0-5, WDG, UART0-2, LSPI, I2C, PWM, SD_ADC, 2.4 GHz 802.11 Wi-Fi MAC/BBP/RF and calibrated WCET/RTA timing",
           "label": "Device cases"
         }
       },
       "peripheralInventory": {
         "total": 15,
-        "verified": 14,
+        "verified": 15,
         "implemented": 0,
         "partial": 0,
-        "unimplemented": 1,
-        "ready": 14
+        "unimplemented": 0,
+        "ready": 15
       },
       "alternateFunctionInventory": {
         "total": 8,

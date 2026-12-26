@@ -753,7 +753,7 @@ static const cortex_emu_periph_cap_t cortex_emu_w600_peripherals[] = {
     {"I2C", 0x40010000u, 0x200u, CORTEX_EMU_SUPPORT_VERIFIED},
     {"PWM", 0x40011800u, 0x100u, CORTEX_EMU_SUPPORT_VERIFIED},
     {"SD_ADC", 0x40010200u, 0x200u, CORTEX_EMU_SUPPORT_VERIFIED},
-    {"RSA", 0x40002200u, 0x500u, CORTEX_EMU_SUPPORT_UNIMPLEMENTED},
+    {"RSA", 0x40002200u, 0x500u, CORTEX_EMU_SUPPORT_VERIFIED},
     {"WIFI_MAC", 0x40000800u, 0x1800u, CORTEX_EMU_SUPPORT_VERIFIED},
 };
 
@@ -1058,7 +1058,7 @@ static const cortex_emu_mcu_support_t cortex_emu_mcu_matrix[] = {
         6u,
         cortex_emu_w600_peripherals,
         15u,
-        14u,
+        15u,
         cortex_emu_w600_afs,
         8u,
         8u,

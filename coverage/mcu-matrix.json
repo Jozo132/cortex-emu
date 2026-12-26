@@ -5791,7 +5791,7 @@
         { "id": "I2C", "base": "0x40010000", "size": "0x200", "irqs": [19], "status": "verified", "notes": "I2C master prescaler and control registers verified on silicon and emulator" },
         { "id": "PWM", "base": "0x40011800", "size": "0x100", "irqs": [35], "status": "verified", "notes": "5-channel PWM; 4-ch simultaneous 1 kHz edge-aligned capture on PB18/17/16/15 (997.67 us, 24.4/48.7/75.6/9.7%) verified" },
         { "id": "SD_ADC", "base": "0x40010200", "size": "0x200", "irqs": [20], "status": "verified", "notes": "Sigma-Delta ADC config and 14-bit result register verified on silicon and emulator" },
-        { "id": "RSA", "base": "0x40002200", "size": "0x500", "irqs": [38], "status": "unimplemented", "notes": "Montgomery modular exponentiation engine not yet modeled" },
+        { "id": "RSA", "base": "0x40002200", "size": "0x500", "irqs": [38], "status": "verified", "notes": "Montgomery multiply and square, shared QSPI data window and IRQ 38 pending. Silicon and WASM matched 30 vectors at 4, 8, 16, 32 and 64 words. Two and three words unsupported. Timing unmeasured." },
         { "id": "WIFI_MAC", "base": "0x40000800", "size": "0x1800", "irqs": [4, 6, 7, 8], "status": "verified", "notes": "802.11 b/g/n Wi-Fi MAC (0x40001400..0x40001EFF), BBP (0x40000A00..0x40000B08), MEM (0x40000800), and 2.4 GHz RF SPI (0x40011400) verified 8/8 on silicon and emulator: Ch 1/6/11/14 PLL tuning (523/519 cyc), 1 us 64-bit TSF (3986 cyc/100 us), Security Key RAM, TX DMA completion (0xf000), RX ring, and virtual-air RX injection (IRQ #6)" }
       ],
       "alternateFunctions": [
