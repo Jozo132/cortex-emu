@@ -769,10 +769,10 @@
       "peripheralInventory": {
         "total": 17,
         "verified": 0,
-        "implemented": 13,
-        "partial": 3,
-        "unimplemented": 1,
-        "ready": 13
+        "implemented": 3,
+        "partial": 1,
+        "unimplemented": 13,
+        "ready": 3
       },
       "siliconQualification": "native-rvswd-debug-flash-eth-uart-usbd-ble-verified",
       "architecture": "riscv32",
