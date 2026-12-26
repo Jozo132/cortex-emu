@@ -117,8 +117,9 @@ typedef struct {
     ch32v307_uart_t uart[8];
 
     /* SPI1..3 & I2C1..2 */
-    uint32_t spi_ctlr1[3], spi_ctlr2[3], spi_statr[3], spi_dr[3], spi_i2scfgr[3];
-    uint32_t i2c_ctlr1[2], i2c_ctlr2[2], i2c_star1[2], i2c_star2[2], i2c_dr[2];
+    uint32_t spi_ctlr1[3], spi_ctlr2[3], spi_statr[3], spi_dr[3], spi_crcpr[3], spi_i2scfgr[3];
+    uint32_t i2c_ctlr1[2], i2c_ctlr2[2], i2c_oaddr1[2], i2c_oaddr2[2], i2c_star1[2], i2c_star2[2], i2c_dr[2], i2c_ckcfgr[2], i2c_rtr[2];
+    uint8_t i2c_sr1_read[2];
 
     /* ADC1/2 (12-bit) & DAC (2x 12-bit) */
     ch32v307_adc_t adc[2];
@@ -129,7 +130,10 @@ typedef struct {
     uint32_t can_rxmir[2], can_rxmdtr[2], can_rxmdlr[2], can_rxmdhr[2];
 
     /* ETH, USBHD/OTG_FS, SDIO, DVP, FSMC */
-    uint32_t eth_maccr, eth_macmiiar, eth_macmiidr, eth_dmabmr, eth_dmasr;
+    uint32_t eth_maccr, eth_macffr, eth_macmiiar, eth_macmiidr, eth_maca0hr, eth_maca0lr;
+    uint32_t eth_dmabmr, eth_dmardlar, eth_dmatdlar, eth_dmasr, eth_dmaomr, eth_dmaier;
+    uint32_t eth_tx_cur, eth_rx_cur, eth_tx_bar, eth_rx_bar, eth_tx_frames, eth_rx_frames;
+    uint16_t eth_phy_regs[32];
     uint32_t usb_ctrl, usb_int_fg, usb_dev_addr;
     uint32_t sdio_power, sdio_clkcr, sdio_arg, sdio_cmd, sdio_sta, sdio_resp0;
     uint32_t dvp_cr0, dvp_cr1, dvp_status;
@@ -140,8 +144,8 @@ typedef struct {
     uint32_t crc_dr, crc_idr;
     uint32_t rng_cr, rng_sr, rng_state;
     uint32_t pwr_ctlr, pwr_csr;
-    uint32_t iwdg_pscr, iwdg_rldr, iwdg_cnt, iwdg_unlocked, iwdg_running;
-    uint32_t wwdg_ctlr, wwdg_cfgr, wwdg_statr;
+    uint32_t iwdg_pscr, iwdg_rldr, iwdg_cnt, iwdg_unlocked, iwdg_running, iwdg_acc;
+    uint32_t wwdg_ctlr, wwdg_cfgr, wwdg_statr, wwdg_acc;
     uint32_t dm_data0, dm_data1;
 } ch32v307_device_t;
 

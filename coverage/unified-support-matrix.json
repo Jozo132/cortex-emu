@@ -733,10 +733,10 @@
       "peripheralInventory": {
         "total": 25,
         "verified": 0,
-        "implemented": 15,
-        "partial": 10,
+        "implemented": 17,
+        "partial": 8,
         "unimplemented": 0,
-        "ready": 15
+        "ready": 17
       },
       "siliconQualification": "offline-verified-pending-physical-probe",
       "architecture": "riscv32",

@@ -285,3 +285,154 @@ int main(void) {
         m.destroy();
     }
 });
+
+test('CH32V307VCT6: SPI1, I2C2 master state machine, WWDG, and IWDG timeout resets', async () => {
+    const { ex, EmuMachine } = await getWasm();
+    const m = EmuMachine.createCh32v307(ex, 0, 0);
+    try {
+        // SPI1 TXE/RXNE/DATAR
+        m.write(0, 0x40013000, 4, 0x035cn);
+        m.write(0, 0x4001300c, 4, 0x9fn);
+        assert.equal(Number(m.read(0, 0x40013008, 4)) & 3, 3);
+        assert.equal(Number(m.read(0, 0x4001300c, 4)), 0x9f);
+        assert.equal(Number(m.read(0, 0x40013008, 4)) & 3, 2);
+
+        // I2C2 START -> SB -> ADDR -> STAR1/STAR2 clear -> STOP
+        m.write(0, 0x40005800, 4, 0x0101n);
+        assert.equal(Number(m.read(0, 0x40005814, 4)) & 1, 1);
+        m.write(0, 0x40005810, 4, 0xa0n);
+        assert.equal(Number(m.read(0, 0x40005814, 4)) & 2, 2);
+        assert.equal(Number(m.read(0, 0x40005818, 4)) & 7, 7);
+        assert.equal(Number(m.read(0, 0x40005814, 4)) & 2, 0);
+        m.write(0, 0x40005800, 4, 0x0201n);
+        assert.equal(Number(m.read(0, 0x40005818, 4)) & 3, 0);
+
+        // WWDG immediate reset (WDGA=1, T<0x40) sets RCC_RSTSCKR.WWDGRSTF (bit 30)
+        m.write(0, 0x40002c00, 4, 0x80n);
+        assert.equal(Boolean(Number(m.read(0, 0x40021024, 4)) & (1 << 30)), true);
+
+        // IWDG timeout reset sets RCC_RSTSCKR.IWDGRSTF (bit 29)
+        m.write(0, 0x40003000, 4, 0x5555n);
+        m.write(0, 0x40003004, 4, 0n);
+        m.write(0, 0x40003008, 4, 1n);
+        m.write(0, 0x40003000, 4, 0xaaaan);
+        m.write(0, 0x40003000, 4, 0xccccn);
+        m.run(m.time() + 5000n);
+        assert.equal(Boolean(Number(m.read(0, 0x40021024, 4)) & (1 << 29)), true);
+    } finally {
+        m.destroy();
+    }
+});
+
+test('CH32V307VCT6: ETH MAC+DMA TX/RX descriptor ring loopback and IRQ', async () => {
+    const { ex, EmuMachine } = await getWasm();
+    const m = EmuMachine.createCh32v307(ex, 0, 0);
+    try {
+        const TX_DESC = 0x20001000, RX_DESC = 0x20001100, TX_BUF = 0x20001200, RX_BUF = 0x20001300;
+        const frame = Buffer.alloc(60, 0);
+        Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02, 0x30, 0x70, 0x00, 0x00, 0x01, 0x88, 0xb5]).copy(frame, 0);
+        for (let i = 14; i < 60; i++) frame[i] = (0xa0 + i) & 0xff;
+        for (let i = 0; i < frame.length; i += 4) m.write(0, TX_BUF + i, 4, BigInt(frame.readUInt32LE(i)));
+
+        m.write(0, TX_DESC + 0, 4, 0xf0200000n);
+        m.write(0, TX_DESC + 4, 4, BigInt(frame.length));
+        m.write(0, TX_DESC + 8, 4, BigInt(TX_BUF));
+        m.write(0, TX_DESC + 12, 4, BigInt(TX_DESC));
+
+        m.write(0, RX_DESC + 0, 4, 0x80000000n);
+        m.write(0, RX_DESC + 4, 4, BigInt((1 << 15) | 256));
+        m.write(0, RX_DESC + 8, 4, BigInt(RX_BUF));
+        m.write(0, RX_DESC + 12, 4, BigInt(RX_DESC));
+
+        m.write(0, 0x40029000, 4, 1n);
+        m.write(0, 0x4002900c, 4, BigInt(RX_DESC));
+        m.write(0, 0x40029010, 4, BigInt(TX_DESC));
+        m.write(0, 0x40028000, 4, BigInt((1 << 12) | (1 << 11) | (1 << 3) | (1 << 2)));
+        m.write(0, 0x4002901c, 4, BigInt((1 << 16) | (1 << 6) | 1));
+        m.write(0, 0x40029018, 4, BigInt((1 << 13) | (1 << 1)));
+        m.write(0, 0x40029004, 4, 0n);
+
+        assert.equal((Number(m.read(0, TX_DESC, 4)) >>> 0) & 0x80000000, 0);
+        assert.equal((Number(m.read(0, RX_DESC, 4)) >>> 0) & 0x80000000, 0);
+        assert.equal((Number(m.read(0, 0x40029014, 4)) >>> 0) & 0x10041, 0x10041);
+        const rx = Buffer.alloc(60);
+        for (let i = 0; i < 60; i += 4) rx.writeUInt32LE(Number(m.read(0, RX_BUF + i, 4)) >>> 0, i);
+        assert.deepEqual(rx, frame);
+    } finally {
+        m.destroy();
+    }
+});
+
+test('CH32V307VCT6: ETH MAC address filter, chained 4-desc ring wrap, RBUS recovery, MDIO PHY', async () => {
+    const { ex, EmuMachine } = await getWasm();
+    const m = EmuMachine.createCh32v307(ex, 0, 0);
+    try {
+        // MDIO PHY write/read
+        m.write(0, 0x40028014, 4, 0x1000n);
+        m.write(0, 0x40028010, 4, BigInt((1 << 11) | (0 << 6) | 3)); // write BCR
+        m.write(0, 0x40028010, 4, BigInt((1 << 11) | (0 << 6) | 1)); // read BCR
+        assert.equal(Number(m.read(0, 0x40028014, 4)) & 0xffff, 0x1000);
+        m.write(0, 0x40028010, 4, BigInt((1 << 11) | (1 << 6) | 1)); // read BSR
+        assert.equal(Number(m.read(0, 0x40028014, 4)) & 0xffff, 0x782d);
+
+        // Configure MACA0 = 02:30:70:00:00:01 (strict filter: MACFFR = 0)
+        m.write(0, 0x40028044, 4, 0x00703002n);
+        m.write(0, 0x40028040, 4, 0x00000100n);
+        m.write(0, 0x40028004, 4, 0n);
+
+        // 4-descriptor chained TX and RX rings
+        const TXD = 0x20002000, RXD = 0x20002100, TXB = 0x20002200, RXB = 0x20002600;
+        for (let i = 0; i < 4; i++) {
+            m.write(0, TXD + i * 16 + 0, 4, BigInt(1 << 20)); // TCH
+            m.write(0, TXD + i * 16 + 8, 4, BigInt(TXB + i * 128));
+            m.write(0, TXD + i * 16 + 12, 4, BigInt(TXD + ((i + 1) % 4) * 16));
+
+            m.write(0, RXD + i * 16 + 0, 4, 0x80000000n); // OWN
+            m.write(0, RXD + i * 16 + 4, 4, BigInt((1 << 14) | 128)); // RCH | 128
+            m.write(0, RXD + i * 16 + 8, 4, BigInt(RXB + i * 128));
+            m.write(0, RXD + i * 16 + 12, 4, BigInt(RXD + ((i + 1) % 4) * 16));
+        }
+        m.write(0, 0x40029000, 4, 1n);
+        m.write(0, 0x4002900c, 4, BigInt(RXD));
+        m.write(0, 0x40029010, 4, BigInt(TXD));
+        m.write(0, 0x40028000, 4, BigInt((1 << 12) | (1 << 11) | (1 << 3) | (1 << 2)));
+        m.write(0, 0x4002901c, 4, BigInt((1 << 16) | (1 << 6) | 1));
+        m.write(0, 0x40029018, 4, BigInt((1 << 13) | (1 << 1)));
+
+        const sendFrame = (slot, dstMac, tag) => {
+            const f = Buffer.alloc(60, tag);
+            Buffer.from(dstMac).copy(f, 0);
+            for (let i = 0; i < 60; i += 4) m.write(0, TXB + slot * 128 + i, 4, BigInt(f.readUInt32LE(i)));
+            m.write(0, TXD + slot * 16 + 4, 4, 60n);
+            m.write(0, TXD + slot * 16 + 0, 4, 0xb0100000n); // OWN | LS | FS | TCH
+            m.write(0, 0x40029004, 4, 0n);
+        };
+
+        // 1. Non-matching unicast -> filtered out (RX desc 0 stays OWN)
+        sendFrame(0, [0x02, 0x99, 0x99, 0x99, 0x99, 0x99], 0x11);
+        assert.equal(((Number(m.read(0, RXD, 4)) >>> 0) & 0x80000000) >>> 0, 0x80000000);
+
+        // 2. Send 4 matching frames to fill all 4 RX descriptors, then 5th triggers RBUS
+        sendFrame(1, [0x02, 0x30, 0x70, 0x00, 0x00, 0x01], 0x22);
+        sendFrame(2, [0xff, 0xff, 0xff, 0xff, 0xff, 0xff], 0x33);
+        sendFrame(3, [0x02, 0x30, 0x70, 0x00, 0x00, 0x01], 0x44);
+        sendFrame(0, [0xff, 0xff, 0xff, 0xff, 0xff, 0xff], 0x55);
+        for (let i = 0; i < 4; i++) assert.equal((Number(m.read(0, RXD + i * 16, 4)) >>> 0) & 0x80000000, 0);
+        // 5th frame with no free RX desc -> RBUS (bit 7)
+        sendFrame(1, [0xff, 0xff, 0xff, 0xff, 0xff, 0xff], 0x66);
+        assert.equal(Boolean(Number(m.read(0, 0x40029014, 4)) & (1 << 7)), true);
+
+        // Return RX desc 0 to DMA, DMARPDR clears RBUS, 6th frame wraps and succeeds
+        m.write(0, RXD, 4, 0x80000000n);
+        m.write(0, 0x40029008, 4, 0n);
+        assert.equal(Boolean(Number(m.read(0, 0x40029014, 4)) & (1 << 7)), false);
+        sendFrame(2, [0x02, 0x30, 0x70, 0x00, 0x00, 0x01], 0x77);
+        assert.equal((Number(m.read(0, RXD, 4)) >>> 0) & 0x80000000, 0);
+        assert.equal(Number(m.read(0, RXB + 16, 4)) & 0xff, 0x77);
+        // W1C clears DMASR and ETH IRQ
+        m.write(0, 0x40029014, 4, 0x10041n);
+        assert.equal(Number(m.read(0, 0x40029014, 4)) & 0x10041, 0);
+    } finally {
+        m.destroy();
+    }
+});
