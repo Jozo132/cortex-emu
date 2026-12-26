@@ -37,6 +37,26 @@
     { "id": "PFIC_104",    "base": "0xE000E000", "size": "0x1000", "status": "implemented", "notes": "PFIC IENR/IRER/IPSR/IPRR, Software IRQ 14, SysTick, WWDG, EXTI, DMA1, CAN1 RX0, and TIM1-4 IRQs verified on silicon and cortex-emu" },
     { "id": "SYSTICK_64",  "base": "0xE000F000", "size": "0x0100", "status": "implemented", "notes": "64-bit QingKe V4C SysTick HCLK counting, compare match, auto-reload, IRQ 12 + WFI wakeup, and SRAM/Flash cycle benchmarks verified on silicon and cortex-emu" }
   ],
+  "alternateFunctions": [
+    { "peripheral": "TIM2", "signal": "CH3", "remap": 0, "pin": "PA2", "status": "verified" },
+    { "peripheral": "TIM2", "signal": "CH4", "remap": 0, "pin": "PA3", "status": "verified" },
+    { "peripheral": "TIM2", "signal": "CH3", "remap": 1, "pin": "PA2", "status": "verified" },
+    { "peripheral": "TIM2", "signal": "CH4", "remap": 1, "pin": "PA3", "status": "verified" },
+    { "peripheral": "TIM1", "signal": "CH4", "remap": 0, "pin": "PA11", "status": "verified" },
+    { "peripheral": "TIM1", "signal": "CH4", "remap": 1, "pin": "PA11", "status": "verified" },
+    { "peripheral": "TIM1", "signal": "ETR", "remap": 0, "pin": "PA12", "status": "verified" },
+    { "peripheral": "TIM1", "signal": "ETR", "remap": 1, "pin": "PA12", "status": "verified" },
+    { "peripheral": "USART2", "signal": "TX", "remap": 0, "pin": "PA2", "status": "verified" },
+    { "peripheral": "USART2", "signal": "RX", "remap": 0, "pin": "PA3", "status": "verified" },
+    { "peripheral": "USART1", "signal": "CTS", "remap": 0, "pin": "PA11", "status": "verified" },
+    { "peripheral": "USART1", "signal": "RTS", "remap": 0, "pin": "PA12", "status": "partial" },
+    { "peripheral": "CAN1", "signal": "TX", "remap": 0, "pin": "PA12", "status": "verified" },
+    { "peripheral": "CAN1", "signal": "RX", "remap": 0, "pin": "PA11", "status": "partial" },
+    { "peripheral": "USBD_FS", "signal": "DM", "remap": 0, "pin": "PA11", "status": "partial" },
+    { "peripheral": "USBD_FS", "signal": "DP", "remap": 0, "pin": "PA12", "status": "partial" },
+    { "peripheral": "ADC1", "signal": "IN2", "remap": 0, "pin": "PA2", "status": "verified" },
+    { "peripheral": "ADC1", "signal": "IN3", "remap": 0, "pin": "PA3", "status": "verified" }
+  ],
   "timingCalibration": "partial-silicon-calibration",
   "siliconQualification": "native-rvswd-autoswap-debug-flash-cpu-af-hil-periph-fuzz-eth-usbd-ble-verified"
 }

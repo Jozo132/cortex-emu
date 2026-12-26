@@ -774,13 +774,21 @@
         "unimplemented": 0,
         "ready": 14
       },
+      "alternateFunctionInventory": {
+        "total": 18,
+        "verified": 14,
+        "implemented": 0,
+        "partial": 4,
+        "unimplemented": 0,
+        "ready": 14
+      },
       "siliconQualification": "native-rvswd-autoswap-debug-flash-cpu-af-hil-periph-fuzz-eth-usbd-ble-verified",
       "architecture": "riscv32",
       "core": "QingKe V4C",
       "coreDetails": "QingKe V4C (RV32IMAC + Xwchc)",
       "inventory": "coverage/ch32v208-matrix.json",
       "peripheralStatus": "partial",
-      "timingCalibration": "datasheet-estimated",
+      "timingCalibration": "partial-silicon-calibration",
       "sdkCompatibility": "standalone-c-clang-rv32imac-xwchc-verified"
     },
     {

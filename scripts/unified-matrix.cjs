@@ -247,7 +247,7 @@ function buildUnifiedMatrix() {
                 coreDetails: ch32v208.core || 'QingKe V4C (RV32IMAC + Xwchc)',
                 inventory: 'coverage/ch32v208-matrix.json',
                 peripheralStatus: 'partial',
-                timingCalibration: 'datasheet-estimated',
+                timingCalibration: ch32v208.timingCalibration,
                 sdkCompatibility: 'standalone-c-clang-rv32imac-xwchc-verified',
             },
             {
