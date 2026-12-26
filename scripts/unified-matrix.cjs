@@ -150,7 +150,7 @@ function buildUnifiedMatrix() {
                 },
                 ...deviceInventories(m),
                 inventory: 'coverage/mcu-matrix.json',
-                peripheralStatus: m.status || 'implemented',
+                peripheralStatus: m.status || 'unimplemented',
                 siliconEvidence: m.id === 'stm32f103c8' ? 'docs/stm32f103-timing.md' :
                     m.id === 'stm32f401rc' ? 'docs/stm32f401-timing.md' : cortexCalibration.has(m.id)
                     ? 'README.md#recorded-cortex-m-calibration' : undefined,
@@ -246,7 +246,7 @@ function buildUnifiedMatrix() {
                 core: 'QingKe V4C',
                 coreDetails: ch32v208.core || 'QingKe V4C (RV32IMAC + Xwchc)',
                 inventory: 'coverage/ch32v208-matrix.json',
-                peripheralStatus: 'implemented-with-open-ble-rf',
+                peripheralStatus: 'partial',
                 timingCalibration: 'datasheet-estimated',
                 sdkCompatibility: 'standalone-c-clang-rv32imac-xwchc-verified',
             },

@@ -91,7 +91,7 @@
         "ready": 9
       },
       "inventory": "coverage/mcu-matrix.json",
-      "peripheralStatus": "implemented",
+      "peripheralStatus": "unimplemented",
       "siliconEvidence": "README.md#recorded-cortex-m-calibration",
       "timingCalibration": "silicon-calibrated-recorded",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
@@ -138,7 +138,7 @@
         "ready": 20
       },
       "inventory": "coverage/mcu-matrix.json",
-      "peripheralStatus": "implemented",
+      "peripheralStatus": "unimplemented",
       "siliconEvidence": "docs/stm32f103-timing.md",
       "timingCalibration": "silicon-calibrated-recorded",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
@@ -185,7 +185,7 @@
         "ready": 1
       },
       "inventory": "coverage/mcu-matrix.json",
-      "peripheralStatus": "implemented",
+      "peripheralStatus": "unimplemented",
       "siliconEvidence": "docs/stm32f401-timing.md",
       "timingCalibration": "partial-silicon-calibration",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
@@ -232,7 +232,7 @@
         "ready": 24
       },
       "inventory": "coverage/mcu-matrix.json",
-      "peripheralStatus": "implemented",
+      "peripheralStatus": "unimplemented",
       "siliconEvidence": "README.md#recorded-cortex-m-calibration",
       "timingCalibration": "silicon-calibrated-recorded",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
@@ -279,7 +279,7 @@
         "ready": 12
       },
       "inventory": "coverage/mcu-matrix.json",
-      "peripheralStatus": "implemented",
+      "peripheralStatus": "unimplemented",
       "siliconEvidence": "README.md#recorded-cortex-m-calibration",
       "timingCalibration": "silicon-calibrated-recorded",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
@@ -321,7 +321,7 @@
         "ready": 0
       },
       "inventory": "coverage/mcu-matrix.json",
-      "peripheralStatus": "implemented",
+      "peripheralStatus": "unimplemented",
       "timingCalibration": "datasheet-estimated",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
@@ -362,7 +362,7 @@
         "ready": 0
       },
       "inventory": "coverage/mcu-matrix.json",
-      "peripheralStatus": "implemented",
+      "peripheralStatus": "unimplemented",
       "timingCalibration": "datasheet-estimated",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
@@ -403,7 +403,7 @@
         "ready": 0
       },
       "inventory": "coverage/mcu-matrix.json",
-      "peripheralStatus": "implemented",
+      "peripheralStatus": "unimplemented",
       "timingCalibration": "datasheet-estimated",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
@@ -444,7 +444,7 @@
         "ready": 0
       },
       "inventory": "coverage/mcu-matrix.json",
-      "peripheralStatus": "implemented",
+      "peripheralStatus": "unimplemented",
       "timingCalibration": "datasheet-estimated",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
@@ -485,7 +485,7 @@
         "ready": 0
       },
       "inventory": "coverage/mcu-matrix.json",
-      "peripheralStatus": "implemented",
+      "peripheralStatus": "unimplemented",
       "timingCalibration": "datasheet-estimated",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
@@ -526,7 +526,7 @@
         "ready": 0
       },
       "inventory": "coverage/mcu-matrix.json",
-      "peripheralStatus": "implemented",
+      "peripheralStatus": "unimplemented",
       "timingCalibration": "datasheet-estimated",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
@@ -567,7 +567,7 @@
         "ready": 0
       },
       "inventory": "coverage/mcu-matrix.json",
-      "peripheralStatus": "implemented",
+      "peripheralStatus": "unimplemented",
       "timingCalibration": "datasheet-estimated",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
     },
@@ -779,7 +779,7 @@
       "core": "QingKe V4C",
       "coreDetails": "QingKe V4C (RV32IMAC + Xwchc)",
       "inventory": "coverage/ch32v208-matrix.json",
-      "peripheralStatus": "implemented-with-open-ble-rf",
+      "peripheralStatus": "partial",
       "timingCalibration": "datasheet-estimated",
       "sdkCompatibility": "standalone-c-clang-rv32imac-xwchc-verified"
     },
