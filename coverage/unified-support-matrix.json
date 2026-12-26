@@ -598,11 +598,11 @@
       },
       "peripheralInventory": {
         "total": 18,
-        "verified": 14,
+        "verified": 15,
         "implemented": 0,
-        "partial": 4,
+        "partial": 3,
         "unimplemented": 0,
-        "ready": 14
+        "ready": 15
       },
       "alternateFunctionInventory": {
         "total": 12,

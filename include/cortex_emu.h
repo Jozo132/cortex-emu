@@ -268,6 +268,15 @@ uint32_t cortex_emu_tim3_trace_get(const cortex_emu_t *emu, uint32_t index, uint
 
 int cortex_emu_set_mm32f0010(cortex_emu_t *emu, uint32_t enabled);
 
+/* Nordic nRF52840 2.4 GHz multiprotocol RADIO virtual-air helpers */
+uint32_t cortex_emu_nrf52_radio_tx_count(const cortex_emu_t *emu);
+uint32_t cortex_emu_nrf52_radio_tx_len(const cortex_emu_t *emu);
+uint32_t cortex_emu_nrf52_radio_tx_crc(const cortex_emu_t *emu);
+uint32_t cortex_emu_nrf52_radio_tx_byte(const cortex_emu_t *emu, uint32_t index);
+int32_t cortex_emu_nrf52_radio_inject_rx_word(cortex_emu_t *emu, uint32_t word_index, uint32_t value);
+int32_t cortex_emu_nrf52_radio_commit_rx(cortex_emu_t *emu, uint32_t len, uint32_t rssi_dbm, uint32_t crc_valid);
+int32_t cortex_emu_nrf52_radio_inject_rx(cortex_emu_t *emu, const uint8_t *data, uint32_t len, uint32_t rssi_dbm, uint32_t crc_valid);
+
 void cortex_emu_load_flash(cortex_emu_t *emu, uint32_t offset, uint32_t value);
 
 /** Load flash-backed PT_LOAD data from a little-endian ARM ELF32 executable into checked memory.
