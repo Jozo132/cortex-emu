@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-#include "ch32v307_device.h"
+#include "ch32v_v4_device.h"
 #include "emu_machine_internal.h"
 #include <string.h>
 
