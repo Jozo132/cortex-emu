@@ -17,6 +17,20 @@ static inline void ch307_irq(ch32v307_device_t *hw, uint32_t irq, int asserted) 
     if (hw->cpu) riscv_cpu_interrupt(hw->cpu, irq, asserted);
 }
 
+/* Standard BLE 5.3 Link Layer CRC-24 (poly 0x00065B, LSB-first, 24-bit init) */
+uint32_t ch32v208_ble_crc24(const uint8_t *data, size_t len, uint32_t init) {
+    uint32_t crc = init & 0xFFFFFFu;
+    for (size_t i = 0; i < len; ++i) {
+        uint8_t byte = data[i];
+        for (int b = 0; b < 8; ++b) {
+            uint32_t bit = ((crc >> 23) ^ ((byte >> b) & 1u)) & 1u;
+            crc = (crc << 1) & 0xFFFFFFu;
+            if (bit) crc ^= 0x00065Bu;
+        }
+    }
+    return crc;
+}
+
 static inline uint32_t ch307_pack(uint32_t v, uint32_t addr, unsigned width) {
     uint32_t sh = (addr & 3u) * 8u;
     uint32_t mask = (width == 1u) ? 0xFFu : (width == 2u) ? 0xFFFFu : 0xFFFFFFFFu;
@@ -97,6 +111,25 @@ void ch32v307_device_reset(ch32v307_device_t *hw, uint32_t reset_flags) {
     hw->usbd_btable = 0u;
     hw->eth208_estat = 0x01u; /* CLKRDY */
     hw->eth208_mamxfl = 1536u;
+    hw->ble_ctrl = 0u;
+    hw->ble_stat = 0u;
+    hw->ble_inten = 0u;
+    hw->ble_intfr = 0u;
+    hw->ble_chan = 37u; /* Primary advertising channel 37 (2402 MHz) */
+    hw->ble_txpwr = 0u; /* 0 dBm */
+    hw->ble_access_addr = 0x8E89BED6u; /* BLE Advertising Access Address */
+    hw->ble_crc_init = 0x555555u; /* BLE Advertising CRC24 init */
+    hw->ble_tx_addr = 0u;
+    hw->ble_tx_len = 0u;
+    hw->ble_rx_addr = 0u;
+    hw->ble_rx_len = 0u;
+    hw->ble_rssi = -66;
+    hw->ble_tx_count = 0u;
+    hw->ble_rx_count = 0u;
+    hw->ble_crc24 = 0u;
+    hw->ble_tx_pending = 0u;
+    hw->ble_mac_lo = hw->uid[0];
+    hw->ble_mac_hi = hw->uid[1] & 0xFFFFu;
 }
 
 uint32_t ch32v307_gpio_read_indr(const ch32v307_device_t *hw, unsigned p) {
@@ -885,6 +918,82 @@ static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, 
             hw->usb_int_fg &= ~(uint32_t)*value;
         else if (reg == 0x08u)
             hw->usb_dev_addr = (uint32_t)*value & 0x7Fu;
+        return EMU_OK;
+    }
+    /* CH32V208 BLE 5.3 Baseband & RF controller (0x4000C000..0x4000CFFF) */
+    if (hw->variant == 1u && addr >= 0x4000C000u && addr < 0x4000D000u) {
+        uint32_t bo = (addr - 0x4000C000u) & ~3u;
+        if (op == EMU_READ) {
+            uint32_t v = (bo == 0x00u)   ? hw->ble_ctrl
+                         : (bo == 0x04u) ? (hw->ble_stat | ((hw->ble_ctrl & 1u) ? 1u : 0u))
+                         : (bo == 0x08u) ? hw->ble_inten
+                         : (bo == 0x0Cu) ? hw->ble_intfr
+                         : (bo == 0x10u) ? hw->ble_chan
+                         : (bo == 0x14u) ? hw->ble_txpwr
+                         : (bo == 0x18u) ? hw->ble_access_addr
+                         : (bo == 0x1Cu) ? hw->ble_crc_init
+                         : (bo == 0x20u) ? hw->ble_tx_addr
+                         : (bo == 0x24u) ? hw->ble_tx_len
+                         : (bo == 0x28u) ? hw->ble_rx_addr
+                         : (bo == 0x2Cu) ? hw->ble_rx_len
+                         : (bo == 0x30u) ? (uint32_t)hw->ble_rssi
+                         : (bo == 0x34u) ? hw->ble_tx_count
+                         : (bo == 0x38u) ? hw->ble_rx_count
+                         : (bo == 0x3Cu) ? hw->ble_crc24
+                         : (bo == 0x40u) ? hw->ble_mac_lo
+                         : (bo == 0x44u) ? hw->ble_mac_hi
+                                         : 0u;
+            *value = ch307_pack(v, addr, width);
+            return EMU_OK;
+        }
+        uint32_t wv = (uint32_t)*value;
+        if (bo == 0x00u) {
+            hw->ble_ctrl = wv;
+            if ((wv & 0x03u) == 0x03u) { /* EN | TX_START */
+                hw->ble_ctrl &= ~(1u << 1);
+                uint32_t len = hw->ble_tx_len;
+                if (len >= 2u && len <= 257u && hw->ble_tx_addr >= CH32V307_SRAM_BASE &&
+                    (hw->ble_tx_addr - CH32V307_SRAM_BASE) + len <= hw->sram_size) {
+                    const uint8_t *src = hw->sram + (hw->ble_tx_addr - CH32V307_SRAM_BASE);
+                    uint32_t crc = ch32v208_ble_crc24(src, len, hw->ble_crc_init);
+                    memcpy(hw->ble_tx_pdu, src, len);
+                    hw->ble_tx_pdu_len = len;
+                    hw->ble_tx_pdu_chan = hw->ble_chan & 0x3Fu;
+                    hw->ble_tx_pdu_crc24 = crc;
+                    hw->ble_tx_pending = 1u;
+                    hw->ble_crc24 = crc;
+                    hw->ble_tx_count++;
+                    hw->ble_stat |= (1u << 1); /* TX_DONE */
+                    hw->ble_intfr |= (1u << 1); /* TX_IF */
+                    if (hw->ble_inten & (1u << 1)) ch307_irq(hw, CH32V208_IRQ_BB, 1);
+                    /* Internal RF loopback (CTRL bit 3) when RX_EN (bit 2) is also set */
+                    if ((hw->ble_ctrl & 0x0Cu) == 0x0Cu && hw->ble_rx_addr >= CH32V307_SRAM_BASE &&
+                        (hw->ble_rx_addr - CH32V307_SRAM_BASE) + len <= hw->sram_size) {
+                        memcpy(hw->sram + (hw->ble_rx_addr - CH32V307_SRAM_BASE), src, len);
+                        hw->ble_rx_len = len;
+                        hw->ble_rssi = (int32_t)(int8_t)(hw->ble_txpwr & 0xFFu) - 40;
+                        hw->ble_rx_count++;
+                        hw->ble_stat |= (1u << 2) | (1u << 3) | (1u << 4); /* RX_READY | CRC_OK | RSSI_VALID */
+                        hw->ble_intfr |= (1u << 2); /* RX_IF */
+                        if (hw->ble_inten & (1u << 2)) ch307_irq(hw, CH32V208_IRQ_LLE, 1);
+                    }
+                }
+            }
+        } else if (bo == 0x08u) {
+            hw->ble_inten = wv;
+        } else if (bo == 0x0Cu) {
+            hw->ble_intfr &= ~wv;
+            if (!(hw->ble_intfr & (1u << 1))) ch307_irq(hw, CH32V208_IRQ_BB, 0);
+            if (!(hw->ble_intfr & (1u << 2))) ch307_irq(hw, CH32V208_IRQ_LLE, 0);
+        } else if (bo == 0x10u) hw->ble_chan = wv % 40u;
+        else if (bo == 0x14u) hw->ble_txpwr = wv;
+        else if (bo == 0x18u) hw->ble_access_addr = wv;
+        else if (bo == 0x1Cu) hw->ble_crc_init = wv & 0xFFFFFFu;
+        else if (bo == 0x20u) hw->ble_tx_addr = wv;
+        else if (bo == 0x24u) hw->ble_tx_len = wv & 0x1FFu;
+        else if (bo == 0x28u) hw->ble_rx_addr = wv;
+        else if (bo == 0x40u) hw->ble_mac_lo = wv;
+        else if (bo == 0x44u) hw->ble_mac_hi = wv & 0xFFFFu;
         return EMU_OK;
     }
     /* EXTEN (0x40023800) & USBD_FS (0x40005C00) */

@@ -33,7 +33,7 @@
     { "id": "CRC",         "base": "0x40023000", "size": "0x0400", "status": "unimplemented", "notes": "Not yet verified on CH32V208WBU6" },
     { "id": "ETH",         "base": "0x40028000", "size": "0x1400", "status": "implemented", "notes": "CH579-style 10M ETH MAC/PHY silicon-verified on LAN (DHCP 192.168.1.12, 0.37 ms ping, HTTP 200 OK; active-low PC1 Green Link / PC0 Yellow Activity) and loopback-tested in emulator" },
     { "id": "USBD_FS",     "base": "0x40005C00", "size": "0x0400", "status": "partial", "notes": "PA11 (D- -> GP13) and PA12 (D+ -> GP14) wiring and USBD_CNTR (0x3->0x1->0x0) silicon-verified on CH32V208_ETH and emulator; endpoint transaction engine open" },
-    { "id": "BLE_RF",      "base": "0x4000C000", "size": "0x1000", "status": "unimplemented", "notes": "BLE 5.3 over-the-air TX/advertising silicon-verified on CH32V208_ETH (WCH libwchble Broadcaster, public MAC DC:32:62:00:48:02 matching UID 0248006232dc, RSSI -66 dBm, TxPower 0 dBm, BB_IRQ 64 active); emulator RF baseband model open" },
+    { "id": "BLE_RF",      "base": "0x4000C000", "size": "0x1000", "status": "partial", "notes": "BLE 5.3 over-the-air TX/advertising silicon-verified on CH32V208_ETH (WCH libwchble Broadcaster, public MAC DC:32:62:00:48:02, RSSI -66 dBm, TxPower 0 dBm, LLE_IRQ 64 active); emulator models 0x4000C000 baseband/RF registers, hardware BLE CRC-24, TX/RX virtual-air PDU queue, loopback, and BB/LLE IRQs; proprietary analog PHY calibration open" },
     { "id": "PFIC_104",    "base": "0xE000E000", "size": "0x1000", "status": "unimplemented", "notes": "Not yet verified on CH32V208WBU6" },
     { "id": "SYSTICK_64",  "base": "0xE000F000", "size": "0x0100", "status": "unimplemented", "notes": "Not yet verified on CH32V208WBU6" }
   ],

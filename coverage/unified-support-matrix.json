@@ -770,8 +770,8 @@
         "total": 17,
         "verified": 0,
         "implemented": 3,
-        "partial": 1,
-        "unimplemented": 13,
+        "partial": 2,
+        "unimplemented": 12,
         "ready": 3
       },
       "siliconQualification": "native-rvswd-debug-flash-eth-uart-usbd-ble-verified",

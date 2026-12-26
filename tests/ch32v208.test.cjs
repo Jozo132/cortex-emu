@@ -202,3 +202,61 @@ test('CH32V208WBU6 WCET and fixed-priority RTA via analyzeFirmware', async () =>
     assert.ok(slow.responseCycles >= slow.wcetCycles + fast.wcetCycles,
         'Lower-priority slow_task response time must include preemption interference from fast_task');
 });
+
+test('CH32V208WBU6 BLE 5.3 baseband: advertising TX, CRC-24, and virtual-air RX injection', async () => {
+    const { exports, EmuMachine } = await loadMachine();
+    const m = EmuMachine.createCh32v208(exports, 0);
+    try {
+        // Firmware at 0x00:
+        // 1. Read BLE_ACCESS_ADDR (0x4000C018) and BLE_CRC_INIT (0x4000C01C)
+        // 2. Write a 4-byte BLE ADV PDU [0x02, 0x02, 0xAB, 0xCD] to SRAM 0x20001000
+        // 3. Configure BLE_TX_ADDR=0x20001000, BLE_TX_LEN=4, BLE_RX_ADDR=0x20002000, BLE_CHAN=37
+        // 4. Write BLE_CTRL = EN(1) | TX_START(2) | RX_EN(4) = 7
+        // 5. Loop forever
+        const prog = [
+            LUI(5, 0x4000c),            // x5 = 0x4000C000 (BLE_RF)
+            LW(10, 5, 0x18),            // x10 = BLE_ACCESS_ADDR (0x8E89BED6)
+            LW(11, 5, 0x1c),            // x11 = BLE_CRC_INIT (0x555555)
+            LUI(7, 0x20001),            // x7 = 0x20001000 (TX PDU)
+            LUI(8, 0x20002),            // x8 = 0x20002000 (RX PDU)
+            LUI(6, 0xcdab0),
+            ADDI(6, 6, 0x202),          // x6 = 0xcdab0202 -> LE bytes [0x02, 0x02, 0xab, 0xcd]
+            SW(7, 6, 0),
+            SW(5, 7, 0x20),             // BLE_TX_ADDR = 0x20001000
+            ADDI(6, 0, 4),
+            SW(5, 6, 0x24),             // BLE_TX_LEN = 4
+            SW(5, 8, 0x28),             // BLE_RX_ADDR = 0x20002000
+            ADDI(6, 0, 37),
+            SW(5, 6, 0x10),             // BLE_CHAN = 37
+            ADDI(6, 0, 7),              // EN | TX_START | RX_EN
+            SW(5, 6, 0x00),
+            LW(12, 5, 0x3c),            // x12 = BLE_CRC24
+            LW(13, 5, 0x34),            // x13 = BLE_TX_COUNT
+            JAL(0, 0),
+        ];
+        m.loadCh32v208Flash(0, encodeWords(prog));
+        m.resetCpu(0, 0x00000000);
+        for (let i = 0; i < 60; i++) m.step();
+
+        assert.equal(Number(m.readRegister(0, 10)) >>> 0, 0x8e89bed6, 'BLE_ACCESS_ADDR must reset to 0x8E89BED6');
+        assert.equal(Number(m.readRegister(0, 11)) >>> 0, 0x555555, 'BLE_CRC_INIT must reset to 0x555555');
+        assert.equal(Number(m.readRegister(0, 13)) >>> 0, 1, 'BLE_TX_COUNT must increment to 1');
+
+        const tx = m.ch32v208BlePopTx();
+        assert.ok(tx, 'Host must pop transmitted BLE PDU');
+        assert.equal(tx.channel, 37);
+        assert.deepEqual([...tx.pdu], [0x02, 0x02, 0xab, 0xcd]);
+        assert.equal(tx.crc24, Number(m.readRegister(0, 12)) >>> 0, 'Host CRC-24 must match hardware BLE_CRC24');
+        assert.ok(tx.crc24 !== 0 && tx.crc24 <= 0xffffff, 'BLE CRC-24 must be a valid 24-bit checksum');
+
+        // Inject a peer BLE SCAN_REQ PDU over virtual air on channel 38 at -58 dBm
+        const rxPdu = new Uint8Array([0x03, 0x06, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66]);
+        assert.equal(m.ch32v208BlePushRx(rxPdu, 38, -58), 0, 'BLE RX injection must succeed');
+        assert.equal(Number(m.read(0, 0x4000c02c, 4)) >>> 0, 8, 'BLE_RX_LEN must report 8 bytes');
+        assert.equal((Number(m.read(0, 0x4000c030, 4)) | 0), -58, 'BLE_RSSI must report -58 dBm');
+        assert.equal(Number(m.read(0, 0x4000c038, 4)) >>> 0, 1, 'BLE_RX_COUNT must increment to 1');
+        assert.equal(Number(m.read(0, 0x20002000, 4)) >>> 0, 0x22110603, 'Injected BLE RX PDU must land in SRAM RX buffer');
+    } finally {
+        m.destroy();
+    }
+});

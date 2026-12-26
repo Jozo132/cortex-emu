@@ -222,3 +222,38 @@ uint32_t emu_ch32v307_get_boot_rom_missing(const emu_machine_t *m) {
     const ch32v307_device_t *hw = ch32v307_hw_const(m);
     return hw ? hw->boot_rom_missing : 0u;
 }
+
+extern uint32_t ch32v208_ble_crc24(const uint8_t *data, size_t len, uint32_t init);
+
+int32_t emu_ch32v208_ble_pop_tx(emu_machine_t *m, uint8_t *out, size_t max_len, uint32_t *out_chan, uint32_t *out_crc24) {
+    ch32v307_device_t *hw = ch32v307_hw(m);
+    if (!hw || hw->variant != 1u || !hw->ble_tx_pending) return -1;
+    uint32_t n = hw->ble_tx_pdu_len;
+    if (out && max_len > 0u) {
+        size_t copy = n < max_len ? n : max_len;
+        memcpy(out, hw->ble_tx_pdu, copy);
+    }
+    if (out_chan) *out_chan = hw->ble_tx_pdu_chan;
+    if (out_crc24) *out_crc24 = hw->ble_tx_pdu_crc24;
+    hw->ble_tx_pending = 0u;
+    return (int32_t)n;
+}
+
+emu_result_t emu_ch32v208_ble_push_rx(emu_machine_t *m, const uint8_t *pdu, size_t len, uint32_t chan, int32_t rssi_dbm) {
+    ch32v307_device_t *hw = ch32v307_hw(m);
+    if (!hw || hw->variant != 1u || !pdu || len < 2u || len > 257u) return EMU_INVALID;
+    if (!(hw->ble_ctrl & 0x05u) || hw->ble_rx_addr < CH32V307_SRAM_BASE ||
+        (hw->ble_rx_addr - CH32V307_SRAM_BASE) + len > hw->sram_size) {
+        return EMU_BUSY;
+    }
+    memcpy(hw->sram + (hw->ble_rx_addr - CH32V307_SRAM_BASE), pdu, len);
+    hw->ble_rx_len = (uint32_t)len;
+    hw->ble_chan = chan % 40u;
+    hw->ble_rssi = rssi_dbm;
+    hw->ble_crc24 = ch32v208_ble_crc24(pdu, len, hw->ble_crc_init);
+    hw->ble_rx_count++;
+    hw->ble_stat |= (1u << 2) | (1u << 3) | (1u << 4);
+    hw->ble_intfr |= (1u << 2);
+    if (hw->cpu && (hw->ble_inten & (1u << 2))) riscv_cpu_interrupt(hw->cpu, CH32V208_IRQ_LLE, 1);
+    return EMU_OK;
+}

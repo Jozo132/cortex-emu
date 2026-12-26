@@ -362,6 +362,8 @@ uint32_t emu_esp32c3_get_reset_cause(const emu_machine_t *);
 /* Production CH32V307VCT6 machine setup (QingKe V4F RV32IMACF + XW + 104-IRQ PFIC). */
 emu_machine_t *emu_ch32v307_create(uint32_t sram_cfg, uint32_t boot_mode);
 emu_machine_t *emu_ch32v208_create(uint32_t boot_mode);
+int32_t emu_ch32v208_ble_pop_tx(emu_machine_t *, uint8_t *out, size_t max_len, uint32_t *out_chan, uint32_t *out_crc24);
+emu_result_t emu_ch32v208_ble_push_rx(emu_machine_t *, const uint8_t *pdu, size_t len, uint32_t chan, int32_t rssi_dbm);
 emu_result_t emu_ch32v307_load_flash(emu_machine_t *, uint32_t offset, const void *, size_t);
 emu_result_t emu_ch32v307_load_boot_rom(emu_machine_t *, const void *, size_t);
 emu_result_t emu_ch32v307_set_gpio_input(emu_machine_t *, uint32_t port, uint32_t mask, uint32_t levels);

@@ -370,6 +370,28 @@ export class EmuMachine {
     loadCh32v208Flash(offset, bytes) {
         return this.loadCh32v307Flash(offset, bytes);
     }
+    /** Pop the last transmitted CH32V208 BLE PDU over virtual 2.4 GHz air, or null if none pending. */
+    ch32v208BlePopTx(maxLen = 260) {
+        const ptr = this.exports.cortex_emu_image_scratch(maxLen + 8);
+        if (!ptr) throw Error("BLE TX staging allocation failed");
+        const chanPtr = ptr + maxLen;
+        const crcPtr = ptr + maxLen + 4;
+        const n = this.exports.emu_ch32v208_ble_pop_tx(this.handle, ptr, maxLen, chanPtr, crcPtr);
+        if (n < 0) return null;
+        const dv = new DataView(this.exports.memory.buffer);
+        return {
+            pdu: new Uint8Array(this.exports.memory.buffer.slice(ptr, ptr + n)),
+            channel: dv.getUint32(chanPtr, true),
+            crc24: dv.getUint32(crcPtr, true),
+        };
+    }
+    /** Inject a BLE PDU into the CH32V208 receiver over virtual 2.4 GHz air. */
+    ch32v208BlePushRx(pdu, channel = 37, rssiDbm = -66) {
+        const ptr = this.exports.cortex_emu_image_scratch(pdu.length);
+        if (!ptr) throw Error("BLE RX staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, pdu.length).set(pdu);
+        return this.exports.emu_ch32v208_ble_push_rx(this.handle, ptr, pdu.length, channel, rssiDbm);
+    }
     /** @param {Uint8Array} bytes */
     loadCh32v307BootRom(bytes) {
         const ptr = this.exports.cortex_emu_image_scratch(bytes.length);

@@ -36,6 +36,8 @@
 #define CH32V307_IRQ_TIM7 71u
 #define CH32V307_IRQ_DMA2_CH1 72u
 #define CH32V307_IRQ_ETH 77u
+#define CH32V208_IRQ_BB 63u
+#define CH32V208_IRQ_LLE 64u
 #define CH32V307_IRQ_OTG_FS 83u
 #define CH32V307_IRQ_RNG 92u
 
@@ -152,6 +154,13 @@ typedef struct {
     uint32_t eth208_eie, eth208_eir, eth208_estat, eth208_econ1, eth208_econ2;
     uint32_t eth208_etxst, eth208_etxln, eth208_erxst, eth208_erxln;
     uint32_t eth208_macon1, eth208_macon2, eth208_mamxfl, eth208_maadr[6];
+    /* CH32V208 BLE 5.3 Baseband & RF controller (0x4000C000) */
+    uint32_t ble_ctrl, ble_stat, ble_inten, ble_intfr, ble_chan, ble_txpwr;
+    uint32_t ble_access_addr, ble_crc_init, ble_tx_addr, ble_tx_len, ble_rx_addr, ble_rx_len;
+    int32_t ble_rssi;
+    uint32_t ble_tx_count, ble_rx_count, ble_crc24, ble_mac_lo, ble_mac_hi;
+    uint8_t ble_tx_pdu[260];
+    uint32_t ble_tx_pdu_len, ble_tx_pdu_chan, ble_tx_pdu_crc24, ble_tx_pending;
     uint32_t dm_data0, dm_data1;
 } ch32v307_device_t;
 
