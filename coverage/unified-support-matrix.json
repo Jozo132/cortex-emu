@@ -769,12 +769,12 @@
       "peripheralInventory": {
         "total": 17,
         "verified": 0,
-        "implemented": 3,
-        "partial": 2,
-        "unimplemented": 12,
-        "ready": 3
+        "implemented": 14,
+        "partial": 3,
+        "unimplemented": 0,
+        "ready": 14
       },
-      "siliconQualification": "native-rvswd-debug-flash-eth-uart-usbd-ble-verified",
+      "siliconQualification": "native-rvswd-autoswap-debug-flash-cpu-af-hil-periph-fuzz-eth-usbd-ble-verified",
       "architecture": "riscv32",
       "core": "QingKe V4C",
       "coreDetails": "QingKe V4C (RV32IMAC + Xwchc)",

@@ -120,7 +120,7 @@ typedef struct {
     ch32v307_uart_t uart[8];
 
     /* SPI1..3 & I2C1..2 */
-    uint32_t spi_ctlr1[3], spi_ctlr2[3], spi_statr[3], spi_dr[3], spi_crcpr[3], spi_i2scfgr[3];
+    uint32_t spi_ctlr1[3], spi_ctlr2[3], spi_statr[3], spi_dr[3], spi_crcpr[3], spi_rcrcr[3], spi_tcrcr[3], spi_i2scfgr[3];
     uint32_t i2c_ctlr1[2], i2c_ctlr2[2], i2c_oaddr1[2], i2c_oaddr2[2], i2c_star1[2], i2c_star2[2], i2c_dr[2], i2c_ckcfgr[2], i2c_rtr[2];
     uint8_t i2c_sr1_read[2];
 
@@ -129,7 +129,8 @@ typedef struct {
     uint32_t dac_ctlr, dac_dor[2], dac_dhr[2];
 
     /* CAN1/2 (bxCAN loopback/mailboxes) */
-    uint32_t can_ctlr[2], can_statr[2], can_tstatr[2], can_rfifo0[2], can_txmir[2], can_txmdtr[2], can_txmdlr[2], can_txmdhr[2];
+    uint32_t can_ctlr[2], can_statr[2], can_tstatr[2], can_rfifo0[2], can_intenr[2], can_btimr[2];
+    uint32_t can_txmir[2], can_txmdtr[2], can_txmdlr[2], can_txmdhr[2];
     uint32_t can_rxmir[2], can_rxmdtr[2], can_rxmdlr[2], can_rxmdhr[2];
 
     /* ETH, USBHD/OTG_FS, SDIO, DVP, FSMC */
@@ -143,7 +144,7 @@ typedef struct {
     uint32_t fsmc_bcr[4], fsmc_btr[4];
 
     /* RTC, BKP, CRC, RNG, PWR, IWDG, WWDG, SDI */
-    uint32_t rtc_ctlrl, rtc_cnt, rtc_alrm, bkp_data[42];
+    uint32_t rtc_ctlrl, rtc_prl, rtc_acc, rtc_cnt, rtc_alrm, bkp_data[42];
     uint32_t crc_dr, crc_idr;
     uint32_t rng_cr, rng_sr, rng_state;
     uint32_t pwr_ctlr, pwr_csr;

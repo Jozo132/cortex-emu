@@ -19,24 +19,24 @@
     "irqCount": 104
   },
   "peripherals": [
-    { "id": "TIM1_4",      "base": "0x40000000", "size": "0x1000", "status": "unimplemented", "notes": "Not yet verified on CH32V208WBU6" },
-    { "id": "WWDG_IWDG",   "base": "0x40002C00", "size": "0x0800", "status": "unimplemented", "notes": "Not yet verified on CH32V208WBU6" },
-    { "id": "SPI1_2",      "base": "0x40013000", "size": "0x0400", "status": "unimplemented", "notes": "Not yet verified on CH32V208WBU6" },
-    { "id": "USART1_4",    "base": "0x40013800", "size": "0x0400", "status": "implemented", "notes": "USART2 (PA2 TX -> GP12, PA3 RX -> GP11 on CH32V208_ETH) silicon-verified at 115200 8N1 via RP2350 1 MHz capture decode" },
-    { "id": "I2C1_2",      "base": "0x40005400", "size": "0x0800", "status": "unimplemented", "notes": "Not yet verified on CH32V208WBU6" },
-    { "id": "CAN1",        "base": "0x40006400", "size": "0x0400", "status": "unimplemented", "notes": "Not yet verified on CH32V208WBU6" },
-    { "id": "GPIOA_D",     "base": "0x40010800", "size": "0x1000", "status": "unimplemented", "notes": "Not yet verified on CH32V208WBU6" },
-    { "id": "ADC1",        "base": "0x40012400", "size": "0x0400", "status": "unimplemented", "notes": "Not yet verified on CH32V208WBU6" },
-    { "id": "DMA1",        "base": "0x40020000", "size": "0x0400", "status": "unimplemented", "notes": "Not yet verified on CH32V208WBU6" },
-    { "id": "RCC",         "base": "0x40021000", "size": "0x0400", "status": "unimplemented", "notes": "Not yet verified on CH32V208WBU6" },
-    { "id": "FLASH",       "base": "0x40022000", "size": "0x0400", "status": "implemented", "notes": "256-byte fast-page programming verified on CH32V208WBU6 silicon (906.4 ms / 4 KiB)" },
-    { "id": "CRC",         "base": "0x40023000", "size": "0x0400", "status": "unimplemented", "notes": "Not yet verified on CH32V208WBU6" },
+    { "id": "TIM1_4",      "base": "0x40000000", "size": "0x1000", "status": "implemented", "notes": "TIM1 (RPTCR, BDTR MOE/DTG, CH4 PA11 default/partial/full-remap PWM, TIM1_ETR PA12 ECE 17/17 pulses), TIM2 (CH3 PA2 / CH4 PA3 PWM at HSI 8 MHz and PLL 144 MHz, IC3/IC4 hardware input capture 403/604 us, master->TIM3 ITR1, TIM2_UP->DMA1_CH2), TIM3 IRQ, TIM4 OPM, and 64-case seeded fuzz verified on CH32V208_ETH silicon and cortex-emu replay" },
+    { "id": "WWDG_IWDG",   "base": "0x40002C00", "size": "0x0800", "status": "implemented", "notes": "WWDG Early Wakeup IRQ 16 (EWI) and IWDG hardware watchdog reset (RCC_RSTSCKR.IWDGRSTF bit 29 across Flash reboot) verified on silicon and cortex-emu replay" },
+    { "id": "SPI1_2",      "base": "0x40013000", "size": "0x0400", "status": "implemented", "notes": "SPI1 all 4 CPOL/CPHA modes + hardware CRC (TCRCR) and SPI2 16-bit DFF verified bit-for-bit across 64-case seeded fuzz on silicon and cortex-emu replay" },
+    { "id": "USART1_4",    "base": "0x40013800", "size": "0x0400", "status": "implemented", "notes": "USART1-4 TXE/TC verified on silicon and emulator; USART2_TX (PA2 -> GP12) 115200 8N1 capture decode, USART2_RX (PA3 <- GP11) 115200 8N1 10/10 byte HIL stimulus receive, and USART1_CTS (PA11 <- GP13) hardware flow control verified on CH32V208_ETH silicon" },
+    { "id": "I2C1_2",      "base": "0x40005400", "size": "0x0800", "status": "partial",     "notes": "I2C1/I2C2 SWRST, CTLR1/2, CKCFGR, RTR, OADDR1, PE register behavior verified on silicon and emulator; external physical peer bus transactions open" },
+    { "id": "CAN1",        "base": "0x40006400", "size": "0x0400", "status": "implemented", "notes": "CAN1 Silent-Loopback Standard 11-bit & Extended 29-bit frames + RX0 IRQ 36 (64-case seeded fuzz) and physical CAN1_TX (PA12 -> GP14 @ 125 kbps, default & remap negative control) verified on silicon and cortex-emu" },
+    { "id": "GPIOA_D",     "base": "0x40010800", "size": "0x1000", "status": "implemented", "notes": "GPIOA-D CFGLR/CFGHR, BSHR/BCR/INDR (16/16 external 4-bit HIL input patterns), Out_PP walk-1 & Out_OD LOW on PA2/PA3/PA11/PA12, GPIO_LCKR enforcement, AFIO remaps, and EXTI software + external HIL hardware edge triggers verified on silicon and cortex-emu" },
+    { "id": "ADC1",        "base": "0x40012400", "size": "0x0400", "status": "implemented", "notes": "ADC1 calibration, internal Vrefint (CH17 ~1487) & TempSensor (CH16 ~1738), external HIL-driven AIN on PA2 (CH2: 94..4095) & PA3 (CH3: 97..4095), 32-case left/right ALIGN fuzz, and ADC1->DMA1_CH1 verified on silicon and cortex-emu" },
+    { "id": "DMA1",        "base": "0x40020000", "size": "0x0400", "status": "implemented", "notes": "DMA1 CH1-7 8/16/32-bit MEM2MEM (64-case seeded fuzz bit-exact CRC), CH1 TC IRQ, TIM2_UP->CH2 and ADC1->CH1 peripheral DMA verified on silicon and cortex-emu" },
+    { "id": "RCC",         "base": "0x40021000", "size": "0x0400", "status": "implemented", "notes": "HSI 8 MHz, LSI, HSE 8 MHz crystal, PLL 144.000 MHz (18x, verified via 55.55 us TIM2 PWM capture), APB1/APB2 peripheral resets, and PWR/BKP/RTC LSI tick verified on silicon and cortex-emu" },
+    { "id": "FLASH",       "base": "0x40022000", "size": "0x0400", "status": "implemented", "notes": "256-byte fast-page programming (906.4 ms / 4 KiB), boot alias 0x00000000, KEYR unlock/lock, and 0-wait Flash execution timing verified on CH32V208WBU6 silicon and cortex-emu" },
+    { "id": "CRC",         "base": "0x40023000", "size": "0x0400", "status": "implemented", "notes": "Hardware MPEG-2 CRC-32 (0x04C11DB7) and IDATAR verified bit-for-bit across 128-word seeded fuzz on silicon and cortex-emu" },
     { "id": "ETH",         "base": "0x40028000", "size": "0x1400", "status": "implemented", "notes": "CH579-style 10M ETH MAC/PHY silicon-verified on LAN (DHCP 192.168.1.12, 0.37 ms ping, HTTP 200 OK; active-low PC1 Green Link / PC0 Yellow Activity) and loopback-tested in emulator" },
-    { "id": "USBD_FS",     "base": "0x40005C00", "size": "0x0400", "status": "partial", "notes": "PA11 (D- -> GP13) and PA12 (D+ -> GP14) wiring and USBD_CNTR (0x3->0x1->0x0) silicon-verified on CH32V208_ETH and emulator; endpoint transaction engine open" },
-    { "id": "BLE_RF",      "base": "0x4000C000", "size": "0x1000", "status": "partial", "notes": "BLE 5.3 over-the-air TX/advertising silicon-verified on CH32V208_ETH (WCH libwchble Broadcaster, public MAC DC:32:62:00:48:02, RSSI -66 dBm, TxPower 0 dBm, LLE_IRQ 64 active); emulator models 0x4000C000 baseband/RF registers, hardware BLE CRC-24, TX/RX virtual-air PDU queue, loopback, and BB/LLE IRQs; proprietary analog PHY calibration open" },
-    { "id": "PFIC_104",    "base": "0xE000E000", "size": "0x1000", "status": "unimplemented", "notes": "Not yet verified on CH32V208WBU6" },
-    { "id": "SYSTICK_64",  "base": "0xE000F000", "size": "0x0100", "status": "unimplemented", "notes": "Not yet verified on CH32V208WBU6" }
+    { "id": "USBD_FS",     "base": "0x40005C00", "size": "0x0400", "status": "partial",     "notes": "PA11 (D- -> GP13) and PA12 (D+ -> GP14) wiring, USBD_CNTR (0x3->0x1->0x0), PMA SRAM, and EXTEN_USBD_PU_EN silicon-verified on CH32V208_ETH and emulator; endpoint transaction engine open" },
+    { "id": "BLE_RF",      "base": "0x4000C000", "size": "0x1000", "status": "partial",     "notes": "BLE 5.3 over-the-air TX/advertising silicon-verified on CH32V208_ETH (WCH libwchble Broadcaster, public MAC DC:32:62:00:48:02, RSSI -66 dBm, TxPower 0 dBm, LLE_IRQ 64 active); emulator models 0x4000C000 baseband/RF registers, hardware BLE CRC-24, TX/RX virtual-air PDU queue, loopback, and BB/LLE IRQs; proprietary analog PHY calibration open" },
+    { "id": "PFIC_104",    "base": "0xE000E000", "size": "0x1000", "status": "implemented", "notes": "PFIC IENR/IRER/IPSR/IPRR, Software IRQ 14, SysTick, WWDG, EXTI, DMA1, CAN1 RX0, and TIM1-4 IRQs verified on silicon and cortex-emu" },
+    { "id": "SYSTICK_64",  "base": "0xE000F000", "size": "0x0100", "status": "implemented", "notes": "64-bit QingKe V4C SysTick HCLK counting, compare match, auto-reload, IRQ 12 + WFI wakeup, and SRAM/Flash cycle benchmarks verified on silicon and cortex-emu" }
   ],
-  "timingCalibration": "datasheet-estimated",
-  "siliconQualification": "native-rvswd-debug-flash-eth-uart-usbd-ble-verified"
+  "timingCalibration": "partial-silicon-calibration",
+  "siliconQualification": "native-rvswd-autoswap-debug-flash-cpu-af-hil-periph-fuzz-eth-usbd-ble-verified"
 }

@@ -88,8 +88,13 @@ void ch32v307_device_reset(ch32v307_device_t *hw, uint32_t reset_flags) {
         hw->gpio[p].cfglr = 0x44444444u;
         hw->gpio[p].cfghr = 0x44444444u;
         hw->gpio[p].outdr = 0u;
+        hw->gpio[p].lckr = 0u;
         hw->gpio[p].prev_indr = ch32v307_gpio_read_indr(hw, p);
     }
+    hw->adc[0].ch_mv[16] = 1400u; /* Internal TempSensor (~1737 raw at 3.3 V) */
+    hw->adc[0].ch_mv[17] = 1200u; /* Internal Vrefint (~1489 raw at 3.3 V) */
+    hw->rtc_prl = 0x7FFFu;
+    hw->rtc_acc = 0u;
     hw->stk_ctlr = 0u;
     hw->stk_sr = 0u;
     hw->stk_cnt = 0u;
@@ -103,8 +108,14 @@ void ch32v307_device_reset(ch32v307_device_t *hw, uint32_t reset_flags) {
     hw->rng_sr = 1u; /* DRDY */
     hw->iwdg_rldr = 0x0FFFu;
     hw->iwdg_cnt = 0x0FFFu;
+    hw->iwdg_running = 0u;
+    hw->iwdg_unlocked = 0u;
+    hw->iwdg_acc = 0u;
     hw->wwdg_ctlr = 0x7Fu;
     hw->wwdg_cfgr = 0x7Fu;
+    hw->wwdg_statr = 0u;
+    hw->wwdg_acc = 0u;
+    hw->reset_count++;
     hw->usbd_cntr = 0x0003u; /* FRES | PDWN */
     hw->usbd_istr = 0u;
     hw->usbd_daddr = 0u;
@@ -169,6 +180,27 @@ void ch32v307_gpio_update_exti(ch32v307_device_t *hw, unsigned p) {
                 ch307_irq(hw, irq, 1);
             }
         }
+    }
+}
+
+static void ch307_dma_step_one(ch32v307_device_t *hw, ch32v307_dma_ch_t *c, uint32_t *intfr, unsigned ch, uint32_t base_irq) {
+    if (!hw->machine || !(c->cfgr & 1u) || !c->cntr) return;
+    const emu_bus_t *bus = &hw->machine->bus;
+    unsigned ps = 1u << ((c->cfgr >> 8) & 3u), ms = 1u << ((c->cfgr >> 10) & 3u);
+    if (ps > 4u) ps = 4u;
+    if (ms > 4u) ms = 4u;
+    int m2p = (c->cfgr & (1u << 4)) != 0u, pinc = (c->cfgr & (1u << 6)) != 0u, minc = (c->cfgr & (1u << 7)) != 0u;
+    uint64_t val = 0u;
+    emu_result_t r1 = bus->access(bus->context, 0u, EMU_READ, m2p ? c->maddr : c->paddr, m2p ? ms : ps, &val);
+    emu_result_t r2 = (r1 == EMU_OK) ? bus->access(bus->context, 0u, EMU_WRITE, m2p ? c->paddr : c->maddr, m2p ? ps : ms, &val) : r1;
+    if (r1 != EMU_OK || r2 != EMU_OK) return;
+    if (pinc) c->paddr += ps;
+    if (minc) c->maddr += ms;
+    c->cntr--;
+    if (c->cntr == 0u) {
+        *intfr |= (3u << ((ch & 7u) * 4u));
+        if (c->cfgr & 2u) ch307_irq(hw, base_irq + ch, 1);
+        if (c->cfgr & (1u << 5)) c->cntr = c->reload_cntr;
     }
 }
 
@@ -415,18 +447,31 @@ static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, 
             return EMU_OK;
         }
         uint32_t wv = (uint32_t)*value;
-        if (reg == 0x00u)
-            g->cfglr = wv;
-        else if (reg == 0x04u)
-            g->cfghr = wv;
-        else if (reg == 0x0Cu)
+        if (reg == 0x00u) {
+            if (g->lckr & 0x10000u) {
+                uint32_t lmask = 0u;
+                for (unsigned k = 0u; k < 8u; ++k) if (g->lckr & (1u << k)) lmask |= (0xFu << (k * 4u));
+                g->cfglr = (g->cfglr & lmask) | (wv & ~lmask);
+            } else {
+                g->cfglr = wv;
+            }
+        } else if (reg == 0x04u) {
+            if (g->lckr & 0x10000u) {
+                uint32_t lmask = 0u;
+                for (unsigned k = 0u; k < 8u; ++k) if (g->lckr & (1u << (k + 8u))) lmask |= (0xFu << (k * 4u));
+                g->cfghr = (g->cfghr & lmask) | (wv & ~lmask);
+            } else {
+                g->cfghr = wv;
+            }
+        } else if (reg == 0x0Cu)
             g->outdr = wv & 0xFFFFu;
         else if (reg == 0x10u)
             g->outdr = (g->outdr & ~((wv >> 16) & 0xFFFFu)) | (wv & 0xFFFFu);
         else if (reg == 0x14u)
             g->outdr &= ~(wv & 0xFFFFu);
-        else if (reg == 0x18u)
-            g->lckr = wv;
+        else if (reg == 0x18u) {
+            if (!(g->lckr & 0x10000u)) g->lckr = wv & 0x1FFFFu;
+        }
         ch32v307_gpio_update_exti(hw, p);
         return EMU_OK;
     }
@@ -472,7 +517,13 @@ static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, 
             hw->exti_ftenr = wv;
         else if (reg == 0x10u) {
             hw->exti_intfr |= wv;
-            if (wv & 1u) ch307_irq(hw, CH32V307_IRQ_EXTI0, 1);
+            uint32_t active = wv & hw->exti_intenr;
+            for (unsigned line = 0u; line < 16u; ++line) {
+                if (active & (1u << line)) {
+                    uint32_t irq = (line < 5u) ? (CH32V307_IRQ_EXTI0 + line) : (line < 10u) ? 39u : 56u;
+                    ch307_irq(hw, irq, 1);
+                }
+            }
         } else if (reg == 0x14u)
             hw->exti_intfr &= ~wv;
         return EMU_OK;
@@ -502,10 +553,20 @@ static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, 
             if (wv & (1u << 22)) {
                 unsigned ch = a->rsqr[2] & 0x1Fu;
                 uint32_t mv = ch < 18u ? a->ch_mv[ch] : 0u;
+                if (ch < 8u && mv == 0u) {
+                    uint32_t cfg = (hw->gpio[0].cfglr >> (ch * 4u)) & 0xFu;
+                    if ((cfg & 3u) != 0u || (hw->gpio[0].ext_mask & (1u << ch))) {
+                        mv = (ch32v307_gpio_read_indr(hw, 0u) & (1u << ch)) ? 3300u : 0u;
+                    }
+                }
                 if (mv > 3300u) mv = 3300u;
-                a->rdatar = (mv * 4095u + 1650u) / 3300u;
+                uint32_t raw12 = (mv * 4095u + 1650u) / 3300u;
+                a->rdatar = (a->ctlr2 & (1u << 11)) ? (raw12 << 4) : raw12;
                 a->statr |= 2u;
                 if (a->ctlr1 & (1u << 5)) ch307_irq(hw, CH32V307_IRQ_ADC1_2, 1);
+                if (base == 0x40012400u && (a->ctlr2 & (1u << 8)) && (hw->dma1[0].cfgr & 1u)) {
+                    ch307_dma_step_one(hw, &hw->dma1[0], &hw->dma1_intfr, 0u, CH32V307_IRQ_DMA1_CH1);
+                }
             }
         } else if (reg >= 0x2Cu && reg <= 0x34u)
             a->rsqr[(reg - 0x2Cu) >> 2] = wv;
@@ -596,7 +657,22 @@ static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, 
             if (wv & (1u << 24)) hw->rcc_ctlr |= (1u << 25);
         } else if (reg == 0x04u)
             hw->rcc_cfgr0 = (wv & ~(3u << 2)) | ((wv & 3u) << 2);
-        else if (reg == 0x14u)
+        else if (reg == 0x0Cu) { /* APB2PRSTR */
+            if (wv & (1u << 0)) { hw->afio_pcfr1 = 0u; hw->afio_pcfr2 = 0u; memset(hw->afio_exticr, 0, sizeof(hw->afio_exticr)); }
+            if (wv & (1u << 11)) { memset(&hw->tim[0], 0, sizeof(hw->tim[0])); hw->tim[0].atrlr = 0xFFFFu; }
+            if (wv & (1u << 12)) { hw->spi_ctlr1[0] = 0u; hw->spi_statr[0] = 2u; hw->spi_tcrcr[0] = 0u; hw->spi_rcrcr[0] = 0u; }
+            if (wv & (1u << 14)) { memset(&hw->uart[0], 0, sizeof(hw->uart[0])); hw->uart[0].statr = 0x00C0u; }
+        } else if (reg == 0x10u) { /* APB1PRSTR */
+            for (unsigned k = 0u; k < 4u; ++k) {
+                if (wv & (1u << k)) { memset(&hw->tim[k + 1u], 0, sizeof(hw->tim[k + 1u])); hw->tim[k + 1u].atrlr = 0xFFFFu; }
+            }
+            if (wv & (1u << 14)) { hw->spi_ctlr1[1] = 0u; hw->spi_statr[1] = 2u; hw->spi_tcrcr[1] = 0u; hw->spi_rcrcr[1] = 0u; }
+            for (unsigned k = 0u; k < 3u; ++k) {
+                if (wv & (1u << (17u + k))) { memset(&hw->uart[k + 1u], 0, sizeof(hw->uart[k + 1u])); hw->uart[k + 1u].statr = 0x00C0u; }
+            }
+            if (wv & (1u << 23)) { hw->usbd_cntr = 0x0003u; hw->usbd_istr = 0u; }
+            if (wv & (1u << 25)) { hw->can_ctlr[0] = 0u; hw->can_statr[0] = 0u; hw->can_rfifo0[0] = 0u; hw->can_intenr[0] = 0u; }
+        } else if (reg == 0x14u)
             hw->rcc_ahbpcenr = wv;
         else if (reg == 0x18u)
             hw->rcc_apb2pcenr = wv;
@@ -605,6 +681,8 @@ static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, 
         else if (reg == 0x20u)
             hw->rcc_bdctlr = wv;
         else if (reg == 0x24u) {
+            if (wv & 1u) hw->rcc_rstsckr |= 3u;
+            else hw->rcc_rstsckr &= ~3u;
             if (wv & (1u << 24)) hw->rcc_rstsckr &= ~0xFE000000u;
         } else if (reg == 0x2Cu)
             hw->rcc_cfgr2 = wv;
@@ -675,6 +753,8 @@ static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, 
                          : (reg == 0x04u)  ? hw->can_statr[c]
                          : (reg == 0x08u)  ? (hw->can_tstatr[c] | (7u << 26))
                          : (reg == 0x0Cu)  ? hw->can_rfifo0[c]
+                         : (reg == 0x14u)  ? hw->can_intenr[c]
+                         : (reg == 0x1Cu)  ? hw->can_btimr[c]
                          : (reg == 0x1B0u) ? hw->can_rxmir[c]
                          : (reg == 0x1B4u) ? hw->can_rxmdtr[c]
                          : (reg == 0x1B8u) ? hw->can_rxmdlr[c]
@@ -687,9 +767,14 @@ static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, 
         if (reg == 0x00u) {
             hw->can_ctlr[c] = wv;
             hw->can_statr[c] = (wv & 1u) ? 1u : 0u;
-        } else if (reg == 0x0Cu && (wv & (1u << 5)))
+        } else if (reg == 0x0Cu && (wv & (1u << 5))) {
             hw->can_rfifo0[c] &= ~3u;
-        else if (reg == 0x180u) {
+            if (c == 0u) ch307_irq(hw, 36u, 0);
+        } else if (reg == 0x14u) {
+            hw->can_intenr[c] = wv;
+        } else if (reg == 0x1Cu) {
+            hw->can_btimr[c] = wv;
+        } else if (reg == 0x180u) {
             hw->can_txmir[c] = wv;
             if (wv & 1u) { /* TXRQ -> loopback copy to RX FIFO 0 */
                 hw->can_rxmir[c] = wv & ~1u;
@@ -698,6 +783,7 @@ static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, 
                 hw->can_rxmdhr[c] = hw->can_txmdhr[c];
                 hw->can_rfifo0[c] = 1u;
                 hw->can_tstatr[c] |= 3u;
+                if (c == 0u && (hw->can_intenr[0] & (1u << 1))) ch307_irq(hw, 36u, 1);
             }
         } else if (reg == 0x184u)
             hw->can_txmdtr[c] = wv;
@@ -717,6 +803,8 @@ static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, 
                          : (reg == 0x08u) ? (hw->spi_statr[s] | 2u) /* TXE=1 when idle */
                          : (reg == 0x0Cu) ? hw->spi_dr[s]
                          : (reg == 0x10u) ? hw->spi_crcpr[s]
+                         : (reg == 0x14u) ? hw->spi_rcrcr[s]
+                         : (reg == 0x18u) ? hw->spi_tcrcr[s]
                          : (reg == 0x1Cu) ? hw->spi_i2scfgr[s]
                                           : 0u;
             if (reg == 0x0Cu) hw->spi_statr[s] &= ~1u;
@@ -724,14 +812,32 @@ static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, 
             return EMU_OK;
         }
         uint32_t wv = (uint32_t)*value;
-        if (reg == 0x00u)
+        if (reg == 0x00u) {
+            if (!(wv & (1u << 13)) || !(wv & (1u << 6))) {
+                hw->spi_tcrcr[s] = 0u;
+                hw->spi_rcrcr[s] = 0u;
+            }
             hw->spi_ctlr1[s] = wv;
-        else if (reg == 0x04u)
+        } else if (reg == 0x04u)
             hw->spi_ctlr2[s] = wv;
         else if (reg == 0x0Cu) {
-            uint32_t mask = (hw->spi_ctlr1[s] & (1u << 11)) ? 0xFFFFu : 0xFFu;
+            unsigned bits = (hw->spi_ctlr1[s] & (1u << 11)) ? 16u : 8u;
+            uint32_t mask = (bits == 16u) ? 0xFFFFu : 0xFFu;
             hw->spi_dr[s] = wv & mask;
             hw->spi_statr[s] |= 3u; /* TXE | RXNE */
+            if (hw->spi_ctlr1[s] & (1u << 13)) {
+                uint32_t poly = hw->spi_crcpr[s] ? hw->spi_crcpr[s] : 0x0007u;
+                uint32_t crc = hw->spi_tcrcr[s] & mask;
+                uint32_t data = wv & mask;
+                for (unsigned b = 0u; b < bits; ++b) {
+                    uint32_t msb = ((crc ^ data) >> (bits - 1u)) & 1u;
+                    crc = (crc << 1) & mask;
+                    data = (data << 1) & mask;
+                    if (msb) crc ^= (poly & mask);
+                }
+                hw->spi_tcrcr[s] = crc;
+                hw->spi_rcrcr[s] = crc;
+            }
         } else if (reg == 0x10u)
             hw->spi_crcpr[s] = wv & 0xFFFFu;
         else if (reg == 0x1Cu)
@@ -809,7 +915,9 @@ static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, 
     /* RTC (0x40002800), WWDG (0x40002C00), IWDG (0x40003000), BKP (0x40006C00), PWR (0x40007000) */
     if (base == 0x40002800u) {
         if (op == EMU_READ) {
-            uint32_t v = (reg == 0x04u)   ? (hw->rtc_ctlrl | (1u << 5))
+            uint32_t v = (reg == 0x04u)   ? (hw->rtc_ctlrl | (1u << 3) | (1u << 5))
+                         : (reg == 0x08u) ? (hw->rtc_prl >> 16)
+                         : (reg == 0x0Cu) ? (hw->rtc_prl & 0xFFFFu)
                          : (reg == 0x18u) ? (hw->rtc_cnt >> 16)
                          : (reg == 0x1Cu) ? (hw->rtc_cnt & 0xFFFFu)
                                           : 0u;
@@ -819,6 +927,10 @@ static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, 
         uint32_t wv = (uint32_t)*value;
         if (reg == 0x04u)
             hw->rtc_ctlrl = wv;
+        else if (reg == 0x08u)
+            hw->rtc_prl = (hw->rtc_prl & 0xFFFFu) | ((wv & 0xFu) << 16);
+        else if (reg == 0x0Cu)
+            hw->rtc_prl = (hw->rtc_prl & 0xF0000u) | (wv & 0xFFFFu);
         else if (reg == 0x18u)
             hw->rtc_cnt = (hw->rtc_cnt & 0xFFFFu) | ((wv & 0xFFFFu) << 16);
         else if (reg == 0x1Cu)
@@ -842,6 +954,7 @@ static emu_result_t ch307_access_periph(ch32v307_device_t *hw, emu_access_t op, 
             hw->wwdg_ctlr = (hw->wwdg_ctlr & 0x80u) | (wv & 0xFFu);
             if ((was_active && cur_t > win) || !(wv & 0x40u)) {
                 ch32v307_device_reset(hw, 1u << 30); /* WWDGRSTF */
+                if (hw->cpu) { hw->cpu->pc = 0u; hw->cpu->mstatus = 0u; }
             }
         } else if (reg == 0x04u) {
             hw->wwdg_cfgr = wv & 0x3FFu;
@@ -1341,6 +1454,7 @@ static void ch307_advance_bus(void *ctx, const emu_bus_t *bus, uint64_t elapsed_
     for (unsigned i = 0u; i < 10u; ++i) {
         ch32v307_tim_t *t = &hw->tim[i];
         if (!(t->ctlr1 & 1u)) continue;
+        if ((t->smcfgr & 7u) == 7u) continue; /* External clock mode 1: clocked by master trigger */
         uint32_t div = (t->psc & 0xFFFFu) + 1u;
         uint64_t tot = (uint64_t)t->psc_acc + elapsed_ticks;
         uint64_t steps = tot / div;
@@ -1348,11 +1462,40 @@ static void ch307_advance_bus(void *ctx, const emu_bus_t *bus, uint64_t elapsed_
         if (!steps) continue;
         uint32_t arr = t->atrlr & 0xFFFFu;
         if (t->cnt + steps > arr) {
+            uint32_t updates = arr ? (uint32_t)((t->cnt + steps) / (arr + 1u)) : 1u;
             t->intfr |= 1u;
             if (t->dmaintenr & 1u) ch307_irq(hw, tim_irqs[i], 1);
-            t->cnt = arr ? (uint32_t)((t->cnt + steps) % (arr + 1u)) : 0u;
+            if (t->ctlr1 & (1u << 3)) { /* One-Pulse Mode (OPM) */
+                t->ctlr1 &= ~1u;
+                t->cnt = 0u;
+            } else {
+                t->cnt = arr ? (uint32_t)((t->cnt + steps) % (arr + 1u)) : 0u;
+            }
+            /* TIM2 master update -> TIM3 slave ITR1 (TS=1, SMS=7) & TIM2_UP -> DMA1_CH2 */
+            if (i == 1u) {
+                if ((t->dmaintenr & (1u << 8)) && (hw->dma1[1].cfgr & 1u)) {
+                    for (uint32_t u = 0u; u < updates && hw->dma1[1].cntr > 0u; ++u) {
+                        ch307_dma_step_one(hw, &hw->dma1[1], &hw->dma1_intfr, 1u, CH32V307_IRQ_DMA1_CH1);
+                    }
+                }
+                if (((t->ctlr2 >> 4) & 7u) == 2u && (hw->tim[2].ctlr1 & 1u) && ((hw->tim[2].smcfgr & 0x77u) == 0x17u)) {
+                    hw->tim[2].cnt = (hw->tim[2].cnt + updates) & 0xFFFFu;
+                }
+            }
         } else {
             t->cnt += (uint32_t)steps;
+        }
+    }
+
+    /* Advance RTC when RTCEN=1 (40 kHz LSI -> 200 ticks/LSI at 8 MHz HSI) */
+    if (hw->rcc_bdctlr & (1u << 15)) {
+        uint64_t div = 200u * ((uint64_t)(hw->rtc_prl & 0xFFFFFu) + 1u);
+        uint64_t tot = (uint64_t)hw->rtc_acc + elapsed_ticks;
+        uint64_t steps = tot / div;
+        hw->rtc_acc = (uint32_t)(tot % div);
+        if (steps > 0u) {
+            hw->rtc_cnt += (uint32_t)steps;
+            hw->rtc_ctlrl |= 1u; /* SECF */
         }
     }
 
@@ -1371,6 +1514,7 @@ static void ch307_advance_bus(void *ctx, const emu_bus_t *bus, uint64_t elapsed_
             }
             if (cnt <= 0x40u) {
                 ch32v307_device_reset(hw, 1u << 30); /* WWDGRSTF */
+                if (hw->cpu) { hw->cpu->pc = 0u; hw->cpu->mstatus = 0u; }
                 return;
             }
             hw->wwdg_ctlr = (hw->wwdg_ctlr & 0x80u) | ((cnt - 1u) & 0x7Fu);
@@ -1386,6 +1530,7 @@ static void ch307_advance_bus(void *ctx, const emu_bus_t *bus, uint64_t elapsed_
         if (steps > 0u) {
             if (steps > hw->iwdg_cnt) {
                 ch32v307_device_reset(hw, 1u << 29); /* IWDGRSTF */
+                if (hw->cpu) { hw->cpu->pc = 0u; hw->cpu->mstatus = 0u; }
                 return;
             }
             hw->iwdg_cnt -= (uint32_t)steps;

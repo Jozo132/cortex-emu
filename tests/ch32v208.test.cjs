@@ -260,3 +260,65 @@ test('CH32V208WBU6 BLE 5.3 baseband: advertising TX, CRC-24, and virtual-air RX 
         m.destroy();
     }
 });
+
+test('CH32V208WBU6 silicon-aligned peripherals: GPIO LCKR, TIM4 OPM, ADC1 Vrefint/ALIGN, SPI1 CRC, CAN1 RX0 IRQ, RTC, IWDG reboot', async () => {
+    const { exports, EmuMachine } = await loadMachine();
+    const m = EmuMachine.createCh32v208(exports, 0);
+    try {
+        // 1. GPIO_LCKR enforcement on GPIOB pin 0
+        m.write(0, 0x40010c00, 4, 0x44444443n); // CFGLR PB0=Out_PP
+        m.write(0, 0x40010c18, 4, 0x10001n);    // LCKR lock PB0
+        m.write(0, 0x40010c00, 4, 0x44444444n); // Attempt overwrite
+        assert.equal(Number(m.read(0, 0x40010c00, 4)) & 0xf, 3, 'GPIO_LCKR must block CFGLR modification on locked pin');
+
+        // 2. ADC1 internal Vrefint (CH17) right-aligned and left-aligned (ALIGN bit 11)
+        m.write(0, 0x40012434, 4, 17n); // RSQR3 = CH17
+        m.write(0, 0x40012408, 4, BigInt((1 << 23) | (1 << 22) | 1)); // Right-aligned SWSTART
+        const vrefRight = Number(m.read(0, 0x4001244c, 4)) & 0xffff;
+        assert.ok(vrefRight >= 1450 && vrefRight <= 1520, `ADC1 Vrefint right-aligned expected ~1489, got ${vrefRight}`);
+        m.write(0, 0x40012408, 4, BigInt((1 << 23) | (1 << 22) | (1 << 11) | 1)); // Left-aligned SWSTART
+        const vrefLeft = Number(m.read(0, 0x4001244c, 4)) & 0xffff;
+        assert.equal(vrefLeft, vrefRight << 4, 'ADC1 ALIGN=1 must left-shift 12-bit result by 4');
+
+        // 3. SPI1 hardware CRC-8 (poly=0x07, byte=0xA3 -> 0x60 matching CH32V208 silicon)
+        m.write(0, 0x40013010, 4, 7n); // CRCR = 0x07
+        m.write(0, 0x40013000, 4, BigInt((1 << 13) | (1 << 9) | (1 << 8) | (1 << 6) | (1 << 2))); // CRCEN|SSM|SSI|SPE|MSTR
+        m.write(0, 0x4001300c, 4, 0xa3n);
+        assert.equal(Number(m.read(0, 0x40013018, 4)) & 0xff, 0x60, 'SPI1 hardware TCRCR must match CH32V208 silicon');
+
+        // 4. TIM4 One-Pulse Mode (OPM) clears CEN after one update
+        m.write(0, 0x40000828, 4, 0n);   // PSC = 0
+        m.write(0, 0x4000082c, 4, 19n);  // ATRLR = 19
+        m.write(0, 0x40000800, 4, 9n);   // OPM | CEN
+        // 5. RTC LSI tick with PRLL = 0 (200 ticks/increment)
+        m.write(0, 0x40021020, 4, BigInt((2 << 8) | (1 << 15))); // BDCTLR = LSI | RTCEN
+        m.write(0, 0x4000280c, 4, 0n);   // PRLL = 0
+        const rtc0 = Number(m.read(0, 0x4000281c, 4)) & 0xffff;
+
+        // 6. IWDG hardware reboot sets IWDGRSTF (bit 29) and resets PC to 0x00000000
+        const prog = [
+            0x00000013, // 0x00: nop
+            JAL(0, 0),  // 0x04: spin at 0x04 until IWDG resets PC back to 0x00
+        ];
+        m.loadCh32v208Flash(0, encodeWords(prog));
+        m.resetCpu(0, 0x00000000);
+        // Re-arm TIM4 OPM, RTC, and short IWDG after resetCpu
+        m.write(0, 0x4000082c, 4, 19n);
+        m.write(0, 0x40000800, 4, 9n);
+        m.write(0, 0x40021020, 4, BigInt((2 << 8) | (1 << 15)));
+        m.write(0, 0x4000280c, 4, 0n);
+        for (let i = 0; i < 600; i++) m.step();
+        assert.equal(Number(m.read(0, 0x40000800, 4)) & 1, 0, 'TIM4 OPM must clear CEN after update');
+        assert.ok((Number(m.read(0, 0x4000281c, 4)) & 0xffff) > rtc0, 'RTC_CNTL must advance under LSI');
+
+        // Trigger IWDG reset (PSCR=0 -> 800 ticks/count, RLDR=1 -> ~1600 ticks)
+        m.write(0, 0x40003000, 4, 0x5555n);
+        m.write(0, 0x40003004, 4, 0n);
+        m.write(0, 0x40003008, 4, 1n);
+        m.write(0, 0x40003000, 4, 0xccccn);
+        for (let i = 0; i < 3000; i++) m.step();
+        assert.ok((Number(m.read(0, 0x40021024, 4)) >>> 0) & (1 << 29), 'IWDG timeout must set RCC_RSTSCKR.IWDGRSTF (bit 29)');
+    } finally {
+        m.destroy();
+    }
+});

@@ -120,6 +120,10 @@ static inline int rv_is_qingke(const emu_riscv_cpu_t *cpu) {
 
 static inline int rv_is_qingke_v2a(const emu_riscv_cpu_t *cpu) { return cpu->config.model == EMU_RISCV_MODEL_QINGKE_V2A; }
 
+static inline int rv_is_qingke_v4c(const emu_riscv_cpu_t *cpu) {
+    return cpu->config.model == EMU_RISCV_MODEL_QINGKE_V4 && !rv_has(cpu, EMU_RISCV_FEATURE_F);
+}
+
 static inline int rv_is_esp32c3(const emu_riscv_cpu_t *cpu) {
     return cpu->config.model == EMU_RISCV_MODEL_ESP32C3 || rv_has(cpu, EMU_RISCV_FEATURE_ESP_INTC);
 }
@@ -167,6 +171,11 @@ static inline uint32_t qk_fetch_extra(const emu_riscv_cpu_t *cpu, uint32_t pc) {
 }
 
 static inline uint32_t qk_data_extra(const emu_riscv_cpu_t *cpu, uint32_t addr) {
+    if (rv_is_qingke_v4c(cpu)) {
+        if (addr >= 0x40000000u && addr < 0xE0000000u) return 1u;
+        if (addr < 0x20000000u) return 2u; /* Flash data load penalty measured on CH32V208 silicon */
+        return 1u;                         /* SRAM load latency measured on CH32V208 silicon */
+    }
     if (!rv_is_qingke_v2a(cpu)) return 0u;
     if (addr >= 0x40000000u && addr < 0xE0000000u) return 1u; /* APB peripheral bridge latency */
     if (addr < 0x20000000u) return cpu->qk_flash_ws;          /* Flash data read wait state */
@@ -1063,6 +1072,7 @@ static unsigned zcmp_decode_rlist(uint32_t rlist, uint32_t spimm, uint8_t regs[1
 static uint32_t rv_div_cycles(const emu_riscv_cpu_t *cpu, uint32_t dividend, uint32_t divisor, int is_signed) {
     (void)dividend;
     (void)is_signed;
+    if (rv_is_qingke_v4c(cpu)) return divisor == 0u ? 2u : 10u;
     if (!rv_is_hazard3(cpu)) return 1u;
     if (divisor == 0u) return 2u;
     /* Hazard3 radix-4 (2 bits/cycle) iterative divider: silicon-calibrated constant 19 cycles on RP2350A */
@@ -2219,6 +2229,7 @@ static void rv_exec_16(emu_riscv_cpu_t *cpu, uint32_t pc, uint32_t hw, emu_execu
                     next_pc = (uint32_t)meta.target;
                     if (hazard3) cyc += 1u;
                     if (qkv2) cyc += 1u + qk_fetch_extra(cpu, next_pc);
+                    else if (rv_is_qingke_v4c(cpu)) cyc += 1u;
                 }
                 break;
             }
@@ -2558,6 +2569,8 @@ static void rv_exec_32(emu_riscv_cpu_t *cpu, uint32_t pc, uint32_t insn, emu_exe
                         cyc += 2u + ((target & 2u) ? 1u + wait : 0u);
                     else
                         cyc += 1u + wait;
+                } else if (rv_is_qingke_v4c(cpu)) {
+                    cyc += 1u;
                 }
             }
             break;
