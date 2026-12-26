@@ -774,7 +774,7 @@
         "unimplemented": 1,
         "ready": 13
       },
-      "siliconQualification": "native-rvswd-debug-flash-eth-phy-verified",
+      "siliconQualification": "native-rvswd-debug-flash-eth-uart-usbd-ble-verified",
       "architecture": "riscv32",
       "core": "QingKe V4C",
       "coreDetails": "QingKe V4C (RV32IMAC + Xwchc)",
