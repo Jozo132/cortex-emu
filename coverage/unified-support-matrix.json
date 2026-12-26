@@ -767,10 +767,10 @@
         }
       },
       "peripheralInventory": {
-        "total": 16,
+        "total": 17,
         "verified": 0,
         "implemented": 13,
-        "partial": 2,
+        "partial": 3,
         "unimplemented": 1,
         "ready": 13
       },
