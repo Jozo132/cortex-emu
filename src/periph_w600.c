@@ -75,6 +75,7 @@ struct w600_state {
     /* Baseband Processor BBP (0x40000A00..0x40000BFF) */
     uint32_t bbp_regs[64];
     uint32_t bbp_ctrl[4];
+    uint32_t iq_words[1024], iq_seed, iq_ticks;
 
     /* 802.11 b/g/n MAC & Security Engine (0x40001400..0x40001EFF) */
     uint32_t mac_regs[64];
@@ -478,6 +479,40 @@ static void w600_run_qspi(cortex_emu_t *emu, struct w600_state *s, uint32_t star
     s->qspi_start = start_val & ~0x10000000u;
 }
 
+/* BBP receive capture, factory RX sequence only. Synthetic offset-binary
+ * samples exercise the two 10-bit lanes without pretending to model RF.
+ * The live aperture follows the write head, then holds the last word.
+ * Freezing exposes the addressed words. Time is in 160 MHz source ticks. */
+static int w600_iq_live(const struct w600_state *s) {
+    return s->bbp_ctrl[2] == 0x11ffe000u;
+}
+
+static void w600_iq_advance(struct w600_state *s, uint64_t ticks) {
+    uint32_t div = (s->clk_div_ctl >> 4) & 15u;
+    uint32_t limit = 4096u * (div ? div : 1u);
+    uint64_t next = s->iq_ticks + ticks;
+    s->iq_ticks = next < limit ? (uint32_t)next : limit;
+}
+
+static uint32_t w600_iq_read(const struct w600_state *s, uint32_t addr) {
+    if (w600_iq_live(s)) {
+        uint32_t div = (s->clk_div_ctl >> 4) & 15u;
+        uint32_t i = s->iq_ticks / (4u * (div ? div : 1u));
+        return s->iq_words[i < 1024u ? i : 1023u];
+    }
+    return s->bbp_ctrl[2] == 0x15ffe000u ? s->iq_words[(addr - 0x4001c000u) >> 2] : 0u;
+}
+
+static void w600_iq_control(struct w600_state *s, uint32_t val) {
+    if (val == 0x11ffe000u && !w600_iq_live(s)) {
+        s->iq_ticks = 0;
+        for (unsigned i = 0; i < 1024; ++i) {
+            s->iq_seed = s->iq_seed * 1664525u + 1013904223u;
+            s->iq_words[i] = s->iq_seed >> 12;
+        }
+    }
+}
+
 static void w600_run_dma(cortex_emu_t *emu, struct w600_state *s, int ch) {
     w600_dma_ch_t *d = &s->dma[ch];
     uint32_t len = (d->ctrl >> 8) & 0xffffu;
@@ -486,10 +521,16 @@ static void w600_run_dma(cortex_emu_t *emu, struct w600_state *s, int ch) {
     uint32_t src_inc = (d->ctrl >> 1) & 1u;
     uint32_t dst_inc = (d->ctrl >> 3) & 1u;
     uint32_t src = d->src, dst = d->dst;
+    /* DMA is synchronous in this profile. Advance the capture head locally
+     * during the measured DMA0 word burst, without advancing other devices. */
+    int live = ch == 0 && step == 4 && (d->ctrl & 0x80u) && w600_iq_live(s) &&
+                src >= 0x4001c000u && src < 0x4001d000u;
+    if (live) w600_iq_advance(s, 44u);
     for (uint32_t off = 0; off < len; off += step) {
         if (step == 4u) cortex_emu_write32(emu, dst, cortex_emu_read32(emu, src));
         else if (step == 2u) cortex_emu_write16(emu, dst, cortex_emu_read16(emu, src));
         else cortex_emu_write8(emu, dst, cortex_emu_read8(emu, src));
+        if (live) w600_iq_advance(s, 15u);
         if (src_inc) src += step;
         if (dst_inc) dst += step;
     }
@@ -619,6 +660,7 @@ uint32_t emu_w600_read(cortex_emu_t *emu, uint32_t addr) {
         }
         return 0u;
     }
+    if (addr >= 0x4001c000u && addr < 0x4001d000u) return w600_iq_read(s, addr);
     /* Baseband Processor BBP (0x40000A00..0x40000BFF) */
     if (addr >= 0x40000A00u && addr < 0x40000B00u) {
         return s->bbp_regs[(addr - 0x40000A00u) >> 2];
@@ -888,6 +930,7 @@ void emu_w600_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
         return;
     }
     if (addr >= 0x40000B00u && addr < 0x40000B10u) {
+        if (addr == 0x40000b08u) w600_iq_control(s, val);
         s->bbp_ctrl[(addr - 0x40000B00u) >> 2] = val;
         return;
     }
@@ -1165,6 +1208,7 @@ void emu_w600_tick(cortex_emu_t *emu, uint32_t cycles) {
     if (!s || !cycles) return;
     /* APB clock is fixed at 40 MHz; CPU clock is 160 MHz / cpu_div (40 MHz when div=4, 80 MHz when div=2) */
     uint32_t cpu_div = w600_cpu_div(emu);
+    if (w600_iq_live(s)) w600_iq_advance(s, (uint64_t)cycles * cpu_div);
     uint32_t cpu_mhz = 160u / cpu_div;
     uint32_t apb_ratio = (cpu_mhz >= 40u) ? (cpu_mhz / 40u) : 1u; /* 1 at 40 MHz, 2 at 80 MHz */
 

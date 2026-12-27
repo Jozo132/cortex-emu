@@ -274,3 +274,62 @@ test('W600 RSA Montgomery commands, shared QSPI data and IRQ 38', async () => {
         ex.cortex_emu_destroy(h);
     }
 });
+
+test('W600 BBP live head, frozen I/Q aperture and DMA0 source addressing', async () => {
+    const ex = await loadWasm();
+    const h = ex.cortex_emu_create();
+    const read = addr => ex.cortex_emu_read32(h, addr) >>> 0;
+    const write = (addr, value) => ex.cortex_emu_write32(h, addr, value);
+    const ctrl = 0x40000b08, window = 0x4001c000, dest = 0x20010000;
+    function dma(source, increment) {
+        write(0x40000410, source);
+        write(0x40000414, dest);
+        write(0x4000042c, increment ? 0x1000ca : 0x1000c8);
+        write(0x40000424, 1);
+        assert.equal(read(0x40000424) & 1, 0);
+        assert.equal(read(0x40000404) & 3, 3);
+        write(0x40000404, 3);
+        return Array.from({length: 1024}, (_, i) => read(dest + 4*i));
+    }
+    try {
+        assert.equal(ex.cortex_emu_configure_memory(h, 2, 0x08000000, 1048576, 0x20000000, 288*1024, 80000000), 0);
+        assert.equal(ex.cortex_emu_set_device(h, 15), 0);
+        write(0x40000710, 0x80020212);
+        write(0x20008000, 0x12345678);
+        write(ctrl, 0x01ffe000);
+        let previous;
+        for (const inc of [false, true]) {
+            write(ctrl, 0x11ffe000);
+            const early = dma(window, inc);
+            const tail = early[1023];
+            assert.equal(early.findLastIndex(x => x !== tail) + 1, 270);
+            assert.equal(new Set(dma(window, true)).size, 1);
+            assert.equal(read(window), tail);
+            write(ctrl, 0x15ffe000);
+            const frozen = dma(window, true);
+            assert.equal(frozen[1023], tail);
+            assert.ok(frozen.every(v => v < 0x100000));
+            assert.ok(new Set(frozen).size > 1000);
+            assert.notDeepEqual(frozen, previous);
+            assert.deepEqual(dma(window, true), frozen);
+            assert.ok(dma(window, false).every(v => v === frozen[0]));
+            assert.ok(dma(window + 4092, false).every(v => v === tail));
+            assert.equal(dma(0x20008000, true)[0], 0x12345678);
+            previous = frozen;
+        }
+        // Advance the same head by executing code, independently of DMA.
+        ex.cortex_emu_write16(h, 0x20004000, 0xe7fe);
+        ex.cortex_emu_set_reg(h, 15, 0x20004000);
+        ex.cortex_emu_set_reg(h, 16, 0x01000000);
+        write(ctrl, 0x11ffe000);
+        const first = read(window);
+        for (let i=0; i<16; i++) ex.cortex_emu_step(h);
+        assert.notEqual(read(window), first);
+        for (let i=0; i<2048; i++) ex.cortex_emu_step(h);
+        const held = read(window);
+        write(ctrl, 0x15ffe000);
+        assert.equal(read(window + 4092), held);
+    } finally {
+        ex.cortex_emu_destroy(h);
+    }
+});

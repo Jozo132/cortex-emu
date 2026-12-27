@@ -61,3 +61,39 @@ and **80 MHz** (`CPU_DIV = 2`, APB fixed at 40 MHz).
 | 2.4 GHz RF SPI read (`0x40011400`) | 40 MHz | 519 | 540 | +4.05% |
 | 802.11 MAC 64-bit TSF 100 µs (`0x40001498`) | 40 MHz | 3,986 | 3,990 | +0.10% |
 | 802.11 TX DMA descriptor completion (`0x40001ED8`, 1M/54M) | 40 MHz | 51 / 30 | 25 / 24 | status `0x0000f000` exact |
+
+## BBP factory receive aperture
+
+A W600-PICO running a RAM-only Cortex-M3 diagnostic via the CH340 used
+CPU divisor 2 (nominal 80 MHz), WLAN divisor 1, SysTick reload 159999
+and DMA0 from 0x4001c000 to a dedicated 4 KiB aligned-word buffer.
+No SWD transport, packet transmit or flash writes were used.
+
+Write 0x01ffe000 then 0x11ffe000 to 0x40000b08. After settling, all
+addresses returned a single held word. Setting bit 26 (0x15ffe000)
+exposed 1024 stable 20-bit words. The held word matched offset 4092
+on all 12 stop/rearm checks. Clearing bit 26 alone started a fresh
+capture. In three passes, fixed-address reads at the first and last
+word did not pop a FIFO. DMA from 0x20008000 remained unchanged across
+all seven phases with this selector. No SRAM remap is modeled.
+
+Immediate 4096-byte DMA0 copies, fixed source (0x1000c8) and incrementing
+source (0x1000ca), showed a changing prefix before settling. Both modes
+gave the following single-run measurements. Count is the last index
+that differed from its predecessor. Ticks include arm, delay and polling.
+
+| Extra delay iterations | SysTick ticks | Count |
+|---:|---:|---:|
+| 0 | 7734 | 270 |
+| 45 | 8410 | 180 |
+| 90 | 9084 | 90 |
+| 135 | 9760 | 0 |
+
+The model uses a nominal sample every 4 × WLAN divisor source ticks.
+A DMA burst advances the head locally by 15 source ticks per word with
+a fitted 44-tick start offset. These reproduce the observed transition,
+not independently measured bus timing. DMA completion remains synchronous.
+Synthetic samples exercise the two 10-bit lanes. Partial early freezes,
+other routes, analog behavior, alias rejection and ADC timing jitter
+remain unqualified. The W600 WASM regression checks both DMA addressing
+modes, held and frozen reads, rearm, clock progression and SRAM isolation.
