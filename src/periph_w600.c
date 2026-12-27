@@ -489,6 +489,7 @@ static void w600_run_qspi(cortex_emu_t *emu, struct w600_state *s, uint32_t star
 static int w600_iq_state(uint32_t value, uint32_t expected) {
     /* The default pattern and individual clears of bits 13..24 all
      * reached the same terminal word. Other selectors are unqualified. */
+    if (value == (expected | 0x80000000u)) return 1;
     uint32_t changed = value ^ expected;
     return !(changed & ~0x01ffe000u) && !(changed & (changed - 1u));
 }
@@ -589,11 +590,24 @@ static void w600_run_dma(cortex_emu_t *emu, struct w600_state *s, unsigned ch) {
     }
     int live = ch == 0 && (d->ctrl & 0xe0u) == 0xc0u && w600_iq_live(s) &&
                d->src >= 0x4001c000u && d->src < 0x4001d000u;
-    if (live) w600_iq_advance(s, 44u);
+    /* Fixed-source DMA0, four words per burst. The APB divider follows
+     * WLAN in the measured configurations. Each group samples four
+     * positions two apart, then skips ahead during bus turnaround. */
+    static const uint8_t first[] = {0, 9, 5, 4, 3, 3, 3, 3};
+    static const uint8_t stride[] = {0, 15, 12, 11, 10, 10, 10, 9};
+    unsigned div = (s->clk_div_ctl >> 4) & 15u;
+    int grouped = live && d->ctrl == 0x1000c8u && d->src == 0x4001c000u &&
+                  div >= 1 && div <= 7 && ((s->clk_div_ctl >> 8) & 15u) == div * 2;
+    if (live) w600_iq_advance(s, grouped ? 4u * div * first[div] : 44u);
     uint32_t limit = (d->ctrl >> 8) & 0xffffu;
     while ((d->chnl_ctrl & 1u) && limit--) {
         w600_dma_beat(emu, s, ch);
-        if (live) w600_iq_advance(s, 15u);
+        if (grouped) {
+            unsigned step = d->status % 16u ? 2u : stride[div] - 6u;
+            w600_iq_advance(s, 4u * div * step);
+        } else if (live) {
+            w600_iq_advance(s, 15u);
+        }
     }
 }
 

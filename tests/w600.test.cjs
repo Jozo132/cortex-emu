@@ -302,7 +302,7 @@ test('W600 BBP live head, frozen I/Q aperture and DMA0 source addressing', async
             write(ctrl, 0x11ffe000);
             const early = dma(window, inc);
             const tail = early[1023];
-            assert.equal(early.findLastIndex(x => x !== tail) + 1, 270);
+            assert.equal(early.findLastIndex(x => x !== tail) + 1, inc ? 270 : 272);
             assert.equal(new Set(dma(window, true)).size, 1);
             assert.equal(read(window), tail);
             write(ctrl, 0x15ffe000);
@@ -336,9 +336,27 @@ test('W600 BBP live head, frozen I/Q aperture and DMA0 source addressing', async
         for (let bit=13;bit<=24;bit++) {
             write(ctrl,0x11ffe000 ^ (1<<bit));
             const live=dma(window,false);
-            assert.equal(live.findLastIndex(x=>x!==live[1023])+1,270);
+            assert.equal(live.findLastIndex(x=>x!==live[1023])+1,272);
             write(ctrl,0x15ffe000 ^ (1<<bit));
             assert.equal(read(window+4092),live[1023]);
+        }
+        // A fixed-source read samples the moving head in groups of four.
+        for (const [div, first, stride, plateau] of [
+            [1,9,15,272], [2,5,12,340], [3,4,11,372], [4,3,10,408],
+            [5,3,10,408], [6,3,10,408], [7,3,9,454]
+        ]) {
+            write(0x40000710, 0x80020002 | (div<<4) | (div<<9));
+            for (const special of [0, 0x80000000]) {
+                write(0x400014e0, special);
+                write(ctrl, 0x11ffe000 | special);
+                const live = dma(window, false);
+                write(ctrl, 0x15ffe000 | special);
+                assert.equal(live.findLastIndex(x => x !== live[1023]) + 1, plateau);
+                for (let i=0; i<1024; i++) {
+                    const pos = Math.min(1023, first + stride*Math.floor(i/4) + 2*(i%4));
+                    assert.equal(live[i], read(window+4*pos));
+                }
+            }
         }
     } finally {
         ex.cortex_emu_destroy(h);

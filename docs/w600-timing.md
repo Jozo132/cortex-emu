@@ -90,11 +90,10 @@ that differed from its predecessor. Ticks include arm, delay and polling.
 | 135 | 9760 | 0 |
 
 The model uses a nominal sample every 4 × WLAN divisor source ticks.
-A DMA burst advances the head locally by 15 source ticks per word with
+For the incrementing source a DMA burst advances the head locally by 15 source ticks per word with
 a fitted 44-tick start offset. These reproduce the observed transition,
 not independently measured bus timing. DMA completion remains synchronous.
-Synthetic samples exercise the two 10-bit lanes. Partial early freezes,
-other routes, analog behavior, alias rejection and ADC timing jitter
+Synthetic samples exercise the two 10-bit lanes. Other routes, analog behavior, alias rejection and ADC timing jitter
 remain unqualified. The W600 WASM regression checks both DMA addressing
 modes, held and frozen reads, rearm, clock progression and SRAM isolation.
 
@@ -138,3 +137,32 @@ the 16-bit byte count rolled over for eight tested span/length combinations.
 A long paired reload test lost the serial response. The emulator stops
 source-wrapped reload at rollover instead of guessing the subsequent bus
 address. IRQ timing and post-rollover behavior remain unqualified.
+
+## Fixed-source DMA0 with the shared WLAN and APB divider
+
+A CH340 RAM diagnostic at 2437 MHz, CPU divisor 2, started one 4096-byte
+DMA0 transfer (control 0x1000c8) immediately after arming the BBP.
+Each trial began with a fresh boot. The diagnostic restored the clock
+before sending the live DMA words and the same frozen acquisition.
+The first position and group stride refer to zero-based ADC indices.
+The plateau is the first DMA index holding the final word.
+
+| WLAN divisor | APB divisor | First | Group stride | Plateau | CPU ticks |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 2 | 9 | 15 | 272 | 7729 |
+| 2 | 4 | 5 | 12 | 340 | 12341 |
+| 3 | 6 | 4 | 11 | 372 | 16953 |
+| 4 | 8 | 3 | 10 | 408 | 20545 |
+| 5 | 10 | 3 | 10 | 408 | 25663 |
+| 6 | 12 | 3 | 10 | 408 | 30789 |
+| 7 | 14 | 3 | 9 | 454 | 32345 |
+
+Each group reads four positions at offsets 0, 2, 4 and 6. The model
+clamps at index 1023. This fit applies to the fixed-source transfer
+above. CPU ticks include polling and are reference observations only.
+The SDK special mode sets bit 31 at 0x400014e0 and 0x40000b08. It
+preserved the observed pattern at divisors 1, 2, 4 and 7. At divisors
+above one the live BBP control read back zero before clock restoration.
+The model retains the programmed control word. The shared clock slows
+both acquisition and DMA. The observed selection skips ADC positions
+and ends in a plateau, leaving filtered decimation unverified.
