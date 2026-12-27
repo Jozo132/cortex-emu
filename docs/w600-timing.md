@@ -97,3 +97,44 @@ Synthetic samples exercise the two 10-bit lanes. Partial early freezes,
 other routes, analog behavior, alias rejection and ADC timing jitter
 remain unqualified. The W600 WASM regression checks both DMA addressing
 modes, held and frozen reads, rearm, clock progression and SRAM isolation.
+
+## Paired DMA and partial capture
+
+Subsequent CH340-only measurements refine the single DMA observations
+above. Early freeze preserves the unwritten suffix of the previous
+buffer. In three passes a 40, 568, 1092, 1618 or 2142 CPU-tick arm-to-stop
+sequence last changed index 10, 273, 535, 798 or 1023, respectively.
+These times include instruction overhead. Clearing each of bits 13–24
+individually in the factory RX pattern gave the same live transfer plateau
+and terminal word as that sweep's baseline. This does not assign meanings
+to those bits or qualify other combinations.
+
+At 2437 MHz, DMA0 copied 8192 bytes from the fixed live aperture to a
+2048-byte destination ring. DMA1 wrote a repeating 64- or 128-word
+pattern of HOLD (0x15ffe000) followed by ON (0x11ffe000) to 0x40000b08.
+Each finite block was polled to completion. The final ring was compared
+directly with the frozen aperture from that acquisition.
+
+| DMA0 / DMA1 words per burst | CPU ticks per block | Frozen indices after last rearm |
+|---|---:|---|
+| 1 / 1 | 53284 | 1, 14, 27, 40, then stride 13 |
+| 4 / 4 | 30747 | 7, 9, 11, 13, then groups 30 apart |
+| 1 / 4 | 92888 | near 7, 29, 52, 75, with steps of 22 or 23 |
+
+The mixed transfer writes 32768 bytes per 8192 bytes read. Tick counts
+include CPU overhead. An all-ON control yielded 512 copies of word 1023.
+Ending each pattern with two HOLD writes returned frozen word zero on
+the final read at both periods. A 128-word single-beat pattern left
+a plateau before rearm. Timing depends on CPU traffic. The model fits
+these wrapped transfers, without claiming general arbitration, analog
+filtering or phase continuity. Normal unwrapped one-shot DMA remains
+synchronous. Wrapped word transfers and reload progress on emulator ticks.
+
+SRAM-only tests found source wrap with control bits 1 and 2, destination
+wrap with bits 3 and 4, and byte spans in the low and high halves of
+WRAP_SIZE respectively. Reload alone advanced past the programmed length.
+With source wrap and reload active, the source pattern failed just after
+the 16-bit byte count rolled over for eight tested span/length combinations.
+A long paired reload test lost the serial response. The emulator stops
+source-wrapped reload at rollover instead of guessing the subsequent bus
+address. IRQ timing and post-rollover behavior remain unqualified.

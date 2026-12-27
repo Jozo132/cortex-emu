@@ -5,6 +5,7 @@
 
 typedef struct {
     uint32_t src, dst, src_wrap, dst_wrap, wrap_size, chnl_ctrl, mode, ctrl, status;
+    uint32_t current_src, current_dst;
 } w600_dma_ch_t;
 
 typedef struct {
@@ -29,6 +30,8 @@ struct w600_state {
     /* DMA (0x40000400) */
     uint32_t dma_int_mask, dma_int_src, dma_chnl_sel;
     w600_dma_ch_t dma[8];
+    uint32_t dma_pending;
+    uint64_t dma_ticks;
 
     /* QSPI Flash Controller (0x40002000) */
     uint32_t qspi_cmd, qspi_start, qspi_cfg;
@@ -75,7 +78,7 @@ struct w600_state {
     /* Baseband Processor BBP (0x40000A00..0x40000BFF) */
     uint32_t bbp_regs[64];
     uint32_t bbp_ctrl[4];
-    uint32_t iq_words[1024], iq_seed, iq_ticks;
+    uint32_t iq_words[1024], iq_seed, iq_ticks, iq_filled;
 
     /* 802.11 b/g/n MAC & Security Engine (0x40001400..0x40001EFF) */
     uint32_t mac_regs[64];
@@ -483,8 +486,15 @@ static void w600_run_qspi(cortex_emu_t *emu, struct w600_state *s, uint32_t star
  * samples exercise the two 10-bit lanes without pretending to model RF.
  * The live aperture follows the write head, then holds the last word.
  * Freezing exposes the addressed words. Time is in 160 MHz source ticks. */
+static int w600_iq_state(uint32_t value, uint32_t expected) {
+    /* The default pattern and individual clears of bits 13..24 all
+     * reached the same terminal word. Other selectors are unqualified. */
+    uint32_t changed = value ^ expected;
+    return !(changed & ~0x01ffe000u) && !(changed & (changed - 1u));
+}
+
 static int w600_iq_live(const struct w600_state *s) {
-    return s->bbp_ctrl[2] == 0x11ffe000u;
+    return w600_iq_state(s->bbp_ctrl[2], 0x11ffe000u);
 }
 
 static void w600_iq_advance(struct w600_state *s, uint64_t ticks) {
@@ -492,6 +502,12 @@ static void w600_iq_advance(struct w600_state *s, uint64_t ticks) {
     uint32_t limit = 4096u * (div ? div : 1u);
     uint64_t next = s->iq_ticks + ticks;
     s->iq_ticks = next < limit ? (uint32_t)next : limit;
+    /* An early freeze preserves the preceding acquisition's unwritten tail. */
+    uint32_t head = s->iq_ticks / (4u * (div ? div : 1u));
+    while (s->iq_filled <= head && s->iq_filled < 1024u) {
+        s->iq_seed = s->iq_seed * 1664525u + 1013904223u;
+        s->iq_words[s->iq_filled++] = s->iq_seed >> 12;
+    }
 }
 
 static uint32_t w600_iq_read(const struct w600_state *s, uint32_t addr) {
@@ -500,45 +516,119 @@ static uint32_t w600_iq_read(const struct w600_state *s, uint32_t addr) {
         uint32_t i = s->iq_ticks / (4u * (div ? div : 1u));
         return s->iq_words[i < 1024u ? i : 1023u];
     }
-    return s->bbp_ctrl[2] == 0x15ffe000u ? s->iq_words[(addr - 0x4001c000u) >> 2] : 0u;
+    return w600_iq_state(s->bbp_ctrl[2], 0x15ffe000u) ? s->iq_words[(addr - 0x4001c000u) >> 2] : 0u;
 }
 
 static void w600_iq_control(struct w600_state *s, uint32_t val) {
-    if (val == 0x11ffe000u && !w600_iq_live(s)) {
+    if (w600_iq_state(val, 0x11ffe000u) && !w600_iq_live(s)) {
         s->iq_ticks = 0;
-        for (unsigned i = 0; i < 1024; ++i) {
-            s->iq_seed = s->iq_seed * 1664525u + 1013904223u;
-            s->iq_words[i] = s->iq_seed >> 12;
-        }
+        s->iq_filled = 0;
+        w600_iq_advance(s, 0);
     }
 }
 
-static void w600_run_dma(cortex_emu_t *emu, struct w600_state *s, int ch) {
-    w600_dma_ch_t *d = &s->dma[ch];
-    uint32_t len = (d->ctrl >> 8) & 0xffffu;
-    uint32_t width_code = (d->ctrl >> 5) & 3u;
-    uint32_t step = (width_code == 2u) ? 4u : (width_code == 1u ? 2u : 1u);
-    uint32_t src_inc = (d->ctrl >> 1) & 1u;
-    uint32_t dst_inc = (d->ctrl >> 3) & 1u;
-    uint32_t src = d->src, dst = d->dst;
-    /* DMA is synchronous in this profile. Advance the capture head locally
-     * during the measured DMA0 word burst, without advancing other devices. */
-    int live = ch == 0 && step == 4 && (d->ctrl & 0x80u) && w600_iq_live(s) &&
-                src >= 0x4001c000u && src < 0x4001d000u;
-    if (live) w600_iq_advance(s, 44u);
-    for (uint32_t off = 0; off < len; off += step) {
-        if (step == 4u) cortex_emu_write32(emu, dst, cortex_emu_read32(emu, src));
-        else if (step == 2u) cortex_emu_write16(emu, dst, cortex_emu_read16(emu, src));
-        else cortex_emu_write8(emu, dst, cortex_emu_read8(emu, src));
-        if (live) w600_iq_advance(s, 15u);
-        if (src_inc) src += step;
-        if (dst_inc) dst += step;
-    }
-    d->chnl_ctrl &= ~1u;
-    s->dma_int_src |= (3u << (ch * 2));
+static uint32_t w600_dma_next(uint32_t addr, uint32_t flags, uint32_t step,
+                              uint32_t base, uint32_t size) {
+    if (!(flags & 1u)) return addr;
+    addr += step;
+    return (flags & 2u) && size && addr == base + size ? base : addr;
+}
+
+static void w600_dma_finish(cortex_emu_t *emu, struct w600_state *s, unsigned ch) {
+    s->dma[ch].chnl_ctrl = 0;
+    s->dma_pending &= ~(1u << ch);
+    s->dma_int_src |= 3u << (ch * 2);
     if (!(s->dma_int_mask & (3u << (ch * 2)))) {
         w600_raise_irq(emu, ch < 4 ? (13 + ch) : 17);
     }
+}
+
+static void w600_dma_beat(cortex_emu_t *emu, struct w600_state *s, unsigned ch) {
+    w600_dma_ch_t *d = &s->dma[ch];
+    uint32_t width = (d->ctrl >> 5) & 3u;
+    uint32_t step = width == 2 ? 4u : width == 1 ? 2u : 1u;
+    uint32_t src = d->current_src, dst = d->current_dst;
+    if (step == 4u) cortex_emu_write32(emu, dst, cortex_emu_read32(emu, src));
+    else if (step == 2u) cortex_emu_write16(emu, dst, cortex_emu_read16(emu, src));
+    else cortex_emu_write8(emu, dst, cortex_emu_read8(emu, src));
+    d->current_src = w600_dma_next(src, d->ctrl >> 1, step, d->src_wrap, d->wrap_size & 0xffffu);
+    d->current_dst = w600_dma_next(dst, d->ctrl >> 3, step, d->dst_wrap, d->wrap_size >> 16);
+    d->status += step;
+    s->dma_int_src |= 1u << (ch * 2);
+    uint32_t len = (d->ctrl >> 8) & 0xffffu;
+    if (d->ctrl & 1u) {
+        /* Reload keeps advancing addresses, independently of wrap. Do not
+         * synthesize out-of-range bus accesses after the observed loss of
+         * source wrap at counter rollover. Stop this unqualified case. */
+        if (d->status >= 65536u && (d->ctrl & 6u) == 6u) {
+            w600_dma_finish(emu, s, ch);
+            return;
+        }
+        d->status &= 0xffffu;
+        if (len && !(d->status % len)) s->dma_int_src |= 2u << (ch * 2);
+    } else if (d->status >= len) {
+        w600_dma_finish(emu, s, ch);
+    }
+}
+
+static void w600_run_dma(cortex_emu_t *emu, struct w600_state *s, unsigned ch) {
+    w600_dma_ch_t *d = &s->dma[ch];
+    d->current_src = d->src;
+    d->current_dst = d->dst;
+    d->status = 0;
+    if (!(d->ctrl & 0xffff00u)) {
+        w600_dma_finish(emu, s, ch);
+        return;
+    }
+    /* Schedule wrapped word transfers and reload on the peripheral clock.
+     * Keep the established immediate behavior for ordinary one-shot copies. */
+    if ((d->ctrl & 1u) || ((d->ctrl & 0x60u) == 0x40u && (d->ctrl & 0x14u))) {
+        if (!s->dma_pending) s->dma_ticks = 0;
+        s->dma_pending |= 1u << ch;
+        return;
+    }
+    int live = ch == 0 && (d->ctrl & 0xe0u) == 0xc0u && w600_iq_live(s) &&
+               d->src >= 0x4001c000u && d->src < 0x4001d000u;
+    if (live) w600_iq_advance(s, 44u);
+    uint32_t limit = (d->ctrl >> 8) & 0xffffu;
+    while ((d->chnl_ctrl & 1u) && limit--) {
+        w600_dma_beat(emu, s, ch);
+        if (live) w600_iq_advance(s, 15u);
+    }
+}
+
+/* Measured RX arbitration at CPU /2 and WLAN /1. A four-word read
+ * samples every two ADC positions within the burst. The other channel
+ * writes the freeze/rearm pattern between bursts. */
+static void w600_dma_tick(cortex_emu_t *emu, struct w600_state *s, uint64_t ticks) {
+    s->dma_ticks += ticks;
+    while (s->dma_pending) {
+        uint32_t mask = s->dma_pending;
+        int paired = mask == 3u && s->dma[0].src == 0x4001c000u && s->dma[1].dst == 0x40000b08u;
+        int four = paired && (s->dma[0].ctrl & s->dma[1].ctrl & 0x80u);
+        int mixed = paired && !(s->dma[0].ctrl & 0x80u) && (s->dma[1].ctrl & 0x80u);
+        uint32_t cost = four ? 120u : paired ? 52u : 30u;
+        if (mixed) cost = s->dma[0].status % 12u == 8u ? 90u : 91u;
+        if (s->dma_ticks < cost) return;
+        s->dma_ticks -= cost;
+        /* Alignment from the wrapped eight-KiB transfer. The pulse occurs
+         * after the read, leaving indices 1 (single) or 7 (burst) next. */
+        uint32_t tail = four || mixed ? 28u : paired ? 4u : 0u;
+        if (!paired && w600_iq_live(s)) w600_iq_advance(s, cost);
+        for (unsigned ch = 0; ch < 8; ++ch) {
+            if (ch == 1 && paired && w600_iq_live(s))
+                w600_iq_advance(s, cost - tail - (four ? 24u : 0u));
+            if (!(mask & (1u << ch))) continue;
+            unsigned beats = four || (mixed && ch == 1) ? 4u : 1u;
+            for (unsigned i = 0; i < beats && (s->dma_pending & (1u << ch)); ++i) {
+                if (!ch && i && w600_iq_live(s)) w600_iq_advance(s, 8u);
+                w600_dma_beat(emu, s, ch);
+            }
+        }
+        if (w600_iq_live(s)) w600_iq_advance(s, tail);
+    }
+    if (w600_iq_live(s)) w600_iq_advance(s, s->dma_ticks);
+    s->dma_ticks = 0;
 }
 
 /* The SDK alternates A and D as accumulators. A shares the flash data
@@ -615,8 +705,8 @@ uint32_t emu_w600_read(cortex_emu_t *emu, uint32_t addr) {
                     case 0x18: return d->mode;
                     case 0x1c: return d->ctrl;
                     case 0x20: return d->status;
-                    case 0x24: return d->src;
-                    case 0x28: return d->dst;
+                    case 0x24: return d->current_src;
+                    case 0x28: return d->current_dst;
                 }
             }
         }
@@ -875,8 +965,9 @@ void emu_w600_write(cortex_emu_t *emu, uint32_t addr, uint32_t val) {
                     case 0x0c: d->dst_wrap = val; break;
                     case 0x10: d->wrap_size = val; break;
                     case 0x14:
-                        d->chnl_ctrl = val;
-                        if (val & 1u) w600_run_dma(emu, s, (int)ch);
+                        s->dma_pending &= ~(1u << ch);
+                        d->chnl_ctrl = (val & 2u) ? 0u : val;
+                        if (d->chnl_ctrl & 1u) w600_run_dma(emu, s, ch);
                         break;
                     case 0x18: d->mode = val; break;
                     case 0x1c: d->ctrl = val; break;
@@ -1208,7 +1299,8 @@ void emu_w600_tick(cortex_emu_t *emu, uint32_t cycles) {
     if (!s || !cycles) return;
     /* APB clock is fixed at 40 MHz; CPU clock is 160 MHz / cpu_div (40 MHz when div=4, 80 MHz when div=2) */
     uint32_t cpu_div = w600_cpu_div(emu);
-    if (w600_iq_live(s)) w600_iq_advance(s, (uint64_t)cycles * cpu_div);
+    if (s->dma_pending) w600_dma_tick(emu, s, (uint64_t)cycles * cpu_div);
+    else if (w600_iq_live(s)) w600_iq_advance(s, (uint64_t)cycles * cpu_div);
     uint32_t cpu_mhz = 160u / cpu_div;
     uint32_t apb_ratio = (cpu_mhz >= 40u) ? (cpu_mhz / 40u) : 1u; /* 1 at 40 MHz, 2 at 80 MHz */
 

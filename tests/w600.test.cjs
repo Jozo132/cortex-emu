@@ -325,10 +325,103 @@ test('W600 BBP live head, frozen I/Q aperture and DMA0 source addressing', async
         const first = read(window);
         for (let i=0; i<16; i++) ex.cortex_emu_step(h);
         assert.notEqual(read(window), first);
+        write(ctrl, 0x15ffe000);
+        assert.equal(read(window), first);
+        assert.equal(read(window+4092), previous[1023], 'old tail survives partial capture');
+        write(ctrl, 0x11ffe000);
         for (let i=0; i<2048; i++) ex.cortex_emu_step(h);
         const held = read(window);
         write(ctrl, 0x15ffe000);
         assert.equal(read(window + 4092), held);
+        for (let bit=13;bit<=24;bit++) {
+            write(ctrl,0x11ffe000 ^ (1<<bit));
+            const live=dma(window,false);
+            assert.equal(live.findLastIndex(x=>x!==live[1023])+1,270);
+            write(ctrl,0x15ffe000 ^ (1<<bit));
+            assert.equal(read(window+4092),live[1023]);
+        }
+    } finally {
+        ex.cortex_emu_destroy(h);
+    }
+});
+
+test('W600 wrapped DMA: SRAM, bounded reload and paired BBP rearm', async () => {
+    const ex = await loadWasm();
+    const h = ex.cortex_emu_create();
+    const r = a => ex.cortex_emu_read32(h, a) >>> 0;
+    const w = (a,v) => ex.cortex_emu_write32(h, a, v);
+    const src = 0x20001000, dst = 0x20002000, dma = 0x40000400;
+    const ctrl = 0x40000b08, on = 0x11ffe000, hold = 0x15ffe000, iq = 0x4001c000;
+    function wait() {
+        for (let i=0; i<100000 && ((r(dma+36)|r(dma+84))&1); i++) ex.cortex_emu_step(h);
+        assert.equal((r(dma+36)|r(dma+84))&1, 0);
+    }
+    try {
+        assert.equal(ex.cortex_emu_configure_memory(h, 2, 0x08000000, 1048576, 0x20000000, 288*1024, 80000000), 0);
+        assert.equal(ex.cortex_emu_set_device(h, 15), 0);
+        w(0x40000710, 0x80020212);
+        ex.cortex_emu_write16(h, 0x20004000, 0xe7fe);
+        ex.cortex_emu_set_reg(h, 15, 0x20004000);
+        ex.cortex_emu_set_reg(h, 16, 0x01000000);
+        for (let i=0; i<64; i++) w(src+4*i, 256+i);
+        w(dst+64, 0xdeadbeef);
+        w(dma+16,src); w(dma+20,dst);
+        w(dma+24,src); w(dma+28,dst);
+        w(dma+32,(64<<16)|32);
+        for (const flags of [0x5a,0x5e]) {
+            w(dma+44,0x10000|flags); w(dma+36,1); wait();
+            assert.equal(r(dma+48),256);
+            assert.equal(r(dma+56),dst);
+            for (let i=0;i<16;i++) assert.equal(r(dst+4*i),256+(flags===0x5a?48+i:i%8));
+            assert.equal(r(dst+64),0xdeadbeef);
+        }
+        w(dma+44,0x1005f); w(dma+36,1);
+        for (let i=0;i<1024;i++) ex.cortex_emu_step(h);
+        assert.ok(r(dma+48)>256);
+        assert.equal(r(dma+36),1);
+        w(dma+36,2);
+        const stopped=r(dma+48);
+        for (let i=0;i<32;i++) ex.cortex_emu_step(h);
+        assert.equal(r(dma+48),stopped);
+        assert.equal(r(dma+36),0);
+        w(dma+16,iq); w(dma+32,2048<<16);
+        w(dma+64,src); w(dma+68,ctrl); w(dma+72,src);
+        // Two HOLD writes at the end expose frozen word zero on the last read.
+        for(let i=0;i<64;i++) w(src+4*i,i>=62?hold:on);
+        w(dma+80,256); w(dma+44,0x200058); w(dma+92,0x200046);
+        w(ctrl,on); w(dma+36,1); w(dma+84,1); wait();
+        assert.equal(r(ctrl),hold);
+        assert.equal(r(dst+511*4),r(iq));
+        for (const [readBurst,writeBurst,period,pulse] of [
+            [0,0,64,false],[0,0,64,true],[0,0,128,true],[128,128,64,true],[0,128,128,true]
+        ]) {
+            for(let i=0;i<period;i++) w(src+4*i,pulse&&i===0?hold:on);
+            w(dma+80,4*period);
+            w(dma+44,0x200058|readBurst);
+            const bytes = readBurst===writeBurst?8192:32768;
+            w(dma+92,(bytes<<8)|0x46|writeBurst);
+            w(ctrl,hold); w(ctrl,on);
+            w(dma+36,1); w(dma+84,1); wait();
+            assert.equal(r(dma+48),8192);
+            assert.equal(r(dma+96),bytes);
+            assert.equal(r(dma+56),dst);
+            assert.equal(r(ctrl),on);
+            w(ctrl,hold);
+            const data=Array.from({length:512},(_,i)=>r(dst+i*4));
+            if(!pulse) {
+                assert.ok(data.every(x=>x===r(iq+4092)));
+            } else if(readBurst) {
+                for(let i=0;i<60;i++)
+                    assert.equal(data[452+i],r(iq+4*(7+30*(i>>2)+2*(i%4))));
+            } else if(writeBurst) {
+                assert.ok(new Set(data).size>500);
+                assert.equal(data[481],r(iq+4*7));
+            } else {
+                const offset=512-period+2;
+                for(let i=0;i<period-2;i++)
+                    assert.equal(data[offset+i],r(iq+4*Math.min(1023,1+13*i)));
+            }
+        }
     } finally {
         ex.cortex_emu_destroy(h);
     }
