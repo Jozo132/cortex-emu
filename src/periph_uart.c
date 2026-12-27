@@ -231,6 +231,11 @@ uint32_t cortex_emu_uart_tx_aborted_on_reset(const cortex_emu_t *emu, uint32_t u
 }
 
 void cortex_emu_uart_receive(cortex_emu_t *emu, uint32_t uart, uint32_t data) {
+    if (!emu) return;
+    if (emu->device_type == CORTEX_EMU_DEVICE_W600) {
+        emu_w600_uart_receive(emu, uart, data);
+        return;
+    }
     if (uart >= UART_COUNT) return;
     const uart_profile_t *profiles = uart_profiles(emu);
     if (profiles[0].mode == UART_FIFO) {

@@ -680,6 +680,16 @@ static void w600_rsa_command(cortex_emu_t *emu, struct w600_state *s, uint32_t c
     w600_raise_irq(emu, 38);
 }
 
+/* Deliver host bytes to the same FIFO that FIFO_STATUS and RX_WINDOW
+ * expose. Retain the oldest bytes when the model ring fills. */
+void emu_w600_uart_receive(cortex_emu_t *emu, uint32_t uart, uint32_t data) {
+    struct w600_state *s = w600_ensure(emu);
+    if (!s || uart >= 3u) return;
+    w600_uart_t *u = &s->uart[uart];
+    if (((u->rx_head + 1u - u->rx_tail) & 31u) == 0) return;
+    u->rx_buf[u->rx_head++ & 31u] = (uint8_t)data;
+}
+
 uint32_t emu_w600_read(cortex_emu_t *emu, uint32_t addr) {
     struct w600_state *s = w600_ensure(emu);
     if (!s) return 0u;

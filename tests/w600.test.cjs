@@ -426,3 +426,25 @@ test('W600 wrapped DMA: SRAM, bounded reload and paired BBP rearm', async () => 
         ex.cortex_emu_destroy(h);
     }
 });
+
+test('W600 UART host input is visible through the polled RX window', async () => {
+    const ex = await loadWasm();
+    const h = ex.cortex_emu_create();
+    try {
+        assert.equal(ex.cortex_emu_configure_memory(h, 2, 0x08000000, 1048576, 0x20000000, 288*1024, 80000000), 0);
+        assert.equal(ex.cortex_emu_set_device(h, 15), 0);
+        const base = 0x40010800;
+        const count = () => (ex.cortex_emu_read32(h, base+28) >> 6) & 31;
+        for (let i=0;i<32;i++) ex.cortex_emu_uart_receive(h,0,i);
+        assert.equal(count(),31);
+        for (let i=0;i<31;i++) assert.equal(ex.cortex_emu_read32(h,base+48),i);
+        assert.equal(count(),0);
+        ex.cortex_emu_uart_receive(h,0,0xff);
+        ex.cortex_emu_uart_receive(h,0,0xaa);
+        assert.equal(ex.cortex_emu_read32(h,base+48),255);
+        ex.cortex_emu_write32(h,base+12,2);
+        assert.equal(count(),0);
+    } finally {
+        ex.cortex_emu_destroy(h);
+    }
+});

@@ -941,6 +941,7 @@ typedef struct w600_state w600_state_t;
 uint32_t w600_cpu_div(const cortex_emu_t *emu);
 void emu_w600_reset(cortex_emu_t *emu);
 void emu_w600_free(cortex_emu_t *emu);
+void emu_w600_uart_receive(cortex_emu_t *emu, uint32_t uart, uint32_t data);
 uint32_t emu_w600_read(cortex_emu_t *emu, uint32_t addr);
 void emu_w600_write(cortex_emu_t *emu, uint32_t addr, uint32_t val);
 void emu_w600_tick(cortex_emu_t *emu, uint32_t cycles);
