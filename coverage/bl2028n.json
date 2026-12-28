@@ -8,32 +8,31 @@
     "flashBytes": 4194304
   },
   "execution": {
-    "arm": "Partial data processing, immediate and register shifts, conditions, B, BL, BX, aligned word, halfword and byte transfers, signed loads, LDM/STM, MRS banked mode changes and integer multiply/accumulate (32 and 64 bit results)",
-    "thumb": "Immediate ALU, aligned transfers, literal loads, stack operations, high registers, conditional and unconditional branches and BX",
+    "arm": "Partial data processing, immediate and register shifts, conditions, B, BL, BX, aligned word, halfword and byte transfers, signed loads, LDM/STM, MRS banked mode changes and integer multiply/accumulate (32 and 64 bit results), BLX, CLZ, aligned LDRD/STRD, signed DSP multiplies and saturating arithmetic, SPSR, SVC, IRQ, FIQ, exception return and CP15 wait for interrupt",
+    "thumb": "Immediate ALU, aligned transfers, literal loads, stack operations, high registers, conditional and unconditional branches and BX, BLX, SVC and LDM base inclusion",
     "missing": [
-      "Exception entry and return, SPSR",
-      "Interrupts and vectors",
-      "DSP halfword multiply and saturating arithmetic",
       "Complete Thumb and ARM instruction coverage",
-      "CP15 beyond the alignment flag and cache behavior"
+      "Full CP15, cache, fault and abort behavior"
     ]
   },
   "peripherals": {
-    "gpio": "Downloader register initial values, mux storage and supplied input levels, no physical pad resolution or interrupts",
-    "clock": "System and ICU configuration storage, no clock gating or interrupt delivery",
-    "uart": "Functional TX sink, no FIFO clock, RX or interrupts",
-    "timers": "Six counters in two banks, assumed 26 MHz and 32 kHz sources, shared divider, rollover flags and instantaneous latch. No interrupt delivery.",
-    "memory": "Logical application memory, 64 KiB window at 0x3f0000 for startup copies and assumed 192 KiB at 0x400000. No flash controller or boot ROM execution.",
+    "gpio": "Mux register storage, supplied inputs, level and edge interrupts. No physical pad or full alternate-function routing model.",
+    "clock": "Selected gates, power configuration and ICU delivery. Frequency changes are not calibrated.",
+    "uart": "TX sink with selected DMA requests. No timed FIFO, RX or BL0942 protocol.",
+    "timers": "Six counters with shared bank dividers and rollover interrupts. Assumed 26 MHz and 32 kHz sources.",
+    "memory": "4 MiB private physical flash, synchronous FIFO read, unlocked program and sector erase. 32 payload bytes per 34-byte record, no trailer validation. No ROM execution.",
+    "dma": "Six channels with DTCM word strides, narrow lanes and UART TX. Synthetic arbitration.",
+    "radio": "MAC state and absolute timers, queue pointers, BLE exchange RAM, single-block encryption and FIQ. Host-supplied random input.",
+    "startup": "ADC calibration completion, watchdog reload, PWM storage and fuse reads without valid data. Fuse programming rejected.",
     "missing": [
-      "Clock transitions and reset",
-      "DMA",
-      "Watchdog and PWM",
-      "ADC, SPI, I2C and SDIO",
-      "Wi-Fi, Bluetooth and RF"
+      "Clock transitions, watchdog expiry and reset",
+      "DMA packing, timed requests and silicon contention bounds",
+      "ADC sampling, PWM output, SPI, I2C and SDIO",
+      "Wi-Fi and BLE packets, PHY, RF and association"
     ]
   },
   "timing": {
-    "model": "Opt-in 80 MHz instruction RAM timing. ARM-state routine WCET and fixed-priority RTA require explicit workload assumptions.",
+    "model": "Opt-in 80 MHz instruction RAM timing. ARM-state routine WCET and fixed-priority RTA require explicit workload assumptions. Unbounded events invalidate timing results.",
     "silicon": "Downloader and running register snapshots. Single-step at 0x48344 produced r0=0x58, PC=0x48348. Measured fixed, sequential and paired loads in instruction RAM loops.",
     "evidence": "coverage/bl2028n-timing.json"
   }

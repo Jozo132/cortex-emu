@@ -692,12 +692,12 @@
       "offlineTests": {
         "native-c": {
           "suite": "tests/test_armv5.c",
-          "scope": "ARM and Thumb interworking, register shifts, integer multiply, banked registers, GPIO, UART, timers and bus delays",
+          "scope": "ARM/Thumb interworking, DSP, exception banks, waits, GPIO interrupts, UART, timers, seeded six-channel DMA, NOR sectors and radio controls",
           "label": "Device cases"
         },
         "wasm": {
           "suite": "tests/armv5.test.cjs",
-          "scope": "Seeded integer multiply and timer stalls, GPIO, UART, instruction RAM timing replay and conditional WCET/RTA",
+          "scope": "Seeded integer multiply and timer stalls, GPIO, UART, physical flash mapping, random input, timing replay and conditional WCET/RTA",
           "label": "Device cases"
         }
       }

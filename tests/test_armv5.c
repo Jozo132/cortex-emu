@@ -77,6 +77,12 @@ static void dma_concurrent(void) {
             assert(read_word(m, 0x401980 + i * 4) == expected);
         }
     }
+    // Alternate CPU MMIO and DTCM reads during the concurrent sweep.
+    write(m, 0, 0xe5901000);
+    write(m, 4, 0xe5923000);
+    write(m, 8, 0xeafffffc);
+    assert(emu_machine_register_write(m, 0, 0, 0x800000) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 2, 0x400000) == EMU_OK);
     unsigned seed = 0x7231c;
     for (unsigned trial = 0; trial < 64; ++trial) {
         write(m, 0x802008, 1 << 15); // Gate until all six channels are armed.
@@ -102,7 +108,11 @@ static void dma_concurrent(void) {
         next(m);
         assert(read_word(m, 0x8090c0) == ((sizes[0] / 4) << (trial % 3)));
         write(m, 0x802008, 0);
+        emu_bus_timing_t waits = {.mmio_wait_states = seed & 15, .sram_wait_states = (seed >> 4) & 7,
+            .flash_wait_states = (seed >> 7) & 7, .dma_contention_cycles = (seed >> 10) & 31};
+        assert(emu_machine_set_bus_timing(m, &waits) == EMU_OK);
         for (unsigned i = 0; i < 512; i++) next(m);
+        assert(reg(m, 1) == 0x7231c && reg(m, 3) == read_word(m, 0x400000));
         assert((read_word(m, 0x8090e0) & 0x3f3f) == 0x3f3f && read_word(m, 0x802048) == 0x8000);
         for (unsigned ch = 0; ch < 6; ++ch) {
             unsigned src = 0x400000 + ch * 256;
@@ -459,6 +469,22 @@ static void flash_program(void) {
         for (unsigned i = 0; i < 8; ++i) assert(read_word(m, 0x803008) == 0x12345678);
         assert(read_word(m, 32) == 0x56781234 && image[34] == 0);
     }
+    uint32_t seed = 0x7231c;
+    for (unsigned sector = 0; sector < sizeof image; sector += 4096) {
+        seed = seed * 1664525u + 1013904223u;
+        uint32_t addr = sector | (seed & 0xfe0), words[8];
+        write(m, 0x803000, 0x2d000000 | sector);
+        for (unsigned i = 0; i < 8; ++i) {
+            seed = seed * 1664525u + 1013904223u;
+            words[i] = seed;
+            write(m, 0x803004, seed);
+        }
+        write(m, 0x803000, 0x2c000000 | addr);
+        write(m, 0x803000, 0x25000000 | addr);
+        for (unsigned i = 0; i < 8; ++i) assert(read_word(m, 0x803008) == words[i]);
+        write(m, 0x803000, 0x25000000 | (addr ^ 32));
+        for (unsigned i = 0; i < 8; ++i) assert(read_word(m, 0x803008) == 0xffffffff);
+    }
     emu_machine_destroy(m);
 }
 
@@ -510,7 +536,39 @@ static void mac_control(void) {
     emu_machine_destroy(m);
 }
 
+static void seeded_pad_interrupts(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    uint32_t seed = 0x7231c;
+    assert(m);
+    for (unsigned pin = 0; pin < 29; ++pin) {
+        uint32_t bit = 1u << pin;
+        if (!(0x15f3cfc3 & bit)) continue;
+        for (unsigned cfg = 0; cfg < 64; ++cfg) {
+            unsigned mode = cfg % 4;
+            seed = seed * 1664525u + 1013904223u;
+            write(m, 0x802880, seed);
+            write(m, 0x8028b8, ~seed);
+            write(m, 0x8028bc, seed ^ bit);
+            write(m, 0x802800 + 4 * pin, cfg << 1);
+            write(m, 0x802888 + (pin / 16) * 4, mode << (2 * (pin % 16)));
+            uint32_t active = mode == 1 || mode == 2 ? bit : 0;
+            assert(emu_bl2028n_inputs(m, active ^ bit) == EMU_OK);
+            write(m, 0x802884, bit);
+            assert(!(read_word(m, 0x802048) & 128));
+            assert(emu_bl2028n_inputs(m, active) == EMU_OK);
+            assert(read_word(m, 0x802800 + 4 * pin) == ((cfg << 1) | !!active));
+            assert(read_word(m, 0x802890) == bit && (read_word(m, 0x802048) & 128));
+            write(m, 0x802890, bit);
+            assert(read_word(m, 0x802890) == (mode < 2 ? bit : 0));
+            write(m, 0x802884, 0);
+            write(m, 0x802890, bit);
+        }
+    }
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    seeded_pad_interrupts();
     mac_control();
     thumb_ldm_base();
     flash_program();
