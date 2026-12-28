@@ -11,7 +11,7 @@ typedef struct {
     uint32_t r[16], cpsr, cp15_control;
     emu_armv5_read_state timing;
     uint32_t bank[6][2], fiq[5], spsr[6];
-    bool fault;
+    bool fault, irq, fiq_line;
 } arm_state;
 
 static int bank_index(unsigned mode) {
@@ -29,7 +29,7 @@ static int bank_index(unsigned mode) {
 
 static bool switch_mode(arm_state *s, uint32_t next) {
     int from = bank_index(s->cpsr), to = bank_index(next);
-    if (to < 0 || from < 0 || (s->cpsr & 31) == 0x10 || (s->cpsr ^ next) & T) return false;
+    if (to < 0 || from < 0) return false;
     if (from != to) {
         memcpy(s->bank[from], s->r + 13, sizeof s->bank[from]);
         memcpy(s->r + 13, s->bank[to], sizeof s->bank[to]);
@@ -212,8 +212,10 @@ static bool call_register(arm_cpu *cpu, emu_execution_event_t *e, unsigned rm) {
 }
 
 static bool multiple(arm_cpu *cpu, emu_execution_event_t *e, unsigned base, unsigned list, bool load, bool up, bool before,
-                     bool writeback) {
-    if (!list || base == 15 || (writeback && (list & (1u << base))) || (!load && (list & 0x8000))) return false;
+                     bool writeback, bool user) {
+    if (user && (writeback || (list & 0x8000) || bank_index(cpu->s.cpsr) <= 0)) return false;
+    if (!list || base == 15 || (!load && (list & 0x8000))) return false;
+    if (writeback && (list & (1u << base)) && (load || (list & ((1u << base) - 1)))) return false;
     arm_state *s = &cpu->s;
     unsigned n = 0;
     for (unsigned i = 0; i < 16; ++i) n += (list >> i) & 1;
@@ -234,17 +236,37 @@ static bool multiple(arm_cpu *cpu, emu_execution_event_t *e, unsigned base, unsi
     if (!cpu->bus) return true;
     for (unsigned i = 0; i < 16; ++i) {
         if (!(list & (1u << i))) continue;
-        uint64_t value = s->r[i];
+        uint32_t *reg = &s->r[i];
+        if (user && i >= 13) reg = &s->bank[0][i - 13];
+        else if (user && i >= 8 && bank_index(s->cpsr) == 1) reg = &s->fiq[i - 8];
+        uint64_t value = *reg;
         if (cpu->bus->access(cpu->bus->context, cpu->core, load ? EMU_READ : EMU_WRITE, address, 4, &value) != EMU_OK) return false;
         if (cpu->bus->direct && !cpu->bus->direct(cpu->bus->context, address, 4, !load)) e->flags |= EMU_INSN_FLAG_MMIO;
         if (i == 15) {
             s->cpsr = (s->cpsr & ~T) | (value & 1 ? T : 0);
             e->next_address = value & (value & 1 ? ~1u : ~3u);
         } else if (load)
-            s->r[i] = (uint32_t)value;
+            *reg = (uint32_t)value;
         address += 4;
     }
     if (writeback) s->r[base] = end;
+    return true;
+}
+
+static bool enter_exception(arm_cpu *cpu, emu_execution_event_t *e, unsigned mode, uint32_t vector, uint32_t link) {
+    if (!cpu->bus) return false;
+    arm_state *s = &cpu->s;
+    uint32_t old = s->cpsr;
+    uint32_t next = (old & ~0x3fu) | mode | 0x80 | (mode == 0x11 ? 0x40 : 0);
+    // Exception entry is permitted from User mode and always enters ARM state.
+    if (!switch_mode(s, next)) return false;
+    s->spsr[bank_index(mode)] = old;
+    s->r[14] = link;
+    e->next_address = vector;
+    e->cycles = 3;
+    e->outcome = mode == 0x13 ? EMU_EXCEPTION : EMU_INTERRUPT;
+    e->insn_class = EMU_INSN_SYSTEM;
+    e->exception = vector / 4;
     return true;
 }
 
@@ -264,6 +286,8 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
     if (cond == 15) return false;
     if (cond != 14) e->flags |= EMU_INSN_FLAG_CONDITIONAL;
     if (cpu->bus && !condition(s->cpsr, cond)) return true;
+    if ((insn & 0x0f000000u) == 0x0f000000u)
+        return enter_exception(cpu, e, 0x13, 8, (uint32_t)e->next_address);
     if ((insn & 0x0fff0ff0u) == 0x016f0f10u) {
         if (rm == 15 || rd == 15) return false;
         uint32_t value = s->r[rm];
@@ -333,7 +357,7 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
     }
     if ((insn & 0x0ffffff0u) == 0x0121f000u && rm != 15) {
         uint32_t next = s->r[rm];
-        if (cpu->bus && !switch_mode(s, next)) return false;
+        if ((s->cpsr & 31) == 0x10 || ((s->cpsr ^ next) & T) || !switch_mode(s, next)) return false;
         e->insn_class = EMU_INSN_SYSTEM;
         e->flags |= EMU_INSN_FLAG_PRIVILEGED;
         return true;
@@ -347,8 +371,9 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
         e->flags |= EMU_INSN_FLAG_PRIVILEGED;
         return true;
     }
-    if ((insn & 0x0e400000u) == 0x08000000u) {
-        return multiple(cpu, e, rn, insn & 0xffff, insn & (1u << 20), insn & (1u << 23), insn & (1u << 24), insn & (1u << 21));
+    if ((insn & 0x0e000000u) == 0x08000000u) {
+        return multiple(cpu, e, rn, insn & 0xffff, insn & (1u << 20), insn & (1u << 23), insn & (1u << 24), insn & (1u << 21),
+                        insn & (1u << 22));
     }
     bool carry = s->cpsr & C;
     uint32_t a = operand(s, rn);
@@ -398,13 +423,34 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
             b = shift(operand(s, rm), kind, (insn >> 7) & 31, &carry);
         }
     }
-    return alu(s, (insn >> 21) & 15, rd, a, b, insn & (1u << 20), carry);
+    unsigned op = (insn >> 21) & 15;
+    if (rd == 15 && (op == 2 || op == 13)) {
+        uint32_t target = op == 2 ? a - b : b;
+        bool restore = insn & (1u << 20);
+        e->insn_class = restore || rm == 14 ? EMU_INSN_RETURN : EMU_INSN_INDIRECT_BRANCH;
+        e->flags |= EMU_INSN_FLAG_INDIRECT;
+        e->cycles = 3;
+        if (restore) {
+            e->flags |= EMU_INSN_FLAG_PRIVILEGED;
+            if (!cpu->bus) return false;
+            int bank = bank_index(s->cpsr);
+            if (bank <= 0) return false;
+            uint32_t saved = s->spsr[bank];
+            e->insn_class = EMU_INSN_EXCEPTION_RETURN;
+            if (!switch_mode(s, saved)) return false;
+            s->cpsr = saved;
+        }
+        e->next_address = target & (s->cpsr & T ? ~1u : ~3u);
+        return true;
+    }
+    return alu(s, op, rd, a, b, insn & (1u << 20), carry);
 }
 
 static bool thumb(arm_cpu *cpu, uint16_t insn, emu_execution_event_t *e) {
     arm_state *s = &cpu->s;
     unsigned rd = insn & 7, rn = (insn >> 3) & 7, imm = insn & 255;
     bool carry = s->cpsr & C;
+    if ((insn & 0xff00) == 0xdf00) return enter_exception(cpu, e, 0x13, 8, (uint32_t)e->next_address);
     if ((insn & 0xff87) == 0x4780) return call_register(cpu, e, (insn >> 3) & 15);
     if ((insn & 0xff87) == 0x4700) return exchange(s, e, (insn >> 3) & 15);
     if ((insn & 0xf800) == 0x1800) {
@@ -452,7 +498,7 @@ static bool thumb(arm_cpu *cpu, uint16_t insn, emu_execution_event_t *e) {
         return true;
     }
     if ((insn & 0xf000) == 0xc000) {
-        return multiple(cpu, e, (insn >> 8) & 7, imm, insn & 0x800, true, false, true);
+        return multiple(cpu, e, (insn >> 8) & 7, imm, insn & 0x800, true, false, true, false);
     }
     if ((insn & 0xf800) == 0xf000) {
         s->r[14] = s->r[15] + 4 + ((insn & 0x7ff) << 12) - (insn & 0x400 ? 0x800000 : 0);
@@ -473,7 +519,7 @@ static bool thumb(arm_cpu *cpu, uint16_t insn, emu_execution_event_t *e) {
     if ((insn & 0xf600) == 0xb400) {
         bool pop = insn & 0x800;
         unsigned list = imm | (insn & 0x100 ? 1u << (pop ? 15 : 14) : 0);
-        return multiple(cpu, e, 13, list, pop, pop, !pop, true);
+        return multiple(cpu, e, 13, list, pop, pop, !pop, true, false);
     }
     if ((insn & 0xff00) == 0xb000) {
         uint32_t delta = (imm & 127) * 4;
@@ -512,12 +558,28 @@ static bool thumb(arm_cpu *cpu, uint16_t insn, emu_execution_event_t *e) {
     return false;
 }
 
+static emu_result_t interrupt(void *ptr, uint32_t source, int asserted) {
+    arm_state *s = &((arm_cpu *)ptr)->s;
+    if (source == EMU_ARMV5_IRQ) s->irq = asserted != 0;
+    else if (source == EMU_ARMV5_FIQ) s->fiq_line = asserted != 0;
+    else return EMU_INVALID;
+    return EMU_OK;
+}
+
 static emu_result_t step(void *ptr, emu_execution_event_t *e) {
     arm_cpu *cpu = ptr;
     arm_state *s = &cpu->s;
     bool narrow = s->cpsr & T;
     unsigned length = narrow ? 2 : 4;
     uint32_t pc = s->r[15];
+    bool fiq = s->fiq_line && !(s->cpsr & 0x40);
+    if (fiq || (s->irq && !(s->cpsr & 0x80))) {
+        *e = (emu_execution_event_t){.address = pc};
+        if (!enter_exception(cpu, e, fiq ? 0x11 : 0x12, fiq ? 0x1c : 0x18, pc + 4)) return EMU_FAULT;
+        s->r[15] = (uint32_t)e->next_address;
+        s->timing.last_load_cycles = 0;
+        return EMU_OK;
+    }
     uint64_t op = 0;
     *e = (emu_execution_event_t){.address = pc, .length = length, .next_address = pc + length, .cycles = 1};
     if (cpu->bus->access(cpu->bus->context, cpu->core, EMU_FETCH, pc, length, &op) != EMU_OK ||
@@ -617,12 +679,13 @@ const emu_cpu_backend_t *emu_armv5_backend(void) {
     static const emu_cpu_backend_t backend = {
         .abi = EMU_BACKEND_ABI,
         .architecture = EMU_ARCH_ARMV5,
-        .capabilities = EMU_CAP_REGISTERS | EMU_CAP_TRACE | EMU_CAP_BUS_WATCH | EMU_CAP_INSN_META,
+        .capabilities = EMU_CAP_INTERRUPT | EMU_CAP_REGISTERS | EMU_CAP_TRACE | EMU_CAP_BUS_WATCH | EMU_CAP_INSN_META,
         .decode_meta = decode_meta,
         .create = create,
         .destroy = free,
         .reset = reset,
         .step = step,
+        .interrupt = interrupt,
         .state = state,
         .pc = pc,
         .register_count = count,

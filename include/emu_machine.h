@@ -111,6 +111,9 @@ extern "C" {
 /* CH32V003 boot modes. */
 #define EMU_CH32V003_BOOT_FLASH 0u
 #define EMU_CH32V003_BOOT_SYSTEM 1u
+/* ARMv5 level inputs, held until the source deasserts. */
+#define EMU_ARMV5_IRQ 0u
+#define EMU_ARMV5_FIQ 1u
 /* Core-local RISC-V interrupt sources passed to emu_machine_interrupt (0..511 are external IRQ lines). */
 #define EMU_RISCV_IRQ_MSIP 0x80000003u
 #define EMU_RISCV_IRQ_MTIP 0x80000007u

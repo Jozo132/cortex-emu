@@ -356,7 +356,44 @@ static void linked_exchange(void) {
     emu_machine_destroy(m);
 }
 
+static void exceptions(void) {
+    emu_machine_t *m = emu_machine_create(1);
+    assert(m && emu_machine_map_ram(m, 0, 128, 1) == EMU_OK);
+    assert(emu_machine_add_armv5(m, 1, 0) == 0);
+    write(m, 0, 0xe8d06000);  // LDM r0,{sp,lr}^
+    write(m, 4, 0xe121f001);  // MSR CPSR_c,r1
+    write(m, 8, 0xe1b0f00e);  // MOVS pc,lr
+    write(m, 24, 0xe25ef004); // SUBS pc,lr,#4
+    write(m, 28, 0xe25ef004);
+    write(m, 32, 0xdf00);     // Thumb SVC
+    write(m, 64, 112);
+    write(m, 68, 0x55);
+    assert(emu_machine_register_write(m, 0, 0, 64) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 1, 0x1f) == EMU_OK);
+    next(m);
+    assert(reg(m, 13) == 0);
+    next(m);
+    assert(reg(m, 13) == 112 && reg(m, 14) == 0x55);
+    assert(emu_machine_interrupt(m, 0, EMU_ARMV5_IRQ, 1) == EMU_OK);
+    assert(emu_machine_interrupt(m, 0, EMU_ARMV5_FIQ, 1) == EMU_OK);
+    emu_execution_event_t event;
+    assert(emu_machine_step(m, &event) == EMU_OK && event.outcome == EMU_INTERRUPT && event.next_address == 28);
+    assert(emu_machine_interrupt(m, 0, EMU_ARMV5_FIQ, 0) == EMU_OK);
+    assert(next(m).next_address == 8);
+    assert(emu_machine_step(m, &event) == EMU_OK && event.outcome == EMU_INTERRUPT && event.next_address == 24);
+    assert(emu_machine_interrupt(m, 0, EMU_ARMV5_IRQ, 0) == EMU_OK);
+    assert(next(m).next_address == 8 && reg(m, 14) == 0x55);
+    write(m, 12, 0xe12fff12);
+    assert(emu_machine_register_write(m, 0, 15, 12) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 2, 33) == EMU_OK);
+    next(m);
+    assert(emu_machine_step(m, &event) == EMU_OK && event.outcome == EMU_EXCEPTION && reg(m, 14) == 34);
+    assert(next(m).next_address == 34 && reg(m, 16) == 0x3f && reg(m, 13) == 112);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    exceptions();
     saved_status();
     linked_exchange();
     halfword_transfers();
