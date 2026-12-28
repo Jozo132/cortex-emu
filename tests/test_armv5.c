@@ -73,6 +73,7 @@ static void thumb_alu(void) {
     assert(m && emu_machine_map_ram(m, 0, 64, 1) == EMU_OK);
     write(m, 0, 0x41981e43); // SUBS r3,r0,#1, SBCS r0,r3
     write(m, 4, 0x2b0056d3); // LDRSB r3,[r2,r3], CMP r3,#0
+    write(m, 8, 0x4090); // LSLS r0,r2
     write(m, 32, 0x80);
     assert(emu_machine_add_armv5(m, 1, 1) == 0);
     assert(emu_machine_register_write(m, 0, 0, 1) == EMU_OK);
@@ -82,6 +83,9 @@ static void thumb_alu(void) {
     assert(reg(m, 0) == 1 && reg(m, 3) == 0);
     next(m);
     assert(reg(m, 3) == 0xffffff80);
+    next(m);
+    next(m);
+    assert(reg(m, 0) == 0 && (reg(m, 16) >> 29) == 3);
     emu_machine_destroy(m);
 }
 
@@ -159,7 +163,31 @@ static void multiply(void) {
     emu_machine_destroy(m);
 }
 
+static void register_shifts(void) {
+    emu_machine_t *m = emu_machine_create(1);
+    assert(m && emu_machine_map_ram(m, 0, 64, 1) == EMU_OK);
+    assert(emu_machine_add_armv5(m, 1, 0) == 0);
+    assert(emu_machine_register_write(m, 0, 0, 0x80000001u) == EMU_OK);
+    const uint32_t counts[] = {32, 33, 256};
+    const uint32_t results[][4] = {
+        {0, 0, 0xffffffffu, 0x80000001u},
+        {0, 0, 0xffffffffu, 0xc0000000u},
+        {0x80000001u, 0x80000001u, 0x80000001u, 0x80000001u},
+    };
+    for (unsigned i = 0; i < 3; ++i) {
+        assert(emu_machine_register_write(m, 0, 1, counts[i]) == EMU_OK);
+        for (unsigned kind = 0; kind < 4; ++kind) {
+            write(m, reg(m, 15), 0xe1b02110u | (kind << 5)); // MOVS r2,r0,shift r1
+            next(m);
+            assert(reg(m, 2) == results[i][kind]);
+            assert(((reg(m, 16) >> 29) & 1) == (i != 1 || kind >= 2));
+        }
+    }
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    register_shifts();
     multiply();
     calibrated_reads();
     interwork();

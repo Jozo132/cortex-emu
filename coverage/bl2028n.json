@@ -8,7 +8,7 @@
     "flashBytes": 4194304
   },
   "execution": {
-    "arm": "Partial data processing, immediate shifts, conditions, B, BL, BX, aligned word and byte transfers, LDM/STM, MRS banked mode changes and integer multiply/accumulate (32 and 64 bit results)",
+    "arm": "Partial data processing, immediate and register shifts, conditions, B, BL, BX, aligned word and byte transfers, LDM/STM, MRS banked mode changes and integer multiply/accumulate (32 and 64 bit results)",
     "thumb": "Immediate ALU, aligned transfers, literal loads, stack operations, high registers, conditional and unconditional branches and BX",
     "missing": [
       "Exception entry and return, SPSR",

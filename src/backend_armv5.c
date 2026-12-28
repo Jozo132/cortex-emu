@@ -97,6 +97,23 @@ static uint32_t shift(uint32_t value, unsigned kind, unsigned amount, bool *carr
     return (value >> amount) | (value << (32 - amount));
 }
 
+static uint32_t register_shift(uint32_t value, unsigned kind, uint32_t reg, bool *carry) {
+    unsigned count = reg & 255;
+    if (!count) return value;
+    if (kind == 3) {
+        count %= 32;
+        if (!count) {
+            *carry = value & N;
+            return value;
+        }
+    } else if (count >= 32) {
+        if (kind == 2) return shift(value, kind, 0, carry);
+        *carry = count == 32 && (value & (kind == 0 ? 1u : N));
+        return 0;
+    }
+    return shift(value, kind, count, carry);
+}
+
 static bool alu(arm_state *s, unsigned op, unsigned rd, uint32_t a, uint32_t b, bool set, bool carry) {
     uint32_t value;
     bool overflow = s->cpsr & V;
@@ -299,8 +316,15 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
         b = insn & 255;
         if (rotation) b = shift(b, 3, rotation, &carry);
     } else {
-        if (insn & 16) return false;
-        b = shift(operand(s, rm), (insn >> 5) & 3, (insn >> 7) & 31, &carry);
+        unsigned kind = (insn >> 5) & 3;
+        if (insn & 16) {
+            unsigned rs = (insn >> 8) & 15;
+            if ((insn & 128) || rs == 15 || rm == 15 || rn == 15 || rd == 15) return false;
+            b = register_shift(s->r[rm], kind, s->r[rs], &carry);
+            e->cycles = 2;
+        } else {
+            b = shift(operand(s, rm), kind, (insn >> 7) & 31, &carry);
+        }
     }
     return alu(s, (insn >> 21) & 15, rd, a, b, insn & (1u << 20), carry);
 }
@@ -321,18 +345,7 @@ static bool thumb(arm_cpu *cpu, uint16_t insn, emu_execution_event_t *e) {
     if ((insn & 0xfc00) == 0x4000) {
         unsigned op = (insn >> 6) & 15;
         if (op == 2 || op == 3 || op == 4 || op == 7) {
-            unsigned count = s->r[rn] & 255;
-            uint32_t value = s->r[rd];
-            if (count) {
-                if (op == 7) count = (count - 1) % 32 + 1;
-                if (op == 7 && count == 32)
-                    carry = value & N;
-                else if (count > 32 && op != 4) {
-                    value = 0;
-                    carry = false;
-                } else
-                    value = shift(value, op == 7 ? 3 : op - 2, count >= 32 ? 0 : count, &carry);
-            }
+            uint32_t value = register_shift(s->r[rd], op == 7 ? 3 : op - 2, s->r[rn], &carry);
             return alu(s, 13, rd, 0, value, true, carry);
         }
         if (op == 9) return alu(s, 2, rd, 0, s->r[rn], true, carry);
