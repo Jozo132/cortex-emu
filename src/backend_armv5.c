@@ -295,6 +295,21 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
     }
     bool carry = s->cpsr & C;
     uint32_t a = operand(s, rn);
+    if ((insn & 0x0e000090u) == 0x00000090u) {
+        unsigned kind = (insn >> 5) & 3;
+        bool load = insn & (1u << 20), before = insn & (1u << 24);
+        bool immediate = insn & (1u << 22), writeback = insn & (1u << 21);
+        if (!kind || (!load && kind != 1) || (!before && writeback)) return false;
+        if ((!before || writeback) && (rn == rd || rn == 15)) return false;
+        if (!immediate && ((insn & 0xf00) || rm == 15)) return false;
+        uint32_t offset = immediate ? ((insn >> 4) & 0xf0) | rm : s->r[rm];
+        uint32_t adjusted = insn & (1u << 23) ? a + offset : a - offset;
+        if (!transfer(cpu, e, before ? adjusted : a, rd, kind == 2 ? 1 : 2, load)) return false;
+        if (kind == 2) s->r[rd] = (uint32_t)(int8_t)s->r[rd];
+        if (kind == 3) s->r[rd] = (uint32_t)(int16_t)s->r[rd];
+        if (!before || writeback) s->r[rn] = adjusted;
+        return true;
+    }
     if ((insn & 0x0c000000u) == 0x04000000u) {
         bool before = insn & (1u << 24), writeback = insn & (1u << 21), load = insn & (1u << 20);
         if ((!before && writeback) || ((!before || writeback) && (rn == rd || rn == 15))) return false;

@@ -186,7 +186,27 @@ static void register_shifts(void) {
     emu_machine_destroy(m);
 }
 
+static void halfword_transfers(void) {
+    emu_machine_t *m = emu_machine_create(1);
+    assert(m && emu_machine_map_ram(m, 0, 64, 1) == EMU_OK);
+    assert(emu_machine_add_armv5(m, 1, 0) == 0);
+    write(m, 0, 0xe1e011b2);  // STRH r1,[r0,#18]!
+    write(m, 4, 0xe0d020f2);  // LDRSH r2,[r0],#2
+    write(m, 8, 0xe11030b4);  // LDRH r3,[r0,-r4]
+    write(m, 12, 0xe15050d1); // LDRSB r5,[r0,#-1]
+    assert(emu_machine_register_write(m, 0, 0, 32) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 1, 0x12348001) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 4, 2) == EMU_OK);
+    assert(next(m).insn_class == EMU_INSN_STORE && reg(m, 0) == 50);
+    assert(next(m).insn_class == EMU_INSN_LOAD && reg(m, 0) == 52 && reg(m, 2) == 0xffff8001u);
+    next(m);
+    next(m);
+    assert(reg(m, 3) == 0x8001 && reg(m, 5) == 0xffffff80u);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    halfword_transfers();
     register_shifts();
     multiply();
     calibrated_reads();
