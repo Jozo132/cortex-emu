@@ -116,3 +116,37 @@ test('BL2028N reads P23 and conditionally transmits on UART2 under configured bu
         assert.equal(e.emu_bl2028n_tx(m.handle, 1), 0x101);
     } finally { m.destroy(); }
 });
+
+test('ARM multiply and accumulate agree with seeded BigInt products and NZCV', async () => {
+    const { EmuMachine } = await import('../wasm/emu_machine.mjs');
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(require.resolve('../wasm/dist/cortex_emu.wasm')),
+        { env: { cortex_emu_custom_v1: () => 0 } });
+    const e = instance.exports;
+    e.initialize();
+    const m = EmuMachine.createBl2028n(e, 80000000, 0x10000);
+    let seed = 0x7231c;
+    const random = () => BigInt(seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+    try {
+        const mode = m.readRegister(0, 16) & 0x0fffffffn;
+        for (const opcode of [0xe0030190, 0xe0232190, 0xe0832190, 0xe0a32190, 0xe0c32190, 0xe0e32190]) {
+            const wide = !!(opcode & 0x800000);
+            const signed = !!(opcode & 0x400000);
+            const bits = wide ? 64 : 32;
+            for (let i = 0; i < 512; i++) {
+                const regs = [i < 2 ? 0n : random(), random(), random(), random()];
+                regs.forEach((value, j) => m.writeRegister(0, j, value));
+                m.writeRegister(0, 16, mode | 0x70000000n);
+                m.writeRegister(0, 15, 0x10000n);
+                m.write(0, 0x10000, 4, BigInt(opcode + (i % 2) * 0x100000));
+                const operand = x => signed ? BigInt.asIntN(32, x) : x;
+                const acc = opcode & 0x200000 ? regs[2] + (regs[3] << 32n) : 0n;
+                const result = BigInt.asUintN(bits, operand(regs[0]) * operand(regs[1]) + acc);
+                assert.equal(m.step().fault, 0);
+                assert.equal(m.readRegister(0, 3), wide ? result >> 32n : result);
+                assert.equal(m.readRegister(0, 2), wide ? BigInt.asUintN(32, result) : regs[2]);
+                const nz = result === 0n ? 4n : BigInt.asIntN(bits, result) < 0n ? 8n : 0n;
+                assert.equal(m.readRegister(0, 16) >> 28n, i % 2 ? nz | 3n : 7n);
+            }
+        }
+    } finally { m.destroy(); }
+});

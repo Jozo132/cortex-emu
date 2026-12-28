@@ -8,12 +8,12 @@
     "flashBytes": 4194304
   },
   "execution": {
-    "arm": "Partial data processing, immediate shifts, conditions, B, BL, BX, aligned word and byte transfers, LDM/STM, MRS and banked mode changes",
+    "arm": "Partial data processing, immediate shifts, conditions, B, BL, BX, aligned word and byte transfers, LDM/STM, MRS banked mode changes and integer multiply/accumulate (32 and 64 bit results)",
     "thumb": "Immediate ALU, aligned transfers, literal loads, stack operations, high registers, conditional and unconditional branches and BX",
     "missing": [
       "Exception entry and return, SPSR",
       "Interrupts and vectors",
-      "DSP and multiply",
+      "DSP halfword multiply and saturating arithmetic",
       "Complete Thumb and ARM instruction coverage",
       "CP15 beyond the alignment flag and cache behavior"
     ]

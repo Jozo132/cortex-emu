@@ -219,6 +219,30 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
     if (cond == 15) return false;
     if (cond != 14) e->flags |= EMU_INSN_FLAG_CONDITIONAL;
     if (cpu->bus && !condition(s->cpsr, cond)) return true;
+    bool wide = (insn & 0x0f8000f0u) == 0x00800090u;
+    if (wide || (insn & 0x0fc000f0u) == 0x00000090u) {
+        // Multiply encodings use Rn as the destination (high word for long forms).
+        unsigned rs = (insn >> 8) & 15;
+        bool accumulate = insn & (1u << 21);
+        if (rn == 15 || rm == 15 || rs == 15 || rd == 15 || rn == rm ||
+            (wide ? (rd == rn || rd == rm) : (!accumulate && rd != 0))) return false;
+        uint64_t product = (uint64_t)s->r[rm] * s->r[rs];
+        if (wide && (insn & (1u << 22)))
+            product = (uint64_t)((int64_t)(int32_t)s->r[rm] * (int32_t)s->r[rs]);
+        if (accumulate) {
+            product += s->r[rd];
+            if (wide) product += (uint64_t)s->r[rn] << 32;
+        }
+        if (wide) s->r[rd] = (uint32_t)product;
+        s->r[rn] = wide ? (uint32_t)(product >> 32) : (uint32_t)product;
+        if (insn & (1u << 20)) {
+            bool zero = wide ? product == 0 : s->r[rn] == 0;
+            s->cpsr = (s->cpsr & ~(N | Z)) | (s->r[rn] & N) | (zero ? Z : 0);
+        }
+        e->insn_class = EMU_INSN_MUL_DIV;
+        e->cycles = 5 + wide + accumulate; // Functional estimate only.
+        return true;
+    }
     if ((insn & 0x0ffffff0u) == 0x012fff10u) return exchange(s, e, rm);
     if ((insn & 0x0f000000u) == 0x0a000000u || (insn & 0x0f000000u) == 0x0b000000u) {
         bool link = insn & (1u << 24);

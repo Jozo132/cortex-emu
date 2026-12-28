@@ -132,7 +132,35 @@ static void calibrated_reads(void) {
     emu_machine_destroy(m);
 }
 
+static void multiply(void) {
+    emu_machine_t *m = emu_machine_create(1);
+    assert(m && emu_machine_map_ram(m, 0, 64, 1) == EMU_OK);
+    assert(emu_machine_add_armv5(m, 1, 0) == 0);
+    write(m, 0, 0xe0130190);  // MULS r3,r0,r1
+    write(m, 4, 0xe0332190);  // MLAS r3,r0,r1,r2
+    write(m, 8, 0xe0932190);  // UMULLS r2,r3,r0,r1
+    write(m, 12, 0xe0b32190); // UMLALS r2,r3,r0,r1
+    write(m, 16, 0xe0d32190); // SMULLS r2,r3,r0,r1
+    write(m, 20, 0xe0f32190); // SMLALS r2,r3,r0,r1
+    assert(emu_machine_register_write(m, 0, 0, 0xffffffffu) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 1, 2) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 2, 2) == EMU_OK);
+    assert(next(m).insn_class == EMU_INSN_MUL_DIV && reg(m, 3) == 0xfffffffeu);
+    next(m);
+    assert(reg(m, 3) == 0 && (reg(m, 16) >> 30) == 1);
+    next(m);
+    assert(reg(m, 2) == 0xfffffffeu && reg(m, 3) == 1);
+    next(m);
+    assert(reg(m, 2) == 0xfffffffcu && reg(m, 3) == 3);
+    next(m);
+    assert(reg(m, 2) == 0xfffffffeu && reg(m, 3) == 0xffffffffu);
+    next(m);
+    assert(reg(m, 2) == 0xfffffffcu && reg(m, 3) == 0xffffffffu && (reg(m, 16) >> 30) == 2);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    multiply();
     calibrated_reads();
     interwork();
     thumb_alu();
