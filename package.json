@@ -20,7 +20,7 @@
         "bench:check": "node scripts/benchmark.cjs --check",
         "test:bench": "node --test tests/benchmark.test.cjs",
         "wcet": "node scripts/wcet.cjs",
-        "test:wcet": "node --test tests/wcet.test.cjs",
+        "test:wcet": "node --test tests/wcet.test.cjs tests/armv5.test.cjs",
         "test:differential": "npm run build && node --test tests/parallel-differential.test.cjs tests/dual-multiply-differential.test.cjs tests/fpu-memory-differential.test.cjs",
         "test:differential:skip-build": "node --test tests/parallel-differential.test.cjs tests/dual-multiply-differential.test.cjs tests/fpu-memory-differential.test.cjs",
         "test:wicro-extensions": "npm run build && node --test tests/wicro-extensions.test.cjs",

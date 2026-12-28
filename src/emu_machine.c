@@ -212,7 +212,8 @@ emu_result_t emu_machine_step(emu_machine_t *m, emu_execution_event_t *event) {
                 if (m->cpu[i].schedule.enabled) ++active_cores;
             if (active_cores > 1) extra += (uint64_t)event->mem_ops * m->bus_timing.multicore_contention_cycles;
         }
-        if (m->bus_timing.sram_wait_states) extra += (uint64_t)event->mem_ops * m->bus_timing.sram_wait_states;
+        uint32_t waits = event->flags & EMU_INSN_FLAG_MMIO ? m->bus_timing.mmio_wait_states : m->bus_timing.sram_wait_states;
+        extra += (uint64_t)event->mem_ops * waits;
         if (extra > UINT64_MAX - event->cycles) return EMU_FAULT;
         event->cycles += extra;
     }

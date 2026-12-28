@@ -15,6 +15,7 @@ extern "C" {
 #define EMU_ARCH_RISCV 2u
 #define EMU_ARCH_XTENSA 3u
 #define EMU_ARCH_MCS51 4u
+#define EMU_ARCH_ARMV5 5u
 #define EMU_ARCH_TEST 0x80000000u
 #define EMU_CORTEX_FEATURE_DSP 1u
 #define EMU_CORTEX_FEATURE_FPU 2u
@@ -152,6 +153,7 @@ typedef enum {
 #define EMU_INSN_FLAG_INDIRECT 16u
 #define EMU_INSN_FLAG_PRIVILEGED 32u
 #define EMU_INSN_FLAG_HW_LOOP 64u
+#define EMU_INSN_FLAG_MMIO 128u
 
 typedef struct {
     uint64_t address;
@@ -249,6 +251,7 @@ const emu_cpu_backend_t *emu_xtensa_backend(void);
 #define EMU_MCS51_XDATA_OFFSET 0x10000u
 #define EMU_N76E003_DATA_BASE 0x10000u
 const emu_cpu_backend_t *emu_mcs51_backend(void);
+const emu_cpu_backend_t *emu_armv5_backend(void);
 
 typedef struct emu_machine emu_machine_t;
 typedef emu_result_t (*emu_mmio_fn)(void *, uint32_t, emu_access_t, uint64_t, unsigned, uint64_t *);
@@ -306,6 +309,12 @@ emu_result_t emu_machine_run(emu_machine_t *, uint64_t until_tick);
 void *emu_machine_scratch_create(void);
 void emu_machine_scratch_destroy(void *);
 /* Scalar convenience entry points for WASM clients. */
+int32_t emu_machine_add_armv5(emu_machine_t *, uint32_t hz, uint32_t entry);
+/* Partial BL2028N downloader-state profile. UART index zero is UART1. */
+emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry);
+emu_result_t emu_bl2028n_inputs(emu_machine_t *, uint32_t levels);
+/* Upper 24 bits count writes, low byte holds the last byte. */
+uint32_t emu_bl2028n_tx(const emu_machine_t *, unsigned uart);
 int32_t emu_machine_add_cortex_m(emu_machine_t *, uint32_t model, uint32_t hz, uint32_t code_base, uint32_t code_size, uint32_t data_base,
                                  uint32_t data_size, uint32_t entry);
 int32_t emu_machine_add_xtensa(emu_machine_t *, uint32_t model, uint32_t features, uint32_t hz, uint32_t code_base, uint32_t code_size,

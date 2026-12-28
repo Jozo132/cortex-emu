@@ -1264,12 +1264,77 @@ async function analyzeN76e003Firmware(options, firmware, ex) {
     }
 }
 
+async function analyzeBl2028nFirmware(options, firmware, ex) {
+    const { EmuMachine, EmuWcetProfiler } = await import('../wasm/emu_machine.mjs');
+    const clockHz = options.clockHz ?? 120000000;
+    const budget = options.cycles ?? 200000;
+    const start = options.loadAddress ?? 0x10000;
+    const entry = options.entryPc ?? start;
+    const end = start + firmware.length;
+    if (![clockHz, budget, start, entry].every(Number.isSafeInteger) || clockHz <= 0 ||
+        clockHz > 0xffffffff || budget <= 0 || start < 0 || start % 4 || entry % 4 ||
+        entry < start || entry >= end || end > 0x210000) throw new RangeError('Invalid BL2028N image or timing budget');
+    const timing = options.timingModel ?? {};
+    const waits = {
+        flashWaitStates: timing.flashWaitStates ?? 0, sramWaitStates: timing.sramWaitStates ?? 0,
+        mmioWaitStates: timing.mmioWaitStates ?? 0, dmaContentionCycles: timing.dmaContentionPerMemAccess ?? 0,
+    };
+    if (Object.values(waits).some(n => !Number.isInteger(n) || n < 0 || n > 65535)) {
+        throw new RangeError('Invalid BL2028N bus delays');
+    }
+    const tasks = options.tasks ?? [];
+    ex.initialize();
+    const machine = EmuMachine.createBl2028n(ex, clockHz, entry);
+    const profiler = new EmuWcetProfiler(ex);
+    try {
+        for (let i = 0; i < firmware.length; i++) machine.write(0, start + i, 1, BigInt(firmware[i]));
+        machine.setBusTiming(waits);
+        profiler.attach(machine);
+        let fault = null;
+        while (machine.time() < budget) {
+            const event = machine.step();
+            if (event.fault || event.length !== 4 || event.address < start || event.address >= end) {
+                fault = Number(event.address);
+                break;
+            }
+            if (event.nextAddress === event.address) break;
+        }
+        const report = engine.analyzeMachineProfile({
+            machine, profiler, clockHz, codeRange: { start, end },
+            timingModel: { ...waits, dmaContentionPerMemAccess: waits.dmaContentionCycles,
+                calibration: 'uncalibrated', takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 },
+            entryPoints: [...new Set([...(options.entryPoints ?? []), ...tasks.map(task => task.entryPc)])],
+            loopBounds: options.loopBounds, maxInsns: options.maxInsns, deadlineUs: options.deadlineUs,
+        });
+        for (const routine of report.routines) routine.core = 0;
+        if (fault !== null) {
+            const reason = { kind: 'execution-fault', detail: 'Unsupported execution at 0x' + fault.toString(16) };
+            report.validationErrors.push(reason);
+            for (const routine of report.routines) {
+                routine.wcetUs = routine.hybridWcetUs = routine.deadlinePct = routine.hybridWcetCycles = null;
+                routine.wcetClassification = 'unresolved';
+                routine.unresolvedReasons = [...(routine.unresolvedReasons ?? []), reason];
+            }
+            report.summary = { calibrated: 0, estimated: 0, conditional: 0, unresolved: report.routines.length };
+        }
+        return { ...report, mcu: 'bl2028n', arch: 'armv5te', architecture: 'armv5te', cyclesExecuted: Number(machine.time()),
+            deadlineUs: options.deadlineUs ?? 0, faults: Number(fault !== null), vectorsDetected: 0,
+            rta: machineTaskRta(tasks, report.routines, 1, fault !== null) };
+    } finally {
+        profiler.detach(machine);
+        profiler.destroy();
+        machine.destroy();
+    }
+}
+
 async function analyzeFirmware(options) {
     const wasmPath = options.wasmPath || DEFAULT_WASM;
-    if (options.mcu?.toLowerCase() === 'n76e003') {
+    const target = options.mcu?.toLowerCase();
+    if (target === 'n76e003' || target === 'bl2028n') {
         const firmware = Buffer.isBuffer(options.firmware) ? options.firmware : fs.readFileSync(options.firmwarePath);
         const { instance } = await WebAssembly.instantiate(fs.readFileSync(wasmPath), { env: { cortex_emu_custom_v1: () => 0 } });
-        return analyzeN76e003Firmware(options, firmware, instance.exports);
+        return target === 'bl2028n' ? analyzeBl2028nFirmware(options, firmware, instance.exports)
+            : analyzeN76e003Firmware(options, firmware, instance.exports);
     }
     const mcu = loadMcuDescriptor(options.mcu || 'stm32c011');
     if (options.esp8266RomPath != null && mcu.id !== 'esp8266') {
@@ -2053,6 +2118,8 @@ if (require.main === module) {
             disabledVectors: model.disabledVectors || null,
             entryPoints: model.entryPoints || null,
             tasks: model.tasks,
+            loadAddress: model.loadAddress,
+            entryPc: model.entryPc,
             maxInsns: model.maxInsns ?? 2048,
             trustObservedLoopBounds: Boolean(model.trustObservedLoopBounds),
             trustDynamicIndirectTargets: Boolean(model.trustDynamicIndirectTargets),

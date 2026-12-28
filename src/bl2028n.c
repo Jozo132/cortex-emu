@@ -1,0 +1,209 @@
+/* SPDX-License-Identifier: MIT */
+#include "emu_machine_internal.h"
+#include <stdlib.h>
+#include <string.h>
+
+enum { GPIO_BASE = 0x802800, UART1_BASE = 0x802100, UART2_BASE = 0x802200, CHIP_ID = 0x800000 };
+enum { GPIO_COUNT = 29, TX_READY = 1u << 20 };
+enum { TIMERS = 0x802a00, TIMER_BANK_SIZE = 0x40 };
+enum { ICU = 0x802000 };
+static const uint32_t pads = 0x15f3cfc3u;
+
+typedef struct {
+    uint32_t period[3], counter[3], control, selected, latch;
+    uint64_t phase;
+} timer_bank;
+
+typedef struct {
+    uint32_t hz;
+    timer_bank timers[2];
+    uint32_t pins[GPIO_COUNT];
+    uint32_t clocks[7], interrupt_enable[2], uart[2][8], gpio_mux[3], gpio_irq;
+    uint32_t system[2];
+    uint32_t inputs;
+    uint8_t last_tx[2];
+    uint32_t tx_count[2];
+} bl2028n;
+
+static void reset(void *context) {
+    bl2028n *d = context;
+    uint32_t hz = d->hz;
+    memset(d, 0, sizeof(*d));
+    d->hz = hz;
+    // Power-on register observations in the UART downloader, not a silicon reset specification.
+    for (unsigned i = 0; i < GPIO_COUNT; ++i) {
+        if (pads & (1u << i)) d->pins[i] = 0x28;
+    }
+    d->pins[10] = 0x7c;
+    d->pins[11] = 0x78;
+    d->pins[20] = d->pins[22] = d->pins[23] = 0x68;
+    d->pins[21] = 0x78;
+    d->system[0] = 0x1400001;
+    d->system[1] = 0x1ff;
+    d->clocks[0] = 0x41;
+    d->clocks[2] = 0xfffebe;
+    d->clocks[3] = 0x1ffff;
+    d->clocks[4] = 2;
+    d->interrupt_enable[0] = d->interrupt_enable[1] = 1;
+    d->gpio_mux[2] = 0x5500;
+    d->uart[0][0] = 0xe01b;
+    d->uart[0][1] = 0x5540;
+}
+
+static void advance(void *context, uint64_t elapsed) {
+    bl2028n *d = context;
+    for (unsigned bank = 0; bank < 2; ++bank) {
+        timer_bank *t = &d->timers[bank];
+        if (!(t->control & 7)) continue;
+        uint32_t source = bank ? 32000 : 26000000;
+        uint64_t divider = (uint64_t)d->hz * (((t->control >> 3) & 7) + 1);
+        uint64_t clocks = (elapsed % divider) * source + t->phase;
+        uint64_t ticks = (elapsed / divider) * source + clocks / divider;
+        t->phase = clocks % divider;
+        for (unsigned i = 0; i < 3; ++i) {
+            if (!(t->control & (1u << i)) || !t->period[i]) continue;
+            uint64_t count = t->counter[i] + ticks;
+            if (count >= t->period[i]) t->control |= 1u << (7 + i);
+            t->counter[i] = count % t->period[i];
+        }
+    }
+}
+
+static emu_result_t timer_access(timer_bank *t, unsigned index, emu_access_t op, uint64_t *value) {
+    if (index < 3) {
+        if (op == EMU_READ)
+            *value = t->period[index];
+        else
+            t->period[index] = (uint32_t)*value;
+    } else if (index == 3) {
+        if (op == EMU_READ)
+            *value = t->control;
+        else {
+            uint32_t next = (uint32_t)*value;
+            if ((next ^ t->control) & 0x38) t->phase = 0;
+            for (unsigned i = 0; i < 3; ++i)
+                if (!(next & (1u << i))) t->counter[i] = 0;
+            t->control = (next & 0x3f) | (t->control & ~next & 0x380);
+        }
+    } else if (index == 4) {
+        if (op == EMU_READ)
+            *value = t->selected << 2;
+        else {
+            unsigned channel = (*value >> 2) & 3;
+            if (channel == 3) return EMU_FAULT;
+            t->selected = channel;
+            if (*value & 1) t->latch = t->counter[channel];
+        }
+    } else if (index == 5 && op == EMU_READ)
+        *value = t->latch;
+    else
+        return EMU_FAULT;
+    return EMU_OK;
+}
+
+static emu_result_t config_register(uint32_t *reg, emu_access_t op, uint64_t *value) {
+    if (op == EMU_READ) *value = *reg;
+    else *reg = (uint32_t)*value;
+    return EMU_OK;
+}
+
+static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64_t address, unsigned width, uint64_t *value) {
+    bl2028n *d = context;
+    if (core || width != 4 || (address & 3) || op == EMU_FETCH) return EMU_FAULT;
+    if (address == CHIP_ID && op == EMU_READ) {
+        *value = 0x7231c;
+        return EMU_OK;
+    }
+    if (address == CHIP_ID + 4 && op == EMU_READ) {
+        *value = 0x20521029;
+        return EMU_OK;
+    }
+    if (address == CHIP_ID + 8 || address == CHIP_ID + 12) {
+        return config_register(&d->system[(address - CHIP_ID - 8) / 4], op, value);
+    }
+    if (address >= ICU && address < ICU + 0x1c) return config_register(&d->clocks[(address - ICU) / 4], op, value);
+    if (address == ICU + 0x40 || address == ICU + 0x44) {
+        return config_register(&d->interrupt_enable[(address - ICU - 0x40) / 4], op, value);
+    }
+    if (address == GPIO_BASE + 0x80) return config_register(&d->gpio_mux[0], op, value);
+    if (address == GPIO_BASE + 0x84) return config_register(&d->gpio_irq, op, value);
+    if (address == GPIO_BASE + 0xb8 || address == GPIO_BASE + 0xbc) {
+        return config_register(&d->gpio_mux[1 + (address - GPIO_BASE - 0xb8) / 4], op, value);
+    }
+    if (address >= TIMERS && address < TIMERS + 2 * TIMER_BANK_SIZE) {
+        unsigned off = (unsigned)(address - TIMERS);
+        return timer_access(&d->timers[off / TIMER_BANK_SIZE], (off % TIMER_BANK_SIZE) / 4, op, value);
+    }
+    if (address >= GPIO_BASE && address < GPIO_BASE + GPIO_COUNT * 4) {
+        unsigned i = (unsigned)(address - GPIO_BASE) / 4;
+        if (op == EMU_WRITE) {
+            if (!(pads & (1u << i)) || (*value & ~0x7fu)) return EMU_FAULT;
+            d->pins[i] = (uint32_t)*value & ~1u;
+        } else {
+            *value = d->pins[i] | ((d->inputs >> i) & 1);
+        }
+        return EMU_OK;
+    }
+    if (address == UART1_BASE + 0x14 || address == UART2_BASE + 0x14) {
+        if (op != EMU_READ) return EMU_FAULT;
+        *value = 0;
+        return EMU_OK;
+    }
+    if (address == UART1_BASE + 8 || address == UART2_BASE + 8) {
+        if (op != EMU_READ) return EMU_FAULT;
+        // Functional sink only. There is no modeled FIFO backpressure or baud clock yet.
+        *value = TX_READY | 0xa0000;
+        return EMU_OK;
+    }
+    if (address == UART1_BASE + 12 || address == UART2_BASE + 12) {
+        if (op != EMU_WRITE) return EMU_FAULT;
+        unsigned uart = address == UART2_BASE + 12;
+        d->last_tx[uart] = (uint8_t)*value;
+        ++d->tx_count[uart];
+        return EMU_OK;
+    }
+    if ((address >= UART1_BASE && address < UART1_BASE + 0x20) ||
+        (address >= UART2_BASE && address < UART2_BASE + 0x20)) {
+        return config_register(&d->uart[address >= UART2_BASE][(address & 0x1f) / 4], op, value);
+    }
+    return EMU_FAULT;
+}
+
+static const emu_device_ops_t ops = {.access = access, .reset = reset, .advance = advance};
+static void destroy(void *context) { free(context); }
+
+emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
+    emu_machine_t *m = emu_machine_create(hz);
+    if (!m) return NULL;
+    bl2028n *d = calloc(1, sizeof(*d));
+    if (!d) {
+        emu_machine_destroy(m);
+        return NULL;
+    }
+    m->owned_device = d;
+    m->owned_device_free = destroy;
+    d->hz = hz;
+    reset(d);
+    if (emu_machine_map_ram(m, 0, 0x210000, 1) != EMU_OK || emu_machine_map_ram(m, 0x3f0000, 0x10000, 1) != EMU_OK ||
+        emu_machine_map_ram(m, 0x400000, 0x30000, 1) != EMU_OK ||
+        emu_machine_map_device(m, CHIP_ID, 0x10, &ops, d) != EMU_OK || emu_machine_map_device(m, ICU, 0x48, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, UART1_BASE, 0x120, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, TIMERS, 2 * TIMER_BANK_SIZE, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, GPIO_BASE, 0xc0, &ops, d) != EMU_OK || emu_machine_add_armv5(m, hz, entry) < 0) {
+        emu_machine_destroy(m);
+        return NULL;
+    }
+    return m;
+}
+
+emu_result_t emu_bl2028n_inputs(emu_machine_t *m, uint32_t levels) {
+    if (!m || m->owned_device_free != destroy || (levels & ~pads)) return EMU_INVALID;
+    ((bl2028n *)m->owned_device)->inputs = levels;
+    return EMU_OK;
+}
+
+uint32_t emu_bl2028n_tx(const emu_machine_t *m, unsigned uart) {
+    if (!m || m->owned_device_free != destroy || uart > 1) return 0;
+    const bl2028n *d = m->owned_device;
+    return (d->tx_count[uart] << 8) | d->last_tx[uart];
+}

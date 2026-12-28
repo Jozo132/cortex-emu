@@ -112,6 +112,16 @@ export class EmuMachine {
     mapRam(base, size, writable = true) {
         return this.exports.emu_machine_map_ram(this.handle, BigInt(base), size, Number(writable));
     }
+    /** @param {number} hz @param {number} entry */
+    addArmv5(hz, entry) {
+        return this.exports.emu_machine_add_armv5(this.handle, hz, entry);
+    }
+    /** @param {Record<string, Function>} exports @param {number} hz @param {number} entry */
+    static createBl2028n(exports, hz, entry) {
+        const handle = exports.emu_bl2028n_create(hz, entry);
+        if (!handle) throw Error("BL2028N machine allocation failed");
+        return new EmuMachine(exports, hz, handle);
+    }
     /** @param {number} model @param {number} hz @param {number} codeBase @param {number} codeSize
      * @param {number} dataBase @param {number} dataSize @param {number} entry */
     addCortexM(model, hz, codeBase, codeSize, dataBase, dataSize, entry) {

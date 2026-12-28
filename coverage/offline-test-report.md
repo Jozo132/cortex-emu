@@ -6,6 +6,19 @@ Native C executes the compiled emulator on the host. WASM exercises its WebAssem
 Build and run native tests with `cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure`.
 Run the WASM suite with `npm test` from the Cortex-emu root. Compiler-dependent cases require the compiler named in their suite.
 
+## armv5te
+
+Core suite: [test_armv5.c](../tests/test_armv5.c).
+
+<a id="bl2028n"></a>
+### Beken BL2028N
+
+<a id="bl2028n-native-c"></a>
+**Native C.** ARM and Thumb interworking, banked registers, GPIO, UART, timers and bus delays. [test_armv5.c](../tests/test_armv5.c)
+
+<a id="bl2028n-wasm"></a>
+**WASM.** GPIO input, conditional UART write, bus delays and bounded routine timing. [armv5.test.cjs](../tests/armv5.test.cjs)
+
 ## cortex-m
 
 Core suite: [test_basic.c](../tests/test_basic.c).

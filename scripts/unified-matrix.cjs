@@ -94,6 +94,15 @@ function buildUnifiedMatrix() {
         generatedBy: 'scripts/unified-matrix.cjs',
         architectures: [
             {
+                id: 'armv5te',
+                offlineSuite: 'tests/test_armv5.c',
+                backend: 'src/backend_armv5.c',
+                instructionInventory: 'coverage/bl2028n.json',
+                implementation: 'partial',
+                independentConformance: 'Synthetic ARM and Thumb cases and a single OEM MOV comparison',
+                timingCalibration: 'Uncalibrated model with explicit contention inputs',
+            },
+            {
                 id: 'cortex-m',
                 offlineSuite: 'tests/test_basic.c',
                 backend: 'src/backend_cortex_m.c',
@@ -165,6 +174,19 @@ function buildUnifiedMatrix() {
                     cortexCalibration.has(m.id) ? 'silicon-calibrated-recorded' : 'datasheet-estimated',
                 sdkCompatibility: 'standalone-c-arm-none-eabi-gcc-verified',
             })),
+            {
+                id: 'bl2028n',
+                name: 'Beken BL2028N',
+                architecture: 'armv5te',
+                core: 'ARM968E-S (family reference)',
+                inventory: 'coverage/bl2028n.json',
+                peripheralStatus: 'partial',
+                timingCalibration: 'uncalibrated',
+                offlineTests: {
+                    'native-c': deviceCases('tests/test_armv5.c', 'ARM and Thumb interworking, banked registers, GPIO, UART, timers and bus delays'),
+                    wasm: deviceCases('tests/armv5.test.cjs', 'GPIO input, conditional UART write, bus delays and bounded routine timing'),
+                },
+            },
             {
                 id: 'n76e003',
                 name: 'N76E003AT20',

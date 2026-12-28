@@ -1,0 +1,123 @@
+/* SPDX-License-Identifier: MIT */
+#include "emu_machine.h"
+#include <assert.h>
+#include <stdio.h>
+
+static void write(emu_machine_t *m, uint32_t addr, uint32_t word) {
+    uint64_t value = word;
+    assert(emu_machine_access(m, 0, EMU_WRITE, addr, 4, &value) == EMU_OK);
+}
+
+static uint32_t reg(emu_machine_t *m, unsigned index) {
+    uint64_t value;
+    assert(emu_machine_register_read(m, 0, index, &value) == EMU_OK);
+    return (uint32_t)value;
+}
+
+static emu_execution_event_t next(emu_machine_t *m) {
+    emu_execution_event_t event;
+    assert(emu_machine_step(m, &event) == EMU_OK && event.outcome == EMU_INSN);
+    return event;
+}
+
+static void interwork(void) {
+    emu_machine_t *m = emu_machine_create(1);
+    assert(m && emu_machine_map_ram(m, 0, 64, 1) == EMU_OK);
+    write(m, 0, 0xe3a00011);  // MOV r0,#17
+    write(m, 4, 0xe12fff10);  // BX r0
+    write(m, 16, 0x300120ff); // MOVS r0,#255, ADDS r0,#1
+    write(m, 20, 0x47702800); // CMP r0,#0, BX lr
+    assert(emu_machine_add_armv5(m, 1, 0) == 0);
+    assert(emu_machine_register_write(m, 0, 14, 32) == EMU_OK);
+    next(m);
+    assert(next(m).next_address == 16 && (reg(m, 16) & 32));
+    assert(next(m).length == 2);
+    next(m);
+    assert(reg(m, 0) == 256);
+    next(m);
+    assert(next(m).next_address == 32 && !(reg(m, 16) & 32));
+    emu_execution_event_t trap;
+    write(m, 32, 0xe7f000f0);
+    assert(emu_machine_step(m, &trap) == EMU_OK && trap.outcome == EMU_TRAP);
+    assert(emu_machine_step(m, &trap) == EMU_BUSY);
+    emu_machine_destroy(m);
+}
+
+static void downloader(void) {
+    emu_machine_t *m = emu_bl2028n_create(120000000, 0x10000);
+    assert(m);
+    uint64_t value;
+    assert(emu_machine_access(m, 0, EMU_READ, 0x800000, 4, &value) == EMU_OK && value == 0x7231c);
+    assert(emu_machine_access(m, 0, EMU_READ, 0x80285c, 4, &value) == EMU_OK && value == 0x68);
+    assert(emu_bl2028n_inputs(m, 1u << 23) == EMU_OK);
+    assert(emu_bl2028n_inputs(m, 1u << 2) == EMU_INVALID);
+    write(m, 0x10000, 0xe5901000); // LDR r1,[r0]
+    write(m, 0x10004, 0xe2111001); // ANDS r1,r1,#1
+    write(m, 0x10008, 0x15821000); // STRNE r1,[r2]
+    write(m, 0x1000c, 0xe5934000); // LDR r4,[r3]
+    assert(emu_machine_register_write(m, 0, 0, 0x80285c) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 2, 0x80220c) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 3, 0x400000) == EMU_OK);
+    emu_bus_timing_t timing = {.flash_wait_states = 1, .sram_wait_states = 2, .mmio_wait_states = 5, .dma_contention_cycles = 3};
+    assert(emu_machine_set_bus_timing(m, &timing) == EMU_OK);
+    assert(next(m).cycles == 12 && reg(m, 1) == 0x69);
+    assert(next(m).cycles == 2);
+    assert(next(m).cycles == 11 && emu_bl2028n_tx(m, 1) == 0x101);
+    assert(next(m).cycles == 9);
+    assert(emu_machine_reset(m) == EMU_OK && emu_bl2028n_tx(m, 1) == 0);
+    emu_machine_destroy(m);
+}
+
+static void thumb_alu(void) {
+    emu_machine_t *m = emu_machine_create(1);
+    assert(m && emu_machine_map_ram(m, 0, 64, 1) == EMU_OK);
+    write(m, 0, 0x41981e43); // SUBS r3,r0,#1, SBCS r0,r3
+    write(m, 4, 0x2b0056d3); // LDRSB r3,[r2,r3], CMP r3,#0
+    write(m, 32, 0x80);
+    assert(emu_machine_add_armv5(m, 1, 1) == 0);
+    assert(emu_machine_register_write(m, 0, 0, 1) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 2, 32) == EMU_OK);
+    next(m);
+    next(m);
+    assert(reg(m, 0) == 1 && reg(m, 3) == 0);
+    next(m);
+    assert(reg(m, 3) == 0xffffff80);
+    emu_machine_destroy(m);
+}
+
+static void startup(void) {
+    emu_machine_t *m = emu_bl2028n_create(26000000, 0x10000);
+    assert(m);
+    const uint32_t program[] = {
+        0xe10f0000, 0xe3c0001f, 0xe380001f, 0xe121f000, // select System bank
+        0xe92d4001, 0xe8bd8001,                         // push r0,lr and pop r0,pc
+        0xeafffffe,
+    };
+    for (unsigned i = 0; i < 7; ++i) write(m, 0x10000 + 4 * i, program[i]);
+    assert(emu_machine_register_write(m, 0, 13, 0x401000) == EMU_OK);
+    for (unsigned i = 0; i < 4; ++i) next(m);
+    assert(reg(m, 16) == 0xdf && reg(m, 13) == 0);
+    assert(emu_machine_register_write(m, 0, 13, 0x402000) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 14, 0x10018) == EMU_OK);
+    assert(next(m).mem_ops == 2 && reg(m, 13) == 0x401ff8);
+    assert(next(m).next_address == 0x10018 && reg(m, 13) == 0x402000);
+    write(m, 0x802a08, 7);
+    write(m, 0x802a0c, 4);
+    for (unsigned i = 0; i < 3; ++i) next(m);
+    write(m, 0x802a10, 9);
+    uint64_t value;
+    assert(emu_machine_access(m, 0, EMU_READ, 0x802a14, 4, &value) == EMU_OK && value == 2);
+    assert(emu_machine_access(m, 0, EMU_READ, 0x802a0c, 4, &value) == EMU_OK && value == 0x204);
+    write(m, 0x802a0c, 0x204);
+    assert(emu_machine_access(m, 0, EMU_READ, 0x802a0c, 4, &value) == EMU_OK && value == 4);
+    emu_machine_destroy(m);
+}
+
+int main(void) {
+    interwork();
+    thumb_alu();
+    downloader();
+    startup();
+    puts("ARMv5 execution and BL2028N downloader tests passed");
+    return 0;
+}

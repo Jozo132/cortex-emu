@@ -3,6 +3,15 @@
   "generatedBy": "scripts/unified-matrix.cjs",
   "architectures": [
     {
+      "id": "armv5te",
+      "offlineSuite": "tests/test_armv5.c",
+      "backend": "src/backend_armv5.c",
+      "instructionInventory": "coverage/bl2028n.json",
+      "implementation": "partial",
+      "independentConformance": "Synthetic ARM and Thumb cases and a single OEM MOV comparison",
+      "timingCalibration": "Uncalibrated model with explicit contention inputs"
+    },
+    {
       "id": "cortex-m",
       "offlineSuite": "tests/test_basic.c",
       "backend": "src/backend_cortex_m.c",
@@ -670,6 +679,27 @@
       "siliconEvidence": "docs/w600-timing.md",
       "timingCalibration": "partial-silicon-calibration",
       "sdkCompatibility": "standalone-c-arm-none-eabi-gcc-verified"
+    },
+    {
+      "id": "bl2028n",
+      "name": "Beken BL2028N",
+      "architecture": "armv5te",
+      "core": "ARM968E-S (family reference)",
+      "inventory": "coverage/bl2028n.json",
+      "peripheralStatus": "partial",
+      "timingCalibration": "uncalibrated",
+      "offlineTests": {
+        "native-c": {
+          "suite": "tests/test_armv5.c",
+          "scope": "ARM and Thumb interworking, banked registers, GPIO, UART, timers and bus delays",
+          "label": "Device cases"
+        },
+        "wasm": {
+          "suite": "tests/armv5.test.cjs",
+          "scope": "GPIO input, conditional UART write, bus delays and bounded routine timing",
+          "label": "Device cases"
+        }
+      }
     },
     {
       "id": "n76e003",
