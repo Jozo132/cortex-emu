@@ -169,17 +169,25 @@ void emu_armv5_set_read_cost(void *state, emu_armv5_read_cost cost, unsigned sce
 }
 
 static bool transfer(arm_cpu *cpu, emu_execution_event_t *e, uint32_t addr, unsigned rd, unsigned width, bool load) {
-    if (rd == 15) return false;
+    if (rd == 15 && (!load || width != 4)) return false;
     uint64_t value = cpu->s.r[rd];
     e->insn_class = load ? EMU_INSN_LOAD : EMU_INSN_STORE;
     e->mem_ops = 1;
     e->cycles = load ? 3 : 2;
     e->flags |= EMU_INSN_FLAG_MEMORY;
+    if (rd == 15) {
+        e->insn_class = EMU_INSN_INDIRECT_BRANCH;
+        e->flags |= EMU_INSN_FLAG_INDIRECT;
+        e->cycles += 2;
+    }
     if (!cpu->bus) return true;
     if (addr & (width - 1)) return false;
     if (cpu->bus->access(cpu->bus->context, cpu->core, load ? EMU_READ : EMU_WRITE, addr, width, &value) != EMU_OK) return false;
     if (cpu->bus->direct && !cpu->bus->direct(cpu->bus->context, addr, width, !load)) e->flags |= EMU_INSN_FLAG_MMIO;
-    if (load) cpu->s.r[rd] = (uint32_t)value;
+    if (rd == 15) {
+        cpu->s.cpsr = (cpu->s.cpsr & ~T) | (value & 1 ? T : 0);
+        e->next_address = value & (value & 1 ? ~1u : ~3u);
+    } else if (load) cpu->s.r[rd] = (uint32_t)value;
     return true;
 }
 
@@ -367,7 +375,7 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
         if (insn & (1u << 25)) offset = shift(operand(s, rm), (insn >> 5) & 3, (insn >> 7) & 31, &carry);
         uint32_t adjusted = insn & (1u << 23) ? a + offset : a - offset;
         if (!transfer(cpu, e, before ? adjusted : a, rd, insn & (1u << 22) ? 1 : 4, load)) return false;
-        if (cpu->bus && cpu->read_cost && load && !(insn & (1u << 22))) {
+        if (cpu->bus && cpu->read_cost && rd != 15 && load && !(insn & (1u << 22))) {
             e->cycles = cpu->read_cost(&s->timing, cpu->scenario, (uint32_t)e->address, before ? adjusted : a, !before && adjusted == a + 4);
         }
         if (!before || writeback) s->r[rn] = adjusted;

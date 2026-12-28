@@ -337,6 +337,9 @@ static void linked_exchange(void) {
     write(m, 8, 0x47980000);  // BLX r3
     write(m, 12, 0xe804f000); // BLX 24
     write(m, 20, 0xe12fff1e); // BX lr
+    write(m, 16, 0x4700);     // BX r0
+    write(m, 32, 0xe51ff004); // LDR pc,[pc,#-4]
+    write(m, 36, 43);
     write(m, 24, 0xe12fff3e); // BLX lr
     assert(emu_machine_register_write(m, 0, 3, 20) == EMU_OK);
     assert(next(m).next_address == 10 && reg(m, 14) == 4 && (reg(m, 16) & 32));
@@ -345,6 +348,11 @@ static void linked_exchange(void) {
     next(m);
     assert(next(m).next_address == 24 && reg(m, 14) == 17 && !(reg(m, 16) & 32));
     assert(next(m).next_address == 16 && reg(m, 14) == 28 && (reg(m, 16) & 32));
+    assert(emu_machine_register_write(m, 0, 0, 32) == EMU_OK);
+    assert(next(m).next_address == 32);
+    emu_execution_event_t jump = next(m);
+    assert(jump.next_address == 42 && jump.insn_class == EMU_INSN_INDIRECT_BRANCH);
+    assert(jump.mem_ops == 1 && (reg(m, 16) & 32));
     emu_machine_destroy(m);
 }
 
