@@ -325,6 +325,12 @@ emu_result_t emu_bl2028n_load_flash(emu_machine_t *, const uint8_t *, size_t);
 emu_result_t emu_bl2028n_supply_random(emu_machine_t *, uint32_t word);
 /* Attach/update a BL0942 with 21 payload bytes in wire order. NULL or machine reset detaches. */
 emu_result_t emu_bl2028n_bl0942(emu_machine_t *, unsigned uart, unsigned address, const uint8_t *sample);
+/* Host packet bridge. TX returns length or negative emu_result_t. RX returns emu_result_t.
+ * BLE uses two header bytes plus data. Wi-Fi uses contiguous MPDUs excluding FCS, queues 0..4. */
+int emu_bl2028n_ble_tx(emu_machine_t *, unsigned tx, uint8_t *packet, unsigned capacity);
+emu_result_t emu_bl2028n_ble_rx(emu_machine_t *, unsigned rx, unsigned capacity, const uint8_t *packet, unsigned size);
+int emu_bl2028n_wifi_tx(emu_machine_t *, unsigned queue, uint8_t *packet, unsigned capacity);
+emu_result_t emu_bl2028n_wifi_rx(emu_machine_t *, const uint8_t *packet, unsigned size);
 /* One clear BLE PDU between distinct machines. Descriptor and data pointers are byte offsets in exchange RAM. */
 emu_result_t emu_bl2028n_ble_exchange(emu_machine_t *sender, unsigned tx, emu_machine_t *receiver,
                                      unsigned rx, unsigned capacity);

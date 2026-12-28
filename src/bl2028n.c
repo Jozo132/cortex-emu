@@ -535,7 +535,7 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         return EMU_OK;
     }
     if (address >= 0xc0008180u && address <= 0xc00081c0u) {
-        // Queue setup only. Do not synthesize receive packets or transmit completion.
+        // Host packet calls consume posted heads. Register writes alone do not complete transfers.
         unsigned index = (address - 0xc0008180u) / 4;
         if (index <= 1) {
             if (op == EMU_READ) *value = d->mac_dma[0];
@@ -967,25 +967,112 @@ emu_result_t emu_bl2028n_bl0942(emu_machine_t *m, unsigned uart, unsigned addres
     return EMU_OK;
 }
 
+static int ble_read_tx(emu_machine_t *m, unsigned tx, uint8_t *packet, unsigned capacity, bool consume) {
+    if (!m || m->owned_device_free != destroy || !packet || (tx & 1) || tx > 0x4000 - 16) return EMU_INVALID;
+    uint8_t *ram = m->bus.direct(m->bus.context, 0x910000, 0x4000, 1);
+    if (!ram) return EMU_FAULT;
+    uint8_t *t = ram + tx;
+    if (t[1] & 0x80) return EMU_BUSY;
+    unsigned n = t[3], from = t[4] | (t[5] << 8);
+    if (n + 2 > capacity || from + n > 0x4000 || (n && from < tx + 16 && tx < from + n)) return EMU_FAULT;
+    packet[0] = t[2];
+    packet[1] = n;
+    memcpy(packet + 2, ram + from, n);
+    if (consume) t[1] |= 0x80;
+    return (int)n + 2;
+}
+
+int emu_bl2028n_ble_tx(emu_machine_t *m, unsigned tx, uint8_t *packet, unsigned capacity) {
+    return ble_read_tx(m, tx, packet, capacity, true);
+}
+
+emu_result_t emu_bl2028n_ble_rx(emu_machine_t *m, unsigned rx, unsigned capacity, const uint8_t *packet, unsigned size) {
+    if (!m || m->owned_device_free != destroy || !packet || (rx & 1) || rx > 0x4000 - 28 ||
+        capacity > 255 || size < 2 || size != packet[1] + 2u) return EMU_INVALID;
+    uint8_t *ram = m->bus.direct(m->bus.context, 0x910000, 0x4000, 1);
+    if (!ram) return EMU_FAULT;
+    uint8_t *r = ram + rx;
+    if (r[1] & 0x80) return EMU_BUSY;
+    unsigned n = packet[1], to = r[20] | (r[21] << 8);
+    if (n > capacity || to + capacity > 0x4000 || (n && to < rx + 28 && rx < to + n)) return EMU_FAULT;
+    memcpy(ram + to, packet + 2, n);
+    r[2] = r[3] = 0;
+    r[4] = packet[0];
+    r[5] = n;
+    r[1] |= 0x80;
+    return EMU_OK;
+}
+
 emu_result_t emu_bl2028n_ble_exchange(emu_machine_t *sender, unsigned tx, emu_machine_t *receiver,
                                      unsigned rx, unsigned capacity) {
-    if (!sender || !receiver || sender == receiver || sender->owned_device_free != destroy ||
-        receiver->owned_device_free != destroy || ((tx | rx) & 1) || tx > 0x4000 - 16 ||
-        rx > 0x4000 - 28 || capacity > 255) return EMU_INVALID;
-    uint8_t *src = sender->bus.direct(sender->bus.context, 0x910000, 0x4000, 1);
-    uint8_t *dst = receiver->bus.direct(receiver->bus.context, 0x910000, 0x4000, 1);
-    if (!src || !dst) return EMU_FAULT;
-    uint8_t *t = src + tx, *r = dst + rx;
-    if ((t[1] | r[1]) & 0x80) return EMU_BUSY;
-    unsigned n = t[3], from = t[4] | (t[5] << 8), to = r[20] | (r[21] << 8);
-    if (n > capacity || from + n > 0x4000 || to + capacity > 0x4000 ||
-        (n && ((from < tx + 16 && tx < from + n) || (to < rx + 28 && rx < to + n)))) return EMU_FAULT;
-    // Host schedules a successful, unencrypted PDU. Preserve the descriptor links and RX buffer pointer.
-    memcpy(dst + to, src + from, n);
-    r[2] = r[3] = 0;
-    r[4] = t[2];
-    r[5] = t[3];
-    r[1] |= 0x80;
-    t[1] |= 0x80;
+    if (sender == receiver) return EMU_INVALID;
+    uint8_t packet[257];
+    int n = ble_read_tx(sender, tx, packet, sizeof packet, false);
+    if (n < 0) return (emu_result_t)n;
+    emu_result_t result = emu_bl2028n_ble_rx(receiver, rx, capacity, packet, n);
+    if (result == EMU_OK) {
+        uint8_t *ram = sender->bus.direct(sender->bus.context, 0x910000, 0x4000, 1);
+        ram[tx + 1] |= 0x80;
+    }
+    return result;
+}
+
+// OpenBK7231N hal_desc.h singleton tx_hd and rx_hd. Only permit DMA inside SRAM.
+static uint32_t mac_word(const uint8_t *p) {
+    return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint8_t *mac_descriptor(bl2028n *d, uint32_t addr, uint32_t pattern) {
+    if ((addr & 3) || addr < 0x400000 || addr > 0x430000 - 68) return NULL;
+    uint8_t *p = d->bus->direct(d->bus->context, addr, 68, 1);
+    return p && mac_word(p) == pattern ? p : NULL;
+}
+
+static uint8_t *mac_buffer(bl2028n *d, const uint8_t *h, uint32_t addr, unsigned size) {
+    uint32_t start = mac_word(h + 16), end = mac_word(h + 20);
+    if (start < 0x400000 || end >= 0x430000 || end < start || size > end - start + 1 ||
+        (start < addr + 68 && addr <= end)) return NULL;
+    return d->bus->direct(d->bus->context, start, size, 1);
+}
+
+int emu_bl2028n_wifi_tx(emu_machine_t *m, unsigned queue, uint8_t *packet, unsigned capacity) {
+    if (!m || m->owned_device_free != destroy || queue > 4 || !packet) return EMU_INVALID;
+    bl2028n *d = m->owned_device;
+    unsigned bit = 0x100u << queue;
+    if (!(d->mac_dma[0] & bit)) return EMU_BUSY;
+    uint32_t addr = d->mac_dma[6 + queue];
+    uint8_t *h = mac_descriptor(d, addr, 0xcafebabe);
+    if (!h) return EMU_FAULT;
+    if (h[63] & 0x80) return EMU_BUSY;
+    if (mac_word(h + 4) || mac_word(h + 8) || mac_word(h + 12)) return EMU_UNSUPPORTED;
+    unsigned n = mac_word(h + 20) - mac_word(h + 16) + 1;
+    if (n < 10 || n > 2352 || n > capacity || mac_word(h + 24) != n + 4) return EMU_FAULT;
+    uint8_t *data = mac_buffer(d, h, addr, n);
+    if (!data) return EMU_FAULT;
+    memcpy(packet, data, n);
+    // Successful handoff to virtual medium. No physical ACK measurement.
+    h[60] = h[61] = 0;
+    h[62] = h[63] = 0x80;
+    d->mac_dma[0] &= ~bit;
+    return (int)n;
+}
+
+emu_result_t emu_bl2028n_wifi_rx(emu_machine_t *m, const uint8_t *packet, unsigned size) {
+    if (!m || m->owned_device_free != destroy || !packet || size < 10 || size > 2352) return EMU_INVALID;
+    bl2028n *d = m->owned_device;
+    if (!(d->mac_dma[0] & 0x04000000)) return EMU_BUSY;
+    uint32_t addr = d->mac_dma[14];
+    uint8_t *h = mac_descriptor(d, addr, 0xbaadf00d);
+    if (!h) return EMU_FAULT;
+    if (h[65] & 0x40) return EMU_BUSY;
+    if (mac_word(h + 4) || mac_word(h + 8)) return EMU_UNSUPPORTED;
+    uint8_t *data = mac_buffer(d, h, addr, size);
+    if (!data) return EMU_FAULT;
+    memcpy(data, packet, size);
+    memset(h + 28, 0, 40);
+    h[28] = size;
+    h[29] = size >> 8;
+    h[65] = 0x60;
+    d->mac_dma[0] &= ~0x04000000u;
     return EMU_OK;
 }
