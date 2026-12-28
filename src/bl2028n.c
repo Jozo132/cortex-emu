@@ -16,6 +16,8 @@ typedef struct {
 } timer_bank;
 
 typedef struct {
+    const emu_bus_t *bus;
+    uint32_t dma[6][8], dma_left[6], dma_status, dma_next, dma_active, dma_fixed, dma_last;
     uint8_t *physical;
     uint32_t flash_cmd, flash_id, flash_config, flash_status, status_byte, cursor, remaining;
     uint32_t hz;
@@ -31,9 +33,11 @@ typedef struct {
 static void reset(void *context) {
     bl2028n *d = context;
     uint32_t hz = d->hz;
+    const emu_bus_t *bus = d->bus;
     uint8_t *physical = d->physical;
     memset(d, 0, sizeof(*d));
     d->physical = physical;
+    d->bus = bus;
     d->flash_config = 0x0400000f;
     d->flash_status = 0x38;
     d->hz = hz;
@@ -74,8 +78,95 @@ static void reset(void *context) {
     d->uart[0][1] = 0x5540;
 }
 
+// A functional round-robin grant per tick. No claim about bus arbitration latency.
+static void dma_advance(bl2028n *d, uint64_t ticks) {
+    if (d->clocks[2] & (1u << 15)) return;
+    while (d->dma_active && ticks--) {
+        unsigned ch = d->dma_fixed ? 0 : d->dma_next;
+        while (!(d->dma_active & (1u << ch))) ch = (ch + 1) % 6;
+        if (d->dma_fixed) {
+            for (unsigned i = ch + 1; i < 6; ++i)
+                if ((d->dma_active & (1u << i)) && (d->dma[i][0] & 0x3000) > (d->dma[ch][0] & 0x3000)) ch = i;
+        }
+        d->dma_next = (ch + 1) % 6;
+        uint32_t *r = d->dma[ch];
+        unsigned width = 1u << ((r[0] >> 4) & 3);
+        unsigned size = (r[0] >> 16) + 1;
+        unsigned done = size - d->dma_left[ch];
+        // DTCM advances one word per request even for low-byte and halfword transfers.
+        unsigned distance = (done / width) * 4;
+        unsigned src = r[2] + ((r[0] & 0x100) ? distance : 0);
+        unsigned dst = r[1] + ((r[0] & 0x200) ? distance : 0);
+        uint8_t *input = d->bus->direct(d->bus->context, src, width, 0);
+        if (r[7] & 0xf0) {
+            unsigned uart = dst == UART2_BASE + 12;
+            d->last_tx[uart] = *input;
+            ++d->tx_count[uart];
+        } else {
+            uint8_t *output = d->bus->direct(d->bus->context, dst, width, 1);
+            for (unsigned i = 0; i < width; ++i) output[i] = input[i];
+        }
+        d->dma_left[ch] -= width;
+        if ((r[0] & 4) && done < size / 2 && done + width >= size / 2) d->dma_status |= 0x100u << ch;
+        if (!d->dma_left[ch]) {
+            d->dma_last = ch;
+            if (r[0] & 2) d->dma_status |= 1u << ch;
+            r[0] &= ~1u;
+            d->dma_active &= ~(1u << ch);
+        }
+    }
+}
+
+static emu_result_t dma_access(bl2028n *d, unsigned off, emu_access_t op, uint64_t *value) {
+    if (off == 0xdc) {
+        if (op == EMU_READ) *value = d->dma_fixed;
+        else d->dma_fixed = *value & 1;
+        return EMU_OK;
+    }
+    if (off == 0xe0) {
+        if (op == EMU_READ) *value = d->dma_status | (d->dma_last << 16);
+        else d->dma_status &= ~(uint32_t)*value;
+        return EMU_OK;
+    }
+    if (off >= 0xc0) {
+        if (off >= 0xd8 || op != EMU_READ) return EMU_FAULT;
+        *value = d->dma_left[(off - 0xc0) / 4];
+        return EMU_OK;
+    }
+    unsigned ch = off / 32, index = (off / 4) % 8;
+    uint32_t *r = d->dma[ch];
+    if (op == EMU_READ) {
+        *value = r[index];
+        return EMU_OK;
+    }
+    uint32_t ctrl = (uint32_t)*value;
+    if ((r[0] & 1) && (index || (ctrl & 1))) return EMU_FAULT;
+    if (!index && (ctrl & 1)) {
+        unsigned width = 1u << ((ctrl >> 4) & 3), size = (ctrl >> 16) + 1;
+        unsigned request = r[7] & 255;
+        unsigned span = size / width * 4;
+        if (r[7] > 255 || width > 4 || width != (1u << ((ctrl >> 6) & 3)) || (ctrl & 0xc08) ||
+            ((r[1] | r[2]) & 3) || (size & (width - 1)) || r[2] < 0x400000 || r[2] >= 0x430000 ||
+            !d->bus->direct(d->bus->context, r[2], (ctrl & 0x100) ? span : width, 0)) return EMU_FAULT;
+        if (!request) {
+            if (r[1] < 0x400000 || r[1] >= 0x430000 ||
+                !d->bus->direct(d->bus->context, r[1], (ctrl & 0x200) ? span : width, 1)) return EMU_FAULT;
+        } else if (width != 1 || (ctrl & 0x200) ||
+                   !((request == 0x40 && r[1] == UART1_BASE + 12) || (request == 0x50 && r[1] == UART2_BASE + 12)))
+            return EMU_FAULT;
+        d->dma_left[ch] = size;
+        d->dma_active |= 1u << ch;
+    } else if (!index) {
+        d->dma_active &= ~(1u << ch);
+        d->dma_left[ch] = 0;
+    }
+    r[index] = ctrl;
+    return EMU_OK;
+}
+
 static void advance(void *context, uint64_t elapsed) {
     bl2028n *d = context;
+    if (d->dma_active) dma_advance(d, elapsed);
     for (unsigned bank = 0; bank < 2; ++bank) {
         timer_bank *t = &d->timers[bank];
         if (!(t->control & 7)) continue;
@@ -178,6 +269,7 @@ static emu_result_t flash_access(bl2028n *d, unsigned offset, emu_access_t op, u
 static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64_t address, unsigned width, uint64_t *value) {
     bl2028n *d = context;
     if (core || width != 4 || (address & 3) || op == EMU_FETCH) return EMU_FAULT;
+    if (address >= 0x809000 && address < 0x8090e4) return dma_access(d, address - 0x809000, op, value);
     if (address >= FLASH_BASE && address < FLASH_BASE + 0x28)
         return flash_access(d, address - FLASH_BASE, op, value);
     if (address == CHIP_ID && op == EMU_READ) {
@@ -235,8 +327,8 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
     if (address >= ICU && address < ICU + 0x1c) return config_register(&d->clocks[(address - ICU) / 4], op, value);
     if (address >= ICU + 0x40 && address <= ICU + 0x50) {
         if (address == ICU + 0x48 || address == ICU + 0x4c) {
-            // No pending interrupt sources are connected yet.
-            if (op == EMU_READ) *value = 0;
+            uint32_t pending = d->dma_status ? 1u << 15 : 0;
+            if (op == EMU_READ) *value = address == ICU + 0x48 ? pending : pending & d->interrupt_enable[0];
             return EMU_OK;
         }
         return config_register(&d->interrupt_enable[(address - ICU - 0x40) / 4], op, value);
@@ -319,9 +411,11 @@ emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
     m->owned_device = d;
     m->owned_device_free = destroy;
     d->hz = hz;
+    d->bus = &m->bus;
     reset(d);
     if (emu_machine_map_ram(m, 0, CODE_SIZE, 1) != EMU_OK || emu_machine_map_ram(m, 0x3f0000, 0x10000, 1) != EMU_OK ||
         emu_machine_map_ram(m, 0x400000, 0x30000, 1) != EMU_OK ||
+        emu_machine_map_device(m, 0x809000, 0xe4, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, FLASH_BASE, 0x28, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, CHIP_ID, sizeof d->system, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x01050000, 4, &ops, d) != EMU_OK ||

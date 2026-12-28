@@ -49,6 +49,79 @@ static uint32_t read_word(emu_machine_t *m, uint32_t address) {
     return (uint32_t)value;
 }
 
+static void dma_concurrent(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    assert(m);
+    write(m, 0, 0xeafffffe);
+    // Replay the 18 isolated DTCM transfers from the JTAG campaign.
+    for (unsigned mode = 0; mode < 18; ++mode) {
+        unsigned ch = mode % 6, width = mode / 6, state = 0x7231c + mode;
+        unsigned base = 0x809000 + 32 * ch;
+        for (unsigned i = 0; i < 16; ++i) {
+            state = state * 1664525u + 1013904223u;
+            write(m, 0x401900 + i * 4, state & 0x7fffffffu);
+            write(m, 0x401980 + i * 4, 0xeeeeeeee);
+        }
+        unsigned beats = 1 + ((state >> 24) % 16);
+        unsigned ctrl = (((beats << width) - 1) << 16) | (width * 0x50) | 0x301;
+        write(m, 0x802008, 0);
+        write(m, base + 4, 0x401980);
+        write(m, base + 8, 0x401900);
+        write(m, base, ctrl);
+        for (unsigned i = 0; i < 16; ++i) next(m);
+        assert(read_word(m, base) == ctrl - 1 && read_word(m, 0x8090e0) == ch << 16);
+        for (unsigned i = 0; i < 16; ++i) {
+            unsigned mask = width == 0 ? 255 : width == 1 ? 65535 : 0xffffffffu;
+            if (i >= beats) mask = 0;
+            unsigned expected = (read_word(m, 0x401900 + i * 4) & mask) | (0xeeeeeeee & ~mask);
+            assert(read_word(m, 0x401980 + i * 4) == expected);
+        }
+    }
+    unsigned seed = 0x7231c;
+    for (unsigned trial = 0; trial < 64; ++trial) {
+        write(m, 0x802008, 1 << 15); // Gate until all six channels are armed.
+        write(m, 0x8090dc, trial & 1);
+        unsigned sizes[6];
+        for (unsigned ch = 0; ch < 6; ++ch) {
+            unsigned base = 0x809000 + 32 * ch;
+            unsigned src = 0x400000 + ch * 256;
+            seed = seed * 1664525u + 1013904223u;
+            sizes[ch] = 4 * (2 + ((seed >> 16) % 63));
+            for (unsigned i = 0; i < sizes[ch]; i += 4) {
+                seed = seed * 1664525u + 1013904223u;
+                write(m, src + i, seed);
+                write(m, src + 0x1000 + i, ~seed);
+            }
+            unsigned width = ch < 4 ? (trial + ch) % 3 : 0;
+            write(m, base + 4, ch < 4 ? src + 0x1000 : 0x80210c + (ch - 4) * 256);
+            write(m, base + 8, src);
+            write(m, base + 28, ch < 4 ? 0 : ch << 4);
+            unsigned length = (sizes[ch] / 4) << width;
+            write(m, base, ((length - 1) << 16) | (seed & 0x3000) | (width * 0x50) | (ch < 4 ? 0x307 : 0x107));
+        }
+        next(m);
+        assert(read_word(m, 0x8090c0) == ((sizes[0] / 4) << (trial % 3)));
+        write(m, 0x802008, 0);
+        for (unsigned i = 0; i < 512; i++) next(m);
+        assert((read_word(m, 0x8090e0) & 0x3f3f) == 0x3f3f && read_word(m, 0x802048) == 0x8000);
+        for (unsigned ch = 0; ch < 6; ++ch) {
+            unsigned src = 0x400000 + ch * 256;
+            assert(read_word(m, 0x8090c0 + 4 * ch) == 0);
+            if (ch < 4) {
+                unsigned masks[] = {255, 65535, 0xffffffffu};
+                unsigned mask = masks[(trial + ch) % 3];
+                for (unsigned i = 0; i < sizes[ch]; i += 4)
+                    assert((read_word(m, src + i) ^ ~mask) == read_word(m, src + 0x1000 + i));
+            } else {
+                assert((emu_bl2028n_tx(m, ch - 4) & 255) == (read_word(m, src + sizes[ch] - 4) & 255));
+            }
+        }
+        write(m, 0x8090e0, 0x3f3f);
+        assert(read_word(m, 0x802048) == 0);
+    }
+    emu_machine_destroy(m);
+}
+
 static void startup_registers(void) {
     emu_machine_t *m = emu_bl2028n_create(80000000, 0);
     assert(m && read_word(m, 0x800040) == 0x3c000000);
@@ -284,6 +357,7 @@ int main(void) {
     calibrated_reads();
     interwork();
     thumb_alu();
+    dma_concurrent();
     startup_registers();
     downloader();
     startup();
