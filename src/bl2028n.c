@@ -12,6 +12,12 @@ enum { ICU = 0x802000 };
 static const uint32_t pads = 0x15f3cfc3u;
 
 typedef struct {
+    bool attached, unlocked;
+    uint8_t address, command[6], used, sample[21], fifo[64], head, count;
+    uint32_t config[12];
+} meter_link;
+
+typedef struct {
     uint32_t period[3], counter[3], control, selected, latch;
     uint64_t phase;
 } timer_bank;
@@ -36,6 +42,7 @@ typedef struct {
     uint32_t clocks[7], interrupt_enable[5], uart[2][8], gpio_mux[3], gpio_irq, gpio_mode[2], gpio_pending, gpio_extra;
     uint32_t system[87];
     uint32_t inputs, wake_snapshot, radio_control, radio[0x400 / 4];
+    meter_link meter[2];
     uint8_t last_tx[2];
     uint32_t tx_count[2];
 } bl2028n;
@@ -125,6 +132,67 @@ static void reset(void *context) {
     d->uart[0][1] = 0x5540;
 }
 
+static void uart_tx(bl2028n *d, unsigned uart, uint8_t byte) {
+    d->last_tx[uart] = byte;
+    ++d->tx_count[uart];
+    meter_link *link = &d->meter[uart];
+    if (!link->attached) return;
+    unsigned pin = uart ? 0 : 10;
+    if (!(d->uart[uart][0] & 1) || !(d->pins[pin] & d->pins[pin + 1] & 0x40) ||
+        (d->gpio_mux[0] & (15u << (2 * pin)))) {
+        link->used = 0;
+        return;
+    }
+    uint8_t *cmd = link->command;
+    if (!link->used && (byte & 0xfc) != 0x58 && (byte & 0xfc) != 0xa8) return;
+    cmd[link->used++] = byte;
+    bool write = cmd[0] & 0x80;
+    if (link->used < (write ? 6 : 2)) return;
+    link->used = 0;
+    if ((cmd[0] & 3) != link->address) return;
+    unsigned reg = cmd[1];
+    uint8_t sum = cmd[0] + reg;
+    if (write) {
+        sum += cmd[2] + cmd[3] + cmd[4] + cmd[5];
+        if (sum != 255) return;
+        uint32_t word = cmd[2] | (cmd[3] << 8) | (cmd[4] << 16);
+        if (reg == 0x1d) link->unlocked = word == 0x55;
+        else if (reg == 0x1c && word == 0x5a5a5a) {
+            memset(link->config, 0, sizeof link->config);
+            link->unlocked = false;
+        } else if (link->unlocked && reg >= 0x10 && reg < 0x1c) {
+            link->config[reg - 0x10] = word;
+        }
+        return;
+    }
+    uint8_t frame[23];
+    unsigned n;
+    if (reg == 0xaa) {
+        frame[0] = 0x55;
+        memcpy(frame + 1, link->sample, sizeof link->sample);
+        n = 22;
+        sum = cmd[0];
+    } else if (reg >= 0x10 && reg < 0x1c) {
+        uint32_t word = link->config[reg - 0x10];
+        for (unsigned i = 0; i < 3; ++i) frame[i] = word >> (8 * i);
+        n = 3;
+    } else return;
+    for (unsigned i = 0; i < n; ++i) sum += frame[i];
+    frame[n++] = (uint8_t)~sum;
+    if (!(d->uart[uart][0] & 2)) return;
+    uint32_t *status = &d->uart[uart][5];
+    if (link->count + n > sizeof link->fifo) {
+        *status |= 4; // Drop the whole reply on overflow.
+        return;
+    }
+    for (unsigned i = 0; i < n; ++i) {
+        link->fifo[(link->head + link->count) % sizeof link->fifo] = frame[i];
+        ++link->count;
+    }
+    *status |= 1u << 6;
+    if (link->count >= ((d->uart[uart][1] >> 8) & 255)) *status |= 2;
+}
+
 // A functional round-robin grant per tick. No claim about bus arbitration latency.
 static void dma_advance(bl2028n *d, uint64_t ticks) {
     if (d->clocks[2] & (1u << 15)) return;
@@ -147,8 +215,7 @@ static void dma_advance(bl2028n *d, uint64_t ticks) {
         uint8_t *input = d->bus->direct(d->bus->context, src, width, 0);
         if (r[7] & 0xf0) {
             unsigned uart = dst == UART2_BASE + 12;
-            d->last_tx[uart] = *input;
-            ++d->tx_count[uart];
+            uart_tx(d, uart, *input);
         } else {
             uint8_t *output = d->bus->direct(d->bus->context, dst, width, 1);
             for (unsigned i = 0; i < width; ++i) output[i] = input[i];
@@ -369,6 +436,8 @@ static uint32_t pending_sources(const bl2028n *d) {
     if ((d->ip[6] & d->ip[7]) || (d->ip[3] & d->ip[4])) pending |= 1u << 29;
     if ((d->ble[6] & d->ble[7]) || (d->ble[3] & d->ble[4]))
         pending |= 1u << 30;
+    for (unsigned i = 0; i < 2; ++i)
+        if (d->uart[i][4] & d->uart[i][5]) pending |= 1u << i;
     if (d->gpio_pending & d->gpio_irq) pending |= 1u << 7;
     if (mac_general_status(d) & d->mac_irq[2]) pending |= 1u << 22;
     return pending;
@@ -722,15 +791,20 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
     }
     if (address == UART1_BASE + 8 || address == UART2_BASE + 8) {
         if (op != EMU_READ) return EMU_FAULT;
-        // Functional sink only. There is no modeled FIFO backpressure or baud clock yet.
-        *value = TX_READY | 0xa0000;
+        unsigned count = d->meter[address == UART2_BASE + 8].count;
+        *value = TX_READY | (1u << 17) | (count ? (1u << 21) | (count << 8) : 1u << 19);
+        if (count == 64) *value |= 1u << 18;
         return EMU_OK;
     }
     if (address == UART1_BASE + 12 || address == UART2_BASE + 12) {
-        if (op != EMU_WRITE) return EMU_FAULT;
         unsigned uart = address == UART2_BASE + 12;
-        d->last_tx[uart] = (uint8_t)*value;
-        ++d->tx_count[uart];
+        meter_link *link = &d->meter[uart];
+        if (op == EMU_WRITE) uart_tx(d, uart, (uint8_t)*value);
+        else if (op == EMU_READ && link->count) {
+            *value = link->fifo[link->head] << 8;
+            link->head = (link->head + 1) % sizeof link->fifo;
+            --link->count;
+        } else return EMU_FAULT;
         return EMU_OK;
     }
     if ((address >= UART1_BASE && address < UART1_BASE + 0x20) ||
@@ -875,4 +949,20 @@ uint32_t emu_bl2028n_tx(const emu_machine_t *m, unsigned uart) {
     if (!m || m->owned_device_free != destroy || uart > 1) return 0;
     const bl2028n *d = m->owned_device;
     return (d->tx_count[uart] << 8) | d->last_tx[uart];
+}
+
+emu_result_t emu_bl2028n_bl0942(emu_machine_t *m, unsigned uart, unsigned address, const uint8_t *sample) {
+    if (!m || m->owned_device_free != destroy || uart > 1 || address > 3) return EMU_INVALID;
+    bl2028n *d = m->owned_device;
+    meter_link *link = &d->meter[uart];
+    if (!sample || address != link->address) {
+        memset(link, 0, sizeof *link);
+        d->uart[uart][5] &= ~0x46u;
+    }
+    if (sample) {
+        link->attached = true;
+        link->address = address;
+        memcpy(link->sample, sample, sizeof link->sample);
+    }
+    return EMU_OK;
 }

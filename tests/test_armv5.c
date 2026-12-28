@@ -581,7 +581,30 @@ static void swap_memory(void) {
     emu_machine_destroy(m);
 }
 
+static void meter_uart(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    uint8_t sample[21] = {1};
+    assert(emu_bl2028n_bl0942(m, 0, 0, sample) == EMU_OK);
+    write(m, 0x802110, 0x40);
+    for (unsigned i = 0; i < 3; ++i) {
+        write(m, 0x80210c, 0x58);
+        write(m, 0x80210c, 0xaa);
+    }
+    assert(read_word(m, 0x802108) == 0x322e00);
+    assert(read_word(m, 0x802114) == 0x44 && (read_word(m, 0x802048) & 1));
+    write(m, 0x802114, 0x40);
+    assert(!(read_word(m, 0x802048) & 1));
+    for (unsigned i = 0; i < 2; ++i) {
+        assert(read_word(m, 0x80210c) == 0x5500);
+        for (unsigned j = 0; j < 21; ++j) assert(read_word(m, 0x80210c) == (unsigned)sample[j] << 8);
+        assert(read_word(m, 0x80210c) == 0x5100);
+    }
+    assert(read_word(m, 0x802108) == 0x1a0000);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    meter_uart();
     swap_memory();
     seeded_pad_interrupts();
     mac_control();

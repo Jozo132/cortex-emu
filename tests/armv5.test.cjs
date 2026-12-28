@@ -248,3 +248,35 @@ test('BL2028N separates physical flash transactions from instruction records', a
         assert.notEqual(command(0x30000000n), 0);
     } finally { m.destroy(); }
 });
+
+test('BL0942 addressed UART2 configuration requires unlock and valid checksum', async () => {
+    const { EmuMachine } = await import('../wasm/emu_machine.mjs');
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(require.resolve('../wasm/dist/cortex_emu.wasm')),
+        { env: { cortex_emu_custom_v1: () => 0 } });
+    const e = instance.exports;
+    e.initialize();
+    const m = EmuMachine.createBl2028n(e, 80000000, 0);
+    try {
+        m.setBl0942(1, 1, new Uint8Array(21));
+        m.write(0, 0x802200, 4, 3n);
+        const send = (...bytes) => bytes.forEach(b => assert.equal(m.write(0, 0x80220c, 4, BigInt(b)), 0));
+        send(0x59, 0xaa);
+        assert.equal(m.read(0, 0x802208, 4), 0x1a0000n);
+        m.write(0, 0x802800, 4, 0x78n);
+        m.write(0, 0x802804, 4, 0x78n);
+        const mode = () => {
+            send(0x59, 0x19);
+            return Array.from({ length: 4 }, () => Number(m.read(0, 0x80220c, 4)) >> 8);
+        };
+        send(0xa9, 0x19, 7, 0, 0, 0x36);
+        assert.deepEqual(mode(), [0, 0, 0, 0x8d]);
+        send(0xa9, 0x1d, 0x55, 0, 0, 0xe4);
+        send(0xa9, 0x19, 7, 0, 0, 0);
+        assert.deepEqual(mode(), [0, 0, 0, 0x8d]);
+        send(0xa9, 0x19, 7, 0, 0, 0x36);
+        assert.deepEqual(mode(), [7, 0, 0, 0x86]);
+        m.setBl0942(1, 1, null);
+        send(0x59, 0xaa);
+        assert.equal(m.read(0, 0x802208, 4), 0x1a0000n);
+    } finally { m.destroy(); }
+});

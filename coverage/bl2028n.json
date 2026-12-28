@@ -18,7 +18,7 @@
   "peripherals": {
     "gpio": "Mux register storage, supplied inputs, level and edge interrupts. No physical pad or full alternate-function routing model.",
     "clock": "Selected gates, power configuration and ICU delivery. Frequency changes are not calibrated.",
-    "uart": "TX sink with selected DMA requests. No timed FIFO, RX or BL0942 protocol.",
+    "uart": "UART1 P10–11 and UART2 P0–1 mode 1. Optional BL0942 host payload, addressed full reads, protected configuration storage, CPU or DMA TX, 64-byte RX FIFO and interrupts. Immediate replies, whole-frame overflow drops. No baud timing, metrology or silicon validation.",
     "timers": "Six counters with shared bank dividers and rollover interrupts. Assumed 26 MHz and 32 kHz sources.",
     "memory": "4 MiB private physical flash, synchronous FIFO read, unlocked program and sector erase. 32 payload bytes per 34-byte record, no trailer validation. No ROM execution.",
     "dma": "Six channels with DTCM word strides, narrow lanes and UART TX. Synthetic arbitration.",

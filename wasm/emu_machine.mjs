@@ -132,6 +132,19 @@ export class EmuMachine {
         if (this.exports.emu_bl2028n_load_flash(this.handle, ptr, image.length))
             throw Error("BL2028N flash load failed");
     }
+    /** @param {number} uart @param {number} address @param {Uint8Array|null} sample Wire payload or null to detach. */
+    setBl0942(uart, address, sample) {
+        if (![0, 1].includes(uart) || ![0, 1, 2, 3].includes(address) ||
+            (sample !== null && (!(sample instanceof Uint8Array) || sample.length !== 21)))
+            throw new RangeError("Invalid BL0942 UART, address or payload");
+        const ptr = sample ? this.exports.cortex_emu_image_scratch(21) : 0;
+        if (sample) {
+            if (!ptr) throw Error("Meter staging allocation failed");
+            new Uint8Array(this.exports.memory.buffer, ptr, 21).set(sample);
+        }
+        if (this.exports.emu_bl2028n_bl0942(this.handle, uart, address, ptr))
+            throw Error("BL0942 attachment failed");
+    }
     /** @param {number} word Returns false when the previous sample is still pending. */
     supplyBl2028nRandom(word) {
         if (!Number.isInteger(word) || word < 0 || word > 0xffffffff) throw new RangeError("Expected uint32");
