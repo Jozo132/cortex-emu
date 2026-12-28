@@ -325,6 +325,9 @@ emu_result_t emu_bl2028n_load_flash(emu_machine_t *, const uint8_t *, size_t);
 emu_result_t emu_bl2028n_supply_random(emu_machine_t *, uint32_t word);
 /* Attach/update a BL0942 with 21 payload bytes in wire order. NULL or machine reset detaches. */
 emu_result_t emu_bl2028n_bl0942(emu_machine_t *, unsigned uart, unsigned address, const uint8_t *sample);
+/* One clear BLE PDU between distinct machines. Descriptor and data pointers are byte offsets in exchange RAM. */
+emu_result_t emu_bl2028n_ble_exchange(emu_machine_t *sender, unsigned tx, emu_machine_t *receiver,
+                                     unsigned rx, unsigned capacity);
 emu_result_t emu_bl2028n_inputs(emu_machine_t *, uint32_t levels);
 /* Upper 24 bits count writes, low byte holds the last byte. */
 uint32_t emu_bl2028n_tx(const emu_machine_t *, unsigned uart);

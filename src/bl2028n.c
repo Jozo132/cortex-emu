@@ -966,3 +966,26 @@ emu_result_t emu_bl2028n_bl0942(emu_machine_t *m, unsigned uart, unsigned addres
     }
     return EMU_OK;
 }
+
+emu_result_t emu_bl2028n_ble_exchange(emu_machine_t *sender, unsigned tx, emu_machine_t *receiver,
+                                     unsigned rx, unsigned capacity) {
+    if (!sender || !receiver || sender == receiver || sender->owned_device_free != destroy ||
+        receiver->owned_device_free != destroy || ((tx | rx) & 1) || tx > 0x4000 - 16 ||
+        rx > 0x4000 - 28 || capacity > 255) return EMU_INVALID;
+    uint8_t *src = sender->bus.direct(sender->bus.context, 0x910000, 0x4000, 1);
+    uint8_t *dst = receiver->bus.direct(receiver->bus.context, 0x910000, 0x4000, 1);
+    if (!src || !dst) return EMU_FAULT;
+    uint8_t *t = src + tx, *r = dst + rx;
+    if ((t[1] | r[1]) & 0x80) return EMU_BUSY;
+    unsigned n = t[3], from = t[4] | (t[5] << 8), to = r[20] | (r[21] << 8);
+    if (n > capacity || from + n > 0x4000 || to + capacity > 0x4000 ||
+        (n && ((from < tx + 16 && tx < from + n) || (to < rx + 28 && rx < to + n)))) return EMU_FAULT;
+    // Host schedules a successful, unencrypted PDU. Preserve the descriptor links and RX buffer pointer.
+    memcpy(dst + to, src + from, n);
+    r[2] = r[3] = 0;
+    r[4] = t[2];
+    r[5] = t[3];
+    r[1] |= 0x80;
+    t[1] |= 0x80;
+    return EMU_OK;
+}

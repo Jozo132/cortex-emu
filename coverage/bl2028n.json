@@ -22,13 +22,13 @@
     "timers": "Six counters with shared bank dividers and rollover interrupts. Assumed 26 MHz and 32 kHz sources.",
     "memory": "4 MiB private physical flash, synchronous FIFO read, unlocked program and sector erase. 32 payload bytes per 34-byte record, no trailer validation. No ROM execution.",
     "dma": "Six channels with DTCM word strides, narrow lanes and UART TX. Synthetic arbitration.",
-    "radio": "MAC state and absolute timers, queue pointers, BLE exchange RAM, single-block encryption and FIQ. Host-supplied random input.",
+    "radio": "MAC state and absolute timers, queue pointers, BLE exchange RAM and host-scheduled clear PDU transfer between two machines (byte offsets assumed, no radio completion IRQ or silicon comparison), single-block encryption and FIQ. Host-supplied random input.",
     "startup": "ADC calibration completion, watchdog reload, PWM storage and fuse reads without valid data. Fuse programming rejected.",
     "missing": [
       "Clock transitions, watchdog expiry and reset",
       "DMA packing, timed requests and silicon contention bounds",
       "ADC sampling, PWM output, SPI, I2C and SDIO",
-      "Wi-Fi and BLE packets, PHY, RF and association"
+      "Wi-Fi packets and autonomous BLE scheduling, PHY, RF and association"
     ]
   },
   "timing": {

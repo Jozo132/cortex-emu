@@ -603,7 +603,30 @@ static void meter_uart(void) {
     emu_machine_destroy(m);
 }
 
+static void ble_exchange(void) {
+    emu_machine_t *a = emu_bl2028n_create(80000000, 0);
+    emu_machine_t *b = emu_bl2028n_create(80000000, 0);
+    const unsigned base = 0x910000;
+    write(a, base, 0x03020010);
+    write(a, base + 4, 0x100);
+    write(a, base + 0x100, 0xddccbbaa);
+    write(b, base + 32, 0xffff0040);
+    write(b, base + 52, 0x3ffe);
+    assert(emu_bl2028n_ble_exchange(a, 0, b, 32, 3) == EMU_FAULT);
+    write(b, base + 52, 0x200);
+    write(b, base + 0x200, 0xffffffff);
+    assert(emu_bl2028n_ble_exchange(a, 0, b, 32, 2) == EMU_FAULT);
+    assert(read_word(b, base + 32) == 0xffff0040 && read_word(b, base + 0x200) == 0xffffffff);
+    assert(emu_bl2028n_ble_exchange(a, 0, b, 32, 3) == EMU_OK);
+    assert(read_word(a, base) == 0x03028010 && read_word(b, base + 32) == 0x8040);
+    assert(read_word(b, base + 36) == 0x0302 && read_word(b, base + 0x200) == 0xffccbbaa);
+    assert(emu_bl2028n_ble_exchange(a, 0, b, 32, 3) == EMU_BUSY);
+    emu_machine_destroy(a);
+    emu_machine_destroy(b);
+}
+
 int main(void) {
+    ble_exchange();
     meter_uart();
     swap_memory();
     seeded_pad_interrupts();
