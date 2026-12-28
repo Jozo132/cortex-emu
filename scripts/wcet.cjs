@@ -1301,13 +1301,17 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
         machine.setBusTiming(waits);
         profiler.attach(machine);
         let fault = null;
+        let parked = false;
         while (machine.time() < budget) {
             const event = machine.step();
             if (event.fault || event.length !== 4 || event.address < start || event.address >= end) {
                 fault = Number(event.address);
                 break;
             }
-            if (event.nextAddress === event.address) break;
+            if (event.nextAddress === event.address) {
+                parked = true;
+                break;
+            }
         }
         // Static decoding lacks effective addresses. Charge every memory operation
         // for the largest modeled delay, including a possible first flash read.
@@ -1342,8 +1346,10 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
                 if (options.deadlineUs > 0) routine.deadlinePct = Number((routine.hybridWcetUs * 100 / options.deadlineUs).toFixed(2));
             }
         }
-        if (fault !== null) {
-            const reason = { kind: 'execution-fault', detail: 'Unsupported execution at 0x' + fault.toString(16) };
+        if (!parked) {
+            const reason = fault === null
+                ? { kind: 'execution-budget', detail: 'BL2028N cycle budget exhausted before reaching a terminal branch' }
+                : { kind: 'execution-fault', detail: 'Unsupported execution at 0x' + fault.toString(16) };
             report.validationErrors.push(reason);
             for (const routine of report.routines) {
                 routine.wcetUs = routine.hybridWcetUs = routine.deadlinePct = routine.hybridWcetCycles = null;
@@ -1354,7 +1360,7 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
         }
         return { ...report, mcu: 'bl2028n', arch: 'armv5te', architecture: 'armv5te', cyclesExecuted: Number(machine.time()),
             deadlineUs: options.deadlineUs ?? 0, faults: Number(fault !== null), vectorsDetected: 0,
-            rta: machineTaskRta(tasks, report.routines, 1, fault !== null) };
+            rta: machineTaskRta(tasks, report.routines, 1, !parked) };
     } finally {
         profiler.detach(machine);
         profiler.destroy();

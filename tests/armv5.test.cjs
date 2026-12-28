@@ -89,6 +89,11 @@ test('BL2028N RTA requires a bounded ARM routine and includes fetch stalls', asy
     assert.equal(bounded.rta[0].responseCycles, 28);
     assert.equal(bounded.rta[0].rtaStatus, 'conditional');
     assert.equal((await analyzeFirmware(options)).routines[0].wcetClassification, 'unresolved');
+    const truncated = await analyzeFirmware({ ...options, cycles: 1, loopBounds: { '0x1000c': 4 } });
+    assert.equal(truncated.faults, 0);
+    assert.equal(truncated.rta[0].responseCycles, null);
+    assert.equal(truncated.routines[0].hybridWcetCycles, null);
+    assert.ok(truncated.validationErrors.some(error => error.kind === 'execution-budget'));
     firmware.writeUInt32LE(0xffffffff, 8);
     const fault = await analyzeFirmware(options);
     assert.equal(fault.faults, 1);
