@@ -45,7 +45,7 @@ static void reset(void *context) {
     d->clocks[3] = 0x1ffff;
     d->clocks[4] = 2;
     d->interrupt_enable[0] = d->interrupt_enable[1] = 1;
-    d->gpio_mux[2] = 0x5500;
+    d->gpio_mux[1] = 0x5500;
     d->uart[0][0] = 0xe01b;
     d->uart[0][1] = 0x5540;
 }

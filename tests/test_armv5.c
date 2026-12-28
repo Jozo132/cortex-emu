@@ -48,6 +48,8 @@ static void downloader(void) {
     assert(m);
     uint64_t value;
     assert(emu_machine_access(m, 0, EMU_READ, 0x800000, 4, &value) == EMU_OK && value == 0x7231c);
+    assert(emu_machine_access(m, 0, EMU_READ, 0x8028b8, 4, &value) == EMU_OK && value == 0x5500);
+    assert(emu_machine_access(m, 0, EMU_READ, 0x8028bc, 4, &value) == EMU_OK && value == 0);
     assert(emu_machine_access(m, 0, EMU_READ, 0x80285c, 4, &value) == EMU_OK && value == 0x68);
     assert(emu_bl2028n_inputs(m, 1u << 23) == EMU_OK);
     assert(emu_bl2028n_inputs(m, 1u << 2) == EMU_INVALID);
