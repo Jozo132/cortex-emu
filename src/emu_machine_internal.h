@@ -24,6 +24,7 @@ typedef struct {
     emu_mmio_fn mmio;
     void *context;
     const emu_device_ops_t *device;
+    unsigned ignored_cpu_store_widths;
 } region_t;
 typedef struct {
     emu_schedule_slot_t schedule;

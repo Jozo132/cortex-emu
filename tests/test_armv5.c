@@ -436,7 +436,34 @@ static void thumb_ldm_base(void) {
     emu_machine_destroy(m);
 }
 
+static void flash_program(void) {
+    static uint8_t image[0x400000];
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    assert(m && emu_bl2028n_load_flash(m, image, sizeof image) == EMU_OK);
+    // Execute STRH r0,[r1] from RAM against the read-only instruction window.
+    write(m, 0x401900, 0xe1c100b0);
+    assert(emu_machine_register_write(m, 0, 15, 0x401900) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 0, 0xa55a) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 1, 0x200000) == EMU_OK);
+    assert(next(m).mem_ops == 1 && read_word(m, 0x200000) == 0);
+    uint64_t erase = 0x2d000000;
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0x803000, 4, &erase) == EMU_FAULT);
+    write(m, 0x80301c, 0);
+    write(m, 0x803000, 0x24000000);
+    write(m, 0x803000, 0x2d000000);
+    assert(read_word(m, 32) == 0xffffffff && image[34] == 0);
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        for (unsigned i = 0; i < 8; ++i) write(m, 0x803004, pass ? 0xffffffff : 0x12345678);
+        write(m, 0x803000, 0x6c000020);
+        write(m, 0x803000, 0x25000020);
+        for (unsigned i = 0; i < 8; ++i) assert(read_word(m, 0x803008) == 0x12345678);
+        assert(read_word(m, 32) == 0x56781234 && image[34] == 0);
+    }
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    flash_program();
     thumb_ldm_base();
     dsp_and_wait();
     exceptions();

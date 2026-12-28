@@ -18,7 +18,8 @@ typedef struct {
 typedef struct {
     const emu_bus_t *bus;
     uint32_t dma[6][8], dma_left[6], dma_status, dma_next, dma_active, dma_fixed, dma_last;
-    uint8_t *physical;
+    uint8_t *physical, *code;
+    uint8_t program[32], queued;
     uint32_t flash_cmd, flash_id, flash_config, flash_status, status_byte, cursor, remaining;
     uint32_t hz;
     timer_bank timers[2];
@@ -34,9 +35,10 @@ static void reset(void *context) {
     bl2028n *d = context;
     uint32_t hz = d->hz;
     const emu_bus_t *bus = d->bus;
-    uint8_t *physical = d->physical;
+    uint8_t *physical = d->physical, *code = d->code;
     memset(d, 0, sizeof(*d));
     d->physical = physical;
+    d->code = code;
     d->bus = bus;
     d->flash_config = 0x0400000f;
     d->flash_status = 0x38;
@@ -242,6 +244,11 @@ static emu_result_t flash_access(bl2028n *d, unsigned offset, emu_access_t op, u
         }
         return EMU_OK;
     }
+    if (offset == 4) {
+        if (!d->physical || d->queued == 32) return EMU_FAULT;
+        for (unsigned i = 0; i < 4; ++i) d->program[d->queued++] = *value >> (8 * i);
+        return EMU_OK;
+    }
     if (offset != 0) return EMU_FAULT;
     uint32_t cmd = (uint32_t)*value;
     if (cmd & (1u << 29)) {
@@ -255,6 +262,23 @@ static emu_result_t flash_access(bl2028n *d, unsigned offset, emu_access_t op, u
                 break;
             case 4: d->flash_status = (d->flash_status & 0xff00) | ((d->flash_config >> 10) & 0xfc); break;
             case 7: d->flash_status = (d->flash_config >> 10) & 0xfffc; break;
+            case 12:
+            case 13: {
+                bool erase = (cmd >> 24) & 1;
+                unsigned size = erase ? 4096 : 32;
+                // Support unlocked NOR only. The command retains WP_VALUE.
+                if (!d->physical || addr >= FLASH_SIZE || (d->flash_status & 0x7c) ||
+                    (!erase && (d->queued != 32 || (addr & 31)))) return EMU_FAULT;
+                addr &= ~(size - 1);
+                for (unsigned i = 0; i < size; ++i) {
+                    unsigned pos = addr + i;
+                    d->physical[pos] = erase ? 255 : d->physical[pos] & d->program[i];
+                    unsigned logical = pos / 34 * 32 + pos % 34;
+                    if (pos % 34 < 32 && logical < CODE_SIZE) d->code[logical] = d->physical[pos];
+                }
+                d->queued = 0;
+                break;
+            }
             case 22:
             case 23: break; // Continuous read mode is not cached.
             case 20: d->flash_id = 0xc84016; break;
@@ -392,11 +416,14 @@ emu_result_t emu_bl2028n_load_flash(emu_machine_t *m, const uint8_t *image, size
     if (!d->physical) d->physical = malloc(FLASH_SIZE);
     if (!d->physical) return EMU_NOMEM;
     if (image != d->physical) memcpy(d->physical, image, size);
-    d->remaining = 0;
+    d->remaining = d->queued = 0;
     region_t *code = &m->region[0];
     for (size_t i = 0; i < CODE_SIZE / 32; ++i)
         memcpy(code->ram + 32 * i, d->physical + 34 * i, 32);
+    d->code = code->ram;
     code->writable = 0;
+    // A halted-core halfword write to blank XIP at 0x200000 read back unchanged.
+    code->ignored_cpu_store_widths = 2;
     return EMU_OK;
 }
 

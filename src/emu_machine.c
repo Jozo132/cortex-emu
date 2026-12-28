@@ -59,7 +59,7 @@ static emu_result_t map(emu_machine_t *m, uint64_t base, size_t size, int writab
     if (m->regions) memcpy(regions, m->region, m->regions * sizeof(*regions));
     free(m->region);
     m->region = regions;
-    m->region[m->regions++] = (region_t){base, size, ram, !!writable, !!(ram && !storage), fn, ctx, NULL};
+    m->region[m->regions++] = (region_t){base, size, ram, !!writable, !!(ram && !storage), fn, ctx, NULL, 0};
     ++m->topology;
     return EMU_OK;
 }
@@ -127,6 +127,14 @@ static emu_result_t bus_access(void *ctx, uint32_t core, emu_access_t op, uint64
             m->debug_stopped = 1;
     }
     emu_result_t result = emu_machine_access(ctx, core, op, addr, width, v);
+    if (result == EMU_FAULT && op == EMU_WRITE && (width == 1 || width == 2 || width == 4)) {
+        // Some read-only buses acknowledge CPU stores without changing backing storage.
+        for (unsigned i = 0; i < m->regions; ++i) {
+            const region_t *r = &m->region[i];
+            if ((r->ignored_cpu_store_widths & width) && width <= r->size && addr >= r->base &&
+                addr - r->base <= r->size - width) return EMU_OK;
+        }
+    }
     if (result == EMU_OK && op == EMU_WRITE) {
         for (uint32_t i = 0; i < m->count; ++i) {
             cpu_t *c = &m->cpu[i];
