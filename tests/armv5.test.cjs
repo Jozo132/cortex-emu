@@ -100,6 +100,21 @@ test('BL2028N RTA requires a bounded ARM routine and includes fetch stalls', asy
     assert.equal(fault.rta[0].responseCycles, null);
 });
 
+test('BL2028N timing rejects interrupt waits, self-vectoring SVC and conditional self-loops', async () => {
+    for (const [op, kind] of [[0xee070f90, 'unbounded-event'], [0xef000000, 'unbounded-event'],
+        [0x1afffffe, 'unbounded-control-flow']]) {
+        const firmware = Buffer.alloc(20);
+        firmware.writeUInt32LE(op, 8);
+        firmware.writeUInt32LE(0xeafffffe, 12);
+        firmware.writeUInt32LE(0xe12fff1e, 16);
+        const report = await analyzeFirmware({ mcu: 'bl2028n', firmware, loadAddress: 0, entryPc: 8,
+            tasks: [{ id: 'worker', entryPc: 16, periodCycles: 100, priority: 0 }] });
+        assert.ok(report.validationErrors.some(error => error.kind === kind));
+        assert.equal(report.rta[0].responseCycles, null);
+        assert.equal(report.faults, 0);
+    }
+});
+
 test('BL2028N reads P23 and conditionally transmits on UART2 under configured bus stalls', async () => {
     const { EmuMachine } = await import('../wasm/emu_machine.mjs');
     const { instance } = await WebAssembly.instantiate(fs.readFileSync(require.resolve('../wasm/dist/cortex_emu.wasm')),

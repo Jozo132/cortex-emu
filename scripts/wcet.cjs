@@ -1302,14 +1302,27 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
         profiler.attach(machine);
         let fault = null;
         let parked = false;
+        let unboundedEvent = null;
         while (machine.time() < budget) {
             const event = machine.step();
-            if (event.fault || event.length !== 4 || event.address < start || event.address >= end) {
+            if (event.fault || event.address < start || event.address >= end) {
+                fault = Number(event.address);
+                break;
+            }
+            if (event.outcome !== 0) {
+                unboundedEvent = { kind: 'unbounded-event',
+                    detail: 'No wait or exception bound at 0x' + event.address.toString(16) };
+                break;
+            }
+            if (event.length !== 4) {
                 fault = Number(event.address);
                 break;
             }
             if (event.nextAddress === event.address) {
-                parked = true;
+                // Only an unconditional ARM B . marks the harness terminator.
+                parked = machine.read(0, Number(event.address), 4) === 0xeafffffen;
+                if (!parked) unboundedEvent = { kind: 'unbounded-control-flow',
+                    detail: 'Unresolved self-transfer at 0x' + event.address.toString(16) };
                 break;
             }
         }
@@ -1347,9 +1360,9 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
             }
         }
         if (!parked) {
-            const reason = fault === null
+            const reason = unboundedEvent ?? (fault === null
                 ? { kind: 'execution-budget', detail: 'BL2028N cycle budget exhausted before reaching a terminal branch' }
-                : { kind: 'execution-fault', detail: 'Unsupported execution at 0x' + fault.toString(16) };
+                : { kind: 'execution-fault', detail: 'Unsupported execution at 0x' + fault.toString(16) });
             report.validationErrors.push(reason);
             for (const routine of report.routines) {
                 routine.wcetUs = routine.hybridWcetUs = routine.deadlinePct = routine.hybridWcetCycles = null;
