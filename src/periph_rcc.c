@@ -1,11 +1,5 @@
 #include "cortex_emu_internal.h"
-#if defined(_MSC_VER)
-#define EMU_NOINLINE __declspec(noinline)
-#elif defined(__GNUC__) || defined(__clang__)
-#define EMU_NOINLINE __attribute__((noinline))
-#else
-#define EMU_NOINLINE
-#endif
+
 static EMU_NOINLINE uint32_t emu_clock_divide(uint32_t numerator, uint32_t divisor, uint32_t fallback);
 
 uint32_t emu_rcc_read(cortex_emu_t *emu, uint32_t addr) {

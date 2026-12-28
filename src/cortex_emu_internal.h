@@ -12,6 +12,14 @@
 #include "emu_machine.h"
 #include <string.h>
 
+#if defined(_MSC_VER)
+#define EMU_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define EMU_NOINLINE __attribute__((noinline))
+#else
+#define EMU_NOINLINE
+#endif
+
 typedef uint32_t emu_reg_offset_t;
 
 uint32_t emu_cortex_step_local(cortex_emu_t *);

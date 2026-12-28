@@ -3390,7 +3390,7 @@ static inline void production_rp2350_advance(cortex_emu_t *emu) {
     }
     if (d->rp2350_watchdog_pending) rp2350_watchdog_reset(emu);
 }
-static __attribute__((noinline)) uint32_t cortex_emu_step_observed(cortex_emu_t *emu) {
+static EMU_NOINLINE uint32_t cortex_emu_step_observed(cortex_emu_t *emu) {
     emu_execution_event_t event;
     emu_result_t result = emu_machine_step(emu->production_machine, &event);
     if (emu->device_type == CORTEX_EMU_DEVICE_RP2350) {
