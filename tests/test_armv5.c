@@ -43,6 +43,33 @@ static void interwork(void) {
     emu_machine_destroy(m);
 }
 
+static uint32_t read_word(emu_machine_t *m, uint32_t address) {
+    uint64_t value;
+    assert(emu_machine_access(m, 0, EMU_READ, address, 4, &value) == EMU_OK);
+    return (uint32_t)value;
+}
+
+static void startup_registers(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    assert(m && read_word(m, 0x800040) == 0x3c000000);
+    write(m, 0x80012c, 42);
+    assert(read_word(m, 0x80012c) == 0x14f);
+    write(m, 0x80012c, 0xa5c0002a);
+    assert(read_word(m, 0x80012c) == 42);
+    write(m, 0x800074, 0x301);
+    assert(read_word(m, 0x800074) == 0x300 && read_word(m, 0x800078) == 0);
+    uint64_t program = 3;
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0x800074, 4, &program) == EMU_FAULT);
+    write(m, 0x1050000, 9);
+    assert(read_word(m, 0x1050000) == 0x40009);
+    write(m, 0x802830, 0x78);
+    assert(read_word(m, 0x802830) == 0);
+    write(m, 0x802214, 0xffffffff);
+    assert(read_word(m, 0x802214) == 0);
+    assert(emu_machine_reset(m) == EMU_OK && read_word(m, 0x80012c) == 0x14f);
+    emu_machine_destroy(m);
+}
+
 static void downloader(void) {
     emu_machine_t *m = emu_bl2028n_create(120000000, 0x10000);
     assert(m);
@@ -257,6 +284,7 @@ int main(void) {
     calibrated_reads();
     interwork();
     thumb_alu();
+    startup_registers();
     downloader();
     startup();
     puts("ARMv5 execution and BL2028N downloader tests passed");

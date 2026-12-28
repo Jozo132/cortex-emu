@@ -18,9 +18,9 @@ typedef struct {
     uint32_t hz;
     timer_bank timers[2];
     uint32_t pins[GPIO_COUNT];
-    uint32_t clocks[7], interrupt_enable[2], uart[2][8], gpio_mux[3], gpio_irq;
-    uint32_t system[2];
-    uint32_t inputs;
+    uint32_t clocks[7], interrupt_enable[5], uart[2][8], gpio_mux[3], gpio_irq;
+    uint32_t system[87];
+    uint32_t inputs, wake_snapshot, radio_control;
     uint8_t last_tx[2];
     uint32_t tx_count[2];
 } bl2028n;
@@ -38,8 +38,25 @@ static void reset(void *context) {
     d->pins[11] = 0x78;
     d->pins[20] = d->pins[22] = d->pins[23] = 0x68;
     d->pins[21] = 0x78;
-    d->system[0] = 0x1400001;
-    d->system[1] = 0x1ff;
+    d->system[2] = 0x1400001;
+    d->system[3] = 0x1ff;
+    d->system[4] = 0x200;
+    d->system[7] = 0x511;
+    d->system[12] = 3;
+    d->system[16] = 0x3c000000;
+    d->system[33] = 0x83;
+    d->system[22] = 0x01105b57;
+    d->system[23] = 0x3cc019c0;
+    d->system[24] = 0x50036000;
+    d->system[25] = 0x58360884;
+    d->system[26] = 0xa244a7f0;
+    d->system[27] = 0x3b13b13b;
+    d->system[28] = 0xb09350;
+    d->system[65] = 0xa60000;
+    d->system[66] = 0x40;
+    d->system[70] = 0x1c;
+    d->system[75] = 0x14f;
+    d->system[77] = 0x30;
     d->clocks[0] = 0x41;
     d->clocks[2] = 0xfffebe;
     d->clocks[3] = 0x1ffff;
@@ -118,11 +135,57 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         *value = 0x20521029;
         return EMU_OK;
     }
-    if (address == CHIP_ID + 8 || address == CHIP_ID + 12) {
-        return config_register(&d->system[(address - CHIP_ID - 8) / 4], op, value);
+    if (address == 0x01050000) {
+        // RC_CNTL_STAT. Only the enabled idle state has bench evidence.
+        if (op == EMU_WRITE) d->radio_control = (uint32_t)*value & 0xc0000109u;
+        else {
+            *value = d->radio_control;
+            if ((d->radio_control & 0x40000009u) == 9) *value |= 4u << 16;
+        }
+        return EMU_OK;
+    }
+    if (address == 0x808004) {
+        // Observed startup status on the downloader fixture.
+        return config_register(&d->wake_snapshot, op, value);
+    }
+    if (address >= CHIP_ID + 8 && address < CHIP_ID + sizeof d->system) {
+        unsigned index = (address - CHIP_ID) / 4;
+        if (index == 29) {
+            if (op == EMU_READ) *value = d->system[29];
+            else {
+                if ((*value & 3) == 3) return EMU_FAULT;
+                d->system[29] = *value & 0x00ff1f02u;
+                // No physical fuse contents supplied. Complete reads without DATA_VALID.
+                if (*value & 1) d->system[30] = 0;
+            }
+            return EMU_OK;
+        }
+        if (index == 30 && op == EMU_READ) {
+            *value = d->system[30];
+            return EMU_OK;
+        }
+        if (index == 74 || index == 83) {
+            if (op == EMU_WRITE) d->system[index] &= ~(uint32_t)*value;
+            else *value = d->system[index];
+            return EMU_OK;
+        }
+        if (index == 75 && op == EMU_WRITE) {
+            if ((*value >> 20) == 0xa5c) d->system[index] = *value & 0xfffff;
+            return EMU_OK;
+        }
+        if (index == 70 && op == EMU_WRITE) return EMU_FAULT;
+        if (index <= 4 || (index >= 7 && index <= 16) || (index >= 22 && index <= 28) ||
+            (index >= 31 && index <= 37) ||
+            (index >= 64 && index <= 67) || (index >= 70 && index <= 82) || (index >= 84 && index <= 86))
+            return config_register(&d->system[index], op, value);
     }
     if (address >= ICU && address < ICU + 0x1c) return config_register(&d->clocks[(address - ICU) / 4], op, value);
-    if (address == ICU + 0x40 || address == ICU + 0x44) {
+    if (address >= ICU + 0x40 && address <= ICU + 0x50) {
+        if (address == ICU + 0x48 || address == ICU + 0x4c) {
+            // No pending interrupt sources are connected yet.
+            if (op == EMU_READ) *value = 0;
+            return EMU_OK;
+        }
         return config_register(&d->interrupt_enable[(address - ICU - 0x40) / 4], op, value);
     }
     if (address == GPIO_BASE + 0x80) return config_register(&d->gpio_mux[0], op, value);
@@ -137,6 +200,8 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
     if (address >= GPIO_BASE && address < GPIO_BASE + GPIO_COUNT * 4) {
         unsigned i = (unsigned)(address - GPIO_BASE) / 4;
         if (op == EMU_WRITE) {
+            // The application writes P12/P13 while configuring UART2. Both holes read zero.
+            if (i == 12 || i == 13) return EMU_OK;
             if (!(pads & (1u << i)) || (*value & ~0x7fu)) return EMU_FAULT;
             d->pins[i] = (uint32_t)*value & ~1u;
         } else {
@@ -145,8 +210,9 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         return EMU_OK;
     }
     if (address == UART1_BASE + 0x14 || address == UART2_BASE + 0x14) {
-        if (op != EMU_READ) return EMU_FAULT;
-        *value = 0;
+        uint32_t *pending = &d->uart[address == UART2_BASE + 0x14][5];
+        if (op == EMU_READ) *value = *pending;
+        else *pending &= ~(uint32_t)*value;
         return EMU_OK;
     }
     if (address == UART1_BASE + 8 || address == UART2_BASE + 8) {
@@ -186,7 +252,10 @@ emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
     reset(d);
     if (emu_machine_map_ram(m, 0, 0x210000, 1) != EMU_OK || emu_machine_map_ram(m, 0x3f0000, 0x10000, 1) != EMU_OK ||
         emu_machine_map_ram(m, 0x400000, 0x30000, 1) != EMU_OK ||
-        emu_machine_map_device(m, CHIP_ID, 0x10, &ops, d) != EMU_OK || emu_machine_map_device(m, ICU, 0x48, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, CHIP_ID, sizeof d->system, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0x01050000, 4, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0x808004, 4, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, ICU, 0x54, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, UART1_BASE, 0x120, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, TIMERS, 2 * TIMER_BANK_SIZE, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, GPIO_BASE, 0xc0, &ops, d) != EMU_OK || emu_machine_add_armv5(m, hz, entry) < 0) {
