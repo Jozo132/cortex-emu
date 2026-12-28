@@ -370,6 +370,9 @@ static emu_result_t flash_access(bl2028n *d, unsigned offset, emu_access_t op, u
         }
         return EMU_OK;
     }
+    // SDK writes a dummy XIP word to DATA_FLASH_SW after switching clocks.
+    // Only reads consume the receive FIFO.
+    if (offset == 8) return EMU_OK;
     if (offset == 4) {
         if (!d->physical || d->queued == 32) return EMU_FAULT;
         for (unsigned i = 0; i < 4; ++i) d->program[d->queued++] = *value >> (8 * i);

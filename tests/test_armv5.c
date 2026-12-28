@@ -450,6 +450,9 @@ static void flash_program(void) {
     static uint8_t image[0x400000];
     emu_machine_t *m = emu_bl2028n_create(80000000, 0);
     assert(m && emu_bl2028n_load_flash(m, image, sizeof image) == EMU_OK);
+    write(m, 0x803008, 0xc0201001);
+    uint64_t empty = 0;
+    assert(emu_machine_access(m, 0, EMU_READ, 0x803008, 4, &empty) == EMU_FAULT);
     // Execute STRH r0,[r1] from RAM against the read-only instruction window.
     write(m, 0x401900, 0xe1c100b0);
     assert(emu_machine_register_write(m, 0, 15, 0x401900) == EMU_OK);
