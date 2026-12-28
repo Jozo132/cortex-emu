@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "emu_aes128.h"
 #include "esp32c3_device.h"
 #include "emu_machine_internal.h"
 #include <string.h>
@@ -706,7 +707,7 @@ static emu_result_t esp_access_periph(esp32c3_device_t *hw, emu_access_t op, uin
             uint8_t k[16], in[16], out[16];
             memcpy(k, hw->aes_key, 16u);
             memcpy(in, hw->aes_text_in, 16u);
-            esp_aes128_encrypt_block(k, in, out);
+            emu_aes128_encrypt_block(k, in, out);
             memcpy(hw->aes_text_out, out, 16u);
         }
         return EMU_OK;

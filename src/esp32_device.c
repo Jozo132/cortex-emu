@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "emu_aes128.h"
 #include "esp32_device.h"
 #include "emu_machine_internal.h"
 #include <string.h>
@@ -189,7 +190,7 @@ static emu_result_t esp32_access_periph(esp32_device_t *hw, emu_access_t op, uin
                 blk[i * 4u + 2u] = (uint8_t)(hw->aes_text[i] >> 8);
                 blk[i * 4u + 3u] = (uint8_t)hw->aes_text[i];
             }
-            esp_aes128_encrypt_block(key, blk, out);
+            emu_aes128_encrypt_block(key, blk, out);
             for (unsigned i = 0u; i < 4u; ++i)
                 hw->aes_text[i] = ((uint32_t)out[i * 4u] << 24) | ((uint32_t)out[i * 4u + 1u] << 16) | ((uint32_t)out[i * 4u + 2u] << 8) |
                                   out[i * 4u + 3u];
