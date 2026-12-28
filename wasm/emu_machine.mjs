@@ -132,6 +132,14 @@ export class EmuMachine {
         if (this.exports.emu_bl2028n_load_flash(this.handle, ptr, image.length))
             throw Error("BL2028N flash load failed");
     }
+    /** @param {number} word Returns false when the previous sample is still pending. */
+    supplyBl2028nRandom(word) {
+        if (!Number.isInteger(word) || word < 0 || word > 0xffffffff) throw new RangeError("Expected uint32");
+        const result = this.exports.emu_bl2028n_supply_random(this.handle, word);
+        if (result === -5) return false;
+        if (result) throw Error("BL2028N random input failed");
+        return true;
+    }
     /** @param {"default"|"first-pass"|"warm"} scenario */
     setBl2028nTiming(scenario) {
         const mode = ["default", "first-pass", "warm"].indexOf(scenario);

@@ -462,9 +462,59 @@ static void flash_program(void) {
     emu_machine_destroy(m);
 }
 
+static void radio_control(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    assert(m && read_word(m, 0x900804) == 0xa000f00 && read_word(m, 0x900808) == 0x8522da90);
+    write(m, 0x802900, 0xa57530);
+    assert(read_word(m, 0x802900) == 0xa5a000);
+    write(m, 0x802900, 0x5a7530);
+    write(m, 0x802900, 0xa57530);
+    assert(read_word(m, 0x802900) == 0xa57530);
+    write(m, 0x802c08, 0x5e0);
+    assert(read_word(m, 0x802c08) == 0x4e0);
+    write(m, 0x802480, 1);
+    assert(emu_bl2028n_supply_random(m, 42) == EMU_OK);
+    assert(emu_bl2028n_supply_random(m, 43) == EMU_BUSY);
+    assert(read_word(m, 0x802484) == 42);
+    uint64_t value = 0;
+    assert(emu_machine_access(m, 0, EMU_READ, 0x802484, 4, &value) == EMU_FAULT);
+    // AES-128 zero key and zero block in the exchange RAM, least significant word first.
+    write(m, 0x900018, 4);
+    write(m, 0x9000c4, 8);
+    write(m, 0x9000b0, 1);
+    assert(read_word(m, 0x910030) == 0xca342b2e && read_word(m, 0x91003c) == 0x66e94bd4);
+    assert(read_word(m, 0x802048) & (1u << 29));
+    write(m, 0x900020, 4);
+    assert(!(read_word(m, 0x802048) & (1u << 29)));
+    emu_machine_destroy(m);
+}
+
+static void mac_control(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    assert(m && read_word(m, 0xc0000004) == 0x17dfb);
+    write(m, 0xc0008074, 12);
+    write(m, 0xc0000038, 0x30);
+    assert(read_word(m, 0xc0000038) == 0x33);
+    write(m, 0xc0000038, 0);
+    assert(read_word(m, 0xc000806c) == 4);
+    write(m, 0xc0008070, 4);
+    write(m, 0xc000808c, 128);
+    write(m, 0xc0008084, 128);
+    assert(read_word(m, 0xc000806c) == 8);
+    assert(read_word(m, 0x802048) == (1u << 22));
+    write(m, 0xc0008088, 128);
+    assert(read_word(m, 0x802048) == 0);
+    write(m, 0xc00080a4, 1234);
+    write(m, 0xc00080a8, 56);
+    assert(read_word(m, 0xc00080a4) == 1234 && read_word(m, 0xc00080a8) == 56);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
-    flash_program();
+    mac_control();
     thumb_ldm_base();
+    flash_program();
+    radio_control();
     dsp_and_wait();
     exceptions();
     saved_status();

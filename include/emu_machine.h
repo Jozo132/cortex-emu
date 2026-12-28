@@ -321,6 +321,8 @@ emu_result_t emu_bl2028n_timing(emu_machine_t *, unsigned scenario);
 /* Copy a 4 MiB physical dump. Expose the 32-byte payload of each 34-byte
  * record in the instruction window. No validation of the two trailer bytes. */
 emu_result_t emu_bl2028n_load_flash(emu_machine_t *, const uint8_t *, size_t);
+/* Supply one external word to the simulated random source. Empty reads fault. */
+emu_result_t emu_bl2028n_supply_random(emu_machine_t *, uint32_t word);
 emu_result_t emu_bl2028n_inputs(emu_machine_t *, uint32_t levels);
 /* Upper 24 bits count writes, low byte holds the last byte. */
 uint32_t emu_bl2028n_tx(const emu_machine_t *, unsigned uart);

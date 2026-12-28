@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "emu_machine_internal.h"
+#include "emu_aes128.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -17,6 +18,14 @@ typedef struct {
 
 typedef struct {
     const emu_bus_t *bus;
+    uint64_t mac_ticks, mac_phase, tsf_offset;
+    uint32_t random_enabled, random_word;
+    bool random_ready;
+    uint32_t modem[40], agc[44], phy_control;
+    uint32_t ble[99], ip[99], ble_xvr[80];
+    uint32_t watchdog, watchdog_key;
+    uint32_t adc[5], mac[0x560 / 4], mac_irq[9], mac_aux, doze, airtime[3], mac_dma[17];
+    uint32_t pwm[3][12], legacy_pwm[20];
     uint32_t dma[6][8], dma_left[6], dma_status, dma_next, dma_active, dma_fixed, dma_last;
     uint8_t *physical, *code;
     uint8_t program[32], queued;
@@ -24,12 +33,34 @@ typedef struct {
     uint32_t hz;
     timer_bank timers[2];
     uint32_t pins[GPIO_COUNT];
-    uint32_t clocks[7], interrupt_enable[5], uart[2][8], gpio_mux[3], gpio_irq;
+    uint32_t clocks[7], interrupt_enable[5], uart[2][8], gpio_mux[3], gpio_irq, gpio_mode[2], gpio_pending, gpio_extra;
     uint32_t system[87];
-    uint32_t inputs, wake_snapshot, radio_control;
+    uint32_t inputs, wake_snapshot, radio_control, radio[0x400 / 4];
     uint8_t last_tx[2];
     uint32_t tx_count[2];
 } bl2028n;
+
+static void mac_reset(bl2028n *d) {
+    d->tsf_offset = 0 - d->mac_ticks / 40;
+    memset(d->mac, 0, sizeof d->mac);
+    memset(d->mac_dma, 0, sizeof d->mac_dma);
+    d->mac_dma[16] = 0x100010;
+    memset(d->mac_irq, 0, sizeof d->mac_irq);
+    // Signature and version words observed through JTAG.
+    d->mac[0] = 6;
+    d->mac[1] = 0x17dfb;
+    d->mac[2] = 0xc2b1;
+    d->mac[0x4c / 4] = 0xc881;
+    d->mac[0x60 / 4] = 0x15078788;
+    d->mac[0x98 / 4] = 0x407;
+    d->mac[0x9c / 4] = 0x8000000;
+    d->mac[0xa0 / 4] = d->mac[0xa4 / 4] = 0x404;
+    d->mac[0xdc / 4] = 0x150;
+    d->mac[0x100 / 4] = 0x2166c621;
+    d->mac[0x114 / 4] = 0xf0f9c;
+    d->mac[0x150 / 4] = 0xffff;
+    d->mac[0x310 / 4] = 0x20a18;
+}
 
 static void reset(void *context) {
     bl2028n *d = context;
@@ -41,6 +72,20 @@ static void reset(void *context) {
     d->code = code;
     d->bus = bus;
     d->flash_config = 0x0400000f;
+    d->watchdog = 0xa5a000;
+    d->adc[0] = 0x40000000;
+    d->adc[2] = 0xe0;
+    mac_reset(d);
+    d->modem[0] = 0x31f;
+    d->modem[1] = 7;
+    d->modem[2] = 0xf3c0fbff;
+    d->modem[7] = 0x8000110f;
+    d->modem[8] = 0x202020;
+    d->modem[13] = 0x160006;
+    d->modem[14] = 0xb4;
+    d->modem[18] = 8;
+    d->modem[24] = 0xc110700;
+    d->agc[24] = 0x1040f;
     d->flash_status = 0x38;
     d->hz = hz;
     // Power-on register observations in the UART downloader, not a silicon reset specification.
@@ -169,6 +214,18 @@ static emu_result_t dma_access(bl2028n *d, unsigned off, emu_access_t op, uint64
 static void advance(void *context, uint64_t elapsed) {
     bl2028n *d = context;
     if (d->dma_active) dma_advance(d, elapsed);
+    // Nominal 40 MHz monotonic clock and its microsecond view.
+    uint64_t phase = (elapsed % d->hz) * 40000000u + d->mac_phase;
+    uint64_t before = d->mac_ticks / 40;
+    d->mac_ticks += (elapsed / d->hz) * 40000000u + phase / d->hz;
+    d->mac_phase = phase % d->hz;
+    uint64_t delta = d->mac_ticks / 40 - before;
+    if (delta) {
+        for (unsigned i = 0; i < 10; ++i) {
+            uint32_t distance = d->mac[0x128 / 4 + i] - (uint32_t)before;
+            if (distance && distance <= delta) d->mac_irq[6] |= 1u << i;
+        }
+    }
     for (unsigned bank = 0; bank < 2; ++bank) {
         timer_bank *t = &d->timers[bank];
         if (!(t->control & 7)) continue;
@@ -290,9 +347,244 @@ static emu_result_t flash_access(bl2028n *d, unsigned offset, emu_access_t op, u
     return EMU_OK;
 }
 
+static void gpio_sample(bl2028n *d, uint32_t levels) {
+    for (unsigned i = 0; i < GPIO_COUNT; ++i) {
+        uint32_t bit = 1u << i;
+        if (!(d->gpio_irq & pads & bit)) continue;
+        unsigned mode = (d->gpio_mode[i / 16] >> (2 * (i % 16))) & 3;
+        bool high = levels & bit, changed = (d->inputs ^ levels) & bit;
+        if (mode < 2 ? high == (mode == 1) : changed && high == (mode == 2)) d->gpio_pending |= bit;
+    }
+    d->inputs = levels;
+}
+
+static uint32_t mac_general_status(const bl2028n *d) {
+    // Absolute timer events feed the general status summary.
+    return d->mac_irq[0] | ((d->mac_irq[6] & d->mac_irq[8] & 0x3ff) ? 8u : 0u);
+}
+
+static uint32_t pending_sources(const bl2028n *d) {
+    uint32_t pending = d->dma_status ? 1u << 15 : 0;
+    if ((d->timers[0].control | d->timers[1].control) & 0x380) pending |= 1u << 8;
+    if ((d->ip[6] & d->ip[7]) || (d->ip[3] & d->ip[4])) pending |= 1u << 29;
+    if ((d->ble[6] & d->ble[7]) || (d->ble[3] & d->ble[4]))
+        pending |= 1u << 30;
+    if (d->gpio_pending & d->gpio_irq) pending |= 1u << 7;
+    if (mac_general_status(d) & d->mac_irq[2]) pending |= 1u << 22;
+    return pending;
+}
+
+static void prepare(void *context, const emu_bus_t *bus, uint32_t core) {
+    bl2028n *d = context;
+    uint32_t enabled = pending_sources(d) & d->interrupt_enable[0];
+    uint32_t global = d->interrupt_enable[1];
+    bus->interrupt(bus->context, core, EMU_ARMV5_IRQ, (global & 1) && (enabled & 0xffff));
+    bus->interrupt(bus->context, core, EMU_ARMV5_FIQ, (global & 2) && (enabled >> 16));
+}
+
+static emu_result_t ble_access(bl2028n *d, bool common, unsigned off, emu_access_t op, uint64_t *value) {
+    uint32_t *r = common ? d->ip : d->ble;
+    if (common && off >= 0xb0 && off <= 0xc4) {
+        if (off != 0xb0) return config_register(&r[off / 4], op, value);
+        if (op == EMU_READ) {
+            *value = r[44];
+            return EMU_OK;
+        }
+        if (*value & 2) return EMU_FAULT; // Only the single-block encrypt mode.
+        if (*value & 1) {
+            uint8_t *block = d->bus->direct(d->bus->context, 0x910000u + 4u * (r[49] & 0x3fff), 32, 1);
+            if (!block) return EMU_FAULT;
+            uint8_t key[16], in[16], out[16];
+            for (unsigned i = 0; i < 16; ++i) {
+                key[15 - i] = r[45 + i / 4] >> (8 * (i % 4));
+                in[15 - i] = block[i];
+            }
+            emu_aes128_encrypt_block(key, in, out);
+            for (unsigned i = 0; i < 16; ++i) block[16 + i] = out[15 - i];
+            r[7] |= 4;
+        }
+        return EMU_OK;
+    }
+    if (common && (off == 8 || off == 0x28 || (off > 0x74 && off < 0xe0) || off > 0x100)) return EMU_FAULT;
+    if (off == 4 || off == 8) {
+        if (op != EMU_READ) return EMU_FAULT;
+        *value = common ? 0x0a000800 : off == 4 ? 0x0a000f00 : 0x8522da90;
+        return EMU_OK;
+    }
+    if (!off && op == EMU_WRITE) {
+        if (*value & 0xa0000000u) memset(r, 0, sizeof d->ble);
+        if (*value & 0x10000000u) memset(r + 28, 0, 16 * sizeof(*r));
+        if (*value & 0x08000000) r[7] |= 8;
+        r[0] = *value & 0xffffff;
+        return EMU_OK;
+    }
+    if (off == 0x14 || off == 0x20) {
+        if (op == EMU_WRITE) r[off / 4 - 1] &= ~(uint32_t)*value;
+        else *value = 0;
+        return EMU_OK;
+    }
+    if (off == 0xf8 && op == EMU_WRITE) {
+        // Sample 312.5 us half-slots and the remaining half-microseconds together.
+        if (*value & 0x80000000u) {
+            uint64_t half_us = d->mac_ticks / 20;
+            r[62] = (half_us / 625) & 0xfffffff;
+            r[63] = 624 - half_us % 625;
+        }
+        return EMU_OK;
+    }
+    if ((off == 0x10 || off == 0x1c || off == 0x24 || off == 0x38 || off == 0xfc) && op == EMU_WRITE)
+        return EMU_FAULT;
+    if (off <= 0x44 || (off >= 0x50 && off <= 0x64) || (off >= 0x70 && off <= 0xac) ||
+        (off >= 0xe0 && off <= 0x100) || off == 0x120 || off == 0x124 || off == 0x130 ||
+        off == 0x134 || off == 0x138 || (off >= 0x140 && off <= 0x154) || (off >= 0x160 && off <= 0x17c) || off == 0x184 || off == 0x188)
+        return config_register(&r[off / 4], op, value);
+    return EMU_FAULT;
+}
+
 static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64_t address, unsigned width, uint64_t *value) {
     bl2028n *d = context;
     if (core || width != 4 || (address & 3) || op == EMU_FETCH) return EMU_FAULT;
+    if (address >= 0x1000800 && address < 0x10008a0)
+        return config_register(&d->modem[(address - 0x1000800) / 4], op, value);
+    if (address >= 0x1002000 && address < 0x10020b0)
+        return config_register(&d->agc[(address - 0x1002000) / 4], op, value);
+    if (address == 0x1003030) return config_register(&d->phy_control, op, value);
+    if (address >= 0x80b400 && address < 0x80b540)
+        return config_register(&d->ble_xvr[(address - 0x80b400) / 4], op, value);
+    if (address >= 0x900000 && address < 0x900104) return ble_access(d, true, address - 0x900000, op, value);
+    if (address >= 0x900800 && address < 0x90098c) return ble_access(d, false, address - 0x900800, op, value);
+    if (address >= 0xc000011cu && address <= 0xc0000124u && op == EMU_READ) {
+        uint64_t us = d->mac_ticks / 40;
+        *value = address == 0xc000011cu ? (uint32_t)d->mac_ticks :
+                 address == 0xc0000120u ? (uint32_t)us : (uint32_t)(us >> 32);
+        return EMU_OK;
+    }
+    if (address >= 0xc0008524u && address <= 0xc0008534u && op == EMU_READ) {
+        // A newly submitted head stays current until TX consumes it.
+        unsigned queue = (address - 0xc0008524u) / 4;
+        *value = d->mac_dma[0] & (0x100u << queue) ? d->mac_dma[6 + queue] : 0;
+        return EMU_OK;
+    }
+    if (address >= 0xc0008180u && address <= 0xc00081c0u) {
+        // Queue setup only. Do not synthesize receive packets or transmit completion.
+        unsigned index = (address - 0xc0008180u) / 4;
+        if (index <= 1) {
+            if (op == EMU_READ) *value = d->mac_dma[0];
+            else if (index) d->mac_dma[0] &= ~(uint32_t)*value;
+            else d->mac_dma[0] |= (uint32_t)*value;
+            return EMU_OK;
+        }
+        if (index == 12 || index == 13 || (index <= 5 && op == EMU_WRITE)) return EMU_FAULT;
+        return config_register(&d->mac_dma[index], op, value);
+    }
+    if (address == 0xc0000700u) return config_register(&d->mac_aux, op, value);
+    if (address == 0xc00080a4u || address == 0xc00080a8u) {
+        uint64_t now = d->mac_ticks / 40, tsf = now + d->tsf_offset;
+        unsigned shift = address == 0xc00080a4u ? 0 : 32;
+        if (op == EMU_READ) *value = (uint32_t)(tsf >> shift);
+        else d->tsf_offset = ((tsf & ~(0xffffffffull << shift)) | (*value << shift)) - now;
+        return EMU_OK;
+    }
+    if (address == 0xc0008048u) return config_register(&d->doze, op, value);
+    if (address >= 0xc0008160u && address <= 0xc0008168u) {
+        if (address == 0xc0008168u && op == EMU_WRITE) return EMU_OK;
+        return config_register(&d->airtime[(address - 0xc0008160u) / 4], op, value);
+    }
+    if (address == 0xc0008050u) {
+        if (op == EMU_READ) *value = 0;
+        else if (*value == 1) mac_reset(d);
+        else if (*value) return EMU_FAULT;
+        return EMU_OK;
+    }
+    if (address >= 0xc000806cu && address <= 0xc000808cu) {
+        unsigned i = (address - 0xc000806cu) / 4;
+        if (i % 3 == 2) return config_register(&d->mac_irq[i], op, value);
+        if (op == EMU_READ) *value = i < 3 ? mac_general_status(d) : d->mac_irq[i - i % 3];
+        else if (i % 3 == 1) d->mac_irq[i - 1] &= ~(uint32_t)*value;
+        else if (i == 6) d->mac_irq[i] |= (uint32_t)*value;
+        // Restoring a read-only status word has no effect.
+        return EMU_OK;
+    }
+    if (address >= 0xc0000000u && address < 0xc0000560u) {
+        unsigned index = (address - 0xc0000000u) / 4;
+        // Save/restore window. Reserved slots and counters read as reset values.
+        if (index <= 3 || index == 0x50c / 4 || index == 0x154 / 4 || index == 0x158 / 4 ||
+            (index >= 0x11c / 4 && index <= 0x124 / 4)) {
+            if (op == EMU_READ) *value = d->mac[index];
+            return EMU_OK;
+        }
+        if ((index < 0x154 / 4 && index != 14) || (index >= 128 && index <= 131) || index == 0x220 / 4 || index == 0x224 / 4 ||
+            index == 0x310 / 4 || index == 0x510 / 4 || index == 0x55c / 4)
+            return config_register(&d->mac[index], op, value);
+        if (index == 14) {
+            // Synchronous IDLE/ACTIVE control only, independent of packet delivery.
+            if (op == EMU_READ) *value = d->mac[index];
+            else {
+                unsigned request = (*value >> 4) & 15;
+                if (request != 0 && request != 3) return EMU_FAULT;
+                if (!request && d->mac[index]) d->mac_irq[0] |= 4;
+                d->mac[index] = request * 0x11;
+            }
+            return EMU_OK;
+        }
+        return EMU_FAULT;
+    }
+    if (address == 0x802480) {
+        if (op == EMU_READ) *value = d->random_enabled;
+        else d->random_enabled = *value & 1;
+        return EMU_OK;
+    }
+    if (address == 0x802484 && op == EMU_READ && d->random_enabled && d->random_ready) {
+        *value = d->random_word;
+        d->random_word = 0;
+        d->random_ready = false;
+        return EMU_OK;
+    }
+    if (address == 0x802900) {
+        if (op == EMU_READ) *value = d->watchdog;
+        else {
+            // Model the two-key reload transaction only, not watchdog expiry.
+            unsigned key = (*value >> 16) & 255;
+            if (key == 0xa5 && d->watchdog_key == (0x5a0000u | (*value & 0xffff)))
+                d->watchdog = *value & 0xffffff;
+            d->watchdog_key = key == 0x5a ? *value & 0xffffff : 0;
+        }
+        return EMU_OK;
+    }
+    if (address >= 0x802c00 && address <= 0x802c10) {
+        unsigned index = (address - 0x802c00) / 4;
+        if (!index && op == EMU_WRITE) {
+            // No analog source attached. Keep FIFO empty and self-clear INT_CLR.
+            d->adc[0] = (*value & 0x1ffffeff) | 0x40000000;
+            return EMU_OK;
+        }
+        if (index == 2 && op == EMU_WRITE) {
+            // Complete the calibration trigger synchronously.
+            d->adc[2] = (uint32_t)*value & ~0x100u;
+            return EMU_OK;
+        }
+        if (op == EMU_WRITE && (index == 1 || index == 4)) return EMU_FAULT;
+        return config_register(&d->adc[index], op, value);
+    }
+    if (address >= 0x802a80 && address < 0x802ad0) {
+        unsigned i = (address - 0x802a80) / 4;
+        if (i == 1 && op == EMU_WRITE) {
+            d->legacy_pwm[i] &= ~(uint32_t)*value;
+            return EMU_OK;
+        }
+        return config_register(&d->legacy_pwm[i], op, value);
+    }
+    if (address >= 0x802b00 && address < 0x802bc0) {
+        unsigned group = (address - 0x802b00) / 64, index = (address & 63) / 4;
+        uint32_t *pwm = d->pwm[group];
+        if (index >= 12 || (index >= 10 && op == EMU_WRITE)) return EMU_FAULT;
+        if (index == 0 && op == EMU_WRITE) {
+            pwm[0] = (*value & 0x03ff7f7f) | (pwm[0] & ~*value & 0xc0000000u);
+            return EMU_OK;
+        }
+        if (index == 9 && op == EMU_WRITE) return EMU_FAULT;
+        return config_register(&pwm[index], op, value);
+    }
     if (address >= 0x809000 && address < 0x8090e4) return dma_access(d, address - 0x809000, op, value);
     if (address >= FLASH_BASE && address < FLASH_BASE + 0x28)
         return flash_access(d, address - FLASH_BASE, op, value);
@@ -303,6 +595,22 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
     if (address == CHIP_ID + 4 && op == EMU_READ) {
         *value = 0x20521029;
         return EMU_OK;
+    }
+    if (address > 0x01050000 && address < 0x01050400) {
+        unsigned off = address - 0x01050000;
+        uint32_t *reg = &d->radio[off / 4];
+        if (off == 4 && op == EMU_WRITE) {
+            // RF SPI configuration writes complete synchronously.
+            *reg = (uint32_t)*value & 0xf0000000;
+            return EMU_OK;
+        }
+        if (off == 4 || off == 0x14 || off == 0x20 || off == 0x2c || off == 0x38 || off == 0x44 ||
+            off == 0x64 || off == 0x68 || off == 0x70 || off == 0x78 || (off >= 0x80 && off <= 0xf0) ||
+            (off >= 0xf8 && off <= 0x10c) || (off >= 0x130 && off <= 0x138) ||
+            (off >= 0x13c && off <= 0x148) || off == 0x150 || off == 0x154 || (off >= 0x168 && off <= 0x170) ||
+            (off >= 0x190 && off <= 0x1a8) || off >= 0x200)
+            return config_register(reg, op, value);
+        return EMU_FAULT;
     }
     if (address == 0x01050000) {
         // RC_CNTL_STAT. Only the enabled idle state has bench evidence.
@@ -342,23 +650,51 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
             if ((*value >> 20) == 0xa5c) d->system[index] = *value & 0xfffff;
             return EMU_OK;
         }
+        if (index == 67 || index == 69) {
+            if (op == EMU_READ) *value = 0;
+            else {
+                // Power requests are strobes. Status reflects the requested domain immediately.
+                unsigned hi = (*value >> 16) & 0xffff, lo = *value & 0xffff;
+                unsigned bit = index == 67 ? 8 : 16;
+                if (hi == 1) d->system[70] &= ~bit;
+                if (hi == (index == 67 ? 0xd802 : 0xdb1e)) d->system[70] |= bit;
+                if (index == 67 && lo == 1) d->system[70] &= ~4u;
+                if (index == 67 && lo == 0xd802) d->system[70] |= 4;
+            }
+            return EMU_OK;
+        }
         if (index == 70 && op == EMU_WRITE) return EMU_FAULT;
         if (index <= 4 || (index >= 7 && index <= 16) || (index >= 22 && index <= 28) ||
             (index >= 31 && index <= 37) ||
-            (index >= 64 && index <= 67) || (index >= 70 && index <= 82) || (index >= 84 && index <= 86))
+            (index >= 64 && index <= 66) || (index >= 70 && index <= 82) || (index >= 84 && index <= 86))
             return config_register(&d->system[index], op, value);
     }
     if (address >= ICU && address < ICU + 0x1c) return config_register(&d->clocks[(address - ICU) / 4], op, value);
     if (address >= ICU + 0x40 && address <= ICU + 0x50) {
         if (address == ICU + 0x48 || address == ICU + 0x4c) {
-            uint32_t pending = d->dma_status ? 1u << 15 : 0;
+            uint32_t pending = pending_sources(d);
             if (op == EMU_READ) *value = address == ICU + 0x48 ? pending : pending & d->interrupt_enable[0];
             return EMU_OK;
         }
         return config_register(&d->interrupt_enable[(address - ICU - 0x40) / 4], op, value);
     }
     if (address == GPIO_BASE + 0x80) return config_register(&d->gpio_mux[0], op, value);
-    if (address == GPIO_BASE + 0x84) return config_register(&d->gpio_irq, op, value);
+    if (address >= GPIO_BASE + 0x84 && address <= GPIO_BASE + 0x90) {
+        unsigned index = (address - GPIO_BASE - 0x84) / 4;
+        if (index == 3) {
+            if (op == EMU_READ) *value = d->gpio_pending;
+            else d->gpio_pending &= ~(uint32_t)*value;
+        } else {
+            config_register(index ? &d->gpio_mode[index - 1] : &d->gpio_irq, op, value);
+        }
+        if (op == EMU_WRITE) gpio_sample(d, d->inputs);
+        return EMU_OK;
+    }
+    if (address == GPIO_BASE + 0x98) {
+        if (op == EMU_READ) *value = d->gpio_extra;
+        else d->gpio_extra = *value & 3; // No injected PLL unlock events.
+        return EMU_OK;
+    }
     if (address == GPIO_BASE + 0xb8 || address == GPIO_BASE + 0xbc) {
         return config_register(&d->gpio_mux[1 + (address - GPIO_BASE - 0xb8) / 4], op, value);
     }
@@ -404,7 +740,7 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
     return EMU_FAULT;
 }
 
-static const emu_device_ops_t ops = {.access = access, .reset = reset, .advance = advance};
+static const emu_device_ops_t ops = {.access = access, .reset = reset, .advance = advance, .prepare_core = prepare};
 static void destroy(void *context) {
     free(((bl2028n *)context)->physical);
     free(context);
@@ -442,10 +778,28 @@ emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
     reset(d);
     if (emu_machine_map_ram(m, 0, CODE_SIZE, 1) != EMU_OK || emu_machine_map_ram(m, 0x3f0000, 0x10000, 1) != EMU_OK ||
         emu_machine_map_ram(m, 0x400000, 0x30000, 1) != EMU_OK ||
+        emu_machine_map_ram(m, 0x910000, 0x4000, 1) != EMU_OK ||
+        emu_machine_map_device(m, 0x1000800, sizeof d->modem, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0x1002000, sizeof d->agc, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0x1003030, 4, &ops, d) != EMU_OK ||
+        emu_machine_map_ram(m, 0x100a000, 0x800, 1) != EMU_OK ||
+        emu_machine_map_device(m, 0x80b400, sizeof d->ble_xvr, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0x900000, 0x104, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0x900800, 0x18c, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0xc0000000u, 0x560, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0xc0008524u, 0x14, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0xc0008180u, 0x44, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0xc0000700u, 4, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0xc0008048u, 0x124, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0x802480, 8, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0x802900, 4, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0x802c00, 0x14, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0x802a80, 0x50, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0x802b00, 0xc0, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x809000, 0xe4, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, FLASH_BASE, 0x28, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, CHIP_ID, sizeof d->system, &ops, d) != EMU_OK ||
-        emu_machine_map_device(m, 0x01050000, 4, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0x01050000, sizeof d->radio, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x808004, 4, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, ICU, 0x54, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, UART1_BASE, 0x120, &ops, d) != EMU_OK ||
@@ -502,9 +856,18 @@ emu_result_t emu_bl2028n_timing(emu_machine_t *m, unsigned scenario) {
     return EMU_OK;
 }
 
+emu_result_t emu_bl2028n_supply_random(emu_machine_t *m, uint32_t word) {
+    if (!m || m->owned_device_free != destroy) return EMU_INVALID;
+    bl2028n *d = m->owned_device;
+    if (d->random_ready) return EMU_BUSY;
+    d->random_word = word;
+    d->random_ready = true;
+    return EMU_OK;
+}
+
 emu_result_t emu_bl2028n_inputs(emu_machine_t *m, uint32_t levels) {
     if (!m || m->owned_device_free != destroy || (levels & ~pads)) return EMU_INVALID;
-    ((bl2028n *)m->owned_device)->inputs = levels;
+    gpio_sample(m->owned_device, levels);
     return EMU_OK;
 }
 

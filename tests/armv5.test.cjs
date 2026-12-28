@@ -214,6 +214,11 @@ test('BL2028N separates physical flash transactions from instruction records', a
         assert.throws(() => m.loadBl2028nFlash(image.subarray(1)), /4 MiB/);
         m.loadBl2028nFlash(image);
         image.fill(0);
+        assert.equal(m.write(0, 0x802480, 4, 1n), 0);
+        assert.equal(m.supplyBl2028nRandom(0xfedcba98), true);
+        assert.equal(m.supplyBl2028nRandom(1), false);
+        assert.equal(m.read(0, 0x802484, 4), 0xfedcba98n);
+        assert.throws(() => m.read(0, 0x802484, 4));
         assert.notEqual(m.write(0, 32, 4, 0n), 0);
         assert.equal(m.step().fault, 0);
         assert.equal(m.readRegister(0, 0), 42n);
