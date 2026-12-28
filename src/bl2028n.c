@@ -4,6 +4,7 @@
 #include <string.h>
 
 enum { GPIO_BASE = 0x802800, UART1_BASE = 0x802100, UART2_BASE = 0x802200, CHIP_ID = 0x800000 };
+enum { FLASH_BASE = 0x803000, FLASH_SIZE = 0x400000, CODE_SIZE = 0x210000 };
 enum { GPIO_COUNT = 29, TX_READY = 1u << 20 };
 enum { TIMERS = 0x802a00, TIMER_BANK_SIZE = 0x40 };
 enum { ICU = 0x802000 };
@@ -15,6 +16,8 @@ typedef struct {
 } timer_bank;
 
 typedef struct {
+    uint8_t *physical;
+    uint32_t flash_cmd, flash_id, flash_config, flash_status, status_byte, cursor, remaining;
     uint32_t hz;
     timer_bank timers[2];
     uint32_t pins[GPIO_COUNT];
@@ -28,7 +31,11 @@ typedef struct {
 static void reset(void *context) {
     bl2028n *d = context;
     uint32_t hz = d->hz;
+    uint8_t *physical = d->physical;
     memset(d, 0, sizeof(*d));
+    d->physical = physical;
+    d->flash_config = 0x0400000f;
+    d->flash_status = 0x38;
     d->hz = hz;
     // Power-on register observations in the UART downloader, not a silicon reset specification.
     for (unsigned i = 0; i < GPIO_COUNT; ++i) {
@@ -124,9 +131,55 @@ static emu_result_t config_register(uint32_t *reg, emu_access_t op, uint64_t *va
     return EMU_OK;
 }
 
+// Synchronous controller transactions. The raw read FIFO uses physical offsets,
+// including record trailers. Unimplemented mutating operations fault.
+static emu_result_t flash_access(bl2028n *d, unsigned offset, emu_access_t op, uint64_t *value) {
+    if (offset == 0x1c) return config_register(&d->flash_config, op, value);
+    if (op == EMU_READ) {
+        switch (offset) {
+            case 0: *value = d->flash_cmd; break;
+            case 8:
+                if (!d->remaining) return EMU_FAULT;
+                *value = 0;
+                for (unsigned i = 0; i < 4; ++i) *value |= (uint64_t)d->physical[d->cursor++] << (8 * i);
+                --d->remaining;
+                break;
+            case 0x10: *value = d->flash_id; break;
+            case 0x14: *value = 0x28380000u | d->status_byte; break;
+            case 0x20: *value = 0x1ffffff; break;
+            default: return EMU_FAULT;
+        }
+        return EMU_OK;
+    }
+    if (offset != 0) return EMU_FAULT;
+    uint32_t cmd = (uint32_t)*value;
+    if (cmd & (1u << 29)) {
+        uint32_t addr = cmd & 0xffffff;
+        switch ((cmd >> 24) & 31) {
+            case 3: d->status_byte = d->flash_status & 255; break;
+            case 6: d->status_byte = d->flash_status >> 8; break;
+            case 5:
+                if (!d->physical || addr > FLASH_SIZE - 32) return EMU_FAULT;
+                d->cursor = addr;
+                break;
+            case 4: d->flash_status = (d->flash_status & 0xff00) | ((d->flash_config >> 10) & 0xfc); break;
+            case 7: d->flash_status = (d->flash_config >> 10) & 0xfffc; break;
+            case 22:
+            case 23: break; // Continuous read mode is not cached.
+            case 20: d->flash_id = 0xc84016; break;
+            default: return EMU_FAULT;
+        }
+        d->remaining = ((cmd >> 24) & 31) == 5 ? 8 : 0;
+    }
+    d->flash_cmd = cmd & 0x5fffffffu;
+    return EMU_OK;
+}
+
 static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64_t address, unsigned width, uint64_t *value) {
     bl2028n *d = context;
     if (core || width != 4 || (address & 3) || op == EMU_FETCH) return EMU_FAULT;
+    if (address >= FLASH_BASE && address < FLASH_BASE + 0x28)
+        return flash_access(d, address - FLASH_BASE, op, value);
     if (address == CHIP_ID && op == EMU_READ) {
         *value = 0x7231c;
         return EMU_OK;
@@ -236,7 +289,24 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
 }
 
 static const emu_device_ops_t ops = {.access = access, .reset = reset, .advance = advance};
-static void destroy(void *context) { free(context); }
+static void destroy(void *context) {
+    free(((bl2028n *)context)->physical);
+    free(context);
+}
+
+emu_result_t emu_bl2028n_load_flash(emu_machine_t *m, const uint8_t *image, size_t size) {
+    if (!m || m->owned_device_free != destroy || !image || size != FLASH_SIZE) return EMU_INVALID;
+    bl2028n *d = m->owned_device;
+    if (!d->physical) d->physical = malloc(FLASH_SIZE);
+    if (!d->physical) return EMU_NOMEM;
+    if (image != d->physical) memcpy(d->physical, image, size);
+    d->remaining = 0;
+    region_t *code = &m->region[0];
+    for (size_t i = 0; i < CODE_SIZE / 32; ++i)
+        memcpy(code->ram + 32 * i, d->physical + 34 * i, 32);
+    code->writable = 0;
+    return EMU_OK;
+}
 
 emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
     emu_machine_t *m = emu_machine_create(hz);
@@ -250,8 +320,9 @@ emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
     m->owned_device_free = destroy;
     d->hz = hz;
     reset(d);
-    if (emu_machine_map_ram(m, 0, 0x210000, 1) != EMU_OK || emu_machine_map_ram(m, 0x3f0000, 0x10000, 1) != EMU_OK ||
+    if (emu_machine_map_ram(m, 0, CODE_SIZE, 1) != EMU_OK || emu_machine_map_ram(m, 0x3f0000, 0x10000, 1) != EMU_OK ||
         emu_machine_map_ram(m, 0x400000, 0x30000, 1) != EMU_OK ||
+        emu_machine_map_device(m, FLASH_BASE, 0x28, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, CHIP_ID, sizeof d->system, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x01050000, 4, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x808004, 4, &ops, d) != EMU_OK ||

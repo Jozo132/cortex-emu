@@ -199,3 +199,32 @@ test('BL2028N timer banks track elapsed cycles across seeded load stalls and rol
         } finally { m.destroy(); }
     }
 });
+
+test('BL2028N separates physical flash transactions from instruction records', async () => {
+    const { EmuMachine } = await import('../wasm/emu_machine.mjs');
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(require.resolve('../wasm/dist/cortex_emu.wasm')),
+        { env: { cortex_emu_custom_v1: () => 0 } });
+    const e = instance.exports;
+    e.initialize();
+    const m = EmuMachine.createBl2028n(e, 80000000, 32);
+    try {
+        const image = Buffer.alloc(0x400000, 0xff);
+        image.writeUInt16LE(0x1234, 32);
+        image.writeUInt32LE(0xe3a0002a, 34); // MOV r0,#42
+        assert.throws(() => m.loadBl2028nFlash(image.subarray(1)), /4 MiB/);
+        m.loadBl2028nFlash(image);
+        image.fill(0);
+        assert.notEqual(m.write(0, 32, 4, 0n), 0);
+        assert.equal(m.step().fault, 0);
+        assert.equal(m.readRegister(0, 0), 42n);
+        const command = word => m.write(0, 0x803000, 4, word);
+        assert.equal(command(0x34000000n), 0);
+        assert.equal(m.read(0, 0x803010, 4), 0xc84016n);
+        assert.equal(command(0x25000020n), 0);
+        assert.equal(m.read(0, 0x803008, 4), 0x002a1234n);
+        for (let i = 1; i < 8; i++) m.read(0, 0x803008, 4);
+        assert.throws(() => m.read(0, 0x803008, 4));
+        assert.notEqual(command(0x253fffe1n), 0);
+        assert.notEqual(command(0x30000000n), 0);
+    } finally { m.destroy(); }
+});

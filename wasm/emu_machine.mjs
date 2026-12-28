@@ -122,6 +122,16 @@ export class EmuMachine {
         if (!handle) throw Error("BL2028N machine allocation failed");
         return new EmuMachine(exports, hz, handle);
     }
+    /** @param {Uint8Array} image */
+    loadBl2028nFlash(image) {
+        if (!(image instanceof Uint8Array) || image.length !== 0x400000)
+            throw new RangeError("Expected a 4 MiB BL2028N physical flash dump");
+        const ptr = this.exports.cortex_emu_image_scratch(image.length);
+        if (!ptr) throw Error("Image staging allocation failed");
+        new Uint8Array(this.exports.memory.buffer, ptr, image.length).set(image);
+        if (this.exports.emu_bl2028n_load_flash(this.handle, ptr, image.length))
+            throw Error("BL2028N flash load failed");
+    }
     /** @param {"default"|"first-pass"|"warm"} scenario */
     setBl2028nTiming(scenario) {
         const mode = ["default", "first-pass", "warm"].indexOf(scenario);
