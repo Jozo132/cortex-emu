@@ -567,7 +567,22 @@ static void seeded_pad_interrupts(void) {
     emu_machine_destroy(m);
 }
 
+static void swap_memory(void) {
+    emu_machine_t *m = emu_machine_create(1);
+    assert(m && emu_machine_map_ram(m, 0, 64, 1) == EMU_OK);
+    write(m, 0, 0xe1012092); // SWP r2,r2,[r1]
+    write(m, 4, 0xe1413092); // SWPB r3,r2,[r1]
+    write(m, 32, 0x12345678);
+    assert(emu_machine_add_armv5(m, 1, 0) == 0);
+    assert(emu_machine_register_write(m, 0, 1, 32) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 2, 0xffaa) == EMU_OK);
+    assert(next(m).mem_ops == 2 && reg(m, 2) == 0x12345678 && read_word(m, 32) == 0xffaa);
+    assert(next(m).mem_ops == 2 && reg(m, 3) == 0xaa && read_word(m, 32) == 0xff78);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    swap_memory();
     seeded_pad_interrupts();
     mac_control();
     thumb_ldm_base();

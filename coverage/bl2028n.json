@@ -8,7 +8,7 @@
     "flashBytes": 4194304
   },
   "execution": {
-    "arm": "Partial data processing, immediate and register shifts, conditions, B, BL, BX, aligned word, halfword and byte transfers, signed loads, LDM/STM, MRS banked mode changes and integer multiply/accumulate (32 and 64 bit results), BLX, CLZ, aligned LDRD/STRD, signed DSP multiplies and saturating arithmetic, SPSR, SVC, IRQ, FIQ, exception return and CP15 wait for interrupt",
+    "arm": "Partial data processing, immediate and register shifts, conditions, B, BL, BX, aligned word, halfword and byte transfers, signed loads, LDM/STM, MRS banked mode changes and integer multiply/accumulate (32 and 64 bit results), BLX, CLZ, aligned SWP, SWPB, aligned LDRD/STRD, signed DSP multiplies and saturating arithmetic, SPSR, SVC, IRQ, FIQ, exception return and CP15 wait for interrupt",
     "thumb": "Immediate ALU, aligned transfers, literal loads, stack operations, high registers, conditional and unconditional branches and BX, BLX, SVC and LDM base inclusion",
     "missing": [
       "Complete Thumb and ARM instruction coverage",

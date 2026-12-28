@@ -292,6 +292,21 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
     if (cond == 15) return false;
     if (cond != 14) e->flags |= EMU_INSN_FLAG_CONDITIONAL;
     if (cpu->bus && !condition(s->cpsr, cond)) return true;
+    if ((insn & 0x0fb00ff0u) == 0x01000090u) {
+        if (rn == 15 || rd == 15 || rm == 15 || rn == rd || rn == rm) return false;
+        unsigned width = insn & (1u << 22) ? 1 : 4;
+        uint32_t addr = s->r[rn], source = s->r[rm];
+        // Both accesses retire in one scheduler step. Preserve the source for Rd == Rm.
+        uint32_t saved = s->r[rd];
+        if (!transfer(cpu, e, addr, rd, width, true)) return false;
+        uint32_t old = s->r[rd];
+        s->r[rd] = source;
+        bool ok = transfer(cpu, e, addr, rd, width, false);
+        s->r[rd] = ok ? old : saved;
+        e->mem_ops = 2;
+        e->cycles = 5;
+        return ok;
+    }
     if ((insn & 0x0fff0fff) == 0x0e070f90) {
         // CP15 wait for interrupt. Masking prevents vector entry, not wakeup.
         if (!cpu->bus || rd == 15 || (s->cpsr & 31) == 16) return false;
