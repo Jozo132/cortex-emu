@@ -256,6 +256,17 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
     if (cond == 15) return false;
     if (cond != 14) e->flags |= EMU_INSN_FLAG_CONDITIONAL;
     if (cpu->bus && !condition(s->cpsr, cond)) return true;
+    if ((insn & 0x0fff0ff0u) == 0x016f0f10u) {
+        if (rm == 15 || rd == 15) return false;
+        uint32_t value = s->r[rm];
+        unsigned count = 0;
+        while (count < 32 && !(value & N)) {
+            ++count;
+            value <<= 1;
+        }
+        s->r[rd] = count;
+        return true;
+    }
     bool wide = (insn & 0x0f8000f0u) == 0x00800090u;
     if (wide || (insn & 0x0fc000f0u) == 0x00000090u) {
         // Multiply encodings use Rn as the destination (high word for long forms).

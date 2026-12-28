@@ -211,6 +211,8 @@ static void saved_status(void) {
     emu_machine_t *m = emu_machine_create(1);
     assert(m && emu_machine_map_ram(m, 0, 64, 1) == EMU_OK);
     assert(emu_machine_add_armv5(m, 1, 0) == 0);
+    write(m, 20, 0xe16f5f13); // CLZ r5,r3
+    write(m, 24, 0xe16f4f14); // CLZ r4,r4
     write(m, 0, 0xe16ff000);  // MSR SPSR_fsxc,r0
     write(m, 4, 0xe121f001);  // MSR CPSR_c,r1 (IRQ)
     write(m, 8, 0xe14f3000);  // MRS r3,SPSR
@@ -221,6 +223,9 @@ static void saved_status(void) {
     assert(emu_machine_register_write(m, 0, 2, 0xd3) == EMU_OK);
     for (unsigned i = 0; i < 5; i++) next(m);
     assert(reg(m, 3) == 0 && reg(m, 4) == 0x88000030);
+    next(m);
+    next(m);
+    assert(reg(m, 5) == 32 && reg(m, 4) == 0);
     emu_machine_destroy(m);
 }
 
