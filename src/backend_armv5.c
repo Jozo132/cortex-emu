@@ -10,7 +10,7 @@ enum { T = 0x20, C = 0x20000000, Z = 0x40000000, V = 0x10000000 };
 typedef struct {
     uint32_t r[16], cpsr, cp15_control;
     emu_armv5_read_state timing;
-    uint32_t bank[6][2], fiq[5];
+    uint32_t bank[6][2], fiq[5], spsr[6];
     bool fault;
 } arm_state;
 
@@ -193,6 +193,16 @@ static bool exchange(arm_state *s, emu_execution_event_t *e, unsigned rm) {
     return true;
 }
 
+static bool call_register(arm_cpu *cpu, emu_execution_event_t *e, unsigned rm) {
+    if (rm == 15) return false;
+    arm_state *s = &cpu->s;
+    uint32_t link = (uint32_t)e->next_address | !!(s->cpsr & T);
+    exchange(s, e, rm);
+    s->r[14] = link;
+    e->insn_class = EMU_INSN_INDIRECT_CALL;
+    return true;
+}
+
 static bool multiple(arm_cpu *cpu, emu_execution_event_t *e, unsigned base, unsigned list, bool load, bool up, bool before,
                      bool writeback) {
     if (!list || base == 15 || (writeback && (list & (1u << base))) || (!load && (list & 0x8000))) return false;
@@ -233,6 +243,16 @@ static bool multiple(arm_cpu *cpu, emu_execution_event_t *e, unsigned base, unsi
 static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
     arm_state *s = &cpu->s;
     unsigned cond = insn >> 28, rd = (insn >> 12) & 15, rn = (insn >> 16) & 15, rm = insn & 15;
+    if ((insn & 0xfe000000u) == 0xfa000000u) {
+        s->r[14] = (uint32_t)e->next_address;
+        s->cpsr |= T;
+        uint32_t offset = ((insn & 0xffffff) << 2) | ((insn >> 23) & 2);
+        if (insn & 0x800000) offset |= 0xfc000000u;
+        e->next_address = s->r[15] + 8 + offset;
+        e->insn_class = EMU_INSN_CALL;
+        e->cycles = 3;
+        return true;
+    }
     if (cond == 15) return false;
     if (cond != 14) e->flags |= EMU_INSN_FLAG_CONDITIONAL;
     if (cpu->bus && !condition(s->cpsr, cond)) return true;
@@ -260,6 +280,7 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
         e->cycles = 5 + wide + accumulate; // Functional estimate only.
         return true;
     }
+    if ((insn & 0x0ffffff0u) == 0x012fff30u) return call_register(cpu, e, rm);
     if ((insn & 0x0ffffff0u) == 0x012fff10u) return exchange(s, e, rm);
     if ((insn & 0x0f000000u) == 0x0a000000u || (insn & 0x0f000000u) == 0x0b000000u) {
         bool link = insn & (1u << 24);
@@ -267,6 +288,23 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
         e->next_address = s->r[15] + 8 + ((insn << 2) & 0x03ffffffu) - ((insn & 0x800000u) ? 0x04000000u : 0);
         e->insn_class = link ? EMU_INSN_CALL : cond == 14 ? EMU_INSN_BRANCH : EMU_INSN_COND_BRANCH;
         e->cycles = 3;
+        return true;
+    }
+    if ((insn & 0x0fff0fffu) == 0x014f0000u && rd != 15) {
+        int bank = bank_index(s->cpsr);
+        if (bank <= 0) return false;
+        s->r[rd] = s->spsr[bank];
+        e->insn_class = EMU_INSN_SYSTEM;
+        e->flags |= EMU_INSN_FLAG_PRIVILEGED;
+        return true;
+    }
+    if ((insn & 0x0ff0fff0u) == 0x0160f000u && rm != 15) {
+        int bank = bank_index(s->cpsr);
+        if (bank <= 0) return false;
+        uint32_t mask = (insn & (1u << 16) ? 0xffu : 0) | (insn & (1u << 19) ? 0xf8000000u : 0);
+        s->spsr[bank] = (s->spsr[bank] & ~mask) | (s->r[rm] & mask);
+        e->insn_class = EMU_INSN_SYSTEM;
+        e->flags |= EMU_INSN_FLAG_PRIVILEGED;
         return true;
     }
     if ((insn & 0x0fff0fffu) == 0x010f0000u && rd != 15) {
@@ -348,6 +386,7 @@ static bool thumb(arm_cpu *cpu, uint16_t insn, emu_execution_event_t *e) {
     arm_state *s = &cpu->s;
     unsigned rd = insn & 7, rn = (insn >> 3) & 7, imm = insn & 255;
     bool carry = s->cpsr & C;
+    if ((insn & 0xff87) == 0x4780) return call_register(cpu, e, (insn >> 3) & 15);
     if ((insn & 0xff87) == 0x4700) return exchange(s, e, (insn >> 3) & 15);
     if ((insn & 0xf800) == 0x1800) {
         unsigned rhs = (insn >> 6) & 7;
@@ -400,9 +439,13 @@ static bool thumb(arm_cpu *cpu, uint16_t insn, emu_execution_event_t *e) {
         s->r[14] = s->r[15] + 4 + ((insn & 0x7ff) << 12) - (insn & 0x400 ? 0x800000 : 0);
         return true;
     }
-    if ((insn & 0xf800) == 0xf800) {
+    if ((insn & 0xf800) == 0xf800 || (insn & 0xf801) == 0xe800) {
         if (!cpu->bus) return false;
         e->next_address = s->r[14] + 2 * (insn & 0x7ff);
+        if (!(insn & 0x1000)) {
+            s->cpsr &= ~T;
+            e->next_address &= ~3u;
+        }
         s->r[14] = (uint32_t)e->address + 3;
         e->insn_class = EMU_INSN_CALL;
         e->cycles = 3;

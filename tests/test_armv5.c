@@ -207,7 +207,45 @@ static void halfword_transfers(void) {
     emu_machine_destroy(m);
 }
 
+static void saved_status(void) {
+    emu_machine_t *m = emu_machine_create(1);
+    assert(m && emu_machine_map_ram(m, 0, 64, 1) == EMU_OK);
+    assert(emu_machine_add_armv5(m, 1, 0) == 0);
+    write(m, 0, 0xe16ff000);  // MSR SPSR_fsxc,r0
+    write(m, 4, 0xe121f001);  // MSR CPSR_c,r1 (IRQ)
+    write(m, 8, 0xe14f3000);  // MRS r3,SPSR
+    write(m, 12, 0xe121f002); // MSR CPSR_c,r2 (SVC)
+    write(m, 16, 0xe14f4000); // MRS r4,SPSR
+    assert(emu_machine_register_write(m, 0, 0, 0x88000030) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 1, 0xd2) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 2, 0xd3) == EMU_OK);
+    for (unsigned i = 0; i < 5; i++) next(m);
+    assert(reg(m, 3) == 0 && reg(m, 4) == 0x88000030);
+    emu_machine_destroy(m);
+}
+
+static void linked_exchange(void) {
+    emu_machine_t *m = emu_machine_create(1);
+    assert(m && emu_machine_map_ram(m, 0, 64, 1) == EMU_OK);
+    assert(emu_machine_add_armv5(m, 1, 0) == 0);
+    write(m, 0, 0xfb000000);  // BLX 10
+    write(m, 8, 0x47980000);  // BLX r3
+    write(m, 12, 0xe804f000); // BLX 24
+    write(m, 20, 0xe12fff1e); // BX lr
+    write(m, 24, 0xe12fff3e); // BLX lr
+    assert(emu_machine_register_write(m, 0, 3, 20) == EMU_OK);
+    assert(next(m).next_address == 10 && reg(m, 14) == 4 && (reg(m, 16) & 32));
+    assert(next(m).next_address == 20 && reg(m, 14) == 13 && !(reg(m, 16) & 32));
+    assert(next(m).next_address == 12);
+    next(m);
+    assert(next(m).next_address == 24 && reg(m, 14) == 17 && !(reg(m, 16) & 32));
+    assert(next(m).next_address == 16 && reg(m, 14) == 28 && (reg(m, 16) & 32));
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    saved_status();
+    linked_exchange();
     halfword_transfers();
     register_shifts();
     multiply();
