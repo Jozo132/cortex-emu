@@ -155,3 +155,47 @@ test('ARM multiply and accumulate agree with seeded BigInt products and NZCV', a
         }
     } finally { m.destroy(); }
 });
+
+test('BL2028N timer banks track elapsed cycles across seeded load stalls and rollovers', async () => {
+    const { EmuMachine } = await import('../wasm/emu_machine.mjs');
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(require.resolve('../wasm/dist/cortex_emu.wasm')),
+        { env: { cortex_emu_custom_v1: () => 0 } });
+    const e = instance.exports;
+    e.initialize();
+    let seed = 0x20521029;
+    const random = n => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n;
+    for (let trial = 0; trial < 64; trial++) {
+        const m = EmuMachine.createBl2028n(e, 80000000, 0x10000);
+        const write = (address, value) => assert.equal(m.write(0, address, 4, BigInt(value)), 0);
+        const read = address => Number(m.read(0, address, 4));
+        try {
+            write(0x10000, 0xe5901000); // LDR r1,[r0]
+            write(0x10004, 0xeafffffd); // B back to LDR
+            m.writeRegister(0, 0, 0x802800n);
+            m.setBusTiming({ flashWaitStates: random(5), mmioWaitStates: random(32),
+                sramWaitStates: 0, dmaContentionCycles: random(1024) });
+            const banks = [26000000, 32000].map((hz, index) => {
+                const base = 0x802a00 + index * 64;
+                const divisor = 1 + ((trial + index) % 8);
+                const periods = Array.from({ length: 3 }, () => 1 + random(index ? 12 : 4096));
+                periods.forEach((period, i) => write(base + i * 4, period));
+                const control = 7 | ((divisor - 1) << 3);
+                write(base + 12, control);
+                return { base, hz, divisor, periods, control };
+            });
+            for (let i = 0; i < 512; i++) assert.equal(m.step().fault, 0);
+            for (const { base, hz, divisor, periods, control } of banks) {
+                const ticks = Math.floor(Number(m.time()) * hz / (80000000 * divisor));
+                let flags = 0;
+                periods.forEach((period, i) => {
+                    write(base + 16, 1 | (i << 2));
+                    assert.equal(read(base + 20), ticks % period);
+                    if (ticks >= period) flags |= 128 << i;
+                });
+                assert.equal(read(base + 12), control | flags);
+                write(base + 12, control | flags);
+                assert.equal(read(base + 12), control);
+            }
+        } finally { m.destroy(); }
+    }
+});
