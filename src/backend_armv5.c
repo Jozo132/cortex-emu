@@ -11,7 +11,7 @@ typedef struct {
     uint32_t r[16], cpsr, cp15_control;
     emu_armv5_read_state timing;
     uint32_t bank[6][2], fiq[5], spsr[6];
-    bool fault, irq, fiq_line;
+    bool fault, irq, fiq_line, waiting;
 } arm_state;
 
 static int bank_index(unsigned mode) {
@@ -270,6 +270,12 @@ static bool enter_exception(arm_cpu *cpu, emu_execution_event_t *e, unsigned mod
     return true;
 }
 
+static int32_t saturate(arm_state *s, int64_t value) {
+    if (value >= INT32_MIN && value <= INT32_MAX) return (int32_t)value;
+    s->cpsr |= 1u << 27;
+    return value < 0 ? INT32_MIN : INT32_MAX;
+}
+
 static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
     arm_state *s = &cpu->s;
     unsigned cond = insn >> 28, rd = (insn >> 12) & 15, rn = (insn >> 16) & 15, rm = insn & 15;
@@ -286,6 +292,12 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
     if (cond == 15) return false;
     if (cond != 14) e->flags |= EMU_INSN_FLAG_CONDITIONAL;
     if (cpu->bus && !condition(s->cpsr, cond)) return true;
+    if ((insn & 0x0fff0fff) == 0x0e070f90) {
+        // CP15 wait for interrupt. Masking prevents vector entry, not wakeup.
+        if (!cpu->bus || rd == 15 || (s->cpsr & 31) == 16) return false;
+        s->waiting = !s->irq && !s->fiq_line;
+        return true;
+    }
     if ((insn & 0x0f000000u) == 0x0f000000u)
         return enter_exception(cpu, e, 0x13, 8, (uint32_t)e->next_address);
     if ((insn & 0x0fff0ff0u) == 0x016f0f10u) {
@@ -297,6 +309,38 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
             value <<= 1;
         }
         s->r[rd] = count;
+        return true;
+    }
+    if ((insn & 0x0f9000f0u) == 0x01000050u) {
+        if (rn == 15 || rm == 15 || rd == 15) return false;
+        int64_t rhs = (int32_t)s->r[rn];
+        if (insn & (1u << 22)) rhs = saturate(s, 2 * rhs);
+        int64_t lhs = (int32_t)s->r[rm];
+        s->r[rd] = (uint32_t)saturate(s, (insn & (1u << 21)) ? lhs - rhs : lhs + rhs);
+        return true;
+    }
+    if ((insn & 0x0f900090u) == 0x01000080u) {
+        unsigned rs = (insn >> 8) & 15, kind = (insn >> 21) & 3;
+        if (rn == 15 || rm == 15 || rs == 15 || rd == 15) return false;
+        int32_t x = (int16_t)(s->r[rm] >> ((insn & 32) ? 16 : 0));
+        int32_t y = (int16_t)(s->r[rs] >> ((insn & 64) ? 16 : 0));
+        int64_t product = kind == 1 ? ((int64_t)(int32_t)s->r[rm] * y) >> 16 : x * y;
+        if (kind == 2) {
+            if (rn == rd || rd == rm || rn == rm) return false;
+            uint64_t sum = ((uint64_t)s->r[rn] << 32 | s->r[rd]) + (uint64_t)product;
+            s->r[rd] = (uint32_t)sum;
+            s->r[rn] = sum >> 32;
+        } else {
+            if (kind == 3 || (kind == 1 && (insn & 32))) {
+                if (rd) return false;
+            } else {
+                product += (int32_t)s->r[rd];
+                if (product > INT32_MAX || product < INT32_MIN) s->cpsr |= 1u << 27;
+            }
+            s->r[rn] = (uint32_t)product;
+        }
+        e->insn_class = EMU_INSN_MUL_DIV;
+        e->cycles = kind == 2 ? 3 : 2;
         return true;
     }
     bool wide = (insn & 0x0f8000f0u) == 0x00800090u;
@@ -381,11 +425,24 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
         unsigned kind = (insn >> 5) & 3;
         bool load = insn & (1u << 20), before = insn & (1u << 24);
         bool immediate = insn & (1u << 22), writeback = insn & (1u << 21);
-        if (!kind || (!load && kind != 1) || (!before && writeback)) return false;
+        if (!kind || (!before && writeback)) return false;
         if ((!before || writeback) && (rn == rd || rn == 15)) return false;
         if (!immediate && ((insn & 0xf00) || rm == 15)) return false;
         uint32_t offset = immediate ? ((insn >> 4) & 0xf0) | rm : s->r[rm];
         uint32_t adjusted = insn & (1u << 23) ? a + offset : a - offset;
+        if (!load && kind >= 2) {
+            uint32_t addr = before ? adjusted : a;
+            bool pair_load = kind == 2;
+            if ((rd & 1) || rd >= 14 || ((!before || writeback) && rn == rd + 1) ||
+                (!immediate && pair_load && (rm == rd || rm == rd + 1))) return false;
+            if (cpu->bus && (addr & 7)) return false;
+            if (!transfer(cpu, e, addr, rd, 4, pair_load) || !transfer(cpu, e, addr + 4, rd + 1, 4, pair_load)) return false;
+            e->mem_ops = 2;
+            e->insn_class = pair_load ? EMU_INSN_LOAD_MULTI : EMU_INSN_STORE_MULTI;
+            ++e->cycles;
+            if (!before || writeback) s->r[rn] = adjusted;
+            return true;
+        }
         if (!transfer(cpu, e, before ? adjusted : a, rd, kind == 2 ? 1 : 2, load)) return false;
         if (kind == 2) s->r[rd] = (uint32_t)(int8_t)s->r[rd];
         if (kind == 3) s->r[rd] = (uint32_t)(int16_t)s->r[rd];
@@ -572,6 +629,11 @@ static emu_result_t step(void *ptr, emu_execution_event_t *e) {
     bool narrow = s->cpsr & T;
     unsigned length = narrow ? 2 : 4;
     uint32_t pc = s->r[15];
+    if (s->waiting && !s->irq && !s->fiq_line) {
+        *e = (emu_execution_event_t){.address = pc, .next_address = pc, .cycles = 1, .outcome = EMU_IDLE};
+        return EMU_OK;
+    }
+    s->waiting = false;
     bool fiq = s->fiq_line && !(s->cpsr & 0x40);
     if (fiq || (s->irq && !(s->cpsr & 0x80))) {
         *e = (emu_execution_event_t){.address = pc};
@@ -613,7 +675,10 @@ static emu_result_t create(const emu_cpu_config_t *cfg, const emu_bus_t *bus, ui
     return EMU_OK;
 }
 
-static emu_state_t state(const void *ptr) { return ((const arm_cpu *)ptr)->s.fault ? EMU_FAULTED : EMU_RUNNING; }
+static emu_state_t state(const void *ptr) {
+    const arm_state *s = &((const arm_cpu *)ptr)->s;
+    return s->fault ? EMU_FAULTED : s->waiting ? EMU_SLEEPING : EMU_RUNNING;
+}
 
 static uint64_t pc(const void *ptr) { return ((const arm_cpu *)ptr)->s.r[15]; }
 static uint32_t count(const void *ptr) {

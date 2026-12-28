@@ -392,7 +392,38 @@ static void exceptions(void) {
     emu_machine_destroy(m);
 }
 
+static void dsp_and_wait(void) {
+    emu_machine_t *m = emu_machine_create(1);
+    assert(m && emu_machine_map_ram(m, 0, 64, 1) == EMU_OK);
+    assert(emu_machine_add_armv5(m, 1, 0) == 0);
+    write(m, 0, 0xe1c400f0); // STRD r0,r1,[r4]
+    write(m, 4, 0xe1c420d0); // LDRD r2,r3,[r4]
+    write(m, 8, 0xe1015050); // QADD r5,r0,r1
+    write(m, 12, 0xe1660180); // SMULBB r6,r0,r1
+    write(m, 16, 0xe1432180); // SMLALBB r2,r3,r0,r1
+    write(m, 20, 0xee070f90); // WFI
+    write(m, 24, 0xe3a00007);
+    assert(emu_machine_register_write(m, 0, 0, 0x7fffffff) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 1, 2) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 4, 48) == EMU_OK);
+    assert(next(m).mem_ops == 2 && read_word(m, 52) == 2);
+    assert(next(m).mem_ops == 2 && reg(m, 2) == 0x7fffffff && reg(m, 3) == 2);
+    next(m);
+    assert(reg(m, 5) == 0x7fffffff && (reg(m, 16) & (1u << 27)));
+    next(m);
+    assert(reg(m, 6) == 0xfffffffe);
+    next(m);
+    assert(reg(m, 2) == 0x7ffffffd && reg(m, 3) == 2);
+    next(m);
+    emu_execution_event_t event;
+    assert(emu_machine_step(m, &event) == EMU_OK && event.outcome == EMU_IDLE && reg(m, 15) == 24);
+    assert(emu_machine_interrupt(m, 0, EMU_ARMV5_IRQ, 1) == EMU_OK);
+    assert(next(m).next_address == 28 && reg(m, 0) == 7);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    dsp_and_wait();
     exceptions();
     saved_status();
     linked_exchange();
