@@ -18,16 +18,17 @@
   "peripherals": {
     "gpio": "Mux register storage, supplied inputs, level and edge interrupts. No physical pad or full alternate-function routing model.",
     "clock": "Selected gates, power configuration and ICU delivery. Frequency changes are not calibrated.",
+    "i2c1": "Control, byte data, gated START, immediate address NACK, STOP and ICU interrupt. Native tests only. No silicon or timing validation.",
     "uart": "UART1 P10–11 and UART2 P0–1 mode 1. Optional BL0942 host payload, addressed full reads, protected configuration storage, CPU or DMA TX, 64-byte RX FIFO and interrupts. Immediate replies, whole-frame overflow drops. No baud timing, metrology or silicon validation.",
     "timers": "Six counters with shared bank dividers and rollover interrupts. Assumed 26 MHz and 32 kHz sources.",
     "memory": "4 MiB private physical flash, synchronous FIFO read, unlocked program and sector erase. 32 payload bytes per 34-byte record, no trailer validation. No ROM execution.",
     "dma": "Six channels with DTCM word strides, narrow lanes and UART TX. Synthetic arbitration.",
     "radio": "MAC state and absolute timers, host-scheduled singleton Wi-Fi MPDUs in SRAM and clear BLE PDUs in exchange RAM. Linux UDP loopback tested via WASM, BLE byte offsets assumed, no radio completion IRQ or silicon comparison, single-block encryption and FIQ. Host-supplied random input.",
-    "startup": "ADC calibration completion, watchdog reload, PWM storage and fuse reads without valid data. Fuse programming rejected.",
+    "startup": "I2C2 reset writes, ADC calibration completion, watchdog reload, PWM storage and fuse reads without valid data. Fuse programming rejected.",
     "missing": [
       "Clock transitions, watchdog expiry and reset",
       "DMA packing, timed requests and silicon contention bounds",
-      "ADC sampling, PWM output, SPI, I2C and SDIO",
+      "ADC sampling, PWM output, SPI, I2C peers, wire timing, I2C2 transfers and SDIO",
       "Wi-Fi scatter-gather, autonomous radio scheduling, PHY, RF and association"
     ]
   },

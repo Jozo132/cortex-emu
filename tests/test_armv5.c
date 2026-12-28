@@ -625,7 +625,38 @@ static void ble_exchange(void) {
     emu_machine_destroy(b);
 }
 
+static void i2c_empty_bus(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    assert(m);
+    write(m, 0x802600, 0);
+    write(m, 0x802604, 0);
+    assert(!read_word(m, 0x802600) && !read_word(m, 0x802604));
+    uint64_t enable = 1;
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0x802600, 4, &enable) == EMU_FAULT);
+    const uint32_t cfg = 0x802300;
+    write(m, cfg + 4, 0x1a0);
+    assert(read_word(m, cfg + 4) == 0xa0);
+    write(m, cfg, 0xf0033);
+    assert(read_word(m, cfg) == 0x13); // gated, status cannot be set by software
+    write(m, 0x802008, read_word(m, 0x802008) & ~4u);
+    write(m, cfg, 0x413);
+    assert(read_word(m, cfg) == 0x90413);
+    assert((read_word(m, 0x802048) & 4) && !(read_word(m, 0x80204c) & 4));
+    write(m, 0x802040, 4);
+    assert(read_word(m, 0x80204c) & 4);
+    write(m, cfg, read_word(m, cfg) & ~2u);
+    write(m, cfg, read_word(m, cfg) | 4);
+    assert(read_word(m, cfg) == 0x10411);
+    write(m, cfg, 0x411);
+    assert(!(read_word(m, 0x802048) & 4));
+    write(m, cfg, 0x413);
+    write(m, cfg, 0);
+    assert(!read_word(m, cfg) && !(read_word(m, 0x802048) & 4));
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    i2c_empty_bus();
     ble_exchange();
     meter_uart();
     swap_memory();

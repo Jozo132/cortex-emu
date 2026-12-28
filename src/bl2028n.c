@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+enum { I2C1 = 0x802300, I2C2 = 0x802600, I2C_EN = 1, I2C_START = 2, I2C_STOP = 4, I2C_SI = 1 << 16, I2C_BUSY = 1 << 19 };
 enum { GPIO_BASE = 0x802800, UART1_BASE = 0x802100, UART2_BASE = 0x802200, CHIP_ID = 0x800000 };
 enum { FLASH_BASE = 0x803000, FLASH_SIZE = 0x400000, CODE_SIZE = 0x210000 };
 enum { GPIO_COUNT = 29, TX_READY = 1u << 20 };
@@ -39,6 +40,7 @@ typedef struct {
     uint32_t hz;
     timer_bank timers[2];
     uint32_t pins[GPIO_COUNT];
+    uint32_t i2c_config, i2c_data;
     uint32_t clocks[7], interrupt_enable[5], uart[2][8], gpio_mux[3], gpio_irq, gpio_mode[2], gpio_pending, gpio_extra;
     uint32_t system[87];
     uint32_t inputs, wake_snapshot, radio_control, radio[0x400 / 4];
@@ -438,6 +440,7 @@ static uint32_t pending_sources(const bl2028n *d) {
         pending |= 1u << 30;
     for (unsigned i = 0; i < 2; ++i)
         if (d->uart[i][4] & d->uart[i][5]) pending |= 1u << i;
+    if (d->i2c_config & I2C_SI) pending |= 1u << 2;
     if (d->gpio_pending & d->gpio_irq) pending |= 1u << 7;
     if (mac_general_status(d) & d->mac_irq[2]) pending |= 1u << 22;
     return pending;
@@ -783,6 +786,32 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         }
         return EMU_OK;
     }
+    // I2C2 supports only the SDK reset sequence. Reject attempts to start it.
+    if (address == I2C2 || address == I2C2 + 4) {
+        if (op == EMU_READ) *value = 0;
+        else if (*value) return EMU_FAULT;
+        return EMU_OK;
+    }
+    if (address == I2C1 + 4) {
+        if (op == EMU_READ) *value = d->i2c_data;
+        else d->i2c_data = *value & 0xff;
+        return EMU_OK;
+    }
+    if (address == I2C1) {
+        if (op == EMU_READ) {
+            *value = d->i2c_config;
+            return EMU_OK;
+        }
+        uint32_t control = *value & 0xffdf;
+        uint32_t status = d->i2c_config & (I2C_BUSY | (*value & I2C_SI));
+        // Empty bus. Address completes immediately without ACK. Software clears SI.
+        if (!(control & I2C_EN)) status = 0;
+        else if (control & I2C_STOP) status &= ~I2C_BUSY;
+        else if ((control & I2C_START) && !(d->clocks[2] & 4) && !(status & I2C_BUSY))
+            status |= I2C_BUSY | I2C_SI;
+        d->i2c_config = (control & ~I2C_STOP) | status;
+        return EMU_OK;
+    }
     if (address == UART1_BASE + 0x14 || address == UART2_BASE + 0x14) {
         uint32_t *pending = &d->uart[address == UART2_BASE + 0x14][5];
         if (op == EMU_READ) *value = *pending;
@@ -876,6 +905,8 @@ emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
         emu_machine_map_device(m, 0x01050000, sizeof d->radio, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x808004, 4, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, ICU, 0x54, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, I2C2, 8, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, I2C1, 8, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, UART1_BASE, 0x120, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, TIMERS, 2 * TIMER_BANK_SIZE, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, GPIO_BASE, 0xc0, &ops, d) != EMU_OK || emu_machine_add_armv5(m, hz, entry) < 0) {
