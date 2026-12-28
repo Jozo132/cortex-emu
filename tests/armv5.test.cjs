@@ -4,6 +4,79 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { analyzeFirmware } = require('../scripts/wcet.cjs');
 
+test('BL2028N instruction RAM scenarios replay measured windows and holdouts', async () => {
+    const { EmuMachine } = await import('../wasm/emu_machine.mjs');
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(require.resolve('../wasm/dist/cortex_emu.wasm')),
+        { env: { cortex_emu_custom_v1: () => 0 } });
+    const e = instance.exports;
+    e.initialize();
+    const evidence = require('../coverage/bl2028n-timing.json');
+    const base = 0x3fe000;
+    const run = (kind, column, first) => {
+        const m = EmuMachine.createBl2028n(e, evidence.clock.assumedCoreHz, base);
+        try {
+            m.setBl2028nTiming(first ? 'first-pass' : 'warm');
+            const stride = kind === 'stride';
+            const pair = kind === 'mixed' || kind === 'revorder';
+            const burst = kind === 'burst';
+            const iterations = burst ? 1024 : 4096;
+            const source = [0, 0x401900, 0x10000, stride || pair ? base : 0x802800][column];
+            m.writeRegister(0, 0, BigInt(source));
+            m.writeRegister(0, 1, BigInt(iterations));
+            m.writeRegister(0, 2, 0x802800n);
+            const words = [];
+            if (column === 0) {
+                if (burst) words.push(...Array(8).fill(0xe2833001)); // ADD r3,r3,#1
+            } else {
+                if (kind === 'revorder') words.push(0xe5924000);
+                words.push(...Array(burst ? 4 : 1).fill(stride ? 0xe4903004 : 0xe5903000));
+                if (kind === 'mixed') words.push(0xe5924000);
+            }
+            words.push(0xe2511001, 0x1a000000 | ((-words.length - 3) & 0xffffff));
+            words.forEach((op, i) => m.write(0, base + i * 4, 4, BigInt(op)));
+            for (let i = 0; i < iterations * words.length; i++) assert.equal(m.step().fault, 0);
+            assert.equal(m.readRegister(0, 1), 0n);
+            // The empty loop identifies 49 cycles of bracket overhead, including
+            // the final untaken branch correction. Compare only whole windows.
+            return (Number(m.time()) + 49) * evidence.clock.nominalTimerHz / evidence.clock.assumedCoreHz;
+        } finally { m.destroy(); }
+    };
+    for (const set of [evidence.calibration, evidence.validation]) {
+        for (const [kind, columns] of Object.entries(set)) {
+            for (const [column, [first, min, max]] of columns.entries()) {
+                const cold = run(kind, column, true);
+                const hot = run(kind, column, false);
+                const tolerance = kind === 'stride' && column === 2 ? 200 : 2;
+                assert.ok(Math.abs(cold - first) <= tolerance, kind + ' first pass ' + column + ' ' + cold);
+                assert.ok(hot >= min - 2 && hot <= max + 2, kind + ' repeat ' + column + ' ' + hot);
+            }
+        }
+    }
+});
+
+test('BL2028N conditional WCET charges the first fixed flash delay once per activation', async () => {
+    const firmware = Buffer.alloc(56);
+    [0xeb000000, 0xeafffffe, 0xe3a00801, 0xe3a01a01, 0xe5902000, 0xe2511001, 0x1afffffc, 0xe12fff1e,
+        0xe3a00801, 0xe3a01b01, 0xe5902000, 0xe2511001, 0x1afffffc, 0xe12fff1e]
+        .forEach((word, i) => firmware.writeUInt32LE(word, i * 4));
+    const args = { mcu: 'bl2028n', firmware, loopBounds: { '0x3fe010': 4096, '0x3fe028': 1024 },
+        tasks: [{ id: 'flash', entryPc: 0x3fe008, periodCycles: 80000, priority: 0 },
+            { id: 'low', entryPc: 0x3fe020, periodCycles: 1600000, priority: 1 }],
+        timingModel: { bl2028nScenario: 'first-pass', bl2028nDataScope: 'fixed-flash' } };
+    const cold = await analyzeFirmware(args);
+    assert.equal(cold.routines[0].measuredWcetCycles, 24845);
+    assert.equal(cold.rta[0].responseCycles, 28941);
+    assert.equal(cold.rta[0].rtaStatus, 'conditional');
+    assert.equal(cold.rta[1].responseCycles, 36378);
+    assert.equal(cold.rta[1].rtaStatus, 'conditional');
+    const unbounded = await analyzeFirmware({ ...args, loopBounds: { '0x3fe028': 1024 } });
+    assert.equal(unbounded.rta[1].responseCycles, null);
+    const warm = await analyzeFirmware({ ...args, timingModel: { ...args.timingModel, bl2028nScenario: 'warm' } });
+    assert.equal(warm.rta[0].responseCycles, 28675);
+    await assert.rejects(analyzeFirmware({ ...args, clockHz: 120000000 }), /80 MHz/);
+    await assert.rejects(analyzeFirmware({ ...args, loadAddress: 0x10000 }), /Invalid BL2028N/);
+});
+
 test('BL2028N RTA requires a bounded ARM routine and includes fetch stalls', async () => {
     const firmware = Buffer.alloc(24);
     // BL, park, MOV r0,#4, SUBS, BNE, BX LR

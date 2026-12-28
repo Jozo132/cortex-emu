@@ -100,7 +100,7 @@ function buildUnifiedMatrix() {
                 instructionInventory: 'coverage/bl2028n.json',
                 implementation: 'partial',
                 independentConformance: 'Synthetic ARM and Thumb cases and a single OEM MOV comparison',
-                timingCalibration: 'Uncalibrated model with explicit contention inputs',
+                timingCalibration: 'BL2028N instruction RAM loops with fixed, sequential and paired data loads',
             },
             {
                 id: 'cortex-m',
@@ -181,10 +181,11 @@ function buildUnifiedMatrix() {
                 core: 'ARM968E-S (family reference)',
                 inventory: 'coverage/bl2028n.json',
                 peripheralStatus: 'partial',
-                timingCalibration: 'uncalibrated',
+                siliconEvidence: 'coverage/bl2028n-timing.json',
+                timingCalibration: 'partial-silicon-calibration',
                 offlineTests: {
                     'native-c': deviceCases('tests/test_armv5.c', 'ARM and Thumb interworking, banked registers, GPIO, UART, timers and bus delays'),
-                    wasm: deviceCases('tests/armv5.test.cjs', 'GPIO input, conditional UART write, bus delays and bounded routine timing'),
+                    wasm: deviceCases('tests/armv5.test.cjs', 'GPIO, UART, instruction RAM timing replay and conditional WCET/RTA'),
                 },
             },
             {

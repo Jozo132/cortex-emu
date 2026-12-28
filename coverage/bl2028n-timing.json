@@ -1,0 +1,31 @@
+{
+  "target": "BL2028N",
+  "chipId": "0x7231c",
+  "deviceId": "0x20521029",
+  "tap": "0x15968001",
+  "board": "CUCO-Z6-N V1.0, isolated 3.3 V",
+  "probe": "RP2350 Blackpill jtag-route, CMSIS-DAP, OpenOCD 0.12.0, 250 kHz requested",
+  "firmwareSha256": "8151a6b97fddea28e7db0d941f90612a09fad68b248a0e15a7d54ee7b00bedfd",
+  "clock": {"systemControl": "0x1052", "assumedCoreHz": 80000000, "nominalTimerHz": 26000000, "periodTicks": 520000},
+  "scope": "ARM state, 0x3fe000 instruction RAM, IRQ and FIQ masked. No controlled DMA or radio load.",
+  "measurement": "Each triple gives first, minimum of remaining 15, maximum of remaining 15 in Timer 0 ticks. Each row has an independent baseline followed by three load windows. One wrap allowed. Timer quantization is one tick per interval. Absolute frequency uncertainty is unknown.",
+  "windows": {
+    "baseline": "4096 iterations of SUBS/BNE, then one fixed LDR per iteration at 0x401900, 0x10000 or 0x802800",
+    "burst": "1024 iterations with eight dependent ADDs in the baseline or four consecutive LDRs at the same fixed addresses",
+    "stride": "4096 iterations, one post-indexed LDR with stride four at 0x401900, 0x10000 or 0x3fe000",
+    "mixed": "4096 iterations with a fixed LDR at 0x401900, 0x10000 or 0x3fe000 followed by an LDR at 0x802800",
+    "revorder": "Same as mixed with the two loads reversed"
+  },
+  "calibration": {
+    "baseline": [[5340,5340,5340],[6671,6671,6672],[8089,8002,8003],[13327,13327,13328]],
+    "burst": [[4009,4008,4009],[2678,2678,2678],[4095,4008,4009],[9334,9333,9334]],
+    "stride": [[5340,5340,5340],[6672,6671,6672],[27983,8169,8169],[7338,7337,7338]],
+    "mixed": [[5340,5340,5341],[15989,15989,15990],[16075,15989,15990],[15990,15989,15990]]
+  },
+  "validation": {
+    "baseline": [[5340,5340,5341],[6672,6671,6672],[8089,8002,8003],[13327,13327,13328]],
+    "stride": [[5340,5340,5340],[6672,6671,6672],[27778,8169,8169],[7338,7337,7338]],
+    "revorder": [[5340,5340,5341],[15990,15989,15990],[16076,15989,15990],[15990,15989,15990]]
+  },
+  "limits": "The data describes loop throughput. The profile distributes fractional averages across loads. No cache topology, maximum individual stall, independent clock calibration or preemption bound was established."
+}

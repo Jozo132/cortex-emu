@@ -33,7 +33,8 @@
     ]
   },
   "timing": {
-    "model": "ARM-state routine WCET and fixed-priority RTA with explicit loop bounds and assumed bus delays. No measured CPU, peripheral or bus bounds.",
-    "silicon": "Downloader and running register snapshots. Single-step at 0x48344 produced r0=0x58, PC=0x48348. No timing agreement established."
+    "model": "Opt-in 80 MHz instruction RAM timing. ARM-state routine WCET and fixed-priority RTA require explicit workload assumptions.",
+    "silicon": "Downloader and running register snapshots. Single-step at 0x48344 produced r0=0x58, PC=0x48348. Measured fixed, sequential and paired loads in instruction RAM loops.",
+    "evidence": "coverage/bl2028n-timing.json"
   }
 }

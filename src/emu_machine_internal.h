@@ -3,6 +3,12 @@
 #define EMU_MACHINE_INTERNAL_H
 #include "emu_machine.h"
 #include "emu_schedule.h"
+#include <stdbool.h>
+typedef struct {
+    uint32_t flash_loads, last_load_pc, last_load_address, last_load_cycles;
+} emu_armv5_read_state;
+typedef uint32_t (*emu_armv5_read_cost)(emu_armv5_read_state *, unsigned, uint32_t, uint32_t, bool);
+void emu_armv5_set_read_cost(void *state, emu_armv5_read_cost cost, unsigned scenario);
 /* N76E003 timer flag eligible to win arbitration but too early to start dispatch. */
 #define MCS51_IRQ_CONTENDER 0x80000000u
 /* Borrow a compatibility CPU. Its owner retains lifetime and reset control. */

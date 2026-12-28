@@ -9,6 +9,7 @@ enum { T = 0x20, C = 0x20000000, Z = 0x40000000, V = 0x10000000 };
 
 typedef struct {
     uint32_t r[16], cpsr, cp15_control;
+    emu_armv5_read_state timing;
     uint32_t bank[6][2], fiq[5];
     bool fault;
 } arm_state;
@@ -47,6 +48,8 @@ static bool switch_mode(arm_state *s, uint32_t next) {
 typedef struct {
     const emu_bus_t *bus;
     uint32_t core;
+    emu_armv5_read_cost read_cost;
+    unsigned scenario;
     arm_state s;
 } arm_cpu;
 
@@ -139,6 +142,13 @@ static bool alu(arm_state *s, unsigned op, unsigned rd, uint32_t a, uint32_t b, 
         s->cpsr = (s->cpsr & 0x0fffffffu) | (value & N) | (value ? 0u : Z) | (carry ? C : 0u) | (overflow ? V : 0u);
     }
     return true;
+}
+
+void emu_armv5_set_read_cost(void *state, emu_armv5_read_cost cost, unsigned scenario) {
+    arm_cpu *cpu = state;
+    cpu->read_cost = cost;
+    cpu->scenario = scenario;
+    cpu->s.timing = (emu_armv5_read_state){0};
 }
 
 static bool transfer(arm_cpu *cpu, emu_execution_event_t *e, uint32_t addr, unsigned rd, unsigned width, bool load) {
@@ -252,6 +262,9 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
         if (insn & (1u << 25)) offset = shift(operand(s, rm), (insn >> 5) & 3, (insn >> 7) & 31, &carry);
         uint32_t adjusted = insn & (1u << 23) ? a + offset : a - offset;
         if (!transfer(cpu, e, before ? adjusted : a, rd, insn & (1u << 22) ? 1 : 4, load)) return false;
+        if (cpu->bus && cpu->read_cost && load && !(insn & (1u << 22))) {
+            e->cycles = cpu->read_cost(&s->timing, cpu->scenario, (uint32_t)e->address, before ? adjusted : a, !before && adjusted == a + 4);
+        }
         if (!before || writeback) s->r[rn] = adjusted;
         return true;
     }
@@ -401,6 +414,7 @@ static emu_result_t step(void *ptr, emu_execution_event_t *e) {
         e->fault = 1;
         return EMU_OK;
     }
+    if (e->insn_class != EMU_INSN_LOAD || s->timing.last_load_pc != pc) s->timing.last_load_cycles = 0;
     s->r[15] = (uint32_t)e->next_address;
     return EMU_OK;
 }

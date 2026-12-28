@@ -1266,15 +1266,24 @@ async function analyzeN76e003Firmware(options, firmware, ex) {
 
 async function analyzeBl2028nFirmware(options, firmware, ex) {
     const { EmuMachine, EmuWcetProfiler } = await import('../wasm/emu_machine.mjs');
-    const clockHz = options.clockHz ?? 120000000;
+    const timing = options.timingModel ?? {};
+    const scenario = timing.bl2028nScenario;
+    const clockHz = options.clockHz ?? (scenario ? 80000000 : 120000000);
     const budget = options.cycles ?? 200000;
-    const start = options.loadAddress ?? 0x10000;
+    const start = options.loadAddress ?? (scenario ? 0x3fe000 : 0x10000);
     const entry = options.entryPc ?? start;
     const end = start + firmware.length;
     if (![clockHz, budget, start, entry].every(Number.isSafeInteger) || clockHz <= 0 ||
         clockHz > 0xffffffff || budget <= 0 || start < 0 || start % 4 || entry % 4 ||
-        entry < start || entry >= end || end > 0x210000) throw new RangeError('Invalid BL2028N image or timing budget');
-    const timing = options.timingModel ?? {};
+        entry < start || entry >= end || (scenario ? start < 0x3fe000 || end > 0x3ff000 : end > 0x210000))
+        throw new RangeError('Invalid BL2028N image or timing budget');
+    if (scenario && (!['first-pass', 'warm'].includes(scenario) || clockHz !== 80000000)) {
+        throw new RangeError('Expected an 80 MHz BL2028N instruction RAM scenario');
+    }
+    const dataScope = timing.bl2028nDataScope;
+    if (dataScope != null && (!scenario || !['fixed-flash', 'sequential-flash', 'gpio', 'sram'].includes(dataScope))) {
+        throw new RangeError('Invalid BL2028N data scope');
+    }
     const waits = {
         flashWaitStates: timing.flashWaitStates ?? 0, sramWaitStates: timing.sramWaitStates ?? 0,
         mmioWaitStates: timing.mmioWaitStates ?? 0, dmaContentionCycles: timing.dmaContentionPerMemAccess ?? 0,
@@ -1288,6 +1297,7 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
     const profiler = new EmuWcetProfiler(ex);
     try {
         for (let i = 0; i < firmware.length; i++) machine.write(0, start + i, 1, BigInt(firmware[i]));
+        if (scenario) machine.setBl2028nTiming(scenario);
         machine.setBusTiming(waits);
         profiler.attach(machine);
         let fault = null;
@@ -1299,14 +1309,39 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
             }
             if (event.nextAddress === event.address) break;
         }
+        // Static decoding lacks effective addresses. Charge every memory operation
+        // for the largest modeled delay, including a possible first flash read.
+        const cold = scenario === 'first-pass';
+        const allowance = cold && !dataScope ? 265 : cold && dataScope === 'sequential-flash' ? 15 :
+            dataScope === 'sram' || dataScope === 'fixed-flash' ? 0 : 3;
+        const calibration = scenario ? {
+            calibration: 'partial-silicon-calibration',
+            calibrationEvidence: 'coverage/bl2028n-timing.json',
+            calibrationNotes: 'Instruction RAM loops only. Assumed 80 MHz. Static analysis uses a uniform data-access allowance. No interrupt, DMA or flash-fetch bounds.',
+            bl2028nScenario: scenario,
+            bl2028nDataScope: dataScope,
+            busContentionPerMemAccess: allowance,
+        } : { calibration: 'uncalibrated' };
         const report = engine.analyzeMachineProfile({
             machine, profiler, clockHz, codeRange: { start, end },
             timingModel: { ...waits, dmaContentionPerMemAccess: waits.dmaContentionCycles,
-                calibration: 'uncalibrated', takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 },
+                ...calibration, takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 },
             entryPoints: [...new Set([...(options.entryPoints ?? []), ...tasks.map(task => task.entryPc)])],
             loopBounds: options.loopBounds, maxInsns: options.maxInsns, deadlineUs: options.deadlineUs,
         });
-        for (const routine of report.routines) routine.core = 0;
+        for (const routine of report.routines) {
+            routine.core = 0;
+            if (!dataScope || routine.hybridWcetCycles == null) continue;
+            // This is a workload assertion, not a proof of address or cache residency.
+            routine.assumptions.push('data-scope:' + dataScope);
+            if (cold && dataScope === 'fixed-flash') {
+                routine.assumptions.push('one-flash-start-per-activation');
+                routine.staticEstimateCycles += 266;
+                routine.hybridWcetCycles = Math.max(routine.staticEstimateCycles, routine.wcetCycles);
+                routine.hybridWcetUs = Number((routine.hybridWcetCycles * 1e6 / clockHz).toFixed(3));
+                if (options.deadlineUs > 0) routine.deadlinePct = Number((routine.hybridWcetUs * 100 / options.deadlineUs).toFixed(2));
+            }
+        }
         if (fault !== null) {
             const reason = { kind: 'execution-fault', detail: 'Unsupported execution at 0x' + fault.toString(16) };
             report.validationErrors.push(reason);

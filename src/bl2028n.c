@@ -196,6 +196,51 @@ emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
     return m;
 }
 
+// Costs are marginal cycles in the measured ARM loop. The sequential profiles
+// distribute the observed average across the window, without modeling a cache.
+static uint32_t bl2028n_load_cycles(emu_armv5_read_state *s, unsigned scenario, uint32_t address, bool sequential) {
+    if (address >= 0x400000 && address < 0x405900) return 1;
+    if (address == 0x802800) return 6;
+    if (address >= 0x3fe000 && address < 0x400000) return 2;
+    if (address >= 0x10000 && address < 0x14000) {
+        unsigned index = s->flash_loads++;
+        if (scenario == EMU_BL2028N_FIRST_PASS) {
+            if (sequential) return 17;
+            if (address == 0x10000 && !index) return 268;
+        }
+        return 2 + (sequential && index % 8 == 7);
+    }
+    return 3;
+}
+
+static bool paired_gpio_read(uint32_t a, uint32_t b) {
+    return a == 0x802800 && (b == 0x401900 || b == 0x10000 || b == 0x3fe000);
+}
+
+static uint32_t bl2028n_read_cost(emu_armv5_read_state *s, unsigned scenario, uint32_t pc, uint32_t address, bool sequential) {
+    if (pc < 0x3fe000 || pc >= 0x3ff000) return 3;
+    uint32_t cycles = bl2028n_load_cycles(s, scenario, address, sequential);
+    if (s->last_load_cycles && pc == s->last_load_pc + 4 &&
+        (paired_gpio_read(s->last_load_address, address) || paired_gpio_read(address, s->last_load_address))) {
+        // The measured pair costs eight cycles plus the first fixed flash penalty,
+        // independent of order. Do not count a load in two overlapping pairs.
+        uint32_t previous = s->last_load_cycles;
+        s->last_load_cycles = 0;
+        return 8 + (cycles == 268 ? 266 : 0) - (previous == 268 ? 2 : previous);
+    }
+    s->last_load_cycles = cycles;
+    s->last_load_pc = pc;
+    s->last_load_address = address;
+    return cycles;
+}
+
+emu_result_t emu_bl2028n_timing(emu_machine_t *m, unsigned scenario) {
+    if (!m || m->owned_device_free != destroy || scenario > EMU_BL2028N_WARM ||
+        (scenario && m->hz != 80000000)) return EMU_INVALID;
+    emu_armv5_set_read_cost(m->cpu[0].state, scenario ? bl2028n_read_cost : NULL, scenario);
+    return EMU_OK;
+}
+
 emu_result_t emu_bl2028n_inputs(emu_machine_t *m, uint32_t levels) {
     if (!m || m->owned_device_free != destroy || (levels & ~pads)) return EMU_INVALID;
     ((bl2028n *)m->owned_device)->inputs = levels;

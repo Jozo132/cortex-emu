@@ -113,7 +113,27 @@ static void startup(void) {
     emu_machine_destroy(m);
 }
 
+static void calibrated_reads(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0x3fe000);
+    assert(m);
+    write(m, 0x3fe000, 0xe5902000);
+    write(m, 0x3fe004, 0xe5913000);
+    assert(emu_machine_register_write(m, 0, 0, 0x10000) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 1, 0x802800) == EMU_OK);
+    assert(emu_bl2028n_timing(m, EMU_BL2028N_FIRST_PASS) == EMU_OK);
+    assert(next(m).cycles == 268);
+    assert(next(m).cycles == 6);
+    assert(emu_machine_reset(m) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 0, 0x401900) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 1, 0x802800) == EMU_OK);
+    assert(next(m).cycles == 1);
+    assert(next(m).cycles == 7);
+    assert(emu_bl2028n_timing(m, 3) == EMU_INVALID);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    calibrated_reads();
     interwork();
     thumb_alu();
     downloader();

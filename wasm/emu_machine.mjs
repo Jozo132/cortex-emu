@@ -122,6 +122,12 @@ export class EmuMachine {
         if (!handle) throw Error("BL2028N machine allocation failed");
         return new EmuMachine(exports, hz, handle);
     }
+    /** @param {"default"|"first-pass"|"warm"} scenario */
+    setBl2028nTiming(scenario) {
+        const mode = ["default", "first-pass", "warm"].indexOf(scenario);
+        if (mode < 0 || this.exports.emu_bl2028n_timing(this.handle, mode) !== 0)
+            throw new RangeError("Invalid BL2028N timing scenario or clock");
+    }
     /** @param {number} model @param {number} hz @param {number} codeBase @param {number} codeSize
      * @param {number} dataBase @param {number} dataSize @param {number} entry */
     addCortexM(model, hz, codeBase, codeSize, dataBase, dataSize, entry) {
