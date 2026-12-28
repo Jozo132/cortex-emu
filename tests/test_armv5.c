@@ -422,7 +422,22 @@ static void dsp_and_wait(void) {
     emu_machine_destroy(m);
 }
 
+static void thumb_ldm_base(void) {
+    emu_machine_t *m = emu_machine_create(1);
+    assert(m && emu_machine_map_ram(m, 0, 64, 1) == EMU_OK);
+    assert(emu_machine_add_armv5(m, 1, 1) == 0);
+    write(m, 0, 0xc904c803); // LDM r0,{r0,r1} followed by LDM r1!,{r2}
+    write(m, 32, 7);
+    write(m, 36, 48);
+    write(m, 48, 9);
+    assert(emu_machine_register_write(m, 0, 0, 32) == EMU_OK);
+    assert(next(m).mem_ops == 2 && reg(m, 0) == 7 && reg(m, 1) == 48);
+    assert(next(m).mem_ops == 1 && reg(m, 2) == 9 && reg(m, 1) == 52);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    thumb_ldm_base();
     dsp_and_wait();
     exceptions();
     saved_status();

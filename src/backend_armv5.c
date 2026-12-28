@@ -555,7 +555,10 @@ static bool thumb(arm_cpu *cpu, uint16_t insn, emu_execution_event_t *e) {
         return true;
     }
     if ((insn & 0xf000) == 0xc000) {
-        return multiple(cpu, e, (insn >> 8) & 7, imm, insn & 0x800, true, false, true, false);
+        unsigned base = (insn >> 8) & 7;
+        bool load = insn & 0x800;
+        bool writeback = !load || !(imm & (1u << base));
+        return multiple(cpu, e, base, imm, load, true, false, writeback, false);
     }
     if ((insn & 0xf800) == 0xf000) {
         s->r[14] = s->r[15] + 4 + ((insn & 0x7ff) << 12) - (insn & 0x400 ? 0x800000 : 0);
