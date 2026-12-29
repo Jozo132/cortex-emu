@@ -321,6 +321,8 @@ emu_result_t emu_bl2028n_timing(emu_machine_t *, unsigned scenario);
 /* Copy a 4 MiB physical dump. Expose the 32-byte payload of each 34-byte
  * record in the instruction window. No validation of the two trailer bytes. */
 emu_result_t emu_bl2028n_load_flash(emu_machine_t *, const uint8_t *, size_t);
+/* Constant SARADC input code, 0..65535. -1 or reset detaches the source. */
+emu_result_t emu_bl2028n_adc_input(emu_machine_t *, unsigned channel, int sample);
 /* Supply one external word to the simulated random source. Empty reads fault. */
 emu_result_t emu_bl2028n_supply_random(emu_machine_t *, uint32_t word);
 /* Attach/update a BL0942 with 21 payload bytes in wire order. NULL or machine reset detaches. */

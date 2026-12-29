@@ -31,6 +31,9 @@ typedef struct {
     uint32_t modem[40], agc[44], phy_control;
     uint32_t ble[99], ip[99], ble_xvr[80];
     uint32_t watchdog, watchdog_key;
+    uint32_t adc_sources, adc_phase;
+    uint16_t adc_input[16];
+    bool adc_irq;
     uint32_t adc[5], mac[0x560 / 4], mac_irq[9], mac_aux, doze, airtime[3], mac_dma[17];
     uint32_t pwm[3][12], legacy_pwm[20];
     uint32_t dma[6][8], dma_left[6], dma_status, dma_next, dma_active, dma_fixed, dma_last;
@@ -280,8 +283,25 @@ static emu_result_t dma_access(bl2028n *d, unsigned off, emu_access_t op, uint64
     return EMU_OK;
 }
 
+// Single pending conversion, with synthetic latency. A full slot stalls sampling.
+enum { ADC_ENABLE = 4, ADC_CLEAR = 256, ADC_EMPTY = 1u << 30, ADC_INTERVAL = 1024 };
+static void adc_advance(bl2028n *d, uint64_t elapsed) {
+    unsigned channel = (d->adc[0] >> 3) & 15;
+    if (!(d->adc_sources & (1u << channel)) || (d->clocks[2] & (1u << 7)) ||
+        !(d->adc[0] & ADC_EMPTY)) return;
+    if (elapsed < ADC_INTERVAL - d->adc_phase) {
+        d->adc_phase += elapsed;
+        return;
+    }
+    d->adc_phase = 0;
+    d->adc[1] = d->adc[4] = d->adc_input[channel];
+    d->adc[0] &= ~ADC_EMPTY;
+    d->adc_irq = true;
+}
+
 static void advance(void *context, uint64_t elapsed) {
     bl2028n *d = context;
+    if ((d->adc[0] & 7) == (ADC_ENABLE | 3)) adc_advance(d, elapsed);
     if (d->dma_active) dma_advance(d, elapsed);
     // Nominal 40 MHz monotonic clock and its microsecond view.
     uint64_t phase = (elapsed % d->hz) * 40000000u + d->mac_phase;
@@ -443,6 +463,7 @@ static uint32_t pending_sources(const bl2028n *d) {
         pending |= 1u << 30;
     for (unsigned i = 0; i < 2; ++i)
         if (d->uart[i][4] & d->uart[i][5]) pending |= 1u << i;
+    if (d->adc_irq) pending |= 1u << 11;
     if (d->i2c_config & I2C_SI) pending |= 1u << 2;
     if (d->gpio_pending & d->gpio_irq) pending |= 1u << 7;
     if (mac_general_status(d) & d->mac_irq[2]) pending |= 1u << 22;
@@ -629,8 +650,9 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
     if (address >= 0x802c00 && address <= 0x802c10) {
         unsigned index = (address - 0x802c00) / 4;
         if (!index && op == EMU_WRITE) {
-            // No analog source attached. Keep FIFO empty and self-clear INT_CLR.
-            d->adc[0] = (*value & 0x1ffffeff) | 0x40000000;
+            if (*value & ADC_CLEAR) d->adc_irq = false;
+            if ((d->adc[0] ^ *value) & 0x7c) d->adc_phase = 0;
+            d->adc[0] = (*value & 0x1ffffeff) | (d->adc[0] & ADC_EMPTY);
             return EMU_OK;
         }
         if (index == 2 && op == EMU_WRITE) {
@@ -638,7 +660,12 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
             d->adc[2] = (uint32_t)*value & ~0x100u;
             return EMU_OK;
         }
-        if (op == EMU_WRITE && (index == 1 || index == 4)) return EMU_FAULT;
+        if (index == 1 || index == 4) {
+            if (op == EMU_WRITE) return EMU_FAULT;
+            *value = d->adc[index];
+            d->adc[0] |= ADC_EMPTY;
+            return EMU_OK;
+        }
         return config_register(&d->adc[index], op, value);
     }
     if (address >= 0x802a80 && address < 0x802ad0) {
@@ -961,6 +988,18 @@ emu_result_t emu_bl2028n_timing(emu_machine_t *m, unsigned scenario) {
     if (!m || m->owned_device_free != destroy || scenario > EMU_BL2028N_WARM ||
         (scenario && m->hz != 80000000)) return EMU_INVALID;
     emu_armv5_set_read_cost(m->cpu[0].state, scenario ? bl2028n_read_cost : NULL, scenario);
+    return EMU_OK;
+}
+
+emu_result_t emu_bl2028n_adc_input(emu_machine_t *m, unsigned channel, int sample) {
+    if (!m || m->owned_device_free != destroy || channel >= 16 || sample < -1 || sample > 65535)
+        return EMU_INVALID;
+    bl2028n *d = m->owned_device;
+    if (sample < 0) d->adc_sources &= ~(1u << channel);
+    else {
+        d->adc_sources |= 1u << channel;
+        d->adc_input[channel] = (uint16_t)sample;
+    }
     return EMU_OK;
 }
 

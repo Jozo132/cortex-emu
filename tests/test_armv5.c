@@ -658,7 +658,43 @@ static void i2c_empty_bus(void) {
     emu_machine_destroy(m);
 }
 
+static void adc_wakeup(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    const uint32_t cfg = 0x802c00, irq = 1u << 11, empty = 1u << 30;
+    assert(m && emu_bl2028n_adc_input(m, 16, 1) == EMU_INVALID);
+    assert(emu_bl2028n_adc_input(m, 7, 65536) == EMU_INVALID);
+    write(m, 0, 0xee070f90); // WFI, masked CPU IRQ still wakes
+    write(m, 4, 0xeafffffe);
+    write(m, 0x802040, irq);
+    write(m, 0x802044, 1);
+    write(m, cfg, 0x13f);
+    next(m);
+    emu_execution_event_t event;
+    for (unsigned i = 0; i < 1100; i++)
+        assert(emu_machine_step(m, &event) == EMU_OK && event.outcome == EMU_IDLE);
+    assert(emu_bl2028n_adc_input(m, 7, 345) == EMU_OK);
+    for (unsigned i = 0; i < 1100; i++)
+        assert(emu_machine_step(m, &event) == EMU_OK && event.outcome == EMU_IDLE);
+    write(m, 0x802008, read_word(m, 0x802008) & ~128u);
+    for (unsigned i = 0; i < 1024; i++)
+        assert(emu_machine_step(m, &event) == EMU_OK && event.outcome == EMU_IDLE);
+    assert(next(m).address == 4 && (read_word(m, 0x80204c) & irq));
+    assert(!(read_word(m, cfg) & empty));
+    assert(read_word(m, cfg + 16) == 345 && (read_word(m, cfg) & empty));
+    assert(read_word(m, 0x802048) & irq);
+    write(m, cfg, 0x13f);
+    assert(!(read_word(m, 0x802048) & irq));
+    for (unsigned i = 0; i < 1100; i++) next(m);
+    assert(read_word(m, cfg + 4) == 345);
+    assert(emu_bl2028n_adc_input(m, 7, -1) == EMU_OK);
+    write(m, cfg, 0x13f);
+    for (unsigned i = 0; i < 1100; i++) next(m);
+    assert(read_word(m, cfg) & empty);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    adc_wakeup();
     i2c_empty_bus();
     ble_exchange();
     meter_uart();

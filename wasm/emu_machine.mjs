@@ -145,6 +145,14 @@ export class EmuMachine {
         if (this.exports.emu_bl2028n_bl0942(this.handle, uart, address, ptr))
             throw Error("BL0942 attachment failed");
     }
+    /** @param {number} channel @param {number} sample Use -1 to detach. */
+    setBl2028nAdcInput(channel, sample) {
+        if (!Number.isInteger(channel) || channel < 0 || channel > 15 ||
+            !Number.isInteger(sample) || sample < -1 || sample > 65535)
+            throw new RangeError("Invalid SARADC channel or sample");
+        if (this.exports.emu_bl2028n_adc_input(this.handle, channel, sample))
+            throw Error("SARADC input failed");
+    }
     /** @param {number} word Returns false when the previous sample is still pending. */
     supplyBl2028nRandom(word) {
         if (!Number.isInteger(word) || word < 0 || word > 0xffffffff) throw new RangeError("Expected uint32");
