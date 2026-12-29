@@ -595,6 +595,27 @@ static void mac_packets(void) {
     assert(read_word(m, rx + 64) == 0x20c6000 && read_word(m, buf + 20) == 0xabcdeffe);
     assert(read_word(m, p + 12) == buf + 23 && read_word(m, p + 16) == 3);
     assert(read_word(m, 0xc0008548) == rx + 80 && read_word(m, 0xc000854c) == p + 32);
+    // The second frame spans two buffers. Reject a cycle and overlap before
+    // touching either payload, then retry with a valid chain.
+    write(m, rx + 80, 0xbaadf00d);
+    write(m, p + 32, 0xc0dedbad);
+    write(m, p + 36, p + 32);
+    write(m, p + 40, buf + 80);
+    write(m, p + 44, buf + 95);
+    write(m, buf + 80, 0xfeedface);
+    assert(emu_bl2028n_wifi_rx(m, bytes, 24) == EMU_FAULT);
+    write(m, p + 36, p + 64);
+    write(m, p + 64, 0xc0dedbad);
+    write(m, p + 72, p + 32);
+    write(m, p + 76, p + 127);
+    assert(emu_bl2028n_wifi_rx(m, bytes, 24) == EMU_FAULT);
+    assert(read_word(m, buf + 80) == 0xfeedface && !read_word(m, p + 48));
+    write(m, p + 72, buf + 128);
+    write(m, p + 76, buf + 160);
+    assert(emu_bl2028n_wifi_rx(m, bytes, 24) == EMU_OK);
+    assert(read_word(m, buf + 80) == 0x108 && read_word(m, buf + 132) == 0xabcdeffe);
+    assert(read_word(m, p + 48) == 2 && read_word(m, p + 80) == 3);
+    assert(read_word(m, p + 76) == buf + 135 && !read_word(m, 0xc0008180));
     assert(read_word(m, 0x802048) == 1u << 17);
     write(m, 0xc000807c, 0x30000);
     assert(!read_word(m, 0x802048));

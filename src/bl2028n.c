@@ -1222,6 +1222,46 @@ int emu_bl2028n_wifi_tx(emu_machine_t *m, unsigned queue, uint8_t *packet, unsig
     return (int)n;
 }
 
+// Reserve an entire RX frame before modifying guest memory. A short queue
+// or a malformed descriptor must leave every buffer available for retry.
+static emu_result_t rx_payloads(bl2028n *d, uint32_t header, const uint8_t *packet, unsigned size) {
+    struct segment {
+        uint8_t *desc, *data;
+        uint32_t base, length;
+    } segments[16];
+    struct range { uint32_t start, end; } ranges[33] = {{header, header + 68}};
+    unsigned count = 0, nranges = 1, remaining = size;
+    uint32_t ptr = d->mac_dma[15];
+    while (remaining) {
+        if (count == 16) return EMU_UNSUPPORTED;
+        uint8_t *p = payload_desc(d, ptr, 0xc0dedbad);
+        if (!p) return EMU_FAULT;
+        if (p[16] & 2) return EMU_BUSY;
+        uint32_t base = mac_word(p + 8), available = mac_word(p + 12) - base + 1;
+        uint32_t length = remaining < available ? remaining : available;
+        uint8_t *data = payload_data(d, p, length, true);
+        if (!data || !length) return EMU_FAULT;
+        ranges[nranges++] = (struct range){ptr, ptr + 20};
+        ranges[nranges++] = (struct range){base, base + length};
+        for (unsigned i = nranges - 2; i < nranges; ++i)
+            for (unsigned j = 0; j < i; ++j)
+                if (ranges[i].start < ranges[j].end && ranges[j].start < ranges[i].end) return EMU_FAULT;
+        segments[count++] = (struct segment){p, data, base, length};
+        remaining -= length;
+        ptr = mac_word(p + 4);
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        struct segment *s = &segments[i];
+        memcpy(s->data, packet, s->length);
+        packet += s->length;
+        mac_put(s->desc + 12, s->base + s->length - 1);
+        mac_put(s->desc + 16, 2u | (i + 1 == count)); // done, last
+    }
+    d->mac_dma[15] = ptr;
+    if (!ptr) d->mac_dma[0] &= ~0x08000000u;
+    return EMU_OK;
+}
+
 emu_result_t emu_bl2028n_wifi_rx(emu_machine_t *m, const uint8_t *packet, unsigned size) {
     if (!m || m->owned_device_free != destroy || !packet || size < 10 || size > 2352) return EMU_INVALID;
     bl2028n *d = m->owned_device;
@@ -1232,19 +1272,9 @@ emu_result_t emu_bl2028n_wifi_rx(emu_machine_t *m, const uint8_t *packet, unsign
     if (h[65] & 0x40) return EMU_BUSY;
     uint32_t payload = d->mac_dma[15];
     if (!mac_word(h + 16) && (d->mac_dma[0] & 0x08000000)) {
-        uint8_t *p = payload_desc(d, payload, 0xc0dedbad);
-        if (!p || (payload < addr + 68 && addr < payload + 20)) return EMU_FAULT;
-        if (p[16] & 2) return EMU_BUSY;
-        uint8_t *data = payload_data(d, p, size, true);
-        uint32_t base = mac_word(p + 8);
-        if (!data || (base < addr + 68 && addr < base + size) ||
-            (base < payload + 20 && payload < base + size)) return EMU_FAULT;
-        memcpy(data, packet, size);
+        emu_result_t result = rx_payloads(d, addr, packet, size);
+        if (result != EMU_OK) return result;
         mac_put(h + 8, payload);
-        mac_put(p + 12, base + size - 1);
-        mac_put(p + 16, 3); // done, last
-        d->mac_dma[15] = mac_word(p + 4);
-        if (!d->mac_dma[15]) d->mac_dma[0] &= ~0x08000000u;
     } else {
         if (mac_word(h + 8)) return EMU_UNSUPPORTED;
         uint8_t *data = mac_buffer(d, h, addr, size);

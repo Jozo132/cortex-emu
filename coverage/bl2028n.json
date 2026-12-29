@@ -23,14 +23,14 @@
     "timers": "Six counters with shared bank dividers and rollover interrupts. Assumed 26 MHz and 32 kHz sources.",
     "memory": "4 MiB private physical flash, synchronous FIFO read, unlocked program and sector erase. 32 payload bytes per 34-byte record, no trailer validation. No ROM execution.",
     "dma": "Six channels with unaligned word copies and partial tails across independent RAM regions, DTCM word strides, narrow lanes and UART TX. Synthetic arbitration.",
-    "radio": "Wi-Fi MAC timers, primary beacon events, station address lookup, linked TX buffers, split RX descriptors and completion interrupts. Open AP association over Linux UDP loopback with a simulated station. Clear BLE packets in exchange RAM, assumed offsets, single-block encryption and FIQ. Host-supplied random input. No radio silicon or timing validation.",
+    "radio": "Wi-Fi MAC timers, primary beacon events, station address lookup, linked TX buffers, linked RX payloads and completion interrupts. Open AP association over Linux UDP loopback with a simulated station. Clear BLE packets in exchange RAM, assumed offsets, single-block encryption and FIQ. Host-supplied random input. No radio silicon or timing validation.",
     "saradc": "Opt-in constant codes in continuous mode, power gate, one pending sample, ICU interrupt and WFI wake. Native and WASM exercised. Synthetic 1024-tick latency, no silicon validation.",
     "startup": "I2C2 reset writes, flash clock dummy write, ADC calibration completion, watchdog reload, PWM storage and fuse reads without valid data. Fuse programming rejected.",
     "missing": [
       "Clock transitions, watchdog expiry and reset",
       "DMA packing, timed requests and silicon contention bounds",
       "ADC analog conversion, filtering, full FIFO and single-shot modes, PWM output, SPI, I2C peers, wire timing, I2C2 transfers and SDIO",
-      "Wi-Fi aggregation, multi-buffer RX, protected association, BLE link scheduling, PHY, RF and contention"
+      "Wi-Fi aggregation, protected association, BLE link scheduling, PHY, RF and contention"
     ]
   },
   "timing": {

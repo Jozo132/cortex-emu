@@ -16,8 +16,9 @@ before `deliver('wifi', packet)`. Pointers must be in data SRAM. See
 A TX header can supply inline data and up to 16 linked payload descriptors.
 The next frame pointer advances the queue. Aggregates are unsupported.
 For split RX buffers, post a payload head at 0xc00081bc and set bit 27
-as well. Each frame must fit in one payload buffer. Both heads advance
-on completion. The RX length excludes FCS even in split mode.
+as well. A frame may span up to 16 payload buffers. The model checks
+the whole chain for capacity and overlaps before writing any data.
+Both heads advance on completion. The RX length excludes FCS even in split mode.
 
 The model raises TX and RX completion events at handoff. It uses the
 TX/RX mask at 0xc0008080 and write-one acknowledgement at 0xc000807c.
