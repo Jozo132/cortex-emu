@@ -333,6 +333,9 @@ emu_result_t emu_bl2028n_bl0942(emu_machine_t *, unsigned uart, unsigned address
  * BLE uses two header bytes plus data. Wi-Fi uses contiguous MPDUs excluding FCS, queues 0..4. */
 int emu_bl2028n_ble_tx(emu_machine_t *, unsigned tx, uint8_t *packet, unsigned capacity);
 emu_result_t emu_bl2028n_ble_rx(emu_machine_t *, unsigned rx, unsigned capacity, const uint8_t *packet, unsigned size);
+// Synthetic BLE constant tone extension samples, I then Q, 1..82 pairs.
+// DFCURRENTPTR selects a guest-posted descriptor in exchange RAM.
+emu_result_t emu_bl2028n_ble_cte(emu_machine_t *, const uint8_t *iq, unsigned pairs);
 int emu_bl2028n_wifi_tx(emu_machine_t *, unsigned queue, uint8_t *packet, unsigned capacity);
 emu_result_t emu_bl2028n_wifi_rx(emu_machine_t *, const uint8_t *packet, unsigned size);
 /* One clear BLE PDU between distinct machines. Descriptor and data pointers are byte offsets in exchange RAM. */

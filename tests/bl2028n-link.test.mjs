@@ -56,4 +56,13 @@ test('BL2028N BLE and Wi-Fi descriptors exchange packets over Linux UDP', async 
     assert.ok(a.radio.deliver('ble', pdu, 0, 3));
     assert.equal(a.get(0x910200), 0x004b4341);
     assert.equal(b.radio.take('ble', 0), null);
+    const iq = await link.transfer(Uint8Array.of(0x80, 0x7f, 0xfe, 0x02));
+    assert.throws(() => b.radio.deliverCte(iq.subarray(1)), RangeError);
+    assert.equal(b.radio.deliverCte(iq), false);
+    b.put(0x900980, 0x400);
+    b.put(0x910400, 0x500);
+    assert.ok(b.radio.deliverCte(iq));
+    assert.equal(b.get(0x910404), 0x02fe7f80);
+    assert.equal(b.get(0x910400), 0x8500);
+    assert.equal(b.get(0x900980), 0x500);
 });

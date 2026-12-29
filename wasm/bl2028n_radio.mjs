@@ -4,6 +4,20 @@ export class Bl2028nRadio {
     /** @param {import('./emu_machine.mjs').EmuMachine} machine */
     constructor(machine) { this.machine = machine; }
 
+    /** @param {Uint8Array} iq Synthetic interleaved I,Q octets for one posted BLE CTE descriptor. */
+    deliverCte(iq) {
+        if (!(iq instanceof Uint8Array) || !iq.length || iq.length > 164 || (iq.length & 1))
+            throw new RangeError('Expected 1 to 82 I/Q pairs');
+        const { exports: e, handle } = this.machine;
+        const p = e.cortex_emu_image_scratch(iq.length);
+        if (!p) throw Error('Sample staging allocation failed');
+        new Uint8Array(e.memory.buffer, p, iq.length).set(iq);
+        const status = e.emu_bl2028n_ble_cte(handle, p, iq.length / 2);
+        if (status === -5) return false;
+        if (status) throw Error('BLE CTE descriptor error ' + status);
+        return true;
+    }
+
     /** @param {'ble'|'wifi'} kind @param {number} index BLE descriptor offset or Wi-Fi queue */
     take(kind, index) {
         const { exports: e, handle } = this.machine;

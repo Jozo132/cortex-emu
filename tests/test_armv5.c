@@ -794,6 +794,28 @@ static void meter_uart(void) {
     emu_machine_destroy(m);
 }
 
+static void ble_cte(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    uint8_t iq[164] = {0x80, 0x7f, 0xff, 1, [163] = 0x55};
+    assert(m && read_word(m, 0x900988) == 12);
+    assert(emu_bl2028n_ble_cte(m, iq, 2) == EMU_BUSY);
+    write(m, 0x900980, 0x3f5c);
+    assert(emu_bl2028n_ble_cte(m, iq, 1) == EMU_FAULT);
+    write(m, 0x900980, 0xffffbf58);
+    assert(read_word(m, 0x900980) == 0x3f58);
+    write(m, 0x913f58, 0x12343f58);
+    assert(emu_bl2028n_ble_cte(m, iq, 83) == EMU_INVALID);
+    assert(read_word(m, 0x913f58) == 0x12343f58);
+    assert(emu_bl2028n_ble_cte(m, iq, 82) == EMU_OK);
+    assert(read_word(m, 0x913f58) == 0x1234bf58);
+    assert(read_word(m, 0x913f5c) == 0x01ff7f80 && read_word(m, 0x913ffc) == 0x55000000);
+    assert(emu_bl2028n_ble_cte(m, iq, 2) == EMU_BUSY);
+    write(m, 0x900988, 0);
+    write(m, 0x900800, 0x80000000);
+    assert(read_word(m, 0x900988) == 12 && !read_word(m, 0x900980));
+    emu_machine_destroy(m);
+}
+
 static void ble_exchange(void) {
     emu_machine_t *a = emu_bl2028n_create(80000000, 0);
     emu_machine_t *b = emu_bl2028n_create(80000000, 0);
@@ -884,6 +906,7 @@ static void adc_wakeup(void) {
 int main(void) {
     adc_wakeup();
     i2c_empty_bus();
+    ble_cte();
     ble_exchange();
     meter_uart();
     swap_memory();

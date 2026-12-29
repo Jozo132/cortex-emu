@@ -93,6 +93,7 @@ static void reset(void *context) {
     mac_reset(d);
     d->modem_stat[0] = 0x28802111; // NXVERSION, read twice on silicon
     d->modem_stat[26] = 1; // no radar events
+    d->ble[0x188 / 4] = 12; // DFIFCNTL
     d->modem[0] = 0x31f;
     d->modem[1] = 7;
     d->modem[2] = 0xf3c0fbff;
@@ -534,10 +535,18 @@ static emu_result_t ble_access(bl2028n *d, bool common, unsigned off, emu_access
         return EMU_OK;
     }
     if (!off && op == EMU_WRITE) {
-        if (*value & 0xa0000000u) memset(r, 0, sizeof d->ble);
+        if (*value & 0xa0000000u) {
+            memset(r, 0, sizeof d->ble);
+            if (!common) r[0x188 / 4] = 12;
+        }
         if (*value & 0x10000000u) memset(r + 28, 0, 16 * sizeof(*r));
         if (*value & 0x08000000) r[7] |= 8;
         r[0] = *value & 0xffffff;
+        return EMU_OK;
+    }
+    if (!common && off == 0x180) {
+        if (op == EMU_READ) *value = r[off / 4];
+        else r[off / 4] = *value & 0x3fff;
         return EMU_OK;
     }
     if (off == 0x14 || off == 0x20) {
@@ -1168,6 +1177,23 @@ emu_result_t emu_bl2028n_ble_rx(emu_machine_t *m, unsigned rx, unsigned capacity
     r[4] = packet[0];
     r[5] = n;
     r[1] |= 0x80;
+    return EMU_OK;
+}
+
+emu_result_t emu_bl2028n_ble_cte(emu_machine_t *m, const uint8_t *iq, unsigned pairs) {
+    if (!m || m->owned_device_free != destroy || !iq || !pairs || pairs > 82) return EMU_INVALID;
+    // Assume 4-byte aligned exchange-RAM byte offsets. No CTE scheduler,
+    // RF sampling, antenna switching or implicit link-layer events.
+    bl2028n *d = m->owned_device;
+    unsigned offset = d->ble[0x180 / 4];
+    if (!offset) return EMU_BUSY;
+    if ((offset & 3) || offset > 0x4000 - 168) return EMU_FAULT;
+    uint8_t *p = m->bus.direct(m->bus.context, 0x910000 + offset, 168, 1);
+    if (!p) return EMU_FAULT;
+    if (p[1] & 0x80) return EMU_BUSY;
+    memcpy(p + 4, iq, 2 * pairs);
+    p[1] |= 0x80;
+    d->ble[0x180 / 4] = p[0] | ((p[1] & 0x3f) << 8);
     return EMU_OK;
 }
 
