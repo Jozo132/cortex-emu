@@ -200,7 +200,6 @@ static void uart_tx(bl2028n *d, unsigned uart, uint8_t byte) {
 
 // A functional round-robin grant per tick. No claim about bus arbitration latency.
 static void dma_advance(bl2028n *d, uint64_t ticks) {
-    if (d->clocks[2] & (1u << 15)) return;
     while (d->dma_active && ticks--) {
         unsigned ch = d->dma_fixed ? 0 : d->dma_next;
         while (!(d->dma_active & (1u << ch))) ch = (ch + 1) % 6;
@@ -217,6 +216,8 @@ static void dma_advance(bl2028n *d, uint64_t ticks) {
         unsigned distance = (done / width) * 4;
         unsigned src = r[2] + ((r[0] & 0x100) ? distance : 0);
         unsigned dst = r[1] + ((r[0] & 0x200) ? distance : 0);
+        // Word transfers can end in a partial beat. Never touch the next buffer.
+        if (width > d->dma_left[ch]) width = d->dma_left[ch];
         uint8_t *input = d->bus->direct(d->bus->context, src, width, 0);
         if (r[7] & 0xf0) {
             unsigned uart = dst == UART2_BASE + 12;
@@ -263,12 +264,14 @@ static emu_result_t dma_access(bl2028n *d, unsigned off, emu_access_t op, uint64
     if (!index && (ctrl & 1)) {
         unsigned width = 1u << ((ctrl >> 4) & 3), size = (ctrl >> 16) + 1;
         unsigned request = r[7] & 255;
-        unsigned span = size / width * 4;
+        unsigned span = width == 4 ? size : size / width * 4;
+        bool copy = width == 4 && !request && (ctrl & 0x300) == 0x300;
         if (r[7] > 255 || width > 4 || width != (1u << ((ctrl >> 6) & 3)) || (ctrl & 0xc08) ||
-            ((r[1] | r[2]) & 3) || (size & (width - 1)) || r[2] < 0x400000 || r[2] >= 0x430000 ||
+            (!copy && (((r[1] | r[2]) & 3) || (size & (width - 1)))) ||
+            r[2] < (copy ? 0x3f0000u : 0x400000u) || r[2] >= 0x430000 ||
             !d->bus->direct(d->bus->context, r[2], (ctrl & 0x100) ? span : width, 0)) return EMU_FAULT;
         if (!request) {
-            if (r[1] < 0x400000 || r[1] >= 0x430000 ||
+            if (r[1] < (copy ? 0x3f0000u : 0x400000u) || r[1] >= 0x430000 ||
                 !d->bus->direct(d->bus->context, r[1], (ctrl & 0x200) ? span : width, 1)) return EMU_FAULT;
         } else if (width != 1 || (ctrl & 0x200) ||
                    !((request == 0x40 && r[1] == UART1_BASE + 12) || (request == 0x50 && r[1] == UART2_BASE + 12)))

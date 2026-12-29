@@ -22,7 +22,7 @@
     "uart": "UART1 P10–11 and UART2 P0–1 mode 1. Optional BL0942 host payload, addressed full reads, protected configuration storage, CPU or DMA TX, 64-byte RX FIFO and interrupts. Immediate replies, whole-frame overflow drops. No baud timing, metrology or silicon validation.",
     "timers": "Six counters with shared bank dividers and rollover interrupts. Assumed 26 MHz and 32 kHz sources.",
     "memory": "4 MiB private physical flash, synchronous FIFO read, unlocked program and sector erase. 32 payload bytes per 34-byte record, no trailer validation. No ROM execution.",
-    "dma": "Six channels with DTCM word strides, narrow lanes and UART TX. Synthetic arbitration.",
+    "dma": "Six channels with unaligned word copies and partial tails across independent RAM regions, DTCM word strides, narrow lanes and UART TX. Synthetic arbitration.",
     "radio": "MAC state and absolute timers, host-scheduled singleton Wi-Fi MPDUs in SRAM and clear BLE PDUs in exchange RAM. Linux UDP loopback tested via WASM, BLE byte offsets assumed, no radio completion IRQ or silicon comparison, single-block encryption and FIQ. Host-supplied random input.",
     "saradc": "Opt-in constant codes in continuous mode, power gate, one pending sample, ICU interrupt and WFI wake. Native and WASM exercised. Synthetic 1024-tick latency, no silicon validation.",
     "startup": "I2C2 reset writes, flash clock dummy write, ADC calibration completion, watchdog reload, PWM storage and fuse reads without valid data. Fuse programming rejected.",

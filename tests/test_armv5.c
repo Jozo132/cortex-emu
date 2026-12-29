@@ -49,6 +49,26 @@ static uint32_t read_word(emu_machine_t *m, uint32_t address) {
     return (uint32_t)value;
 }
 
+static void dma_partial_word(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    assert(m);
+    write(m, 0, 0xeafffffe);
+    write(m, 0x802008, 1u << 15); // Audio power-down is independent of GDMA.
+    write(m, 0x3facc4, 0x44332211);
+    write(m, 0x3facc8, 0x88776655);
+    write(m, 0x41ed78, 0xaaaaaaaa);
+    write(m, 0x809004, 0x41ed74);
+    write(m, 0x809008, 0x3facc6);
+    write(m, 0x809000, 0x513a1);
+    for (unsigned i = 0; i < 4; i++) next(m);
+    assert(!read_word(m, 0x8090c0));
+    assert(read_word(m, 0x41ed74) == 0x66554433 && read_word(m, 0x41ed78) == 0xaaaa8877);
+    write(m, 0x809004, 0x42fffc);
+    uint64_t ctrl = 0x513a1;
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0x809000, 4, &ctrl) == EMU_FAULT);
+    emu_machine_destroy(m);
+}
+
 static void dma_concurrent(void) {
     emu_machine_t *m = emu_bl2028n_create(80000000, 0);
     assert(m);
@@ -85,7 +105,7 @@ static void dma_concurrent(void) {
     assert(emu_machine_register_write(m, 0, 2, 0x400000) == EMU_OK);
     unsigned seed = 0x7231c;
     for (unsigned trial = 0; trial < 64; ++trial) {
-        write(m, 0x802008, 1 << 15); // Gate until all six channels are armed.
+        // All channels are armed before the next simulated tick.
         write(m, 0x8090dc, trial & 1);
         unsigned sizes[6];
         for (unsigned ch = 0; ch < 6; ++ch) {
@@ -105,7 +125,6 @@ static void dma_concurrent(void) {
             unsigned length = (sizes[ch] / 4) << width;
             write(m, base, ((length - 1) << 16) | (seed & 0x3000) | (width * 0x50) | (ch < 4 ? 0x307 : 0x107));
         }
-        next(m);
         assert(read_word(m, 0x8090c0) == ((sizes[0] / 4) << (trial % 3)));
         write(m, 0x802008, 0);
         emu_bus_timing_t waits = {.mmio_wait_states = seed & 15, .sram_wait_states = (seed >> 4) & 7,
@@ -714,6 +733,7 @@ int main(void) {
     calibrated_reads();
     interwork();
     thumb_alu();
+    dma_partial_word();
     dma_concurrent();
     startup_registers();
     downloader();
