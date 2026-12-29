@@ -20,6 +20,22 @@ static emu_execution_event_t next(emu_machine_t *m) {
     return event;
 }
 
+static void thumb_pc_write(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    assert(m);
+    write(m, 0, 0xe12fff10); // BX r0
+    write(m, 4, 0x449f46c0); // ADD pc,r3 at 6, PC operand is 10
+    write(m, 12, 0x46f746c0); // MOV pc,lr at 14
+    assert(emu_machine_register_write(m, 0, 0, 7) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 3, 5) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 14, 20) == EMU_OK);
+    assert(next(m).next_address == 6);
+    uint32_t flags = reg(m, 16);
+    assert(next(m).next_address == 14 && reg(m, 16) == flags);
+    assert(next(m).next_address == 20 && reg(m, 16) == flags && (flags & 32));
+    emu_machine_destroy(m);
+}
+
 static void interwork(void) {
     emu_machine_t *m = emu_machine_create(1);
     assert(m && emu_machine_map_ram(m, 0, 64, 1) == EMU_OK);
@@ -825,6 +841,7 @@ int main(void) {
     register_shifts();
     multiply();
     calibrated_reads();
+    thumb_pc_write();
     interwork();
     thumb_alu();
     dma_partial_word();

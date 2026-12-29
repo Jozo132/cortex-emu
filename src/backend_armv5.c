@@ -604,7 +604,17 @@ static bool thumb(arm_cpu *cpu, uint16_t insn, emu_execution_event_t *e) {
     if ((insn & 0xfc00) == 0x4400 && (insn & 0x300) != 0x300) {
         rd |= (insn >> 4) & 8;
         unsigned op = (insn >> 8) & 3;
-        return alu(s, op == 0 ? 4 : op == 1 ? 10 : 13, rd, operand(s, rd), operand(s, (insn >> 3) & 15), op == 1, carry);
+        unsigned source = (insn >> 3) & 15;
+        if (rd == 15 && op != 1) {
+            uint32_t target = operand(s, source);
+            if (!op) target += operand(s, 15);
+            e->next_address = target & ~1u;
+            e->insn_class = op == 2 && source == 14 ? EMU_INSN_RETURN : EMU_INSN_INDIRECT_BRANCH;
+            e->flags |= EMU_INSN_FLAG_INDIRECT;
+            e->cycles = 3;
+            return true;
+        }
+        return alu(s, op == 0 ? 4 : op == 1 ? 10 : 13, rd, operand(s, rd), operand(s, source), op == 1, carry);
     }
     if ((insn & 0xe000) == 0x2000) {
         static const uint8_t ops[] = {13, 10, 4, 2};
