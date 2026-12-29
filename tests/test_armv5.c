@@ -581,6 +581,13 @@ static void mac_packets(void) {
     const uint32_t tx = 0x401000, rx = 0x401100, buf = 0x401200, p = 0x401300;
     uint8_t bytes[24];
     assert(m);
+    uint64_t value = 0;
+    for (unsigned i = 0; i < 27; i++) {
+        uint32_t addr = 0x1000000 + 4 * i;
+        assert(read_word(m, addr) == (i == 0 ? 0x28802111u : i == 26 ? 1u : 0u));
+        assert(emu_machine_access(m, 0, EMU_WRITE, addr, 4, &value) == EMU_FAULT);
+    }
+    assert(emu_machine_access(m, 0, EMU_READ, 0x100006c, 4, &value) == EMU_FAULT);
     write(m, 0xc0008080, 0x800207c0);
     write(m, tx, 0xcafebabe);
     write(m, tx + 12, p);
@@ -598,9 +605,11 @@ static void mac_packets(void) {
     write(m, 0xc0008180, 0x800);
     write(m, p + 4, p);
     assert(emu_bl2028n_wifi_tx(m, 3, bytes, 24) < 0);
+    assert(!read_word(m, 0x1000048));
     assert(!read_word(m, tx + 60) && !read_word(m, 0xc0008078));
     write(m, p + 4, 0);
     assert(emu_bl2028n_wifi_tx(m, 3, bytes, 24) == 24);
+    assert(read_word(m, 0x1000048) == 28);
     assert(bytes[0] == 8 && bytes[20] == 0xfe && bytes[23] == 0xab);
     assert(read_word(m, 0x802048) == 1u << 20 && read_word(m, 0xc0008078) == 0x100);
     write(m, 0xc000807c, 0x100);
@@ -631,9 +640,13 @@ static void mac_packets(void) {
     write(m, 0xc0008180, 0xc000000);
     assert(emu_bl2028n_wifi_rx(m, bytes, 24) == EMU_FAULT);
     assert(!read_word(m, p + 16) && !read_word(m, rx + 8));
+    assert(!read_word(m, 0x1000028) && !read_word(m, 0x1000034));
     write(m, p + 12, buf + 63);
     assert(emu_bl2028n_wifi_rx(m, bytes, 24) == EMU_OK);
     assert(read_word(m, rx + 8) == p && read_word(m, rx + 28) == 24);
+    assert(read_word(m, rx + 40) == 28 && read_word(m, 0x1000028) == 28);
+    assert(read_word(m, rx + 48) == 0xdc && read_word(m, 0x1000034) == 0xdc);
+    assert(read_word(m, 0x1000060) == 0x3b && read_word(m, 0x1000064) == 0x6b);
     assert(read_word(m, rx + 64) == 0x20c6000 && read_word(m, buf + 20) == 0xabcdeffe);
     assert(read_word(m, p + 12) == buf + 23 && read_word(m, p + 16) == 3);
     assert(read_word(m, 0xc0008548) == rx + 80 && read_word(m, 0xc000854c) == p + 32);

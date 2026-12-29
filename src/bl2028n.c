@@ -28,7 +28,7 @@ typedef struct {
     uint64_t mac_ticks, mac_phase, tsf_offset;
     uint32_t random_enabled, random_word;
     bool random_ready;
-    uint32_t modem[40], agc[44], phy_control;
+    uint32_t modem_stat[27], modem[40], agc[44], phy_control;
     uint32_t ble[99], ip[99], ble_xvr[80];
     uint32_t watchdog, watchdog_key;
     uint32_t station[1024][2];
@@ -91,6 +91,8 @@ static void reset(void *context) {
     d->adc[0] = 0x40000000;
     d->adc[2] = 0xe0;
     mac_reset(d);
+    d->modem_stat[0] = 0x28802111; // NXVERSION, read twice on silicon
+    d->modem_stat[26] = 1; // no radar events
     d->modem[0] = 0x31f;
     d->modem[1] = 7;
     d->modem[2] = 0xf3c0fbff;
@@ -580,6 +582,10 @@ static emu_result_t compute_airtime(bl2028n *d) {
 static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64_t address, unsigned width, uint64_t *value) {
     bl2028n *d = context;
     if (core || width != 4 || (address & 3) || op == EMU_FETCH) return EMU_FAULT;
+    if (address >= 0x1000000 && address < 0x1000000 + sizeof d->modem_stat && op == EMU_READ) {
+        *value = d->modem_stat[(address - 0x1000000) / 4];
+        return EMU_OK;
+    }
     if (address >= 0x1000800 && address < 0x10008a0)
         return config_register(&d->modem[(address - 0x1000800) / 4], op, value);
     if (address >= 0x1002000 && address < 0x10020b0)
@@ -995,6 +1001,7 @@ emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
     if (emu_machine_map_ram(m, 0, CODE_SIZE, 1) != EMU_OK || emu_machine_map_ram(m, 0x3f0000, 0x10000, 1) != EMU_OK ||
         emu_machine_map_ram(m, 0x400000, 0x30000, 1) != EMU_OK ||
         emu_machine_map_ram(m, 0x910000, 0x4000, 1) != EMU_OK ||
+        emu_machine_map_device(m, 0x1000000, sizeof d->modem_stat, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x1000800, sizeof d->modem, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x1002000, sizeof d->agc, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x1003030, 4, &ops, d) != EMU_OK ||
@@ -1239,6 +1246,7 @@ int emu_bl2028n_wifi_tx(emu_machine_t *m, unsigned queue, uint8_t *packet, unsig
     }
     if (used != n) return EMU_FAULT;
     // Successful handoff to virtual medium. No physical ACK measurement.
+    d->modem_stat[0x48 / 4] = n + 4; // TXVECTOR2 includes FCS
     h[60] = h[61] = 0;
     h[62] = h[63] = 0x80;
     if (mac_word(h + 4)) d->mac_dma[6 + queue] = mac_word(h + 4);
@@ -1311,6 +1319,14 @@ emu_result_t emu_bl2028n_wifi_rx(emu_machine_t *m, const uint8_t *packet, unsign
     uint64_t tsf = d->mac_ticks / 40 + d->tsf_offset;
     mac_put(h + 32, tsf);
     mac_put(h + 36, tsf >> 32);
+    // One synthetic legacy 1 Mbit/s path. Signal fields are fixed test
+    // inputs, independent of host Wi-Fi, channel conditions or peer distance.
+    d->modem_stat[0x28 / 4] = size + 4;
+    d->modem_stat[0x34 / 4] = (uint8_t)-36;
+    d->modem_stat[0x60 / 4] = 0x3b;
+    d->modem_stat[0x64 / 4] = 0x6b;
+    mac_put(h + 40, d->modem_stat[0x28 / 4]);
+    mac_put(h + 48, d->modem_stat[0x34 / 4]);
     uint32_t status = 0x6000;
     if (size >= 24) {
         uint32_t lo = mac_word(packet + 10);
