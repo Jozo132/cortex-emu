@@ -31,6 +31,7 @@ typedef struct {
     uint32_t modem[40], agc[44], phy_control;
     uint32_t ble[99], ip[99], ble_xvr[80];
     uint32_t watchdog, watchdog_key;
+    uint32_t station[1024][2];
     uint32_t adc_sources, adc_phase;
     uint16_t adc_input[16];
     bool adc_irq;
@@ -55,6 +56,7 @@ typedef struct {
 static void mac_reset(bl2028n *d) {
     d->tsf_offset = 0 - d->mac_ticks / 40;
     memset(d->mac, 0, sizeof d->mac);
+    memset(d->station, 0, sizeof d->station);
     memset(d->mac_dma, 0, sizeof d->mac_dma);
     d->mac_dma[16] = 0x100010;
     memset(d->mac_irq, 0, sizeof d->mac_irq);
@@ -313,6 +315,11 @@ static void advance(void *context, uint64_t elapsed) {
     d->mac_phase = phase % d->hz;
     uint64_t delta = d->mac_ticks / 40 - before;
     if (delta) {
+        // Primary beacon interval is in 1024 us time units.
+        uint32_t interval = (d->mac[0x64 / 4] & 0xffff) << 10;
+        if (interval && d->mac[14] == 0x33 && (d->mac_irq[2] & 1) &&
+            (before + d->tsf_offset) % interval + delta >= interval)
+            d->mac_irq[0] |= 1;
         for (unsigned i = 0; i < 10; ++i) {
             uint32_t distance = d->mac[0x128 / 4 + i] - (uint32_t)before;
             if (distance && distance <= delta) d->mac_irq[6] |= 1u << i;
@@ -469,6 +476,12 @@ static uint32_t pending_sources(const bl2028n *d) {
     if (d->adc_irq) pending |= 1u << 11;
     if (d->i2c_config & I2C_SI) pending |= 1u << 2;
     if (d->gpio_pending & d->gpio_irq) pending |= 1u << 7;
+    if (d->mac_irq[5] & 0x80000000u) {
+        uint32_t events = d->mac_irq[3] & d->mac_irq[5];
+        if (events & 0x7c0) pending |= 1u << 20;
+        if (events & 0x90000) pending |= 1u << 19;
+        if (events & 0x24000) pending |= 1u << 17;
+    }
     if (mac_general_status(d) & d->mac_irq[2]) pending |= 1u << 22;
     return pending;
 }
@@ -540,6 +553,14 @@ static emu_result_t ble_access(bl2028n *d, bool common, unsigned off, emu_access
     return EMU_FAULT;
 }
 
+// Open-network station lookup. Only MAC addresses are retained.
+static int station_find(const bl2028n *d, uint32_t lo, unsigned hi) {
+    if (lo || hi)
+        for (int i = 0; i < 1024; i++)
+            if (d->station[i][0] == lo && d->station[i][1] == hi) return i;
+    return -1;
+}
+
 static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64_t address, unsigned width, uint64_t *value) {
     bl2028n *d = context;
     if (core || width != 4 || (address & 3) || op == EMU_FETCH) return EMU_FAULT;
@@ -556,6 +577,10 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         uint64_t us = d->mac_ticks / 40;
         *value = address == 0xc000011cu ? (uint32_t)d->mac_ticks :
                  address == 0xc0000120u ? (uint32_t)us : (uint32_t)(us >> 32);
+        return EMU_OK;
+    }
+    if ((address == 0xc0008548u || address == 0xc000854cu) && op == EMU_READ) {
+        *value = d->mac_dma[address == 0xc0008548u ? 14 : 15];
         return EMU_OK;
     }
     if (address >= 0xc0008524u && address <= 0xc0008534u && op == EMU_READ) {
@@ -584,6 +609,12 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         else d->tsf_offset = ((tsf & ~(0xffffffffull << shift)) | (*value << shift)) - now;
         return EMU_OK;
     }
+    if (address == 0xc0008040u && op == EMU_READ) {
+        uint32_t interval = (d->mac[0x64 / 4] & 0xffff) << 10;
+        uint64_t tsf = d->mac_ticks / 40 + d->tsf_offset;
+        *value = interval ? ((interval - tsf % interval) >> 5) & 0xffff : 0;
+        return EMU_OK;
+    }
     if (address == 0xc0008048u) return config_register(&d->doze, op, value);
     if (address >= 0xc0008160u && address <= 0xc0008168u) {
         if (address == 0xc0008168u && op == EMU_WRITE) return EMU_OK;
@@ -602,6 +633,30 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         else if (i % 3 == 1) d->mac_irq[i - 1] &= ~(uint32_t)*value;
         else if (i == 6) d->mac_irq[i] |= (uint32_t)*value;
         // Restoring a read-only status word has no effect.
+        return EMU_OK;
+    }
+    if (address == 0xc00000c4u && op == EMU_WRITE) {
+        uint32_t ctrl = *value, slot = (ctrl >> 16) & 1023;
+        uint32_t *lo = &d->mac[0xbc / 4], *hi = &d->mac[0xc0 / 4];
+        switch (ctrl >> 29) {
+            case 0: break;
+            case 1: {
+                int found = station_find(d, *lo, *hi & 0xffff);
+                ctrl = found < 0 ? 0x10000000u : (uint32_t)found << 16;
+                break;
+            }
+            case 2:
+                if (ctrl & 0x700) return EMU_UNSUPPORTED;
+                d->station[slot][0] = *lo;
+                d->station[slot][1] = *hi & 0xffff;
+                break;
+            case 4:
+                *lo = d->station[slot][0];
+                *hi = d->station[slot][1];
+                break;
+            default: return EMU_UNSUPPORTED;
+        }
+        d->mac[0xc4 / 4] = ctrl & 0x1fffffff;
         return EMU_OK;
     }
     if (address >= 0xc0000000u && address < 0xc0000560u) {
@@ -923,10 +978,10 @@ emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
         emu_machine_map_device(m, 0x900000, 0x104, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x900800, 0x18c, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0xc0000000u, 0x560, &ops, d) != EMU_OK ||
-        emu_machine_map_device(m, 0xc0008524u, 0x14, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0xc0008524u, 0x2c, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0xc0008180u, 0x44, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0xc0000700u, 4, &ops, d) != EMU_OK ||
-        emu_machine_map_device(m, 0xc0008048u, 0x124, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0xc0008040u, 0x12c, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x802480, 8, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x802900, 4, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x802c00, 0x14, &ops, d) != EMU_OK ||
@@ -1093,7 +1148,7 @@ emu_result_t emu_bl2028n_ble_exchange(emu_machine_t *sender, unsigned tx, emu_ma
     return result;
 }
 
-// OpenBK7231N hal_desc.h singleton tx_hd and rx_hd. Only permit DMA inside SRAM.
+// OpenBK7231N hal_desc.h tx_hd and rx_hd. Only permit DMA inside SRAM.
 static uint32_t mac_word(const uint8_t *p) {
     return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24);
 }
@@ -1111,6 +1166,22 @@ static uint8_t *mac_buffer(bl2028n *d, const uint8_t *h, uint32_t addr, unsigned
     return d->bus->direct(d->bus->context, start, size, 1);
 }
 
+static void mac_put(uint8_t *p, uint32_t word) {
+    for (unsigned i = 0; i < 4; ++i) p[i] = word >> (8 * i);
+}
+
+static uint8_t *payload_desc(bl2028n *d, uint32_t addr, uint32_t pattern) {
+    if ((addr & 3) || addr < 0x400000 || addr > 0x430000 - 20) return NULL;
+    uint8_t *p = d->bus->direct(d->bus->context, addr, 20, 1);
+    return p && mac_word(p) == pattern ? p : NULL;
+}
+
+static uint8_t *payload_data(bl2028n *d, uint8_t *p, unsigned size, bool write) {
+    uint32_t start = mac_word(p + 8), end = mac_word(p + 12);
+    if (start < 0x400000 || end >= 0x430000 || end < start || size > end - start + 1) return NULL;
+    return d->bus->direct(d->bus->context, start, size, write);
+}
+
 int emu_bl2028n_wifi_tx(emu_machine_t *m, unsigned queue, uint8_t *packet, unsigned capacity) {
     if (!m || m->owned_device_free != destroy || queue > 4 || !packet) return EMU_INVALID;
     bl2028n *d = m->owned_device;
@@ -1120,16 +1191,34 @@ int emu_bl2028n_wifi_tx(emu_machine_t *m, unsigned queue, uint8_t *packet, unsig
     uint8_t *h = mac_descriptor(d, addr, 0xcafebabe);
     if (!h) return EMU_FAULT;
     if (h[63] & 0x80) return EMU_BUSY;
-    if (mac_word(h + 4) || mac_word(h + 8) || mac_word(h + 12)) return EMU_UNSUPPORTED;
-    unsigned n = mac_word(h + 20) - mac_word(h + 16) + 1;
-    if (n < 10 || n > 2352 || n > capacity || mac_word(h + 24) != n + 4) return EMU_FAULT;
-    uint8_t *data = mac_buffer(d, h, addr, n);
-    if (!data) return EMU_FAULT;
-    memcpy(packet, data, n);
+    if (mac_word(h + 8)) return EMU_UNSUPPORTED; // aggregate
+    unsigned n = mac_word(h + 24) - 4, used = 0;
+    if (n < 10 || n > 2352 || n > capacity) return EMU_FAULT;
+    if (mac_word(h + 16)) {
+        used = mac_word(h + 20) - mac_word(h + 16) + 1;
+        uint8_t *data = mac_buffer(d, h, addr, used);
+        if (!data || used > n) return EMU_FAULT;
+        memcpy(packet, data, used);
+    }
+    uint32_t ptr = mac_word(h + 12);
+    for (unsigned count = 0; ptr; ++count) {
+        if (count == 16) return EMU_UNSUPPORTED;
+        uint8_t *p = payload_desc(d, ptr, 0xcafefade);
+        if (!p) return EMU_UNSUPPORTED;
+        unsigned length = mac_word(p + 12) - mac_word(p + 8) + 1;
+        uint8_t *data = payload_data(d, p, length, false);
+        if (!data || length > n - used) return EMU_FAULT;
+        memcpy(packet + used, data, length);
+        used += length;
+        ptr = mac_word(p + 4);
+    }
+    if (used != n) return EMU_FAULT;
     // Successful handoff to virtual medium. No physical ACK measurement.
     h[60] = h[61] = 0;
     h[62] = h[63] = 0x80;
-    d->mac_dma[0] &= ~bit;
+    if (mac_word(h + 4)) d->mac_dma[6 + queue] = mac_word(h + 4);
+    else d->mac_dma[0] &= ~bit;
+    d->mac_irq[3] |= queue ? (0x20u << queue) : 0x400;
     return (int)n;
 }
 
@@ -1141,14 +1230,43 @@ emu_result_t emu_bl2028n_wifi_rx(emu_machine_t *m, const uint8_t *packet, unsign
     uint8_t *h = mac_descriptor(d, addr, 0xbaadf00d);
     if (!h) return EMU_FAULT;
     if (h[65] & 0x40) return EMU_BUSY;
-    if (mac_word(h + 4) || mac_word(h + 8)) return EMU_UNSUPPORTED;
-    uint8_t *data = mac_buffer(d, h, addr, size);
-    if (!data) return EMU_FAULT;
-    memcpy(data, packet, size);
+    uint32_t payload = d->mac_dma[15];
+    if (!mac_word(h + 16) && (d->mac_dma[0] & 0x08000000)) {
+        uint8_t *p = payload_desc(d, payload, 0xc0dedbad);
+        if (!p || (payload < addr + 68 && addr < payload + 20)) return EMU_FAULT;
+        if (p[16] & 2) return EMU_BUSY;
+        uint8_t *data = payload_data(d, p, size, true);
+        uint32_t base = mac_word(p + 8);
+        if (!data || (base < addr + 68 && addr < base + size) ||
+            (base < payload + 20 && payload < base + size)) return EMU_FAULT;
+        memcpy(data, packet, size);
+        mac_put(h + 8, payload);
+        mac_put(p + 12, base + size - 1);
+        mac_put(p + 16, 3); // done, last
+        d->mac_dma[15] = mac_word(p + 4);
+        if (!d->mac_dma[15]) d->mac_dma[0] &= ~0x08000000u;
+    } else {
+        if (mac_word(h + 8)) return EMU_UNSUPPORTED;
+        uint8_t *data = mac_buffer(d, h, addr, size);
+        if (!data) return EMU_FAULT;
+        memcpy(data, packet, size);
+    }
     memset(h + 28, 0, 40);
-    h[28] = size;
-    h[29] = size >> 8;
-    h[65] = 0x60;
-    d->mac_dma[0] &= ~0x04000000u;
+    mac_put(h + 28, size);
+    uint64_t tsf = d->mac_ticks / 40 + d->tsf_offset;
+    mac_put(h + 32, tsf);
+    mac_put(h + 36, tsf >> 32);
+    uint32_t status = 0x6000;
+    if (size >= 24) {
+        uint32_t lo = mac_word(packet + 10);
+        unsigned hi = packet[14] | (packet[15] << 8);
+        if (packet[4] & 1) status |= 0x400;
+        int slot = station_find(d, lo, hi);
+        if (slot >= 0 && slot < 512) status |= 0x02000000u | ((uint32_t)slot << 15);
+    }
+    mac_put(h + 64, status);
+    if (mac_word(h + 4)) d->mac_dma[14] = mac_word(h + 4);
+    else d->mac_dma[0] &= ~0x04000000u;
+    d->mac_irq[3] |= 0x30000;
     return EMU_OK;
 }

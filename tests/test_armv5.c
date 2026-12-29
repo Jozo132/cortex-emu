@@ -537,6 +537,70 @@ static void radio_control(void) {
     emu_machine_destroy(m);
 }
 
+static void mac_packets(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    const uint32_t tx = 0x401000, rx = 0x401100, buf = 0x401200, p = 0x401300;
+    uint8_t bytes[24];
+    assert(m);
+    write(m, 0xc0008080, 0x800207c0);
+    write(m, tx, 0xcafebabe);
+    write(m, tx + 12, p);
+    write(m, tx + 16, buf);
+    write(m, tx + 20, buf + 15);
+    write(m, tx + 24, 28);
+    write(m, buf, 0x00000108);
+    write(m, buf + 8, 0x00020000);
+    write(m, buf + 12, 0x07000000);
+    write(m, p, 0xcafefade);
+    write(m, p + 8, buf + 64);
+    write(m, p + 12, buf + 71);
+    write(m, buf + 68, 0xabcdeffe);
+    write(m, 0xc00081a4, tx);
+    write(m, 0xc0008180, 0x800);
+    write(m, p + 4, p);
+    assert(emu_bl2028n_wifi_tx(m, 3, bytes, 24) < 0);
+    assert(!read_word(m, tx + 60) && !read_word(m, 0xc0008078));
+    write(m, p + 4, 0);
+    assert(emu_bl2028n_wifi_tx(m, 3, bytes, 24) == 24);
+    assert(bytes[0] == 8 && bytes[20] == 0xfe && bytes[23] == 0xab);
+    assert(read_word(m, 0x802048) == 1u << 20 && read_word(m, 0xc0008078) == 0x100);
+    write(m, 0xc000807c, 0x100);
+    assert(!read_word(m, 0x802048));
+
+    write(m, 0xc00000bc, 2);
+    write(m, 0xc00000c0, 0x700);
+    write(m, 0xc00000c4, 0x40180002);
+    assert(read_word(m, 0xc00000c4) == 0x180002);
+    write(m, 0xc00000bc, 3);
+    write(m, 0xc00000c4, 0x20000000);
+    assert(read_word(m, 0xc00000c4) == 0x10000000);
+    write(m, 0xc00000c4, 0x80180000);
+    assert(read_word(m, 0xc00000bc) == 2 && read_word(m, 0xc00000c0) == 0x700);
+    write(m, 0xc00000c4, 0x20000000);
+    assert(read_word(m, 0xc00000c4) == 0x180000);
+    write(m, rx, 0xbaadf00d);
+    write(m, rx + 4, rx + 80);
+    write(m, p, 0xc0dedbad);
+    write(m, p + 4, p + 32);
+    write(m, p + 8, buf);
+    write(m, p + 12, buf + 22);
+    write(m, 0xc00081b8, rx);
+    write(m, 0xc00081bc, p);
+    write(m, 0xc0008180, 0xc000000);
+    assert(emu_bl2028n_wifi_rx(m, bytes, 24) == EMU_FAULT);
+    assert(!read_word(m, p + 16) && !read_word(m, rx + 8));
+    write(m, p + 12, buf + 63);
+    assert(emu_bl2028n_wifi_rx(m, bytes, 24) == EMU_OK);
+    assert(read_word(m, rx + 8) == p && read_word(m, rx + 28) == 24);
+    assert(read_word(m, rx + 64) == 0x20c6000 && read_word(m, buf + 20) == 0xabcdeffe);
+    assert(read_word(m, p + 12) == buf + 23 && read_word(m, p + 16) == 3);
+    assert(read_word(m, 0xc0008548) == rx + 80 && read_word(m, 0xc000854c) == p + 32);
+    assert(read_word(m, 0x802048) == 1u << 17);
+    write(m, 0xc000807c, 0x30000);
+    assert(!read_word(m, 0x802048));
+    emu_machine_destroy(m);
+}
+
 static void mac_control(void) {
     emu_machine_t *m = emu_bl2028n_create(80000000, 0);
     assert(m && read_word(m, 0xc0000004) == 0x17dfb);
@@ -552,6 +616,14 @@ static void mac_control(void) {
     assert(read_word(m, 0x802048) == (1u << 22));
     write(m, 0xc0008088, 128);
     assert(read_word(m, 0x802048) == 0);
+    write(m, 0, 0xeafffffe);
+    write(m, 0xc0000038, 0x30);
+    write(m, 0xc0000064, 1);
+    write(m, 0xc0008074, 1);
+    assert(read_word(m, 0xc0008040) == 32);
+    for (unsigned i = 0; i < 81920 && !read_word(m, 0xc000806c); i++) next(m);
+    assert(read_word(m, 0x802048) == 1u << 22 && read_word(m, 0xc000806c) == 1);
+    write(m, 0xc0008070, 1);
     write(m, 0xc00080a4, 1234);
     write(m, 0xc00080a8, 56);
     assert(read_word(m, 0xc00080a4) == 1234 && read_word(m, 0xc00080a8) == 56);
@@ -720,6 +792,7 @@ int main(void) {
     swap_memory();
     seeded_pad_interrupts();
     mac_control();
+    mac_packets();
     thumb_ldm_base();
     flash_program();
     radio_control();
