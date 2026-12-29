@@ -422,9 +422,11 @@ static emu_result_t flash_access(bl2028n *d, unsigned offset, emu_access_t op, u
             case 4: d->flash_status = (d->flash_status & 0xff00) | ((d->flash_config >> 10) & 0xfc); break;
             case 7: d->flash_status = (d->flash_config >> 10) & 0xfffc; break;
             case 12:
-            case 13: {
-                bool erase = (cmd >> 24) & 1;
-                unsigned size = erase ? 4096 : 32;
+            case 13:
+            case 15: {
+                unsigned opcode = (cmd >> 24) & 31;
+                bool erase = opcode != 12;
+                unsigned size = opcode == 15 ? 65536 : erase ? 4096 : 32;
                 // Support unlocked NOR only. The command retains WP_VALUE.
                 if (!d->physical || addr >= FLASH_SIZE || (d->flash_status & 0x7c) ||
                     (!erase && (d->queued != 32 || (addr & 31)))) return EMU_FAULT;
@@ -951,6 +953,14 @@ emu_result_t emu_bl2028n_load_flash(emu_machine_t *m, const uint8_t *image, size
     code->writable = 0;
     // A halted-core halfword write to blank XIP at 0x200000 read back unchanged.
     code->ignored_cpu_store_widths = 2;
+    return EMU_OK;
+}
+
+emu_result_t emu_bl2028n_copy_flash(const emu_machine_t *m, uint8_t *image, size_t size) {
+    if (!m || m->owned_device_free != destroy || !image || size != FLASH_SIZE) return EMU_INVALID;
+    const bl2028n *d = m->owned_device;
+    if (!d->physical) return EMU_INVALID;
+    memcpy(image, d->physical, size);
     return EMU_OK;
 }
 

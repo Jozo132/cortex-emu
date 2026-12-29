@@ -132,6 +132,13 @@ export class EmuMachine {
         if (this.exports.emu_bl2028n_load_flash(this.handle, ptr, image.length))
             throw Error("BL2028N flash load failed");
     }
+    copyBl2028nFlash() {
+        const size = 0x400000;
+        const ptr = this.exports.cortex_emu_image_scratch(size);
+        if (!ptr || this.exports.emu_bl2028n_copy_flash(this.handle, ptr, size))
+            throw Error("BL2028N flash snapshot failed");
+        return new Uint8Array(this.exports.memory.buffer, ptr, size).slice();
+    }
     /** @param {number} uart @param {number} address @param {Uint8Array|null} sample Wire payload or null to detach. */
     setBl0942(uart, address, sample) {
         if (![0, 1].includes(uart) || ![0, 1, 2, 3].includes(address) ||

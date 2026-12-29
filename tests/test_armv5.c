@@ -498,6 +498,12 @@ static void flash_program(void) {
     assert(emu_machine_access(m, 0, EMU_WRITE, 0x803000, 4, &erase) == EMU_FAULT);
     write(m, 0x80301c, 0);
     write(m, 0x803000, 0x24000000);
+    write(m, 0x803000, 0x2f020123);
+    static uint8_t snapshot[sizeof image];
+    assert(emu_bl2028n_copy_flash(m, snapshot, sizeof image - 1) == EMU_INVALID);
+    assert(emu_bl2028n_copy_flash(m, snapshot, sizeof image) == EMU_OK);
+    assert(!snapshot[0x1ffff] && !snapshot[0x30000] && !image[0x20000]);
+    for (unsigned i = 0x20000; i < 0x30000; ++i) assert(snapshot[i] == 255);
     write(m, 0x803000, 0x2d000000);
     assert(read_word(m, 32) == 0xffffffff && image[34] == 0);
     for (unsigned pass = 0; pass < 2; ++pass) {
