@@ -559,6 +559,23 @@ static void radio_control(void) {
     emu_machine_destroy(m);
 }
 
+static void mac_airtime(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    uint64_t start = 0x80000000;
+    assert(m && !read_word(m, 0xc0008168));
+    write(m, 0xc0008160, 100);
+    write(m, 0xc0008168, start);
+    assert(read_word(m, 0xc0008168) == (0x40000000u | 992));
+    write(m, 0xc0008160, 0x01000064);
+    write(m, 0xc0008164, 3);
+    write(m, 0xc0008168, start);
+    assert(read_word(m, 0xc0008168) == (0x40000000u | 169));
+    write(m, 0xc0008164, 12);
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0xc0008168, 4, &start) == EMU_UNSUPPORTED);
+    assert(!read_word(m, 0xc0008168));
+    emu_machine_destroy(m);
+}
+
 static void mac_packets(void) {
     emu_machine_t *m = emu_bl2028n_create(80000000, 0);
     const uint32_t tx = 0x401000, rx = 0x401100, buf = 0x401200, p = 0x401300;
@@ -596,6 +613,9 @@ static void mac_packets(void) {
     write(m, 0xc00000bc, 3);
     write(m, 0xc00000c4, 0x20000000);
     assert(read_word(m, 0xc00000c4) == 0x10000000);
+    write(m, 0xc0008050, 1);
+    assert(!read_word(m, 0xc00000bc));
+    write(m, 0xc0008080, 0x800207c0);
     write(m, 0xc00000c4, 0x80180000);
     assert(read_word(m, 0xc00000bc) == 2 && read_word(m, 0xc00000c0) == 0x700);
     write(m, 0xc00000c4, 0x20000000);
@@ -641,6 +661,9 @@ static void mac_packets(void) {
     assert(read_word(m, 0x802048) == 1u << 17);
     write(m, 0xc000807c, 0x30000);
     assert(!read_word(m, 0x802048));
+    assert(emu_machine_reset(m) == EMU_OK);
+    write(m, 0xc00000c4, 0x80180000);
+    assert(!read_word(m, 0xc00000bc) && !read_word(m, 0xc00000c0));
     emu_machine_destroy(m);
 }
 
@@ -835,6 +858,7 @@ int main(void) {
     swap_memory();
     seeded_pad_interrupts();
     mac_control();
+    mac_airtime();
     mac_packets();
     thumb_ldm_base();
     flash_program();

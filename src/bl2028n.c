@@ -56,7 +56,8 @@ typedef struct {
 static void mac_reset(bl2028n *d) {
     d->tsf_offset = 0 - d->mac_ticks / 40;
     memset(d->mac, 0, sizeof d->mac);
-    memset(d->station, 0, sizeof d->station);
+    // Preserve station RAM across a MAC-only reset. Full device reset clears it.
+    memset(d->airtime, 0, sizeof d->airtime);
     memset(d->mac_dma, 0, sizeof d->mac_dma);
     d->mac_dma[16] = 0x100010;
     memset(d->mac_irq, 0, sizeof d->mac_irq);
@@ -563,6 +564,19 @@ static int station_find(const bl2028n *d, uint32_t lo, unsigned hi) {
     return -1;
 }
 
+// Synchronous legacy DSSS/CCK calculator. Rates are in half-Mbit/s units.
+static emu_result_t compute_airtime(bl2028n *d) {
+    static const unsigned rates[] = {2, 4, 11, 22};
+    uint32_t params = d->airtime[0], rate = d->airtime[1];
+    d->airtime[2] = 0;
+    if (rate >= 4 || (params & ~0x010fffffu)) return EMU_UNSUPPORTED;
+    unsigned preamble = (params & 0x01000000) && rate ? 96 : 192;
+    unsigned us = preamble + ((params & 0xfffff) * 16 + rates[rate] - 1) / rates[rate];
+    if (us > 65535) return EMU_UNSUPPORTED;
+    d->airtime[2] = 0x40000000u | us;
+    return EMU_OK;
+}
+
 static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64_t address, unsigned width, uint64_t *value) {
     bl2028n *d = context;
     if (core || width != 4 || (address & 3) || op == EMU_FETCH) return EMU_FAULT;
@@ -619,7 +633,8 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
     }
     if (address == 0xc0008048u) return config_register(&d->doze, op, value);
     if (address >= 0xc0008160u && address <= 0xc0008168u) {
-        if (address == 0xc0008168u && op == EMU_WRITE) return EMU_OK;
+        if (address == 0xc0008168u && op == EMU_WRITE)
+            return *value & 0x80000000u ? compute_airtime(d) : EMU_OK;
         return config_register(&d->airtime[(address - 0xc0008160u) / 4], op, value);
     }
     if (address == 0xc0008050u) {
