@@ -416,6 +416,10 @@ static emu_result_t flash_access(bl2028n *d, unsigned offset, emu_access_t op, u
     if (cmd & (1u << 29)) {
         uint32_t addr = cmd & 0xffffff;
         switch ((cmd >> 24) & 31) {
+            // Explicit WREN/WRDI affect the status latch. Controller-managed
+            // program and erase sequences also issue their own write enable.
+            case 1: d->flash_status |= 2u; break;
+            case 2: d->flash_status &= ~2u; break;
             case 3: d->status_byte = d->flash_status & 255; break;
             case 6: d->status_byte = d->flash_status >> 8; break;
             case 5:
@@ -441,6 +445,7 @@ static emu_result_t flash_access(bl2028n *d, unsigned offset, emu_access_t op, u
                     if (pos % 34 < 32 && logical < CODE_SIZE) d->code[logical] = d->physical[pos];
                 }
                 d->queued = 0;
+                d->flash_status &= ~2u;
                 break;
             }
             case 22:
