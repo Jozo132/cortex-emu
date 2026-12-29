@@ -1274,7 +1274,9 @@ static emu_result_t rx_payloads(bl2028n *d, uint32_t header, const uint8_t *pack
         if (count == 16) return EMU_UNSUPPORTED;
         uint8_t *p = payload_desc(d, ptr, 0xc0dedbad);
         if (!p) return EMU_FAULT;
-        if (p[16] & 2) return EMU_BUSY;
+        // The SDK reposts a linked group with RX_PAYLOAD_NEW_TAIL.
+        // Only the last buffer has DONE cleared by rxl_pd_append.
+        if ((p[16] & 2) && ((p[16] & 1) || !(d->mac_dma[0] & 0x02000000))) return EMU_BUSY;
         uint32_t base = mac_word(p + 8), available = mac_word(p + 12) - base + 1;
         uint32_t length = remaining < available ? remaining : available;
         uint8_t *data = payload_data(d, p, length, true);
@@ -1309,7 +1311,8 @@ emu_result_t emu_bl2028n_wifi_rx(emu_machine_t *m, const uint8_t *packet, unsign
     if (!h) return EMU_FAULT;
     if (h[65] & 0x40) return EMU_BUSY;
     uint32_t payload = d->mac_dma[15];
-    if (!mac_word(h + 16) && (d->mac_dma[0] & 0x08000000)) {
+    if (!mac_word(h + 16)) {
+        if (!(d->mac_dma[0] & 0x08000000)) return EMU_BUSY;
         emu_result_t result = rx_payloads(d, addr, packet, size);
         if (result != EMU_OK) return result;
         mac_put(h + 8, payload);

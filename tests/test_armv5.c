@@ -676,10 +676,19 @@ static void mac_packets(void) {
     assert(read_word(m, buf + 80) == 0xfeedface && !read_word(m, p + 48));
     write(m, p + 72, buf + 128);
     write(m, p + 76, buf + 160);
+    // A recycled group can retain DONE on a non-final payload. It must
+    // have been reposted and must not still contain a completed final.
+    write(m, p + 48, 2);
+    assert(emu_bl2028n_wifi_rx(m, bytes, 24) == EMU_BUSY);
+    write(m, 0xc0008180, 0x02000000);
+    write(m, p + 80, 3);
+    assert(emu_bl2028n_wifi_rx(m, bytes, 24) == EMU_BUSY);
+    assert(read_word(m, buf + 80) == 0xfeedface);
+    write(m, p + 80, 0);
     assert(emu_bl2028n_wifi_rx(m, bytes, 24) == EMU_OK);
     assert(read_word(m, buf + 80) == 0x108 && read_word(m, buf + 132) == 0xabcdeffe);
     assert(read_word(m, p + 48) == 2 && read_word(m, p + 80) == 3);
-    assert(read_word(m, p + 76) == buf + 135 && !read_word(m, 0xc0008180));
+    assert(read_word(m, p + 76) == buf + 135 && read_word(m, 0xc0008180) == 0x02000000);
     assert(read_word(m, 0x802048) == 1u << 17);
     write(m, 0xc000807c, 0x30000);
     assert(!read_word(m, 0x802048));
