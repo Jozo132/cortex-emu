@@ -4,6 +4,23 @@ export class Bl2028nRadio {
     /** @param {import('./emu_machine.mjs').EmuMachine} machine */
     constructor(machine) { this.machine = machine; }
 
+    /** @param {Int16Array} samples Synthetic interleaved signed 12-bit I,Q pairs (-2048..2047, up to 4096 pairs). */
+    setIqSource(samples) {
+        if (!(samples instanceof Int16Array) || (samples.length & 1) || samples.length > 8192)
+            throw new RangeError('Expected 0 to 4096 interleaved 12-bit I/Q pairs');
+        const { exports: e, handle } = this.machine;
+        if (!samples.length) {
+            const status = e.emu_bl2028n_set_iq_source(handle, 0, 0);
+            if (status) throw Error('BL2028N I/Q source error ' + status);
+            return;
+        }
+        const p = e.cortex_emu_image_scratch(samples.byteLength);
+        if (!p) throw Error('Sample staging allocation failed');
+        new Int16Array(e.memory.buffer, p, samples.length).set(samples);
+        const status = e.emu_bl2028n_set_iq_source(handle, p, samples.length / 2);
+        if (status) throw Error('BL2028N I/Q source error ' + status);
+    }
+
     /** @param {Uint8Array} iq Synthetic interleaved I,Q octets for one posted BLE CTE descriptor. */
     deliverCte(iq) {
         if (!(iq instanceof Uint8Array) || !iq.length || iq.length > 164 || (iq.length & 1))

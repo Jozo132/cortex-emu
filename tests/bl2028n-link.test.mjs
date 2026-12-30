@@ -65,4 +65,14 @@ test('BL2028N BLE and Wi-Fi descriptors exchange packets over Linux UDP', async 
     assert.equal(b.get(0x910404), 0x02fe7f80);
     assert.equal(b.get(0x910400), 0x8500);
     assert.equal(b.get(0x900980), 0x500);
+    // Synthetic 12-bit RF ADC I/Q source on SCTRL_DEBUG14 (SMPSOURCE=5) and RC RXAVG/RSSI.
+    assert.throws(() => b.radio.setIqSource(new Int16Array([2048, 0])));
+    b.radio.setIqSource(new Int16Array([-64, 128, 64, -128]));
+    b.put(0x01050070, 2);
+    b.put(0x800034, 5 << 16);
+    assert.equal(b.get(0x800038) >>> 0, (0x2c000000 | ((-64 & 0xfff) << 12) | (128 & 0xfff)) >>> 0);
+    b.put(0x010500f0, 0xd0000000);
+    assert.equal(b.get(0x010500f0) >>> 0, (0xd0000000 | (64 << 12) | 128) >>> 0);
+    assert.equal(b.get(0x0105015c), 96);
+    b.radio.setIqSource(new Int16Array());
 });

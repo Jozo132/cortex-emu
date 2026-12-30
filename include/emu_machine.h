@@ -336,6 +336,9 @@ emu_result_t emu_bl2028n_ble_rx(emu_machine_t *, unsigned rx, unsigned capacity,
 // Synthetic BLE constant tone extension samples, I then Q, 1..82 pairs.
 // DFCURRENTPTR selects a guest-posted descriptor in exchange RAM.
 emu_result_t emu_bl2028n_ble_cte(emu_machine_t *, const uint8_t *iq, unsigned pairs);
+// Synthetic interleaved signed 12-bit I,Q pairs (-2048..2047, 0..4096 pairs)
+// replayed at 40 MHz on SCTRL_DEBUG14_MODEM_BANK, RC RXAVG and ADC RSSI.
+emu_result_t emu_bl2028n_set_iq_source(emu_machine_t *, const int16_t *interleaved, uint32_t pairs);
 int emu_bl2028n_wifi_tx(emu_machine_t *, unsigned queue, uint8_t *packet, unsigned capacity);
 emu_result_t emu_bl2028n_wifi_rx(emu_machine_t *, const uint8_t *packet, unsigned size);
 /* One clear BLE PDU between distinct machines. Descriptor and data pointers are byte offsets in exchange RAM. */

@@ -903,7 +903,79 @@ static void adc_wakeup(void) {
     emu_machine_destroy(m);
 }
 
+static void sdr_iq_capture(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    assert(m && read_word(m, 0x80b440) == 0x7231);
+    const int16_t bad[] = {2048, 0};
+    assert(emu_bl2028n_set_iq_source(m, bad, 1) == EMU_INVALID);
+    const int16_t iq[] = {-100, 200, 300, -400, -50, 50, 150, -150};
+    assert(emu_bl2028n_set_iq_source(m, iq, 4) == EMU_OK);
+    // SCTRL_LA_SAMPLE registers read zero and ignore writes on BL2028N.
+    write(m, 0x80004c, 0x12345678);
+    write(m, 0x800054, 0x00414000);
+    assert(read_word(m, 0x800048) == 0 && read_word(m, 0x80004c) == 0 && read_word(m, 0x800054) == 0);
+    // Enable Wi-Fi RX and select SMPSOURCE=5 on SCTRL_DEBUG13.
+    write(m, 0x01050000, 0x00040019);
+    write(m, 0x01050070, 2);
+    write(m, 0x800034, 5u << 16);
+    uint32_t w0 = read_word(m, 0x800038);
+    assert(w0 == (0x2c000000u | (((uint32_t)-100 & 0xfffu) << 12) | (200u & 0xfffu)));
+    // BANK0=21, BANK1=21 (SMPSOURCE=0) packs shifted 12-bit I/Q with 20 MHz strobe.
+    write(m, 0x800034, (21u << 2) | (21u << 8));
+    uint32_t b21 = read_word(m, 0x800038);
+    assert((b21 & 0x1ffeu) == (((uint32_t)-100 & 0xfffu) << 1));
+    assert(((b21 >> 16) & 0x1ffeu) == ((200u & 0xfffu) << 1));
+    // Fixed-source 32-bit GDMA capture from 0x800038 (2 concurrent round-robin channels).
+    write(m, 0x800034, 5u << 16);
+    write(m, 0, 0xeafffffe); // branch-to-self so stepping advances ticks cleanly
+    write(m, 0x809004, 0x414000);
+    write(m, 0x809008, 0x800038);
+    write(m, 0x809024, 0x414100);
+    write(m, 0x809028, 0x800038);
+    write(m, 0x809000, ((16u - 1u) << 16) | 0x02a1u);
+    write(m, 0x809020, ((16u - 1u) << 16) | 0x02a1u);
+    for (unsigned i = 0; i < 16; ++i) next(m);
+    assert(!(read_word(m, 0x809000) & 1) && !(read_word(m, 0x809020) & 1));
+    assert((read_word(m, 0x414000) >> 24) == 0x2c && (read_word(m, 0x414100) >> 24) == 0x2c);
+    // RC REG0x3C signed vs rectified average, bit 27 writable, bits [26:24] hardwired 0, and adc_rssi.
+    write(m, 0x010500f0, 0x9f000000u);
+    uint32_t avg_s = read_word(m, 0x010500f0);
+    assert((avg_s & 0xff000000u) == 0x98000000u);
+    assert(((avg_s >> 12) & 0xfffu) == 75u && (avg_s & 0xfffu) == ((uint32_t)-75 & 0xfffu));
+    write(m, 0x010500f0, 0xd0000000u);
+    uint32_t avg_r = read_word(m, 0x010500f0);
+    assert(((avg_r >> 12) & 0xfffu) == 150u && (avg_r & 0xfffu) == 200u);
+    assert(read_word(m, 0x0105015c) == 175u);
+    // RF PLL lock across manual VCO band (2184..2639 MHz) and lock-detector bypass quirk.
+    write(m, 0x01050084, 0xfe09c189u);
+    write(m, 0x01050088, 0xcfa28008u | (112u << 4));
+    write(m, 0x01050090, (187u << 19) | (1u << 14));
+    assert(!(read_word(m, 0x01050000) & 0x100u));
+    write(m, 0x01050088, 0xcfa28008u | (0u << 4));
+    assert(read_word(m, 0x01050000) & 0x100u);
+    write(m, 0x01050090, (203u << 19) | (1u << 14));
+    assert(!(read_word(m, 0x01050000) & 0x100u));
+    write(m, 0x01050088, 0xcfa28008u | (255u << 4));
+    write(m, 0x01050090, (168u << 19) | (1u << 14));
+    assert(read_word(m, 0x01050000) & 0x100u);
+    write(m, 0x01050090, (168u << 19) | (1u << 14) | 0xf00u);
+    assert(!(read_word(m, 0x01050000) & 0x100u));
+    write(m, 0x01050090, (230u << 19) | (1u << 14));
+    assert(read_word(m, 0x01050000) & 0x100u);
+    write(m, 0x01050084, 0xfe09c1f9u); // TRX REG0x1[7:4]=0xf bypasses lock detector
+    assert(!(read_word(m, 0x01050000) & 0x100u));
+    // BLE_RF_EN freezes SMPSRC=5 and activates live BLE XVR RX demod registers.
+    uint32_t frozen = read_word(m, 0x800038);
+    write(m, 0x800008, read_word(m, 0x800008) | (1u << 15));
+    write(m, 0x80b494, 0x2800u);
+    assert(read_word(m, 0x800038) == frozen);
+    assert((read_word(m, 0x80b448) & 0x150u) == 0x150u && (read_word(m, 0x80b450) & 0x80000u) != 0);
+    assert(emu_bl2028n_set_iq_source(m, NULL, 0) == EMU_OK);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    sdr_iq_capture();
     adc_wakeup();
     i2c_empty_bus();
     ble_cte();

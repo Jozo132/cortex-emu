@@ -9,7 +9,7 @@ enum { GPIO_BASE = 0x802800, UART1_BASE = 0x802100, UART2_BASE = 0x802200, CHIP_
 enum { FLASH_BASE = 0x803000, FLASH_SIZE = 0x400000, CODE_SIZE = 0x210000 };
 enum { GPIO_COUNT = 29, TX_READY = 1u << 20 };
 enum { TIMERS = 0x802a00, TIMER_BANK_SIZE = 0x40 };
-enum { ICU = 0x802000 };
+enum { ICU = 0x802000, IQ_MAX_PAIRS = 4096 };
 static const uint32_t pads = 0x15f3cfc3u;
 
 typedef struct {
@@ -48,6 +48,9 @@ typedef struct {
     uint32_t clocks[7], interrupt_enable[5], uart[2][8], gpio_mux[3], gpio_irq, gpio_mode[2], gpio_pending, gpio_extra;
     uint32_t system[87];
     uint32_t inputs, wake_snapshot, radio_control, radio[0x400 / 4];
+    int16_t iq_source[IQ_MAX_PAIRS * 2];
+    uint32_t iq_pairs, iq_frozen_smpsrc5;
+    uint64_t iq_origin;
     meter_link meter[2];
     uint8_t last_tx[2];
     uint32_t tx_count[2];
@@ -94,6 +97,7 @@ static void reset(void *context) {
     d->modem_stat[0] = 0x28802111; // NXVERSION, read twice on silicon
     d->modem_stat[26] = 1; // no radar events
     d->ble[0x188 / 4] = 12; // DFIFCNTL
+    d->ble_xvr[0x40 / 4] = 0x7231; // BLE XVR chip ID observed on silicon
     d->modem[0] = 0x31f;
     d->modem[1] = 7;
     d->modem[2] = 0xf3c0fbff;
@@ -204,8 +208,94 @@ static void uart_tx(bl2028n *d, unsigned uart, uint8_t byte) {
     if (link->count >= ((d->uart[uart][1] >> 8) & 255)) *status |= 2;
 }
 
+static bool radio_rx_active(const bl2028n *d) {
+    return (d->radio[0x70 / 4] & 2u) != 0 && !(d->system[2] & (1u << 15));
+}
+
+static void iq_sample_at(const bl2028n *d, uint64_t tick, int16_t *i_out, int16_t *q_out) {
+    if (!d->iq_pairs) {
+        *i_out = *q_out = 0;
+        return;
+    }
+    uint64_t idx = (tick >= d->iq_origin ? tick - d->iq_origin : 0) % d->iq_pairs;
+    *i_out = d->iq_source[2 * idx];
+    *q_out = d->iq_source[2 * idx + 1];
+}
+
+static uint32_t modem_debug_word(bl2028n *d, uint64_t tick) {
+    uint32_t mux = d->system[13];
+    unsigned smpsrc = (mux >> 16) & 7u;
+    if (smpsrc == 5u) {
+        if (d->system[2] & (1u << 15)) return d->iq_frozen_smpsrc5;
+        if (radio_rx_active(d) && d->iq_pairs) {
+            int16_t i, q;
+            iq_sample_at(d, tick, &i, &q);
+            uint32_t w = 0x2c000000u | (((uint32_t)i & 0xfffu) << 12) | ((uint32_t)q & 0xfffu);
+            d->iq_frozen_smpsrc5 = w;
+            return w;
+        }
+    } else if (smpsrc == 0u) {
+        unsigned bank0 = (mux >> 2) & 7u, bank1 = (mux >> 8) & 31u;
+        if (bank0 == 5u && bank1 == 21u && radio_rx_active(d) && d->iq_pairs) {
+            int16_t i, q;
+            iq_sample_at(d, tick, &i, &q);
+            uint32_t strobe = ((tick >> 1) & 1u) ? 0x20002000u : 0u;
+            return ((((uint32_t)q & 0xfffu) << 1) << 16) | (((uint32_t)i & 0xfffu) << 1) | strobe;
+        }
+    }
+    return d->system[14];
+}
+
+static uint32_t rc_rxavg_word(const bl2028n *d) {
+    uint32_t ctrl = d->radio[0xf0 / 4] & 0xf8000000u;
+    if (!(ctrl & 0x80000000u) || !d->iq_pairs || !radio_rx_active(d)) return d->radio[0xf0 / 4] & 0xf8ffffffu;
+    bool rect = (ctrl & 0x40000000u) != 0;
+    int64_t sum_i = 0, sum_q = 0;
+    for (uint32_t k = 0; k < d->iq_pairs; ++k) {
+        int32_t si = d->iq_source[2 * k], sq = d->iq_source[2 * k + 1];
+        if (rect) {
+            if (si < 0) si = -si;
+            if (sq < 0) sq = -sq;
+        }
+        sum_i += si;
+        sum_q += sq;
+    }
+    int32_t ai = (int32_t)(sum_i / (int64_t)d->iq_pairs);
+    int32_t aq = (int32_t)(sum_q / (int64_t)d->iq_pairs);
+    if (ai > 2047) ai = 2047;
+    if (ai < -2048) ai = -2048;
+    if (aq > 2047) aq = 2047;
+    if (aq < -2048) aq = -2048;
+    return ctrl | (((uint32_t)ai & 0xfffu) << 12) | ((uint32_t)aq & 0xfffu);
+}
+
+static uint32_t rc_adc_rssi_word(const bl2028n *d) {
+    if (!d->iq_pairs || !radio_rx_active(d)) return 0;
+    uint64_t acc = 0;
+    for (uint32_t k = 0; k < d->iq_pairs; ++k) {
+        int32_t si = d->iq_source[2 * k], sq = d->iq_source[2 * k + 1];
+        acc += (uint64_t)(si < 0 ? -si : si) + (uint64_t)(sq < 0 ? -sq : sq);
+    }
+    uint32_t env = (uint32_t)(acc / (2u * d->iq_pairs));
+    return env > 0xfffu ? 0xfffu : env;
+}
+
+static bool rf_pll_unlocked(const bl2028n *d) {
+    uint32_t t4 = d->radio[0x90 / 4], t2 = d->radio[0x88 / 4], t1 = d->radio[0x84 / 4];
+    if (!(t4 & (1u << 14))) return false; // Stock fractional chspi mode
+    if (((t1 >> 4) & 0xfu) >= 0xcu || (t1 & 0xfu) == 0xfu) return false; // Lock-detector threshold bypass quirk
+    if (!(t2 & 8u)) return false; // Auto bandcal
+    unsigned nint = (t4 >> 19) & 0xffu, bc = (t2 >> 4) & 0xffu;
+    unsigned min_nint = ((t4 >> 8) & 0xfu) == 0xfu ? 168u : 169u;
+    if (nint < min_nint || nint > 203u) return true;
+    int target_bc = (int)((203u - nint) * 75u / 10u);
+    int diff = (int)bc - target_bc;
+    return diff < -20 || diff > 20;
+}
+
 // A functional round-robin grant per tick. No claim about bus arbitration latency.
 static void dma_advance(bl2028n *d, uint64_t ticks) {
+    uint64_t beat = 0;
     while (d->dma_active && ticks--) {
         unsigned ch = d->dma_fixed ? 0 : d->dma_next;
         while (!(d->dma_active & (1u << ch))) ch = (ch + 1) % 6;
@@ -224,14 +314,22 @@ static void dma_advance(bl2028n *d, uint64_t ticks) {
         unsigned dst = r[1] + ((r[0] & 0x200) ? distance : 0);
         // Word transfers can end in a partial beat. Never touch the next buffer.
         if (width > d->dma_left[ch]) width = d->dma_left[ch];
-        uint8_t *input = d->bus->direct(d->bus->context, src, width, 0);
-        if (r[7] & 0xf0) {
-            unsigned uart = dst == UART2_BASE + 12;
-            uart_tx(d, uart, *input);
-        } else {
+        if (src == 0x800038 || src == 0x010500f0) {
+            uint64_t sample_tick = d->mac_ticks + (beat * 40000000u) / d->hz;
+            uint32_t word = src == 0x800038 ? modem_debug_word(d, sample_tick) : rc_rxavg_word(d);
             uint8_t *output = d->bus->direct(d->bus->context, dst, width, 1);
-            for (unsigned i = 0; i < width; ++i) output[i] = input[i];
+            for (unsigned i = 0; i < width; ++i) output[i] = (uint8_t)(word >> (8 * i));
+        } else {
+            uint8_t *input = d->bus->direct(d->bus->context, src, width, 0);
+            if (r[7] & 0xf0) {
+                unsigned uart = dst == UART2_BASE + 12;
+                uart_tx(d, uart, *input);
+            } else {
+                uint8_t *output = d->bus->direct(d->bus->context, dst, width, 1);
+                for (unsigned i = 0; i < width; ++i) output[i] = input[i];
+            }
         }
+        ++beat;
         d->dma_left[ch] -= width;
         if ((r[0] & 4) && done < size / 2 && done + width >= size / 2) d->dma_status |= 0x100u << ch;
         if (!d->dma_left[ch]) {
@@ -272,10 +370,11 @@ static emu_result_t dma_access(bl2028n *d, unsigned off, emu_access_t op, uint64
         unsigned request = r[7] & 255;
         unsigned span = width == 4 ? size : size / width * 4;
         bool copy = width == 4 && !request && (ctrl & 0x300) == 0x300;
+        bool mmio_src = width == 4 && !request && !(ctrl & 0x100) && (r[2] == 0x800038 || r[2] == 0x010500f0);
         if (r[7] > 255 || width > 4 || width != (1u << ((ctrl >> 6) & 3)) || (ctrl & 0xc08) ||
             (!copy && (((r[1] | r[2]) & 3) || (size & (width - 1)))) ||
-            r[2] < (copy ? 0x3f0000u : 0x400000u) || r[2] >= 0x430000 ||
-            !d->bus->direct(d->bus->context, r[2], (ctrl & 0x100) ? span : width, 0)) return EMU_FAULT;
+            (!mmio_src && (r[2] < (copy ? 0x3f0000u : 0x400000u) || r[2] >= 0x430000 ||
+                           !d->bus->direct(d->bus->context, r[2], (ctrl & 0x100) ? span : width, 0)))) return EMU_FAULT;
         if (!request) {
             if (r[1] < (copy ? 0x3f0000u : 0x400000u) || r[1] >= 0x430000 ||
                 !d->bus->direct(d->bus->context, r[1], (ctrl & 0x200) ? span : width, 1)) return EMU_FAULT;
@@ -605,8 +704,19 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
     if (address >= 0x1002000 && address < 0x10020b0)
         return config_register(&d->agc[(address - 0x1002000) / 4], op, value);
     if (address == 0x1003030) return config_register(&d->phy_control, op, value);
-    if (address >= 0x80b400 && address < 0x80b540)
-        return config_register(&d->ble_xvr[(address - 0x80b400) / 4], op, value);
+    if (address >= 0x80b400 && address < 0x80b540) {
+        unsigned off = address - 0x80b400;
+        if (op == EMU_READ && (d->system[2] & (1u << 15)) && (d->ble_xvr[0x94 / 4] & 0x2800u) == 0x2800u &&
+            (off == 0x48 || off == 0x4c || off == 0x50 || off == 0x5c)) {
+            uint32_t t = (uint32_t)d->mac_ticks;
+            if (off == 0x48) *value = 0x150u | (t & 7u);
+            else if (off == 0x4c) *value = 0x57000000u | ((t & 7u) << 16) | ((t * 37u) & 0xffu);
+            else if (off == 0x50) *value = ((t & 7u) << 24) | 0x00080000u;
+            else *value = 0x01020000u | ((t * 0x45d9f3bu) & 0xffffu);
+            return EMU_OK;
+        }
+        return config_register(&d->ble_xvr[off / 4], op, value);
+    }
     if (address >= 0x900000 && address < 0x900104) return ble_access(d, true, address - 0x900000, op, value);
     if (address >= 0x900800 && address < 0x90098c) return ble_access(d, false, address - 0x900800, op, value);
     if (address >= 0xc000011cu && address <= 0xc0000124u && op == EMU_READ) {
@@ -801,8 +911,18 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
             *reg = (uint32_t)*value & 0xf0000000;
             return EMU_OK;
         }
+        if (off == 0xf0) {
+            if (op == EMU_READ) *value = rc_rxavg_word(d);
+            else *reg = (uint32_t)*value & 0xf8000000u; // Bits [26:24] are hardwired zero; bit 27 is writable.
+            return EMU_OK;
+        }
+        if (off == 0x15c) {
+            if (op != EMU_READ) return EMU_FAULT;
+            *value = rc_adc_rssi_word(d);
+            return EMU_OK;
+        }
         if (off == 4 || off == 0x14 || off == 0x20 || off == 0x2c || off == 0x38 || off == 0x44 ||
-            off == 0x64 || off == 0x68 || off == 0x70 || off == 0x78 || (off >= 0x80 && off <= 0xf0) ||
+            off == 0x64 || off == 0x68 || off == 0x70 || off == 0x78 || (off >= 0x80 && off < 0xf0) ||
             (off >= 0xf8 && off <= 0x10c) || (off >= 0x130 && off <= 0x138) ||
             (off >= 0x13c && off <= 0x148) || off == 0x150 || off == 0x154 || (off >= 0x168 && off <= 0x170) ||
             (off >= 0x190 && off <= 0x1a8) || off >= 0x200)
@@ -810,11 +930,12 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         return EMU_FAULT;
     }
     if (address == 0x01050000) {
-        // RC_CNTL_STAT. Only the enabled idle state has bench evidence.
+        // RC_CNTL_STAT. Bit 8 reflects PLL unlock in manual integer mode.
         if (op == EMU_WRITE) d->radio_control = (uint32_t)*value & 0xc0000109u;
         else {
             *value = d->radio_control;
             if ((d->radio_control & 0x40000009u) == 9) *value |= 4u << 16;
+            if (rf_pll_unlocked(d)) *value |= 0x100u;
         }
         return EMU_OK;
     }
@@ -858,6 +979,15 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
                 if (index == 67 && lo == 1) d->system[70] &= ~4u;
                 if (index == 67 && lo == 0xd802) d->system[70] |= 4;
             }
+            return EMU_OK;
+        }
+        if (index == 14 && op == EMU_READ) {
+            *value = modem_debug_word(d, d->mac_ticks);
+            return EMU_OK;
+        }
+        if (index >= 18 && index <= 21) {
+            // SCTRL_LA_SAMPLE registers read zero and ignore writes on BL2028N/BK7231N.
+            if (op == EMU_READ) *value = 0;
             return EMU_OK;
         }
         if (index == 70 && op == EMU_WRITE) return EMU_FAULT;
@@ -1373,5 +1503,18 @@ emu_result_t emu_bl2028n_wifi_rx(emu_machine_t *m, const uint8_t *packet, unsign
     if (mac_word(h + 4)) d->mac_dma[14] = mac_word(h + 4);
     else d->mac_dma[0] &= ~0x04000000u;
     d->mac_irq[3] |= 0x30000;
+    return EMU_OK;
+}
+
+emu_result_t emu_bl2028n_set_iq_source(emu_machine_t *m, const int16_t *interleaved, uint32_t pairs) {
+    if (!m || m->owned_device_free != destroy || pairs > IQ_MAX_PAIRS || (pairs && !interleaved))
+        return EMU_INVALID;
+    for (uint32_t i = 0; i < 2u * pairs; ++i)
+        if (interleaved[i] < -2048 || interleaved[i] > 2047) return EMU_INVALID;
+    bl2028n *d = m->owned_device;
+    if (pairs) memcpy(d->iq_source, interleaved, 2u * pairs * sizeof(int16_t));
+    d->iq_pairs = pairs;
+    d->iq_origin = d->mac_ticks;
+    d->iq_frozen_smpsrc5 = 0;
     return EMU_OK;
 }
