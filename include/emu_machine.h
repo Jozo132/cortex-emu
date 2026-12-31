@@ -345,6 +345,10 @@ emu_result_t emu_bl2028n_wifi_rx(emu_machine_t *, const uint8_t *packet, unsigne
 emu_result_t emu_bl2028n_ble_exchange(emu_machine_t *sender, unsigned tx, emu_machine_t *receiver,
                                      unsigned rx, unsigned capacity);
 emu_result_t emu_bl2028n_inputs(emu_machine_t *, uint32_t levels);
+/* Bitmask of bonded GPIO pads actively driven high as GPIO outputs. */
+uint32_t emu_bl2028n_outputs(const emu_machine_t *);
+/* Count of watchdog-triggered resets since the last explicit machine reset. */
+uint32_t emu_bl2028n_watchdog_resets(const emu_machine_t *);
 /* Upper 24 bits count writes, low byte holds the last byte. */
 uint32_t emu_bl2028n_tx(const emu_machine_t *, unsigned uart);
 int32_t emu_machine_add_cortex_m(emu_machine_t *, uint32_t model, uint32_t hz, uint32_t code_base, uint32_t code_size, uint32_t data_base,

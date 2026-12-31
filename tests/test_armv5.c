@@ -974,7 +974,86 @@ static void sdr_iq_capture(void) {
     emu_machine_destroy(m);
 }
 
+static void watchdog_and_gpio_outputs(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0x10000);
+    assert(m);
+    uint8_t *image = malloc(0x400000);
+    assert(image);
+    memset(image, 0xff, 0x400000);
+    // Program a simple ARM loop at logical 0x10000 (physical 0x11000, 32-byte payload + 2-byte trailer):
+    //   0x10000: ADD r0, r0, #1   (0xe2800001)
+    //   0x10004: B   0x10000      (0xeafffffd)
+    uint32_t insns[2] = {0xe2800001u, 0xeafffffdu};
+    memcpy(image + 0x11000, insns, sizeof insns);
+    assert(emu_bl2028n_load_flash(m, image, 0x400000) == EMU_OK);
+
+    // 1. GPIO output mask: only actively driven high GPIO outputs (not output-disabled or AF) appear.
+    assert(emu_bl2028n_outputs(m) == 0);
+    write(m, 0x802818, 0x02); // P6 output high
+    write(m, 0x802820, 0x02); // P8 output high
+    write(m, 0x802824, 0x00); // P9 output low
+    write(m, 0x80281c, 0x3d); // P7 input with pull-up (output disabled)
+    write(m, 0x802828, 0x42); // P10 alternate function high (not GPIO output)
+    assert(emu_bl2028n_outputs(m) == ((1u << 6) | (1u << 8)));
+    write(m, 0x802818, 0x00); // P6 output low
+    assert(emu_bl2028n_outputs(m) == (1u << 8));
+
+    // Preserve external input level across WDT reset.
+    assert(emu_bl2028n_inputs(m, 1u << 7) == EMU_OK);
+    assert(emu_bl2028n_watchdog_resets(m) == 0);
+
+    // 2. Clock-gated WDT (ICU 0x802008 bit 8 set) must not expire even with a short 2 ms period.
+    write(m, 0x802008, read_word(m, 0x802008) | 0x100u);
+    write(m, 0x802900, 0x5a0002u);
+    write(m, 0x802900, 0xa50002u);
+    assert(read_word(m, 0x802900) == 0xa50002u);
+    assert(emu_machine_run(m, emu_machine_time(m) + 250000u) == EMU_OK); // 3.125 ms at 80 MHz
+    assert(emu_bl2028n_watchdog_resets(m) == 0);
+    assert(reg(m, 0) > 0);
+
+    // 3. Program a 32-byte NOR flash record before WDT reset.
+    write(m, 0x80301c, 0x04000000u); // Clear status protect bits
+    write(m, 0x803000, (1u << 29) | (4u << 24)); // WRSR unlock
+    write(m, 0x803000, (1u << 29) | (1u << 24)); // WREN
+    for (uint32_t i = 0; i < 8; ++i) write(m, 0x803004, 0x52535400u | i);
+    write(m, 0x803000, (1u << 29) | (12u << 24) | 0x1f7000u); // 32-byte program
+
+    // 4. Enable WDT clock (clear bit 8), verify reload prevents expiry, then let 2 ms expire.
+    write(m, 0x802008, read_word(m, 0x802008) & ~0x100u);
+    assert(emu_machine_run(m, emu_machine_time(m) + 120000u) == EMU_OK); // 1.5 ms < 2 ms
+    assert(emu_bl2028n_watchdog_resets(m) == 0);
+    // Feed/reload for another 2 ms
+    write(m, 0x802900, 0x5a0002u);
+    write(m, 0x802900, 0xa50002u);
+    assert(emu_machine_run(m, emu_machine_time(m) + 120000u) == EMU_OK); // 1.5 ms < 2 ms
+    assert(emu_bl2028n_watchdog_resets(m) == 0);
+    uint64_t r0_before = reg(m, 0);
+    assert(r0_before > 1000);
+
+    // Let remaining ~0.5 ms expire -> triggers WDT reset to entry 0x10000.
+    assert(emu_machine_run(m, emu_machine_time(m) + 60000u) == EMU_OK);
+    assert(emu_bl2028n_watchdog_resets(m) == 1);
+    assert(reg(m, 0) < r0_before); // CPU reset cleared r0 and restarted loop at 0x10000
+    assert(emu_bl2028n_outputs(m) == 0); // GPIO registers reset to power-on default (0x28)
+    assert(read_word(m, 0x802900) == 0xa5a000u); // WDT register reset to default
+    assert((read_word(m, 0x80281c) & 1u) == 1u); // External P7 input preserved across WDT reset
+
+    // Flash mutation survived the WDT reboot.
+    uint8_t *after = malloc(0x400000);
+    assert(after);
+    assert(emu_bl2028n_copy_flash(m, after, 0x400000) == EMU_OK);
+    assert(after[0x1f7000] == 0x00 && after[0x1f7001] == 0x54 && after[0x1f7002] == 0x53 && after[0x1f7003] == 0x52);
+    free(after);
+    free(image);
+
+    // Explicit machine reset clears watchdog_resets counter.
+    assert(emu_machine_reset(m) == EMU_OK);
+    assert(emu_bl2028n_watchdog_resets(m) == 0);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    watchdog_and_gpio_outputs();
     sdr_iq_capture();
     adc_wakeup();
     i2c_empty_bus();

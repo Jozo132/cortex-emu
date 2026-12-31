@@ -24,13 +24,15 @@ typedef struct {
 } timer_bank;
 
 typedef struct {
+    emu_machine_t *machine;
     const emu_bus_t *bus;
     uint64_t mac_ticks, mac_phase, tsf_offset;
     uint32_t random_enabled, random_word;
     bool random_ready;
     uint32_t modem_stat[27], modem[40], agc[44], phy_control;
     uint32_t ble[99], ip[99], ble_xvr[80];
-    uint32_t watchdog, watchdog_key;
+    uint32_t watchdog, watchdog_key, watchdog_remaining, watchdog_resets;
+    uint64_t watchdog_phase;
     uint32_t station[1024][2];
     uint32_t adc_sources, adc_phase;
     uint16_t adc_input[16];
@@ -82,15 +84,18 @@ static void mac_reset(bl2028n *d) {
 
 static void reset(void *context) {
     bl2028n *d = context;
+    emu_machine_t *machine = d->machine;
     uint32_t hz = d->hz;
     const emu_bus_t *bus = d->bus;
     uint8_t *physical = d->physical, *code = d->code;
     memset(d, 0, sizeof(*d));
+    d->machine = machine;
     d->physical = physical;
     d->code = code;
     d->bus = bus;
     d->flash_config = 0x0400000f;
     d->watchdog = 0xa5a000;
+    d->watchdog_remaining = 0xa000;
     d->adc[0] = 0x40000000;
     d->adc[2] = 0xe0;
     mac_reset(d);
@@ -442,6 +447,33 @@ static void advance(void *context, uint64_t elapsed) {
             if (count >= t->period[i]) t->control |= 1u << (7 + i);
             t->counter[i] = count % t->period[i];
         }
+    }
+    // Watchdog counts down in 1 ms ticks while its ICU clock gate (0x802008 bit 8) is clear.
+    if (d->clocks[2] & 0x100u) {
+        d->watchdog_phase = 0;
+    } else if (d->watchdog_remaining && d->hz) {
+        uint64_t scaled = (elapsed % d->hz) * 1000u + d->watchdog_phase;
+        uint64_t ms = (elapsed / d->hz) * 1000u + scaled / d->hz;
+        d->watchdog_phase = scaled % d->hz;
+        if (ms >= d->watchdog_remaining) {
+            uint32_t inputs = d->inputs;
+            uint32_t adc_sources = d->adc_sources;
+            uint16_t adc_input[16];
+            memcpy(adc_input, d->adc_input, sizeof adc_input);
+            meter_link meter[2];
+            memcpy(meter, d->meter, sizeof meter);
+            uint32_t resets = d->watchdog_resets + 1u;
+            reset(d);
+            d->inputs = inputs;
+            d->adc_sources = adc_sources;
+            memcpy(d->adc_input, adc_input, sizeof adc_input);
+            memcpy(d->meter, meter, sizeof meter);
+            d->watchdog_resets = resets;
+            if (d->machine && d->machine->count)
+                emu_machine_reset_cpu(d->machine, 0u, d->machine->cpu[0].entry);
+            return;
+        }
+        d->watchdog_remaining -= (uint32_t)ms;
     }
 }
 
@@ -844,10 +876,13 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
     if (address == 0x802900) {
         if (op == EMU_READ) *value = d->watchdog;
         else {
-            // Model the two-key reload transaction only, not watchdog expiry.
+            // Two-key reload sequence: 0x5A0000|period followed by 0xA50000|period.
             unsigned key = (*value >> 16) & 255;
-            if (key == 0xa5 && d->watchdog_key == (0x5a0000u | (*value & 0xffff)))
+            if (key == 0xa5 && d->watchdog_key == (0x5a0000u | (*value & 0xffff))) {
                 d->watchdog = *value & 0xffffff;
+                d->watchdog_remaining = *value & 0xffff;
+                d->watchdog_phase = 0;
+            }
             d->watchdog_key = key == 0x5a ? *value & 0xffffff : 0;
         }
         return EMU_OK;
@@ -1139,6 +1174,7 @@ emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
     }
     m->owned_device = d;
     m->owned_device_free = destroy;
+    d->machine = m;
     d->hz = hz;
     d->bus = &m->bus;
     reset(d);
@@ -1250,6 +1286,22 @@ emu_result_t emu_bl2028n_inputs(emu_machine_t *m, uint32_t levels) {
     if (!m || m->owned_device_free != destroy || (levels & ~pads)) return EMU_INVALID;
     gpio_sample(m->owned_device, levels);
     return EMU_OK;
+}
+
+uint32_t emu_bl2028n_outputs(const emu_machine_t *m) {
+    if (!m || m->owned_device_free != destroy) return 0;
+    const bl2028n *d = m->owned_device;
+    uint32_t out = 0;
+    for (unsigned i = 0; i < GPIO_COUNT; ++i) {
+        if ((pads & (1u << i)) && !(d->pins[i] & 0x48u) && (d->pins[i] & 0x02u))
+            out |= 1u << i;
+    }
+    return out;
+}
+
+uint32_t emu_bl2028n_watchdog_resets(const emu_machine_t *m) {
+    if (!m || m->owned_device_free != destroy) return 0;
+    return ((const bl2028n *)m->owned_device)->watchdog_resets;
 }
 
 uint32_t emu_bl2028n_tx(const emu_machine_t *m, unsigned uart) {

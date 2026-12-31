@@ -174,6 +174,26 @@ export class EmuMachine {
         if (mode < 0 || this.exports.emu_bl2028n_timing(this.handle, mode) !== 0)
             throw new RangeError("Invalid BL2028N timing scenario or clock");
     }
+    /** @param {number} levels Bitmask of bonded BL2028N GPIO input levels. */
+    setBl2028nInputs(levels) {
+        if (!Number.isInteger(levels) || levels < 0 || levels > 0xffffffff)
+            throw new RangeError("Expected uint32 GPIO input bitmask");
+        if (this.exports.emu_bl2028n_inputs(this.handle, levels >>> 0))
+            throw new RangeError("Invalid BL2028N GPIO input bitmask");
+    }
+    /** @returns {number} Bitmask of bonded BL2028N GPIO pads actively driven high. */
+    bl2028nOutputs() {
+        return this.exports.emu_bl2028n_outputs(this.handle) >>> 0;
+    }
+    /** @returns {number} Count of watchdog-triggered resets since the last explicit machine reset. */
+    bl2028nWatchdogResets() {
+        return this.exports.emu_bl2028n_watchdog_resets(this.handle) >>> 0;
+    }
+    /** @param {number} uart 0 for UART1, 1 for UART2. @returns {number} (txCount << 8) | lastByte. */
+    bl2028nTx(uart) {
+        if (![0, 1].includes(uart)) throw new RangeError("Expected UART 0 or 1");
+        return this.exports.emu_bl2028n_tx(this.handle, uart) >>> 0;
+    }
     /** @param {number} model @param {number} hz @param {number} codeBase @param {number} codeSize
      * @param {number} dataBase @param {number} dataSize @param {number} entry */
     addCortexM(model, hz, codeBase, codeSize, dataBase, dataSize, entry) {

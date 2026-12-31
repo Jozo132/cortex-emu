@@ -133,7 +133,25 @@ test('BL2028N reads P23 and conditionally transmits on UART2 under configured bu
         m.writeRegister(0, 3, 0x400000n);
         m.setBusTiming({ flashWaitStates: 1, sramWaitStates: 2, mmioWaitStates: 5, dmaContentionCycles: 3 });
         assert.deepEqual(Array.from({ length: 4 }, () => m.step().cycles), [12n, 2n, 11n, 9n]);
-        assert.equal(e.emu_bl2028n_tx(m.handle, 1), 0x101);
+        assert.equal(m.bl2028nTx(1), 0x101);
+        m.setBl2028nInputs(1 << 7);
+        assert.equal(m.read(0, 0x80281c, 4) & 1n, 1n);
+        assert.equal(m.bl2028nOutputs(), 0);
+        assert.equal(m.write(0, 0x802818, 4, 0x02n), 0); // P6 output high
+        assert.equal(m.bl2028nOutputs(), 1 << 6);
+        assert.equal(m.bl2028nWatchdogResets(), 0);
+        // Arm 1 ms WDT and run past 1 ms at 120 MHz (120,000 cycles) -> resets CPU and GPIO outputs.
+        assert.equal(m.write(0, 0x10000, 4, 0xeafffffen), 0); // B .
+        m.writeRegister(0, 15, 0x10000n);
+        m.writeRegister(0, 5, 0x12345678n);
+        assert.equal(m.write(0, 0x802008, 4, m.read(0, 0x802008, 4) & ~0x100n), 0);
+        assert.equal(m.write(0, 0x802900, 4, 0x5a0001n), 0);
+        assert.equal(m.write(0, 0x802900, 4, 0xa50001n), 0);
+        assert.equal(m.run(m.time() + 130000n), 0);
+        assert.equal(m.bl2028nWatchdogResets(), 1);
+        assert.equal(m.readRegister(0, 5), 0n);
+        assert.equal(m.bl2028nOutputs(), 0);
+        assert.equal(m.read(0, 0x80281c, 4) & 1n, 1n);
     } finally { m.destroy(); }
 });
 
