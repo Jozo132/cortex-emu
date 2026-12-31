@@ -473,8 +473,10 @@ static void advance(void *context, uint64_t elapsed) {
                     d->pwm_counter[g][ch] += (uint32_t)ticks;
                 } else {
                     uint64_t next = (uint64_t)d->pwm_counter[g][ch] + ticks;
-                    if (next >= period && (ctl & (0x10u << (ch * 8))))
-                        d->pwm[g][0] |= 1u << (30 + ch);
+                    if (next >= period) {
+                        d->pwm[g][0] &= ~(0x80u << (ch * 8));
+                        if (ctl & (0x10u << (ch * 8))) d->pwm[g][0] |= 1u << (30 + ch);
+                    }
                     d->pwm_counter[g][ch] = (uint32_t)(next % period);
                 }
             }
@@ -955,7 +957,7 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
             if ((next ^ pwm[0]) & 0x00ff0000u) d->pwm_phase[group] = 0;
             if (!(next & 0x08u)) d->pwm_counter[group][0] = 0;
             if (!(next & 0x0800u)) d->pwm_counter[group][1] = 0;
-            pwm[0] = (next & 0x03ff7f7fu) | (pwm[0] & ~next & 0xc0000000u);
+            pwm[0] = (next & 0x03ffffffu) | (pwm[0] & ~next & 0xc0000000u);
             return EMU_OK;
         }
         if (index == 9 && op == EMU_WRITE) {
@@ -1080,7 +1082,11 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         }
         return config_register(&d->interrupt_enable[(address - ICU - 0x40) / 4], op, value);
     }
-    if (address == GPIO_BASE + 0x80) return config_register(&d->gpio_mux[0], op, value);
+    if (address == GPIO_BASE + 0x80) {
+        if (op == EMU_READ) *value = d->gpio_mux[0];
+        else d->gpio_mux[0] = (uint32_t)*value & 0xf0fff00fu;
+        return EMU_OK;
+    }
     if (address >= GPIO_BASE + 0x84 && address <= GPIO_BASE + 0x90) {
         unsigned index = (address - GPIO_BASE - 0x84) / 4;
         if (index == 3) {

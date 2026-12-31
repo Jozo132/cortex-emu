@@ -421,6 +421,29 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
         e->flags |= EMU_INSN_FLAG_PRIVILEGED;
         return true;
     }
+    if ((insn & 0x0fb0f000u) == 0x0320f000u) {
+        // Immediate MSR to CPSR (R=0) or SPSR (R=1): rotated 8-bit immediate.
+        unsigned rot = ((insn >> 8) & 15u) * 2u;
+        uint32_t imm = insn & 0xffu;
+        uint32_t val = rot ? (imm >> rot) | (imm << (32u - rot)) : imm;
+        uint32_t mask = (insn & (1u << 16) ? 0xffu : 0u) | (insn & (1u << 19) ? 0xf8000000u : 0u);
+        if (insn & (1u << 22)) {
+            int bank = bank_index(s->cpsr);
+            if (bank <= 0) return false;
+            s->spsr[bank] = (s->spsr[bank] & ~mask) | (val & mask);
+            e->flags |= EMU_INSN_FLAG_PRIVILEGED;
+        } else {
+            if ((mask & 0xffu) && (s->cpsr & 31u) == 0x10u) return false;
+            uint32_t next = (s->cpsr & ~mask) | (val & mask);
+            if (mask & 0xffu) {
+                if (((s->cpsr ^ next) & T) || !switch_mode(s, next)) return false;
+                e->flags |= EMU_INSN_FLAG_PRIVILEGED;
+            }
+            s->cpsr = (s->cpsr & ~0xf8000000u) | (next & 0xf8000000u);
+        }
+        e->insn_class = EMU_INSN_SYSTEM;
+        return true;
+    }
     if ((insn & 0x0fef0fffu) == 0x0e010f10u && rd != 15 && (s->cpsr & 31) != 0x10) {
         // Only the alignment-check flag has a modeled effect. Other control bits need a device model.
         if (insn & (1u << 20)) s->r[rd] = s->cp15_control;

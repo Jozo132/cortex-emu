@@ -1055,7 +1055,12 @@ static void watchdog_and_gpio_outputs(void) {
 static void modern_pwm_groups(void) {
     emu_machine_t *m = emu_bl2028n_create(80000000, 0x10000);
     assert(m);
-    write(m, 0x10000, 0xeafffffeu); // B .
+    // Verify immediate-form MSR CPSR_c / CPSR_f instructions.
+    write(m, 0x10000, 0xe321f0d3u); // MSR CPSR_c, #0xd3 (SVC, IRQ+FIQ masked)
+    write(m, 0x10004, 0xe328f20au); // MSR CPSR_f, #0xa0000000 (N=1, C=1)
+    write(m, 0x10008, 0xeafffffeu); // B .
+    assert(next(m).fault == 0 && (reg(m, 16) & 0xffu) == 0xd3u);
+    assert(next(m).fault == 0 && (reg(m, 16) & 0xf0000000u) == 0xa0000000u);
     // Legacy PWM window (0x802a80) reads zero on BL2028N.
     write(m, 0x802a80, 0x03u);
     assert(read_word(m, 0x802a80) == 0u);
@@ -1066,9 +1071,12 @@ static void modern_pwm_groups(void) {
     write(m, 0x802b04, 13000u);
     write(m, 0x802b10, 26000u);
     write(m, 0x802b20, 13000u);
+    // GPIO_MUX0 masks unbonded pins (P2-P5, P12-P13).
+    write(m, 0x802880, 0x12345678u);
+    assert(read_word(m, 0x802880) == 0x10345008u);
     // Enable ch0 (0x99: mode=1, EN=bit3, INT_EN=bit4, UPDATE=bit7) and ch1 (0x99 << 8).
     write(m, 0x802b00, 0x00009999u);
-    assert(read_word(m, 0x802b00) == 0x00001919u); // Update strobe bits 7 and 15 auto-clear.
+    assert(read_word(m, 0x802b00) == 0x00009999u); // Update strobe bits remain set until rollover.
 
     // Run 0.6 ms (48,000 cycles at 80 MHz): ch1 wraps (>=13000), ch0 has not wrapped (<26000).
     assert(emu_machine_run(m, 48000u) == EMU_OK);
@@ -1077,12 +1085,12 @@ static void modern_pwm_groups(void) {
     uint32_t cnt0 = read_word(m, 0x802b28), cnt1 = read_word(m, 0x802b2c);
     assert(cnt0 >= 15000u && cnt0 < 26000u);
     assert(cnt1 < 13000u);
-    assert((read_word(m, 0x802b00) & 0xc0000000u) == 0x80000000u);
+    assert(read_word(m, 0x802b00) == 0x80001999u); // ch1 bit 15 cleared on wrap; ch0 bit 7 still set.
     assert((read_word(m, 0x802048) & (1u << 9)) == (1u << 9));
 
-    // Run another 0.5 ms (total 1.1 ms): ch0 also wraps -> both bits 30 and 31 set.
+    // Run another 0.5 ms (total 1.1 ms): ch0 also wraps -> both bits 30 and 31 set, bit 7 cleared.
     assert(emu_machine_run(m, 88000u) == EMU_OK);
-    assert((read_word(m, 0x802b00) & 0xc0000000u) == 0xc0000000u);
+    assert(read_word(m, 0x802b00) == 0xc0001919u);
     // W1C clears bit 30 while bit 31 keeps ICU bit 9 asserted; clearing bit 31 drops ICU bit 9.
     write(m, 0x802b00, 0x40001919u);
     assert((read_word(m, 0x802b00) & 0xc0000000u) == 0x80000000u);
