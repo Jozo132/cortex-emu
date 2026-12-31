@@ -498,7 +498,8 @@ static void flash_program(void) {
     write(m, 0x803000, 0x61000000);
     write(m, 0x803000, 0x23000000);
     assert(read_word(m, 0x803014) & 2);
-    assert(emu_machine_access(m, 0, EMU_WRITE, 0x803000, 4, &erase) == EMU_FAULT);
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0x803000, 4, &erase) == EMU_OK);
+    assert(read_word(m, 32) == 0);
     write(m, 0x803000, 0x62000000);
     write(m, 0x803000, 0x23000000);
     assert(!(read_word(m, 0x803014) & 2));

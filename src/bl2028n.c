@@ -449,11 +449,14 @@ static void advance(void *context, uint64_t elapsed) {
             t->counter[i] = count % t->period[i];
         }
     }
-    // Modern PWM groups (0x802b00, 0x802b40, 0x802b80): 26 MHz base clock, gated by ICU 0x802008 bit 9.
-    if (d->clocks[2] & (1u << 9)) {
-        d->pwm_phase[0] = d->pwm_phase[1] = d->pwm_phase[2] = 0;
-    } else if (d->hz) {
+    // Modern PWM groups (0x802b00, 0x802b40, 0x802b80): 26 MHz base clock, gated per-group
+    // by ICU 0x802008 bits 9, 11, and 13 respectively.
+    if (d->hz) {
         for (unsigned g = 0; g < 3; ++g) {
+            if (d->clocks[2] & (1u << (9u + 2u * g))) {
+                d->pwm_phase[g] = 0;
+                continue;
+            }
             uint32_t ctl = d->pwm[g][0];
             if (!(ctl & 0x0808u)) {
                 d->pwm_phase[g] = 0;
@@ -600,9 +603,14 @@ static emu_result_t flash_access(bl2028n *d, unsigned offset, emu_access_t op, u
                 unsigned opcode = (cmd >> 24) & 31;
                 bool erase = opcode != 12;
                 unsigned size = opcode == 15 ? 65536 : erase ? 4096 : 32;
-                // Support unlocked NOR only. The command retains WP_VALUE.
-                if (!d->physical || addr >= FLASH_SIZE || (d->flash_status & 0x7c) ||
-                    (!erase && (d->queued != 32 || (addr & 31)))) return EMU_FAULT;
+                if (!d->physical || addr >= FLASH_SIZE || (!erase && (d->queued != 32 || (addr & 31))))
+                    return EMU_FAULT;
+                // Block-protected NOR silently ignores program/erase without faulting the CPU.
+                if (d->flash_status & 0x7c) {
+                    d->queued = 0;
+                    d->flash_status &= ~2u;
+                    break;
+                }
                 addr &= ~(size - 1);
                 for (unsigned i = 0; i < size; ++i) {
                     unsigned pos = addr + i;
@@ -902,11 +910,17 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         else d->random_enabled = *value & 0xffu;
         return EMU_OK;
     }
-    if (address == 0x802484 && op == EMU_READ && (d->random_enabled & 1u) && d->random_ready) {
-        *value = d->random_word;
-        d->random_word = 0;
-        d->random_ready = false;
-        return EMU_OK;
+    if (address == 0x802484 && op == EMU_READ) {
+        if (!(d->random_enabled & 1u)) {
+            *value = d->random_word;
+            return EMU_OK;
+        }
+        if (d->random_ready) {
+            *value = d->random_word;
+            d->random_word = 0;
+            d->random_ready = false;
+            return EMU_OK;
+        }
     }
     if (address == 0x802900) {
         if (op == EMU_READ) *value = d->watchdog;
@@ -965,6 +979,10 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
             return EMU_OK;
         }
         if (index == 9 && op == EMU_WRITE) {
+            if (d->clocks[2] & (1u << (9u + 2u * group))) {
+                pwm[9] = (uint32_t)*value & 3u;
+                return EMU_OK;
+            }
             if (*value & 1u) pwm[10] = d->pwm_counter[group][0];
             if (*value & 2u) pwm[11] = d->pwm_counter[group][1];
             pwm[9] = 0;
@@ -1201,8 +1219,8 @@ emu_result_t emu_bl2028n_load_flash(emu_machine_t *m, const uint8_t *image, size
         memcpy(code->ram + 32 * i, d->physical + 34 * i, 32);
     d->code = code->ram;
     code->writable = 0;
-    // A halted-core halfword write to blank XIP at 0x200000 read back unchanged.
-    code->ignored_cpu_store_widths = 2;
+    // Direct CPU stores to the XIP flash window do not alter NOR backing storage.
+    code->ignored_cpu_store_widths = 1 | 2 | 4;
     return EMU_OK;
 }
 
