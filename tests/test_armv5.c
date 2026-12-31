@@ -1052,7 +1052,49 @@ static void watchdog_and_gpio_outputs(void) {
     emu_machine_destroy(m);
 }
 
+static void modern_pwm_groups(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0x10000);
+    assert(m);
+    write(m, 0x10000, 0xeafffffeu); // B .
+    // Legacy PWM window (0x802a80) reads zero on BL2028N.
+    write(m, 0x802a80, 0x03u);
+    assert(read_word(m, 0x802a80) == 0u);
+
+    // Un-gate PWM clock (ICU 0x802008 bit 9 = 0).
+    write(m, 0x802008, read_word(m, 0x802008) & ~(1u << 9));
+    // Group 0 ch0: T1=13000, T4(period)=26000 (1 ms at 26 MHz); ch1: T4=13000 (0.5 ms).
+    write(m, 0x802b04, 13000u);
+    write(m, 0x802b10, 26000u);
+    write(m, 0x802b20, 13000u);
+    // Enable ch0 (0x99: mode=1, EN=bit3, INT_EN=bit4, UPDATE=bit7) and ch1 (0x99 << 8).
+    write(m, 0x802b00, 0x00009999u);
+    assert(read_word(m, 0x802b00) == 0x00001919u); // Update strobe bits 7 and 15 auto-clear.
+
+    // Run 0.6 ms (48,000 cycles at 80 MHz): ch1 wraps (>=13000), ch0 has not wrapped (<26000).
+    assert(emu_machine_run(m, 48000u) == EMU_OK);
+    write(m, 0x802b24, 0x03u); // Latch both counters; strobe auto-clears.
+    assert(read_word(m, 0x802b24) == 0u);
+    uint32_t cnt0 = read_word(m, 0x802b28), cnt1 = read_word(m, 0x802b2c);
+    assert(cnt0 >= 15000u && cnt0 < 26000u);
+    assert(cnt1 < 13000u);
+    assert((read_word(m, 0x802b00) & 0xc0000000u) == 0x80000000u);
+    assert((read_word(m, 0x802048) & (1u << 9)) == (1u << 9));
+
+    // Run another 0.5 ms (total 1.1 ms): ch0 also wraps -> both bits 30 and 31 set.
+    assert(emu_machine_run(m, 88000u) == EMU_OK);
+    assert((read_word(m, 0x802b00) & 0xc0000000u) == 0xc0000000u);
+    // W1C clears bit 30 while bit 31 keeps ICU bit 9 asserted; clearing bit 31 drops ICU bit 9.
+    write(m, 0x802b00, 0x40001919u);
+    assert((read_word(m, 0x802b00) & 0xc0000000u) == 0x80000000u);
+    assert((read_word(m, 0x802048) & (1u << 9)) == (1u << 9));
+    write(m, 0x802b00, 0x80000000u);
+    assert((read_word(m, 0x802b00) & 0xc0000000u) == 0u);
+    assert((read_word(m, 0x802048) & (1u << 9)) == 0u);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    modern_pwm_groups();
     watchdog_and_gpio_outputs();
     sdr_iq_capture();
     adc_wakeup();

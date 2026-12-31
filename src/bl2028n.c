@@ -38,7 +38,8 @@ typedef struct {
     uint16_t adc_input[16];
     bool adc_irq;
     uint32_t adc[5], mac[0x560 / 4], mac_irq[9], mac_aux, doze, airtime[3], mac_dma[17];
-    uint32_t pwm[3][12], legacy_pwm[20];
+    uint32_t pwm[3][12], pwm_counter[3][2];
+    uint64_t pwm_phase[3];
     uint32_t dma[6][8], dma_left[6], dma_status, dma_next, dma_active, dma_fixed, dma_last;
     uint8_t *physical, *code;
     uint8_t program[32], queued;
@@ -448,6 +449,37 @@ static void advance(void *context, uint64_t elapsed) {
             t->counter[i] = count % t->period[i];
         }
     }
+    // Modern PWM groups (0x802b00, 0x802b40, 0x802b80): 26 MHz base clock, gated by ICU 0x802008 bit 9.
+    if (d->clocks[2] & (1u << 9)) {
+        d->pwm_phase[0] = d->pwm_phase[1] = d->pwm_phase[2] = 0;
+    } else if (d->hz) {
+        for (unsigned g = 0; g < 3; ++g) {
+            uint32_t ctl = d->pwm[g][0];
+            if (!(ctl & 0x0808u)) {
+                d->pwm_phase[g] = 0;
+                continue;
+            }
+            uint64_t divider = (uint64_t)d->hz * (((ctl >> 16) & 0xffu) + 1u);
+            uint64_t clocks = (elapsed % divider) * 26000000u + d->pwm_phase[g];
+            uint64_t ticks = (elapsed / divider) * 26000000u + clocks / divider;
+            d->pwm_phase[g] = clocks % divider;
+            for (unsigned ch = 0; ch < 2; ++ch) {
+                if (!(ctl & (0x08u << (ch * 8)))) {
+                    d->pwm_counter[g][ch] = 0;
+                    continue;
+                }
+                uint32_t period = d->pwm[g][ch ? 8 : 4];
+                if (!period) {
+                    d->pwm_counter[g][ch] += (uint32_t)ticks;
+                } else {
+                    uint64_t next = (uint64_t)d->pwm_counter[g][ch] + ticks;
+                    if (next >= period && (ctl & (0x10u << (ch * 8))))
+                        d->pwm[g][0] |= 1u << (30 + ch);
+                    d->pwm_counter[g][ch] = (uint32_t)(next % period);
+                }
+            }
+        }
+    }
     // Watchdog counts down in 1 ms ticks while its ICU clock gate (0x802008 bit 8) is clear.
     if (d->clocks[2] & 0x100u) {
         d->watchdog_phase = 0;
@@ -610,6 +642,7 @@ static uint32_t mac_general_status(const bl2028n *d) {
 static uint32_t pending_sources(const bl2028n *d) {
     uint32_t pending = d->dma_status ? 1u << 15 : 0;
     if ((d->timers[0].control | d->timers[1].control) & 0x380) pending |= 1u << 8;
+    if ((d->pwm[0][0] | d->pwm[1][0] | d->pwm[2][0]) & 0xc0000000u) pending |= 1u << 9;
     if ((d->ip[6] & d->ip[7]) || (d->ip[3] & d->ip[4])) pending |= 1u << 29;
     if ((d->ble[6] & d->ble[7]) || (d->ble[3] & d->ble[4]))
         pending |= 1u << 30;
@@ -909,19 +942,26 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         return config_register(&d->adc[index], op, value);
     }
     if (address >= 0x802a80 && address < 0x802ad0) {
-        unsigned i = (address - 0x802a80) / 4;
-        if (i == 1 && op == EMU_WRITE) {
-            d->legacy_pwm[i] &= ~(uint32_t)*value;
-            return EMU_OK;
-        }
-        return config_register(&d->legacy_pwm[i], op, value);
+        // Legacy PWM window reads zero on BL2028N silicon; active PWM groups live at 0x802b00.
+        if (op == EMU_READ) *value = 0;
+        return EMU_OK;
     }
     if (address >= 0x802b00 && address < 0x802bc0) {
         unsigned group = (address - 0x802b00) / 64, index = (address & 63) / 4;
         uint32_t *pwm = d->pwm[group];
         if (index >= 12 || (index >= 10 && op == EMU_WRITE)) return EMU_FAULT;
         if (index == 0 && op == EMU_WRITE) {
-            pwm[0] = (*value & 0x03ff7f7f) | (pwm[0] & ~*value & 0xc0000000u);
+            uint32_t next = (uint32_t)*value;
+            if ((next ^ pwm[0]) & 0x00ff0000u) d->pwm_phase[group] = 0;
+            if (!(next & 0x08u)) d->pwm_counter[group][0] = 0;
+            if (!(next & 0x0800u)) d->pwm_counter[group][1] = 0;
+            pwm[0] = (next & 0x03ff7f7fu) | (pwm[0] & ~next & 0xc0000000u);
+            return EMU_OK;
+        }
+        if (index == 9 && op == EMU_WRITE) {
+            if (*value & 1u) pwm[10] = d->pwm_counter[group][0];
+            if (*value & 2u) pwm[11] = d->pwm_counter[group][1];
+            pwm[9] = 0;
             return EMU_OK;
         }
         if (index == 9 && op == EMU_WRITE) return EMU_FAULT;
