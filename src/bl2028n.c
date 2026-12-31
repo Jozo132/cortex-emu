@@ -415,7 +415,7 @@ static void adc_advance(bl2028n *d, uint64_t elapsed) {
 
 static void advance(void *context, uint64_t elapsed) {
     bl2028n *d = context;
-    if ((d->adc[0] & 7) == (ADC_ENABLE | 3)) adc_advance(d, elapsed);
+    if ((d->adc[0] & ADC_ENABLE) && (d->adc[0] & 3u)) adc_advance(d, elapsed);
     if (d->dma_active) dma_advance(d, elapsed);
     // Nominal 40 MHz monotonic clock and its microsecond view.
     uint64_t phase = (elapsed % d->hz) * 40000000u + d->mac_phase;
@@ -899,10 +899,10 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
     }
     if (address == 0x802480) {
         if (op == EMU_READ) *value = d->random_enabled;
-        else d->random_enabled = *value & 1;
+        else d->random_enabled = *value & 0xffu;
         return EMU_OK;
     }
-    if (address == 0x802484 && op == EMU_READ && d->random_enabled && d->random_ready) {
+    if (address == 0x802484 && op == EMU_READ && (d->random_enabled & 1u) && d->random_ready) {
         *value = d->random_word;
         d->random_word = 0;
         d->random_ready = false;
@@ -911,14 +911,16 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
     if (address == 0x802900) {
         if (op == EMU_READ) *value = d->watchdog;
         else {
-            // Two-key reload sequence: 0x5A0000|period followed by 0xA50000|period.
-            unsigned key = (*value >> 16) & 255;
-            if (key == 0xa5 && d->watchdog_key == (0x5a0000u | (*value & 0xffff))) {
-                d->watchdog = *value & 0xffffff;
-                d->watchdog_remaining = *value & 0xffff;
+            // Register latches every 24-bit write for readback; only a valid
+            // 0x5A0000|period -> 0xA50000|period pair reloads the countdown.
+            uint32_t word = (uint32_t)*value & 0xffffffu;
+            unsigned key = (word >> 16) & 255u;
+            d->watchdog = word;
+            if (key == 0xa5u && d->watchdog_key == (0x5a0000u | (word & 0xffffu))) {
+                d->watchdog_remaining = word & 0xffffu;
                 d->watchdog_phase = 0;
             }
-            d->watchdog_key = key == 0x5a ? *value & 0xffffff : 0;
+            d->watchdog_key = key == 0x5au ? word : 0;
         }
         return EMU_OK;
     }
@@ -931,8 +933,10 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
             return EMU_OK;
         }
         if (index == 2 && op == EMU_WRITE) {
-            // Complete the calibration trigger synchronously.
-            d->adc[2] = (uint32_t)*value & ~0x100u;
+            // Calibration trigger bit 8 clears when SARADC is enabled and clocked;
+            // when disabled/gated it remains latched as observed on silicon.
+            bool active = (d->adc[0] & ADC_ENABLE) && !(d->clocks[2] & (1u << 7));
+            d->adc[2] = active ? ((uint32_t)*value & ~0x100u) : (uint32_t)*value;
             return EMU_OK;
         }
         if (index == 1 || index == 4) {

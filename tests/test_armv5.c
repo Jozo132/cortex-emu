@@ -545,12 +545,19 @@ static void radio_control(void) {
     emu_machine_t *m = emu_bl2028n_create(80000000, 0);
     assert(m && read_word(m, 0x900804) == 0xa000f00 && read_word(m, 0x900808) == 0x8522da90);
     write(m, 0x802900, 0xa57530);
-    assert(read_word(m, 0x802900) == 0xa5a000);
+    assert(read_word(m, 0x802900) == 0xa57530);
     write(m, 0x802900, 0x5a7530);
     write(m, 0x802900, 0xa57530);
     assert(read_word(m, 0x802900) == 0xa57530);
+    // Calibration bit 8 stays set while SARADC is disabled, and clears once enabled+clocked.
+    write(m, 0x802c08, 0x5e0);
+    assert(read_word(m, 0x802c08) == 0x5e0);
+    write(m, 0x802008, read_word(m, 0x802008) & ~(1u << 7));
+    write(m, 0x802c00, 0x05u);
     write(m, 0x802c08, 0x5e0);
     assert(read_word(m, 0x802c08) == 0x4e0);
+    write(m, 0x802480, 0xffffffffu);
+    assert(read_word(m, 0x802480) == 0xffu);
     write(m, 0x802480, 1);
     assert(emu_bl2028n_supply_random(m, 42) == EMU_OK);
     assert(emu_bl2028n_supply_random(m, 43) == EMU_BUSY);
@@ -1030,6 +1037,10 @@ static void watchdog_and_gpio_outputs(void) {
     uint64_t r0_before = reg(m, 0);
     assert(r0_before > 1000);
 
+    // Bad-key write updates register readback (matching silicon) but must NOT reload countdown.
+    write(m, 0x802900, 0x5a0050u);
+    write(m, 0x802900, 0xaa0050u);
+    assert(read_word(m, 0x802900) == 0xaa0050u);
     // Let remaining ~0.5 ms expire -> triggers WDT reset to entry 0x10000.
     assert(emu_machine_run(m, emu_machine_time(m) + 60000u) == EMU_OK);
     assert(emu_bl2028n_watchdog_resets(m) == 1);
