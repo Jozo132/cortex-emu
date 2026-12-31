@@ -566,10 +566,14 @@ static void radio_control(void) {
     uint64_t value = 0;
     assert(emu_machine_access(m, 0, EMU_READ, 0x802484, 4, &value) == EMU_FAULT);
     // AES-128 zero key and zero block in the exchange RAM, least significant word first.
-    write(m, 0x900018, 4);
+    // BLE_IP_INTSTAT1 (0x90001c) is masked by BLE_IP_INTCNTL1 (0x900018).
+    write(m, 0x900018, 0);
     write(m, 0x9000c4, 8);
     write(m, 0x9000b0, 1);
     assert(read_word(m, 0x910030) == 0xca342b2e && read_word(m, 0x91003c) == 0x66e94bd4);
+    assert((read_word(m, 0x90001c) & 4u) == 0u);
+    write(m, 0x900018, 4);
+    assert((read_word(m, 0x90001c) & 4u) == 4u);
     assert(read_word(m, 0x802048) & (1u << 29));
     write(m, 0x900020, 4);
     assert(!(read_word(m, 0x802048) & (1u << 29)));
@@ -580,16 +584,25 @@ static void mac_airtime(void) {
     emu_machine_t *m = emu_bl2028n_create(80000000, 0);
     uint64_t start = 0x80000000;
     assert(m && !read_word(m, 0xc0008168));
-    write(m, 0xc0008160, 100);
+    write(m, 0xc0008160, 0x01000064);
     write(m, 0xc0008168, start);
     assert(read_word(m, 0xc0008168) == (0x40000000u | 992));
-    write(m, 0xc0008160, 0x01000064);
+    write(m, 0xc0008160, 100);
     write(m, 0xc0008164, 3);
     write(m, 0xc0008168, start);
     assert(read_word(m, 0xc0008168) == (0x40000000u | 169));
     write(m, 0xc0008164, 12);
     assert(emu_machine_access(m, 0, EMU_WRITE, 0xc0008168, 4, &start) == EMU_UNSUPPORTED);
     assert(!read_word(m, 0xc0008168));
+    // Station key RAM lookup excludes default-key slots 0..23 and matches station slots >= 24.
+    write(m, 0xc00000bc, 0x44332211u);
+    write(m, 0xc00000c0, 0x6655u);
+    write(m, 0xc00000c4, (2u << 29) | 3u); // write default-key slot 3
+    write(m, 0xc00000c4, (1u << 29));      // search -> not found
+    assert(read_word(m, 0xc00000c4) & (1u << 28));
+    write(m, 0xc00000c4, (2u << 29) | 24u); // write station slot 24
+    write(m, 0xc00000c4, (1u << 29));       // search -> found at slot 24
+    assert((read_word(m, 0xc00000c4) & (1u << 28)) == 0u && (read_word(m, 0xc00000c4) & 0x3ffu) == 24u);
     emu_machine_destroy(m);
 }
 

@@ -737,6 +737,10 @@ static emu_result_t ble_access(bl2028n *d, bool common, unsigned off, emu_access
         }
         return EMU_OK;
     }
+    if (off == 0x1c && op == EMU_READ) {
+        *value = r[7] & r[6];
+        return EMU_OK;
+    }
     if ((off == 0x10 || off == 0x1c || off == 0x24 || off == 0x38 || off == 0xfc) && op == EMU_WRITE)
         return EMU_FAULT;
     if (off <= 0x44 || (off >= 0x50 && off <= 0x64) || (off >= 0x70 && off <= 0xac) ||
@@ -746,21 +750,22 @@ static emu_result_t ble_access(bl2028n *d, bool common, unsigned off, emu_access
     return EMU_FAULT;
 }
 
-// Open-network station lookup. Only MAC addresses are retained.
+// Open-network station lookup (slots 0..23 are default keys; station table starts at 24).
 static int station_find(const bl2028n *d, uint32_t lo, unsigned hi) {
     if (lo || hi)
-        for (int i = 0; i < 1024; i++)
+        for (int i = 24; i < 1024; i++)
             if (d->station[i][0] == lo && d->station[i][1] == hi) return i;
     return -1;
 }
 
 // Synchronous legacy DSSS/CCK calculator. Rates are in half-Mbit/s units.
+// Bit 24 selects long (192 us) vs short (96 us) preamble as observed on silicon.
 static emu_result_t compute_airtime(bl2028n *d) {
     static const unsigned rates[] = {2, 4, 11, 22};
     uint32_t params = d->airtime[0], rate = d->airtime[1];
     d->airtime[2] = 0;
     if (rate >= 4 || (params & ~0x010fffffu)) return EMU_UNSUPPORTED;
-    unsigned preamble = (params & 0x01000000) && rate ? 96 : 192;
+    unsigned preamble = (params & 0x01000000) ? 192 : 96;
     unsigned us = preamble + ((params & 0xfffff) * 16 + rates[rate] - 1) / rates[rate];
     if (us > 65535) return EMU_UNSUPPORTED;
     d->airtime[2] = 0x40000000u | us;
