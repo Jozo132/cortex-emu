@@ -453,6 +453,11 @@ static void dsp_and_wait(void) {
     assert(emu_machine_register_write(m, 0, 4, 48) == EMU_OK);
     assert(next(m).mem_ops == 2 && read_word(m, 52) == 2);
     assert(next(m).mem_ops == 2 && reg(m, 2) == 0x7fffffff && reg(m, 3) == 2);
+    // Word-aligned (4 mod 8) STRD/LDRD succeeds on ARM968E-S.
+    assert(emu_machine_register_write(m, 0, 4, 52) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 15, 0) == EMU_OK);
+    assert(next(m).mem_ops == 2 && read_word(m, 52) == 0x7fffffff && read_word(m, 56) == 2);
+    assert(next(m).mem_ops == 2 && reg(m, 2) == 0x7fffffff && reg(m, 3) == 2);
     next(m);
     assert(reg(m, 5) == 0x7fffffff && (reg(m, 16) & (1u << 27)));
     next(m);

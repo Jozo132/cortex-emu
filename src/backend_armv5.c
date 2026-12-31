@@ -473,7 +473,8 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
             bool pair_load = kind == 2;
             if ((rd & 1) || rd >= 14 || ((!before || writeback) && rn == rd + 1) ||
                 (!immediate && pair_load && (rm == rd || rm == rd + 1))) return false;
-            if (cpu->bus && (addr & 7)) return false;
+            // ARM968E-S permits word-aligned LDRD/STRD (two 32-bit transfers) when strict alignment is off.
+            if (cpu->bus && (addr & 3)) return false;
             if (!transfer(cpu, e, addr, rd, 4, pair_load) || !transfer(cpu, e, addr + 4, rd + 1, 4, pair_load)) return false;
             e->mem_ops = 2;
             e->insn_class = pair_load ? EMU_INSN_LOAD_MULTI : EMU_INSN_STORE_MULTI;
