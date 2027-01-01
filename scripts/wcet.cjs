@@ -1268,6 +1268,9 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
     const { EmuMachine, EmuWcetProfiler } = await import('../wasm/emu_machine.mjs');
     const timing = options.timingModel ?? {};
     const scenario = timing.bl2028nScenario;
+    const timerProfile = timing.bl2028nTimerProfile ?? 'nominal';
+    if (!['nominal', 'cuco-z6-n'].includes(timerProfile))
+        throw new RangeError('Invalid BL2028N timer profile');
     const clockHz = options.clockHz ?? (scenario ? 80000000 : 120000000);
     const budget = options.cycles ?? 200000;
     const start = options.loadAddress ?? (scenario ? 0x3fe000 : 0x10000);
@@ -1300,6 +1303,7 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
     try {
         for (let i = 0; i < firmware.length; i++) machine.write(0, start + i, 1, BigInt(firmware[i]));
         if (scenario) machine.setBl2028nTiming(scenario);
+        machine.setBl2028nTimerProfile(timerProfile);
         machine.setBusTiming(waits);
         profiler.attach(machine);
         let fault = null;
@@ -1330,6 +1334,16 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
                 break;
             }
         }
+        // The instruction RAM calibration bounds neither the oscillator nor the
+        // time a timer request can remain busy. An observed poll count is not
+        // an upper bound, even if a loop annotation makes the CFG finite.
+        const timerBanks = machine.bl2028nTimerAccesses();
+        const timerModel = {
+            bl2028nTimerProfile: timerProfile,
+            bl2028nTimerBankHz: [26000000, timerProfile === 'cuco-z6-n' ? 29012 : 32000],
+            bl2028nTimerAccessMask: timerBanks,
+            bl2028nTimerBounds: 'unqualified',
+        };
         // Static decoding lacks effective addresses. Charge every memory operation
         // for the largest modeled delay, including a possible first flash read.
         const cold = scenario === 'first-pass';
@@ -1346,7 +1360,7 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
         const report = engine.analyzeMachineProfile({
             machine, profiler, clockHz, codeRange: { start, end },
             timingModel: { ...waits, dmaContentionPerMemAccess: waits.dmaContentionCycles,
-                ...calibration, takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 },
+                ...calibration, ...timerModel, takenBranchPenalty: 0, callPenalty: 0, returnPenalty: 0 },
             entryPoints: [...new Set([...(options.entryPoints ?? []), ...tasks.map(task => task.entryPc)])],
             loopBounds: options.loopBounds, maxInsns: options.maxInsns, deadlineUs: options.deadlineUs,
         });
@@ -1363,12 +1377,16 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
                 if (options.deadlineUs > 0) routine.deadlinePct = Number((routine.hybridWcetUs * 100 / options.deadlineUs).toFixed(2));
             }
         }
-        if (!parked) {
-            const reason = unboundedEvent ?? (fault === null
+        if (!parked || timerBanks) {
+            const reason = parked ? {
+                kind: 'unqualified-timer',
+                detail: 'BL2028N timer bank access observed. Clock drift and latch latency lack silicon bounds.',
+            } : unboundedEvent ?? (fault === null
                 ? { kind: 'execution-budget', detail: 'BL2028N cycle budget exhausted before reaching a terminal branch' }
                 : { kind: 'execution-fault', detail: 'Unsupported execution at 0x' + fault.toString(16) });
-            report.validationErrors.push(reason);
+            if (reason.kind !== 'unqualified-timer') report.validationErrors.push(reason);
             for (const routine of report.routines) {
+                routine.staticEstimateCycles = null;
                 routine.wcetUs = routine.hybridWcetUs = routine.deadlinePct = routine.hybridWcetCycles = null;
                 routine.wcetClassification = 'unresolved';
                 routine.unresolvedReasons = [...(routine.unresolvedReasons ?? []), reason];
@@ -1377,7 +1395,7 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
         }
         return { ...report, mcu: 'bl2028n', arch: 'armv5te', architecture: 'armv5te', cyclesExecuted: Number(machine.time()),
             deadlineUs: options.deadlineUs ?? 0, faults: Number(fault !== null), vectorsDetected: 0,
-            rta: machineTaskRta(tasks, report.routines, 1, !parked) };
+            rta: machineTaskRta(tasks, report.routines, 1, !parked || !!timerBanks) };
     } finally {
         profiler.detach(machine);
         profiler.destroy();
@@ -1985,6 +2003,9 @@ function verifyWcetReport(report, { strict = false, checkDeadline = false, check
     if (report.faults > 0) {
         errors.push(`CPU faults observed during profiling: ${report.faults}`);
     }
+    if (report.timingModel?.bl2028nTimerAccessMask) {
+        errors.push('UNQUALIFIED TIMER: BL2028N timer clock and latch latency bounds are missing');
+    }
     for (const ve of report.validationErrors || []) {
         errors.push(`INVALID ANNOTATION (${ve.kind}): ${ve.detail}`);
     }
@@ -2036,7 +2057,9 @@ function verifyWcetReport(report, { strict = false, checkDeadline = false, check
         }
         for (const t of report.rta) {
             if (!t || t.rtaStatus !== 'verified' || !t.schedulable) {
-                errors.push(`RTA FAILED: ${t?.id} [${t?.rtaStatus || 'unschedulable'}]`);
+                const label = report.timingModel?.bl2028nTimerAccessMask && t?.rtaStatus === 'unresolved-wcet'
+                    ? 'RTA UNRESOLVED' : 'RTA FAILED';
+                errors.push(`${label}: ${t?.id} [${t?.rtaStatus || 'unschedulable'}]`);
             }
         }
     }
@@ -2083,6 +2106,10 @@ function formatWcetReport(report) {
         ...(report.timingModel.calibrationNotes ? [
             `- Timing scope: ${report.timingModel.calibrationNotes}`,
             `- MMIO estimate: +${report.timingModel.mmioWaitStates} cycles per memory operation. Evidence: \`${report.timingModel.calibrationEvidence}\`.`,
+        ] : []),
+        ...(report.timingModel.bl2028nTimerProfile ? [
+            `- Timer profile: ${report.timingModel.bl2028nTimerProfile}, bank rates ${report.timingModel.bl2028nTimerBankHz.join(' / ')} Hz. Clock and latch bounds unqualified.`,
+            ...(report.timingModel.bl2028nTimerAccessMask ? ['- Timer access observed. WCET and response times are unresolved.'] : []),
         ] : []),
         ...(report.timingModel.executionTimingEvidence ? [`- Execution timing evidence: \`${report.timingModel.executionTimingEvidence}\`.`] : []),
         ...(report.timingModel.residencyTimingEvidence ? [`- Code residency timing evidence: \`${report.timingModel.residencyTimingEvidence}\`.`] : []),

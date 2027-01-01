@@ -14,10 +14,10 @@ Core suite: [test_armv5.c](../tests/test_armv5.c).
 ### Beken BL2028N
 
 <a id="bl2028n-native-c"></a>
-**Native C.** ARM/Thumb interworking, DSP, exception banks, waits, GPIO interrupts, UART, timers, seeded six-channel DMA, NOR sectors and radio controls. [test_armv5.c](../tests/test_armv5.c)
+**Native C.** ARM/Thumb interworking, DSP, exception banks, waits, GPIO interrupts, UART, timer gates and delayed capture, seeded six-channel DMA, NOR sectors and radio controls. [test_armv5.c](../tests/test_armv5.c)
 
 <a id="bl2028n-wasm"></a>
-**WASM.** Seeded integer multiply and timer stalls, GPIO, UART, physical flash mapping, random input, timing replay and conditional WCET/RTA. [armv5.test.cjs](../tests/armv5.test.cjs)
+**WASM.** Seeded integer multiply and timer stalls, GPIO, UART, physical flash mapping, random input, CUCO-Z6-N timer replay and conditional WCET/RTA with unresolved timer bounds. [armv5.test.cjs](../tests/armv5.test.cjs)
 
 ## cortex-m
 

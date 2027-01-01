@@ -184,8 +184,8 @@ function buildUnifiedMatrix() {
                 siliconEvidence: 'coverage/bl2028n-timing.json',
                 timingCalibration: 'partial-silicon-calibration',
                 offlineTests: {
-                    'native-c': deviceCases('tests/test_armv5.c', 'ARM/Thumb interworking, DSP, exception banks, waits, GPIO interrupts, UART, timers, seeded six-channel DMA, NOR sectors and radio controls'),
-                    wasm: deviceCases('tests/armv5.test.cjs', 'Seeded integer multiply and timer stalls, GPIO, UART, physical flash mapping, random input, timing replay and conditional WCET/RTA'),
+                    'native-c': deviceCases('tests/test_armv5.c', 'ARM/Thumb interworking, DSP, exception banks, waits, GPIO interrupts, UART, timer gates and delayed capture, seeded six-channel DMA, NOR sectors and radio controls'),
+                    wasm: deviceCases('tests/armv5.test.cjs', 'Seeded integer multiply and timer stalls, GPIO, UART, physical flash mapping, random input, CUCO-Z6-N timer replay and conditional WCET/RTA with unresolved timer bounds'),
                 },
             },
             {

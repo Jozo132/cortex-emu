@@ -174,6 +174,16 @@ export class EmuMachine {
         if (mode < 0 || this.exports.emu_bl2028n_timing(this.handle, mode) !== 0)
             throw new RangeError("Invalid BL2028N timing scenario or clock");
     }
+    /** @param {"nominal"|"cuco-z6-n"} profile Select before execution or timer access. */
+    setBl2028nTimerProfile(profile) {
+        const mode = ["nominal", "cuco-z6-n"].indexOf(profile);
+        if (mode < 0 || this.exports.emu_bl2028n_timer_profile(this.handle, mode) !== 0)
+            throw new RangeError("Invalid BL2028N timer profile or machine already running");
+    }
+    /** @returns {number} Bitmask of BL2028N timer banks accessed since reset. */
+    bl2028nTimerAccesses() {
+        return this.exports.emu_bl2028n_timer_accesses(this.handle) >>> 0;
+    }
     /** @param {number} levels Bitmask of bonded BL2028N GPIO input levels. */
     setBl2028nInputs(levels) {
         if (!Number.isInteger(levels) || levels < 0 || levels > 0xffffffff)

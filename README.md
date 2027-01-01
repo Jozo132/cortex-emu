@@ -95,6 +95,24 @@ Regenerate with `node scripts/unified-matrix.cjs --generate`.
 | **MM32F0010** | CPU/IRQ, SysTick, GPIO, timers, capture/break, EXTI, ADC, scratch-page flash program/erase at 8/24/48 MHz. | Untested flash modes, alternate functions, absolute timing. [Sweep](https://github.com/Jozo132/cortex-probe/blob/master/docs/mm32-sweep.md) |
 | **RP2350A** | Dual-core startup, virtual USB, PIO/DMA capture/streaming, watchdog recovery for Cortex-probe firmware. | Full boot, TrustZone, partial resets, silicon timing. |
 
+### BL2028N timer replay
+
+Select the CUCO-Z6-N timer profile before executing code or accessing timer
+registers. In WASM use `machine.setBl2028nTimerProfile('cuco-z6-n')`. In C
+use `emu_bl2028n_timer_profile(machine, EMU_BL2028N_TIMERS_CUCO_Z6_N)`.
+For WCET analysis set `timingModel.bl2028nTimerProfile` to `cuco-z6-n`.
+The selection persists across resets and is independent of the instruction
+RAM timing scenario.
+
+The default `nominal` profile retains 26 MHz and 32 kHz timer banks with
+immediate capture. The board profile uses a measured 29,012 Hz slow bank,
+models the ICU clock gates and approximates capture completion after two
+bank ticks. See the [clock comparison and holdout](coverage/bl2028n-timing.json).
+The analyzer retains observed cycles but marks WCET and RTA unresolved when
+execution accesses either timer bank. The measurements do not bound oscillator
+drift or the maximum time a capture can remain busy. An unexecuted path can
+still access a timer. Inspect task release assumptions separately.
+
 ## Development and validation
 
 | Task | Command / link |

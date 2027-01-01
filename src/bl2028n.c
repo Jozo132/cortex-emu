@@ -9,6 +9,7 @@ enum { GPIO_BASE = 0x802800, UART1_BASE = 0x802100, UART2_BASE = 0x802200, CHIP_
 enum { FLASH_BASE = 0x803000, FLASH_SIZE = 0x400000, CODE_SIZE = 0x210000 };
 enum { GPIO_COUNT = 29, TX_READY = 1u << 20 };
 enum { TIMERS = 0x802a00, TIMER_BANK_SIZE = 0x40 };
+enum { TIMER_FAST_HZ = 26000000, TIMER_NOMINAL_HZ = 32000, TIMER_CUCO_HZ = 29012 };
 enum { ICU = 0x802000, IQ_MAX_PAIRS = 4096 };
 static const uint32_t pads = 0x15f3cfc3u;
 
@@ -20,6 +21,7 @@ typedef struct {
 
 typedef struct {
     uint32_t period[3], counter[3], control, selected, latch;
+    unsigned capture_ticks;
     uint64_t phase;
 } timer_bank;
 
@@ -48,6 +50,7 @@ typedef struct {
     uint8_t program[32], queued;
     uint32_t flash_cmd, flash_id, flash_config, flash_status, status_byte, cursor, remaining;
     uint32_t hz;
+    unsigned timer_profile, timer_accesses;
     timer_bank timers[2];
     uint32_t pins[GPIO_COUNT];
     uint32_t i2c_config, i2c_data, i2c2[3], spi[4], irda[4], sdio[14], la[5];
@@ -91,6 +94,7 @@ static void reset(void *context) {
     bl2028n *d = context;
     emu_machine_t *machine = d->machine;
     uint32_t hz = d->hz;
+    unsigned timer_profile = d->timer_profile;
     const emu_bus_t *bus = d->bus;
     uint8_t *physical = d->physical, *code = d->code;
     memset(d, 0, sizeof(*d));
@@ -120,6 +124,7 @@ static void reset(void *context) {
     d->agc[24] = 0x1040f;
     d->flash_status = 0x38;
     d->hz = hz;
+    d->timer_profile = timer_profile;
     // Power-on register observations in the UART downloader, not a silicon reset specification.
     for (unsigned i = 0; i < GPIO_COUNT; ++i) {
         if (pads & (1u << i)) d->pins[i] = 0x28;
@@ -453,12 +458,26 @@ static void advance(void *context, uint64_t elapsed) {
     }
     for (unsigned bank = 0; bank < 2; ++bank) {
         timer_bank *t = &d->timers[bank];
-        if (!(t->control & 7)) continue;
-        uint32_t source = bank ? 32000 : 26000000;
+        if (d->timer_profile == EMU_BL2028N_TIMERS_CUCO_Z6_N &&
+            (d->clocks[2] & (1u << (20 + bank)))) continue;
+        if (!(t->control & 7) && !t->capture_ticks) continue;
+        uint32_t source = bank ? (d->timer_profile == EMU_BL2028N_TIMERS_CUCO_Z6_N
+                                     ? TIMER_CUCO_HZ : TIMER_NOMINAL_HZ) : TIMER_FAST_HZ;
         uint64_t divider = (uint64_t)d->hz * (((t->control >> 3) & 7) + 1);
         uint64_t clocks = (elapsed % divider) * source + t->phase;
         uint64_t ticks = (elapsed / divider) * source + clocks / divider;
         t->phase = clocks % divider;
+        // A request can complete partway through a long instruction or idle span.
+        // Latch the counter at completion, not at the end of the span.
+        if (t->capture_ticks && ticks >= t->capture_ticks) {
+            unsigned i = t->selected;
+            t->latch = t->counter[i];
+            if ((t->control & (1u << i)) && t->period[i])
+                t->latch = ((uint64_t)t->latch + t->capture_ticks) % t->period[i];
+            t->capture_ticks = 0;
+        } else if (t->capture_ticks) {
+            t->capture_ticks -= (unsigned)ticks;
+        }
         for (unsigned i = 0; i < 3; ++i) {
             if (!(t->control & (1u << i)) || !t->period[i]) continue;
             uint64_t count = t->counter[i] + ticks;
@@ -552,7 +571,7 @@ static void advance(void *context, uint64_t elapsed) {
     }
 }
 
-static emu_result_t timer_access(timer_bank *t, unsigned index, emu_access_t op, uint64_t *value) {
+static emu_result_t timer_access(timer_bank *t, unsigned index, emu_access_t op, uint64_t *value, bool sync) {
     if (index < 3) {
         if (op == EMU_READ)
             *value = t->period[index];
@@ -570,12 +589,18 @@ static emu_result_t timer_access(timer_bank *t, unsigned index, emu_access_t op,
         }
     } else if (index == 4) {
         if (op == EMU_READ)
-            *value = t->selected << 2;
+            *value = (t->selected << 2) | (t->capture_ticks != 0);
         else {
             unsigned channel = (*value >> 2) & 3;
             if (channel == 3) return EMU_FAULT;
+            if (t->capture_ticks) return EMU_OK;
             t->selected = channel;
-            if (*value & 1) t->latch = t->counter[channel];
+            if (*value & 1) {
+                // Approximate the observed busy interval with two bank ticks.
+                // The exact synchronizer depth is not a measured bound.
+                if (sync) t->capture_ticks = 2;
+                else t->latch = t->counter[channel];
+            }
         }
     } else if (index == 5 && op == EMU_READ)
         *value = t->latch;
@@ -1278,7 +1303,10 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
     }
     if (address >= TIMERS && address < TIMERS + 2 * TIMER_BANK_SIZE) {
         unsigned off = (unsigned)(address - TIMERS);
-        return timer_access(&d->timers[off / TIMER_BANK_SIZE], (off % TIMER_BANK_SIZE) / 4, op, value);
+        unsigned bank = off / TIMER_BANK_SIZE;
+        d->timer_accesses |= 1u << bank;
+        return timer_access(&d->timers[bank], (off % TIMER_BANK_SIZE) / 4, op, value,
+                            d->timer_profile == EMU_BL2028N_TIMERS_CUCO_Z6_N);
     }
     if (address >= GPIO_BASE && address < GPIO_BASE + GPIO_COUNT * 4) {
         unsigned i = (unsigned)(address - GPIO_BASE) / 4;
@@ -1521,6 +1549,21 @@ emu_result_t emu_bl2028n_timing(emu_machine_t *m, unsigned scenario) {
         (scenario && m->hz != 80000000)) return EMU_INVALID;
     emu_armv5_set_read_cost(m->cpu[0].state, scenario ? bl2028n_read_cost : NULL, scenario);
     return EMU_OK;
+}
+
+emu_result_t emu_bl2028n_timer_profile(emu_machine_t *m, unsigned profile) {
+    if (!m || m->owned_device_free != destroy || profile > EMU_BL2028N_TIMERS_CUCO_Z6_N)
+        return EMU_INVALID;
+    bl2028n *d = m->owned_device;
+    if (m->time || d->timer_accesses) return EMU_BUSY;
+    d->timer_profile = profile;
+    return EMU_OK;
+}
+
+uint32_t emu_bl2028n_timer_accesses(const emu_machine_t *m) {
+    if (!m || m->owned_device_free != destroy) return 0;
+    const bl2028n *d = m->owned_device;
+    return d->timer_accesses;
 }
 
 emu_result_t emu_bl2028n_adc_input(emu_machine_t *m, unsigned channel, int sample) {

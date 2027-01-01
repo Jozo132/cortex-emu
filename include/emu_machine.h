@@ -318,6 +318,12 @@ emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry);
 /* Opt-in 80 MHz instruction-RAM scenarios. Select before running a workload. */
 enum { EMU_BL2028N_DEFAULT, EMU_BL2028N_FIRST_PASS, EMU_BL2028N_WARM };
 emu_result_t emu_bl2028n_timing(emu_machine_t *, unsigned scenario);
+/* Timer clocks are independent of the instruction RAM timing scenario.
+ * Select before execution. The profile persists across resets. */
+enum { EMU_BL2028N_TIMERS_NOMINAL, EMU_BL2028N_TIMERS_CUCO_Z6_N };
+emu_result_t emu_bl2028n_timer_profile(emu_machine_t *, unsigned profile);
+/* Bit per timer bank accessed since reset, for conditional timing reports. */
+uint32_t emu_bl2028n_timer_accesses(const emu_machine_t *);
 /* Copy a 4 MiB physical dump. Expose the 32-byte payload of each 34-byte
  * record in the instruction window. No validation of the two trailer bytes. */
 emu_result_t emu_bl2028n_load_flash(emu_machine_t *, const uint8_t *, size_t);

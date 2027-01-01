@@ -74,6 +74,38 @@ static uint32_t read_word(emu_machine_t *m, uint32_t address) {
     return (uint32_t)value;
 }
 
+static void timer_clock_profile(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    assert(m);
+    assert(emu_bl2028n_timer_profile(m, 2) == EMU_INVALID);
+    assert(emu_bl2028n_timer_profile(m, EMU_BL2028N_TIMERS_CUCO_Z6_N) == EMU_OK);
+    write(m, 0, 0xeafffffe);
+    write(m, 0x802008, 1u << 21);
+    write(m, 0x802a00, 100);
+    write(m, 0x802a0c, 1);
+    write(m, 0x802a10, 1);
+    assert(read_word(m, 0x802a10) == 1 && read_word(m, 0x802a14) == 0);
+    assert(emu_machine_run(m, 20) == EMU_OK);
+    assert(read_word(m, 0x802a10) == 0 && read_word(m, 0x802a14) == 2);
+    write(m, 0x802a40, 100);
+    write(m, 0x802a4c, 9); // channel 3, divide by two
+    write(m, 0x802a50, 1);
+    assert(emu_bl2028n_timer_accesses(m) == 3);
+    assert(emu_bl2028n_timer_profile(m, EMU_BL2028N_TIMERS_NOMINAL) == EMU_BUSY);
+    assert(emu_machine_run(m, 10000) == EMU_OK);
+    assert(read_word(m, 0x802a50) == 1 && read_word(m, 0x802a54) == 0);
+    write(m, 0x802a50, 5); // a busy request retains the original channel
+    assert(emu_machine_run(m, 20000) == EMU_OK && read_word(m, 0x802a50) == 1);
+    write(m, 0x802008, 0);
+    assert(emu_machine_run(m, 30000) == EMU_OK && read_word(m, 0x802a50) == 1);
+    assert(emu_machine_run(m, 40000) == EMU_OK);
+    assert(read_word(m, 0x802a50) == 0 && read_word(m, 0x802a54) == 2);
+    assert(emu_machine_reset(m) == EMU_OK && emu_bl2028n_timer_accesses(m) == 0);
+    write(m, 0x802a50, 1);
+    assert(read_word(m, 0x802a50) == 1);
+    emu_machine_destroy(m);
+}
+
 static void dma_partial_word(void) {
     emu_machine_t *m = emu_bl2028n_create(80000000, 0);
     assert(m);
@@ -1298,6 +1330,7 @@ static void silicon_bus_halt_negative_cases(void) {
 }
 
 int main(void) {
+    timer_clock_profile();
     irda_and_cp15();
     modern_pwm_groups();
     watchdog_and_gpio_outputs();

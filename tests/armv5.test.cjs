@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { analyzeFirmware } = require('../scripts/wcet.cjs');
+const { analyzeFirmware, formatWcetReport, verifyWcetReport } = require('../scripts/wcet.cjs');
 
 test('BL2028N instruction RAM scenarios replay measured windows and holdouts', async () => {
     const { EmuMachine } = await import('../wasm/emu_machine.mjs');
@@ -230,6 +230,78 @@ test('BL2028N timer banks track elapsed cycles across seeded load stalls and rol
                 assert.equal(read(base + 12), control);
             }
         } finally { m.destroy(); }
+    }
+});
+
+test('BL2028N timer clock and capture latency replay the CUCO-Z6-N holdout', async () => {
+    const { EmuMachine } = await import('../wasm/emu_machine.mjs');
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(require.resolve('../wasm/dist/cortex_emu.wasm')),
+        { env: { cortex_emu_custom_v1: () => 0 } });
+    const e = instance.exports;
+    e.initialize();
+    const { timerBanks } = require('../coverage/bl2028n-timing.json');
+    for (const profile of ['nominal', 'cuco-z6-n']) {
+        // A slower host clock shortens the parked run without changing either
+        // peripheral clock. Check the actual snapshot time after step rounding.
+        const clockHz = 2600000;
+        const m = EmuMachine.createBl2028n(e, clockHz, 0);
+        const write = (address, value) => assert.equal(m.write(0, address, 4, BigInt(value)), 0);
+        const read = address => Number(m.read(0, address, 4));
+        try {
+            assert.throws(() => m.setBl2028nTimerProfile('unknown'), RangeError);
+            m.setBl2028nTimerProfile(profile);
+            write(0, 0xeafffffe); // park while the two timer banks advance
+            write(0x802008, 0);
+            for (const base of [0x802a00, 0x802a40]) {
+                write(base, 0xffffffff);
+                write(base + 12, 1);
+            }
+            const { fastTicks, slowTicks } = timerBanks.holdout;
+            const target = BigInt(Math.round(fastTicks * clockHz / 26000000));
+            assert.equal(m.run(target), 0);
+            const snapshotTime = Number(m.time());
+            write(0x802a10, 1);
+            write(0x802a50, 1);
+            const delayed = profile === 'cuco-z6-n';
+            assert.equal(read(0x802a50), delayed ? 1 : 0);
+            if (delayed) assert.equal(read(0x802a54), 0);
+            assert.equal(m.run(target + 8000n), 0);
+            assert.equal(read(0x802a50), 0);
+            assert.equal(read(0x802a14), snapshotTime * 10 + (delayed ? 2 : 0));
+            const observed = read(0x802a54) - (delayed ? 2 : 0);
+            const error = Math.abs(observed - slowTicks) / slowTicks;
+            if (delayed) assert.ok(error < 0.0003, 'holdout clock error ' + error);
+            else assert.ok(error > 0.1, 'nominal clock must reproduce the mismatch');
+            assert.equal(m.bl2028nTimerAccesses(), 3);
+        } finally { m.destroy(); }
+    }
+});
+
+test('BL2028N timer polls cannot produce a silicon WCET or schedulability claim', async () => {
+    // Ungate both banks before calling the function that polls TIM3_READ_CTL.
+    const words = [0xe59f002c, 0xe3a01000, 0xe5801000, 0xeb000000, 0xeafffffe,
+        0xe59f0014, 0xe3a01001, 0xe5801000, 0xe5902000, 0xe3120001, 0x1afffffc,
+        0xe12fff1e, 0x802a50, 0x802008];
+    const firmware = Buffer.alloc(words.length * 4);
+    words.forEach((word, i) => firmware.writeUInt32LE(word, i * 4));
+    const options = { mcu: 'bl2028n', firmware, loopBounds: { '0x3fe020': 2000 },
+        tasks: [{ id: 'poll', entryPc: 0x3fe014, periodCycles: 80000, priority: 0 }] };
+    for (const profile of ['nominal', 'cuco-z6-n']) {
+        const report = await analyzeFirmware({ ...options, timingModel: {
+            bl2028nScenario: 'warm', bl2028nDataScope: 'mmio', bl2028nTimerProfile: profile,
+        } });
+        assert.equal(report.faults, 0);
+        assert.equal(report.timingModel.bl2028nTimerAccessMask, 2);
+        assert.equal(report.timingModel.bl2028nTimerProfile, profile);
+        assert.ok(report.routines[0].unresolvedReasons.some(error => error.kind === 'unqualified-timer'));
+        assert.equal(verifyWcetReport(report, { strict: true }).verdict, 'INCONCLUSIVE');
+        assert.match(formatWcetReport(report), /Timer access observed/);
+        assert.equal(report.routines[0].wcetClassification, 'unresolved');
+        assert.equal(report.routines[0].hybridWcetCycles, null);
+        assert.equal(report.rta[0].responseCycles, null);
+        assert.equal(report.rta[0].schedulable, false);
+        assert.equal(report.rta[0].rtaStatus, 'unresolved-wcet');
+        assert.equal(report.cyclesExecuted > 5000, profile === 'cuco-z6-n');
     }
 });
 

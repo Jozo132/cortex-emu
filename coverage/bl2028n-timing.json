@@ -27,5 +27,23 @@
     "stride": [[5340,5340,5340],[6672,6671,6672],[27778,8169,8169],[7338,7337,7338]],
     "revorder": [[5340,5340,5341],[15990,15989,15990],[16076,15989,15990],[15990,15989,15990]]
   },
+  "timerBanks": {
+    "profile": "cuco-z6-n",
+    "date": "2027-01-01",
+    "measurement": "Counter snapshots after GPIO transitions, divider 1. Waited for bit 0 to clear and excluded the first sample. Rates use nominal 26 MHz TIM0 as reference.",
+    "calibration": {"intervals": 26, "fastTicks": 74563419, "slowTicks": 83202, "slowHz": 29012.24},
+    "holdout": {"intervals": 28, "fastTicks": 80282290, "slowTicks": 89599, "slowHz": 29017.28},
+    "model": {"fastHz": 26000000, "slowHz": 29012, "captureTicks": 2},
+    "capture": "Two busy polls on TIM0 and 546 to 574 on TIM3 in the diagnostic loop. A two-tick latch is an approximation. Poll counts depend on the execution clock and instruction timings.",
+    "gpio": {
+      "sampleHz": 25000,
+      "initialRun": {"intervals": 14, "minSamples": 2755, "maxSamples": 2759},
+      "afterUngating": {"intervals": 14, "minSamples": 2752, "maxSamples": 2755},
+      "nominalReplayMs": [99.998675, 100.0023125],
+      "boardReplayMs": [110.2981625, 110.3016],
+      "ungatedReplayMs": [110.2991375, 110.29985]
+    },
+    "limits": "40 us sampling interval, no observed overflow, absolute clock uncertainty unknown. The slow bank stopped while gated. Clearing bit 21 of ICU 0x802008 restored counter activity. No drift envelope or latch latency bound is available."
+  },
   "limits": "The data describes loop throughput. The profile distributes fractional averages across loads. No cache topology, maximum individual stall, independent clock calibration or preemption bound was established."
 }
