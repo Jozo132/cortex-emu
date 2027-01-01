@@ -175,7 +175,7 @@ static void startup_registers(void) {
     write(m, 0x80012c, 0xa5c0002a);
     assert(read_word(m, 0x80012c) == 42);
     write(m, 0x800074, 0x301);
-    assert(read_word(m, 0x800074) == 0x300 && read_word(m, 0x800078) == 0);
+    assert(read_word(m, 0x800074) == 0x300 && read_word(m, 0x800078) == 0x100);
     uint64_t program = 3;
     assert(emu_machine_access(m, 0, EMU_WRITE, 0x800074, 4, &program) == EMU_FAULT);
     write(m, 0x1050000, 9);
@@ -1138,7 +1138,27 @@ static void modern_pwm_groups(void) {
     emu_machine_destroy(m);
 }
 
+static void irda_and_cp15(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0x10000);
+    assert(m);
+    // Hardware IRDA (0x00802400..0x0080240f) reset defaults and writable bit masks.
+    assert(read_word(m, 0x802400) == 0x02000002u);
+    assert(read_word(m, 0x802404) == 0u);
+    write(m, 0x802400, 0xffffffffu);
+    assert(read_word(m, 0x802400) == 0x02ffffffu);
+    write(m, 0x802404, 0xffffffffu);
+    assert(read_word(m, 0x802404) == 0x0000003fu);
+    // CP15 MIDR (c0, c0, 0) and TCMTR (c0, c0, 2).
+    write(m, 0x10000, 0xee100f10u); // MRC p15, 0, r0, c0, c0, 0
+    write(m, 0x10004, 0xee101f50u); // MRC p15, 0, r1, c0, c0, 2
+    assert(next(m).insn_class == EMU_INSN_SYSTEM && reg(m, 0) == 0x41059681u);
+    assert(next(m).insn_class == EMU_INSN_SYSTEM && reg(m, 1) == 0x00280340u);
+    assert(emu_machine_reset(m) == EMU_OK && read_word(m, 0x802400) == 0x02000002u);
+    emu_machine_destroy(m);
+}
+
 int main(void) {
+    irda_and_cp15();
     modern_pwm_groups();
     watchdog_and_gpio_outputs();
     sdr_iq_capture();

@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { I2C1 = 0x802300, I2C2 = 0x802600, SPI_BASE = 0x802700, I2C_EN = 1, I2C_START = 2, I2C_STOP = 4, I2C_SI = 1 << 16, I2C_BUSY = 1 << 19 };
+enum { I2C1 = 0x802300, IRDA_BASE = 0x802400, I2C2 = 0x802600, SPI_BASE = 0x802700, I2C_EN = 1, I2C_START = 2, I2C_STOP = 4, I2C_SI = 1 << 16, I2C_BUSY = 1 << 19 };
 enum { GPIO_BASE = 0x802800, UART1_BASE = 0x802100, UART2_BASE = 0x802200, CHIP_ID = 0x800000 };
 enum { FLASH_BASE = 0x803000, FLASH_SIZE = 0x400000, CODE_SIZE = 0x210000 };
 enum { GPIO_COUNT = 29, TX_READY = 1u << 20 };
@@ -47,7 +47,7 @@ typedef struct {
     uint32_t hz;
     timer_bank timers[2];
     uint32_t pins[GPIO_COUNT];
-    uint32_t i2c_config, i2c_data, i2c2[3], spi[4];
+    uint32_t i2c_config, i2c_data, i2c2[3], spi[4], irda[4];
     uint32_t clocks[7], interrupt_enable[5], uart[2][8], gpio_mux[3], gpio_irq, gpio_mode[2], gpio_pending, gpio_extra;
     uint32_t system[87];
     uint32_t inputs, wake_snapshot, radio_control, radio[0x400 / 4];
@@ -155,6 +155,7 @@ static void reset(void *context) {
     d->i2c2[1] = 0x10;
     d->i2c2[2] = 0x89;
     d->spi[2] = 0x3;
+    d->irda[0] = 0x02000002u;
 }
 
 static void uart_tx(bl2028n *d, unsigned uart, uint8_t byte) {
@@ -1058,8 +1059,8 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
             else {
                 if ((*value & 3) == 3) return EMU_FAULT;
                 d->system[29] = *value & 0x00ff1f02u;
-                // No physical fuse contents supplied. Complete reads without DATA_VALID.
-                if (*value & 1) d->system[30] = 0;
+                // Blank fuse read completes with DATA_VALID (bit 8) set, matching silicon.
+                if (*value & 1) d->system[30] = 0x100u;
             }
             return EMU_OK;
         }
@@ -1151,6 +1152,18 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         } else {
             *value = d->pins[i] | ((d->inputs >> i) & 1);
         }
+        return EMU_OK;
+    }
+    // Hardware IRDA receiver (0x00802400..0x0080240f): CTRL, INT_MASK, INT_STAT (W1C), RX_FIFO.
+    if (address >= IRDA_BASE && address < IRDA_BASE + 16) {
+        unsigned idx = (unsigned)(address - IRDA_BASE) / 4;
+        if (op == EMU_READ) {
+            *value = d->irda[idx];
+            return EMU_OK;
+        }
+        if (idx == 0) d->irda[0] = (uint32_t)*value & 0x02ffffffu;
+        else if (idx == 1) d->irda[1] = (uint32_t)*value & 0x3fu;
+        else if (idx == 2) d->irda[2] &= ~((uint32_t)*value & 0x3fu);
         return EMU_OK;
     }
     // I2C2 / SMBus (0x00802600..0x0080260b): CN, STAT, DAT observed on silicon.
@@ -1294,6 +1307,7 @@ emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
         emu_machine_map_device(m, 0x01050000, sizeof d->radio, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x808004, 4, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, ICU, 0x54, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, IRDA_BASE, 16, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, I2C2, 12, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, SPI_BASE, 16, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, I2C1, 8, &ops, d) != EMU_OK ||

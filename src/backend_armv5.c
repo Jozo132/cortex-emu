@@ -453,6 +453,20 @@ static bool arm(arm_cpu *cpu, uint32_t insn, emu_execution_event_t *e) {
         e->flags |= EMU_INSN_FLAG_PRIVILEGED;
         return true;
     }
+    if ((insn & 0x0fff0fffu) == 0x0e100f10u && rd != 15 && (s->cpsr & 31) != 0x10) {
+        // ARM968E-S Main ID Register (MIDR: MRC p15, 0, Rd, c0, c0, 0).
+        s->r[rd] = 0x41059681u;
+        e->insn_class = EMU_INSN_SYSTEM;
+        e->flags |= EMU_INSN_FLAG_PRIVILEGED;
+        return true;
+    }
+    if ((insn & 0x0fff0fffu) == 0x0e100f50u && rd != 15 && (s->cpsr & 31) != 0x10) {
+        // ARM968E-S TCM Status Register (MRC p15, 0, Rd, c0, c0, 2), silicon-calibrated value.
+        s->r[rd] = 0x00280340u;
+        e->insn_class = EMU_INSN_SYSTEM;
+        e->flags |= EMU_INSN_FLAG_PRIVILEGED;
+        return true;
+    }
     if ((insn & 0x0e000000u) == 0x08000000u) {
         return multiple(cpu, e, rn, insn & 0xffff, insn & (1u << 20), insn & (1u << 23), insn & (1u << 24), insn & (1u << 21),
                         insn & (1u << 22));
