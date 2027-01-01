@@ -686,6 +686,31 @@
       "architecture": "armv5te",
       "core": "ARM968E-S (family reference)",
       "inventory": "coverage/bl2028n.json",
+      "cpuInventory": {
+        "unit": "capability groups",
+        "total": 16,
+        "verified": 0,
+        "implemented": 10,
+        "partial": 4,
+        "unimplemented": 2,
+        "ready": 10
+      },
+      "peripheralInventory": {
+        "total": 24,
+        "verified": 0,
+        "implemented": 6,
+        "partial": 17,
+        "unimplemented": 1,
+        "ready": 6
+      },
+      "alternateFunctionInventory": {
+        "total": 44,
+        "verified": 0,
+        "implemented": 4,
+        "partial": 0,
+        "unimplemented": 40,
+        "ready": 4
+      },
       "peripheralStatus": "partial",
       "siliconEvidence": "coverage/bl2028n-timing.json",
       "timingCalibration": "partial-silicon-calibration",
@@ -697,7 +722,7 @@
         },
         "wasm": {
           "suite": "tests/armv5.test.cjs",
-          "scope": "Seeded integer multiply and timer stalls, GPIO, UART, physical flash mapping, random input, CUCO-Z6-N timer replay and conditional WCET/RTA with unresolved timer bounds",
+          "scope": "Seeded integer multiply and timer stalls, GPIO, UART, physical flash mapping, random input, calibrated timer replay and conditional WCET/RTA with unresolved timer bounds",
           "label": "Device cases"
         }
       }

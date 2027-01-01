@@ -106,6 +106,20 @@ test('every architecture shares one device table with auditable AF and gap count
     assert.equal(total, routes.length);
     assert.equal(ready, routes.filter(route => route.status === 'implemented').length);
     assert.ok(output.split('\n').some(row => row.includes('CH32V003') && row.includes(`| 21/21 | ${ready}/${total} | 0 |`)));
+    const arm = matrix.devices.find(device => device.id === 'bl2028n');
+    const {cpuFeatures, peripherals, alternateFunctions} = require('../coverage/bl2028n.json').capabilities;
+    for (const [entries, inventory] of [
+        [cpuFeatures, arm.cpuInventory],
+        [peripherals, arm.peripheralInventory],
+        [alternateFunctions, arm.alternateFunctionInventory],
+    ]) {
+        const keys = entries.map(entry => entry.id || [entry.pin, entry.peripheral, entry.signal].join('/'));
+        assert.equal(new Set(keys).size, entries.length);
+        assert.equal(inventory.total, entries.length);
+        assert.equal(inventory.ready, entries.filter(entry => ['implemented', 'verified'].includes(entry.status)).length);
+    }
+    const row = output.split('\n').find(line => line.includes('BL2028N'));
+    assert.match(row, /10\/16 capability groups.*\| 6\/24 · 17 partial \| 4\/44 \| 18 \|.*Recorded cases/);
     const n76 = matrix.devices.find(device => device.id === 'n76e003');
     const n76Routes = require('../coverage/n76e003-matrix.json').alternateFunctions;
     assert.equal(new Set(n76Routes.map(({peripheral, signal, pin}) => `${peripheral}/${signal}/${pin}`)).size, n76Routes.length);

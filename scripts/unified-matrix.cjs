@@ -71,6 +71,7 @@ function buildUnifiedMatrix() {
     const esp8266 = readJson('esp8266-matrix.json');
     const esp32 = readJson('esp32-matrix.json');
     const n76e003 = readJson('n76e003-matrix.json');
+    const bl2028n = readJson('bl2028n.json');
     const cortexCalibration = new Set(['stm32c011', 'stm32f103c8', 'mm32f0010', 'rp2350a']);
 
     const riscvExtensionList = Object.values(riscvInsns.extensions || {});
@@ -180,12 +181,14 @@ function buildUnifiedMatrix() {
                 architecture: 'armv5te',
                 core: 'ARM968E-S (family reference)',
                 inventory: 'coverage/bl2028n.json',
+                cpuInventory: {unit: 'capability groups', ...summarize(bl2028n.capabilities.cpuFeatures)},
+                ...deviceInventories(bl2028n.capabilities),
                 peripheralStatus: 'partial',
                 siliconEvidence: 'coverage/bl2028n-timing.json',
                 timingCalibration: 'partial-silicon-calibration',
                 offlineTests: {
                     'native-c': deviceCases('tests/test_armv5.c', 'ARM/Thumb interworking, DSP, exception banks, waits, GPIO interrupts, UART, timer gates and delayed capture, seeded six-channel DMA, NOR sectors and radio controls'),
-                    wasm: deviceCases('tests/armv5.test.cjs', 'Seeded integer multiply and timer stalls, GPIO, UART, physical flash mapping, random input, CUCO-Z6-N timer replay and conditional WCET/RTA with unresolved timer bounds'),
+                    wasm: deviceCases('tests/armv5.test.cjs', 'Seeded integer multiply and timer stalls, GPIO, UART, physical flash mapping, random input, calibrated timer replay and conditional WCET/RTA with unresolved timer bounds'),
                 },
             },
             {
@@ -364,7 +367,7 @@ function renderDeviceCoverage(matrix, linkBase = '') {
     const architectures = new Map(matrix.architectures.map(architecture => [architecture.id, architecture]));
     const fraction = inventory => inventory ? `${inventory.ready}/${inventory.total}` : '—';
     const lines = [
-        'Fractions count applicable inventory entries marked `implemented` or `verified`. Peripheral gaps count partial or unimplemented entries, including virtual interfaces with limited coverage. RISC-V CPU features count configured extensions. Xtensa CPU features count applicable instruction groups.',
+        'Fractions count applicable inventory entries marked `implemented` or `verified`. Peripheral gaps count partial or unimplemented entries, including virtual interfaces with limited coverage. RISC-V CPU features count configured extensions. Xtensa CPU features count applicable instruction groups. ARMv5TE counts capability groups and package signal routes, including virtual UART links.',
         '',
         '**Native C** and **WASM** link to offline scope. **Core cases** exercise the processor model. **Profile checks** exercise device selection and inventory. **Device cases** exercise target behavior. **Silicon agreement** links to physical observations. A dash marks an unlisted inventory or evidence link.',
         '',
@@ -383,7 +386,7 @@ function renderDeviceCoverage(matrix, linkBase = '') {
         const silicon = bench ? `[Partial comparison](${bench.report})`
             : device.siliconEvidence ? `[Recorded cases](${linkBase}${device.siliconEvidence})` : '—';
         const name = device.name.replaceAll('|', '&#124;');
-        const peripheralCell = device.id === 'n76e003'
+        const peripheralCell = ['n76e003', 'bl2028n'].includes(device.id)
             ? `${fraction(peripheral)} · ${peripheral.partial} partial` : fraction(peripheral);
         lines.push(`| [${name}](${linkBase}${device.inventory}) | ${device.architecture} | ${core} | ` +
             `${cpuCell} | ${peripheralCell} | ${fraction(device.alternateFunctionInventory)} | ${gaps} | ${offline.join(' | ')} | ${silicon} | ${device.timingCalibration} |`);

@@ -647,12 +647,13 @@ static void mac_airtime(void) {
     // Station key RAM lookup excludes default-key slots 0..23 and matches station slots >= 24.
     write(m, 0xc00000bc, 0x44332211u);
     write(m, 0xc00000c0, 0x6655u);
-    write(m, 0xc00000c4, (2u << 29) | 3u); // write default-key slot 3
+    write(m, 0xc00000c4, (2u << 29) | (3u << 16)); // write default-key slot 3
     write(m, 0xc00000c4, (1u << 29));      // search -> not found
     assert(read_word(m, 0xc00000c4) & (1u << 28));
-    write(m, 0xc00000c4, (2u << 29) | 24u); // write station slot 24
+    write(m, 0xc00000c4, (2u << 29) | (24u << 16)); // write station slot 24
     write(m, 0xc00000c4, (1u << 29));       // search -> found at slot 24
-    assert((read_word(m, 0xc00000c4) & (1u << 28)) == 0u && (read_word(m, 0xc00000c4) & 0x3ffu) == 24u);
+    uint32_t result = read_word(m, 0xc00000c4);
+    assert((result & (1u << 28)) == 0u && ((result >> 16) & 0x3ffu) == 24u);
     emu_machine_destroy(m);
 }
 
@@ -765,6 +766,7 @@ static void mac_packets(void) {
     write(m, 0xc000807c, 0x30000);
     assert(!read_word(m, 0x802048));
     assert(emu_machine_reset(m) == EMU_OK);
+    wake_radio_domains(m);
     write(m, 0xc00000c4, 0x80180000);
     assert(!read_word(m, 0xc00000bc) && !read_word(m, 0xc00000c0));
     emu_machine_destroy(m);
@@ -844,6 +846,37 @@ static void swap_memory(void) {
     assert(next(m).mem_ops == 2 && reg(m, 2) == 0x12345678 && read_word(m, 32) == 0xffaa);
     assert(next(m).mem_ops == 2 && reg(m, 3) == 0xaa && read_word(m, 32) == 0xff78);
     emu_machine_destroy(m);
+}
+
+static void uart_routes(void) {
+    uint8_t sample[21] = {0};
+    for (unsigned uart = 0; uart < 2; ++uart) {
+        emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+        assert(m);
+        assert(emu_bl2028n_bl0942(m, uart, 0, sample) == EMU_OK);
+        unsigned pin = uart ? 0 : 10;
+        uint32_t base = 0x802100 + uart * 0x100;
+        write(m, base, 3);
+        write(m, 0x802800 + 4 * pin, 0x78);
+        write(m, 0x802804 + 4 * pin, 0x78);
+        for (unsigned i = 0; i < 2; ++i) {
+            uint32_t pad = 0x802800 + 4 * (pin + i);
+            write(m, pad, 0x38);
+            write(m, base + 12, 0x58);
+            write(m, base + 12, 0xaa);
+            assert(read_word(m, base + 8) == 0x1a0000);
+            write(m, pad, 0x78);
+            write(m, 0x802880, 1u << (2 * (pin + i)));
+            write(m, base + 12, 0x58);
+            write(m, base + 12, 0xaa);
+            assert(read_word(m, base + 8) == 0x1a0000);
+            write(m, 0x802880, 0);
+        }
+        write(m, base + 12, 0x58);
+        write(m, base + 12, 0xaa);
+        assert(read_word(m, base + 12) == 0x5500);
+        emu_machine_destroy(m);
+    }
 }
 
 static void meter_uart(void) {
@@ -1205,6 +1238,13 @@ static void irda_and_cp15(void) {
     write(m, 0x10004, 0xee101f50u); // MRC p15, 0, r1, c0, c0, 2
     assert(next(m).insn_class == EMU_INSN_SYSTEM && reg(m, 0) == 0x41059681u);
     assert(next(m).insn_class == EMU_INSN_SYSTEM && reg(m, 1) == 0x00280340u);
+    assert(read_word(m, 0x802600) == 0x3b);
+    assert(read_word(m, 0x802604) == 0x10);
+    write(m, 0x802608, 0x55);
+    assert(read_word(m, 0x802608) == 0x55);
+    write(m, 0x802704, 2);
+    assert(read_word(m, 0x802704) == 2);
+    assert(read_word(m, 0x802708) == 3);
     // SDIO (0x00802d00..0x00802d37) reset values, auto-clearing CMD_START bit 0, and W1C CMD_END status.
     assert(read_word(m, 0x802d08) == 0xffffffffu && read_word(m, 0x802d30) == 0x02ae8020u && read_word(m, 0x802d34) == 0x00fb0000u);
     write(m, 0x802d00, 0x3fu);
@@ -1310,7 +1350,7 @@ static void assert_cpu_halts_on_mmio(uint32_t addr, bool is_write, bool wake_mac
     emu_execution_event_t ev;
     assert(emu_machine_step(m, &ev) == EMU_OK);
     assert(ev.fault == 1 && ev.outcome == EMU_TRAP);
-    assert(emu_machine_state(m, 0) == EMU_FAULTED);
+    assert(emu_machine_backend(m, 0)->state(emu_machine_cpu_state(m, 0)) == EMU_FAULTED);
     assert(emu_machine_run(m, 1000) == EMU_BUSY);
     emu_machine_destroy(m);
 }
@@ -1339,6 +1379,7 @@ int main(void) {
     i2c_empty_bus();
     ble_cte();
     ble_exchange();
+    uart_routes();
     meter_uart();
     swap_memory();
     seeded_pad_interrupts();
