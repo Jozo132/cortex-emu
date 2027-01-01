@@ -137,8 +137,8 @@ static void dma_concurrent(void) {
         for (unsigned i = 0; i < 16; ++i) {
             state = state * 1664525u + 1013904223u;
             write(m, 0x401900 + i * 4, state & 0x7fffffffu);
-            write(m, 0x401980 + i * 4, 0xeeeeeeee);
         }
+        for (unsigned i = 0; i < 32; ++i) write(m, 0x401980 + i * 4, 0xeeeeeeee);
         unsigned beats = 1 + ((state >> 24) % 16);
         unsigned ctrl = (((beats << width) - 1) << 16) | (width * 0x50) | 0x301;
         write(m, 0x802008, 0);
@@ -147,10 +147,11 @@ static void dma_concurrent(void) {
         write(m, base, ctrl);
         for (unsigned i = 0; i < 16; ++i) next(m);
         assert(read_word(m, base) == ctrl - 1 && read_word(m, 0x8090e0) == ch << 16);
-        for (unsigned i = 0; i < 16; ++i) {
+        for (unsigned i = 0; i < 32; ++i) {
             unsigned mask = width == 0 ? 255 : width == 1 ? 65535 : 0xffffffffu;
             if (i >= beats) mask = 0;
-            unsigned expected = (read_word(m, 0x401900 + i * 4) & mask) | (0xeeeeeeee & ~mask);
+            unsigned expected = 0xeeeeeeee;
+            if (mask) expected = (read_word(m, 0x401900 + i * 4) & mask) | (expected & ~mask);
             assert(read_word(m, 0x401980 + i * 4) == expected);
         }
     }
@@ -226,6 +227,57 @@ static void startup_registers(void) {
     write(m, 0x802214, 0xffffffff);
     assert(read_word(m, 0x802214) == 0);
     assert(emu_machine_reset(m) == EMU_OK && read_word(m, 0x80012c) == 0x14f);
+    emu_machine_destroy(m);
+}
+
+static void downloader_sweep(void) {
+    // Replay the register order and input modes against the downloader profile.
+    static const struct { uint32_t base, words[29]; unsigned count; } ranges[] = {
+        {0x800000, {0x7231c, 0x20521029, 0x1400001, 0x1ff}, 4},
+        {0x802000, {0x41, 0, 0xfffebe, 0x1ffff, 2}, 7},
+        {0x802040, {1, 1}, 2},
+        {0x802800, {0x28, 0x28, 0, 0, 0, 0, 0x28, 0x28, 0x28, 0x28, 0x7c, 0x78, 0, 0,
+                    0x28, 0x28, 0x28, 0x28, 0, 0, 0x68, 0x78, 0x68, 0x68, 0x28, 0, 0x28, 0, 0x28}, 29},
+        {0x802880, {0}, 2}, {0x8028b8, {0x5500}, 2},
+        {0x802100, {0xe01b, 0x5540}, 2}, {0x802200, {0}, 2},
+        {0x802a00, {0}, 4}, {0x802a40, {0}, 4},
+    };
+    static const uint32_t seeds[] = {0x7231c, 0x20521029, 0x15968001};
+    static const unsigned pins[] = {20, 21, 22, 23, 24, 26, 6, 7, 8, 9, 14, 15, 16, 17, 28};
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    assert(m);
+    for (unsigned s = 0; s < 3; ++s) {
+        struct { uint32_t address, value; } reads[58];
+        unsigned count = 0;
+        for (unsigned r = 0; r < sizeof ranges / sizeof ranges[0]; ++r) {
+            for (unsigned i = 0; i < ranges[r].count; ++i) {
+                assert(count < 58);
+                reads[count].address = ranges[r].base + 4 * i;
+                reads[count++].value = ranges[r].words[i];
+            }
+        }
+        assert(count == 58);
+        uint32_t seed = seeds[s];
+        while (count) {
+            seed = seed * 1664525u + 1013904223u;
+            unsigned i = seed % count;
+            assert(read_word(m, reads[i].address) == reads[i].value);
+            --count;
+            memmove(&reads[i], &reads[i + 1], (count - i) * sizeof reads[0]);
+        }
+        for (unsigned p = 0; p < sizeof pins / sizeof pins[0]; ++p) {
+            uint32_t address = 0x802800 + 4 * pins[p];
+            uint32_t original = read_word(m, address);
+            for (unsigned i = 0; i < 8; ++i) {
+                seed = seed * 1664525u + 1013904223u;
+                uint32_t mode = seed >> 31 ? 0x3c : 0x2c;
+                write(m, address, mode);
+                assert((read_word(m, address) & 0x7e) == mode);
+            }
+            write(m, address, original);
+            assert(read_word(m, address) == original);
+        }
+    }
     emu_machine_destroy(m);
 }
 
@@ -610,6 +662,9 @@ static void radio_control(void) {
     write(m, 0x802480, 1);
     assert(emu_bl2028n_supply_random(m, 42) == EMU_OK);
     assert(emu_bl2028n_supply_random(m, 43) == EMU_BUSY);
+    write(m, 0x802480, 0xfe);
+    assert(read_word(m, 0x802484) == 42 && read_word(m, 0x802484) == 42);
+    write(m, 0x802480, 1);
     assert(read_word(m, 0x802484) == 42);
     uint64_t value = 0;
     assert(emu_machine_access(m, 0, EMU_READ, 0x802484, 4, &value) == EMU_FAULT);
@@ -1149,12 +1204,18 @@ static void watchdog_and_gpio_outputs(void) {
     assert(r0_before > 1000);
 
     // Bad-key write updates register readback (matching silicon) but must NOT reload countdown.
+    write(m, 0x800150, 0x1234abcd);
+    write(m, 0x802900, 0x5a0050u);
+    write(m, 0x802900, 0xa50051u);
+    assert(read_word(m, 0x802900) == 0xa50051u);
     write(m, 0x802900, 0x5a0050u);
     write(m, 0x802900, 0xaa0050u);
     assert(read_word(m, 0x802900) == 0xaa0050u);
     // Let remaining ~0.5 ms expire -> triggers WDT reset to entry 0x10000.
     assert(emu_machine_run(m, emu_machine_time(m) + 60000u) == EMU_OK);
     assert(emu_bl2028n_watchdog_resets(m) == 1);
+    assert(read_word(m, 0x800150) == 0xabcd);
+    assert(read_word(m, 0x800160) > 0);
     assert(reg(m, 0) < r0_before); // CPU reset cleared r0 and restarted loop at 0x10000
     assert(emu_bl2028n_outputs(m) == 0); // GPIO registers reset to power-on default (0x28)
     assert(read_word(m, 0x802900) == 0xa5a000u); // WDT register reset to default
@@ -1187,6 +1248,15 @@ static void modern_pwm_groups(void) {
     write(m, 0x802a80, 0x03u);
     assert(read_word(m, 0x802a80) == 0u);
 
+    // A gated group retains its latch request independently of the other groups.
+    for (unsigned gated = 0; gated < 3; ++gated) {
+        write(m, 0x802008, 1u << (9 + 2 * gated));
+        for (unsigned group = 0; group < 3; ++group) {
+            uint32_t latch = 0x802b24 + 0x40 * group;
+            write(m, latch, 3);
+            assert(read_word(m, latch) == (group == gated ? 3u : 0u));
+        }
+    }
     // Un-gate PWM clock (ICU 0x802008 bit 9 = 0).
     write(m, 0x802008, read_word(m, 0x802008) & ~(1u << 9));
     // Group 0 ch0: T1=13000, T4(period)=26000 (1 ms at 26 MHz); ch1: T4=13000 (0.5 ms).
@@ -1240,10 +1310,14 @@ static void irda_and_cp15(void) {
     assert(next(m).insn_class == EMU_INSN_SYSTEM && reg(m, 1) == 0x00280340u);
     assert(read_word(m, 0x802600) == 0x3b);
     assert(read_word(m, 0x802604) == 0x10);
+    assert(read_word(m, 0x802608) == 0x89);
+    write(m, 0x802600, 0x8000003b);
+    assert(read_word(m, 0x802600) == 0x8000003b);
     write(m, 0x802608, 0x55);
     assert(read_word(m, 0x802608) == 0x55);
     write(m, 0x802704, 2);
     assert(read_word(m, 0x802704) == 2);
+    write(m, 0x802708, 0);
     assert(read_word(m, 0x802708) == 3);
     // SDIO (0x00802d00..0x00802d37) reset values, auto-clearing CMD_START bit 0, and W1C CMD_END status.
     assert(read_word(m, 0x802d08) == 0xffffffffu && read_word(m, 0x802d30) == 0x02ae8020u && read_word(m, 0x802d34) == 0x00fb0000u);
@@ -1405,6 +1479,7 @@ int main(void) {
     calendar_mpb_phy_xvr_blocks();
     silicon_bus_halt_negative_cases();
     startup_registers();
+    downloader_sweep();
     downloader();
     startup();
     puts("ARMv5 execution and BL2028N downloader tests passed");
