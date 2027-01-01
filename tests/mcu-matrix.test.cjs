@@ -120,6 +120,19 @@ test('every architecture shares one device table with auditable AF and gap count
     }
     const row = output.split('\n').find(line => line.includes('BL2028N'));
     assert.match(row, /10\/16 capability groups.*\| 6\/24 · 17 partial \| 4\/44 \| 18 \|.*Recorded cases/);
+    assert.match(row, /37\/40 groups.*Recorded cases.*25 groups/);
+    const native = require('node:fs').readFileSync(require.resolve('./test_armv5.c'), 'utf8');
+    const main = native.slice(native.indexOf('int main(void)'));
+    for (const entry of arm.capabilityChecks) {
+        if (entry.status === 'unimplemented') {
+            assert.ok(!entry.native && !entry.silicon);
+            continue;
+        }
+        assert.ok(entry.native && main.includes(`    ${entry.native}();`), entry.id);
+        if (entry.silicon) assert.match(entry.silicon, /^[0-9a-f]{7} .+/);
+    }
+    assert.match(output, /GPIO and timer\/PWM matched 14\/14 checks/);
+    assert.match(output, /Seven peripheral suites matched 38\/38 checks/);
     const n76 = matrix.devices.find(device => device.id === 'n76e003');
     const n76Routes = require('../coverage/n76e003-matrix.json').alternateFunctions;
     assert.equal(new Set(n76Routes.map(({peripheral, signal, pin}) => `${peripheral}/${signal}/${pin}`)).size, n76Routes.length);

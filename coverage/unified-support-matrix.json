@@ -711,13 +711,291 @@
         "unimplemented": 40,
         "ready": 4
       },
+      "capabilityChecks": [
+        {
+          "id": "ARM data processing",
+          "status": "partial",
+          "scope": "Conditions, arithmetic, logic and immediate and register shifts",
+          "native": "register_shifts"
+        },
+        {
+          "id": "Thumb-1 data processing",
+          "status": "partial",
+          "scope": "Immediate ALU and high registers",
+          "native": "thumb_alu"
+        },
+        {
+          "id": "Branch and exchange",
+          "status": "implemented",
+          "scope": "B, BL, BX and BLX with ARM and Thumb interworking",
+          "native": "linked_exchange",
+          "silicon": "f99b54d ARM and Thumb interworking"
+        },
+        {
+          "id": "Single transfers",
+          "status": "partial",
+          "scope": "Aligned byte, halfword and word accesses, signed loads and literal loads",
+          "native": "halfword_transfers"
+        },
+        {
+          "id": "Multiple transfers",
+          "status": "implemented",
+          "scope": "LDM, STM, stack operations and Thumb base inclusion",
+          "native": "thumb_ldm_base"
+        },
+        {
+          "id": "Doubleword transfers",
+          "status": "implemented",
+          "scope": "Aligned LDRD and STRD",
+          "native": "dsp_and_wait",
+          "silicon": "f99b54d LDRD and STRD at addresses 4 modulo 8"
+        },
+        {
+          "id": "Swap",
+          "status": "implemented",
+          "scope": "Aligned SWP and SWPB",
+          "native": "swap_memory"
+        },
+        {
+          "id": "Integer multiply",
+          "status": "implemented",
+          "scope": "32-bit and 64-bit multiplication and accumulation",
+          "native": "multiply"
+        },
+        {
+          "id": "DSP arithmetic",
+          "status": "implemented",
+          "scope": "Signed halfword multiplication and saturation",
+          "native": "dsp_and_wait"
+        },
+        {
+          "id": "Leading zero count",
+          "status": "implemented",
+          "scope": "CLZ",
+          "native": "saved_status"
+        },
+        {
+          "id": "Status registers",
+          "status": "implemented",
+          "scope": "CPSR, SPSR and banked mode changes",
+          "native": "modern_pwm_groups",
+          "silicon": "f85bbd7 Immediate MSR"
+        },
+        {
+          "id": "Exception delivery",
+          "status": "implemented",
+          "scope": "SVC, IRQ, FIQ and exception return",
+          "native": "exceptions"
+        },
+        {
+          "id": "Wait for interrupt",
+          "status": "implemented",
+          "scope": "CP15 wait and interrupt wake",
+          "native": "dsp_and_wait"
+        },
+        {
+          "id": "System control",
+          "status": "partial",
+          "scope": "Selected CP15 identification registers",
+          "native": "irda_and_cp15",
+          "silicon": "777ac45 MIDR and TCMTR"
+        },
+        {
+          "id": "Aborts",
+          "status": "unimplemented",
+          "scope": "Instruction and data abort handling"
+        },
+        {
+          "id": "Cache control",
+          "status": "unimplemented",
+          "scope": "Cache maintenance"
+        },
+        {
+          "id": "Clock and power",
+          "status": "partial",
+          "scope": "Selected gates and power controls, limited clock switching",
+          "native": "silicon_bus_halt_negative_cases",
+          "silicon": "ea1d521 Powered-down and clock-gated bus stalls"
+        },
+        {
+          "id": "Interrupt controller",
+          "status": "implemented",
+          "scope": "Enable, pending and interrupt delivery",
+          "native": "seeded_pad_interrupts",
+          "silicon": "95078a2 IRQ suite"
+        },
+        {
+          "id": "GPIO",
+          "status": "implemented",
+          "scope": "Digital inputs and outputs, mux masks and edge and level interrupts",
+          "native": "downloader_sweep",
+          "silicon": "f85bbd7 Mux mask and GPIO readback"
+        },
+        {
+          "id": "Timers",
+          "status": "implemented",
+          "scope": "Six counters, bank dividers, rollover, gating and capture",
+          "native": "timer_clock_profile",
+          "silicon": "f85bbd7 Timer and PWM checks"
+        },
+        {
+          "id": "Calendar",
+          "status": "implemented",
+          "scope": "Independent nominal 32 kHz counter",
+          "native": "calendar_mpb_phy_xvr_blocks",
+          "silicon": "ea1d521 Reload dwell and watchdog retention"
+        },
+        {
+          "id": "Watchdog",
+          "status": "implemented",
+          "scope": "Keyed reload, expiration and reset",
+          "native": "watchdog_and_gpio_outputs",
+          "silicon": "a5168b8 Key and period readback"
+        },
+        {
+          "id": "PWM",
+          "status": "partial",
+          "scope": "Counter latching, update and rollover interrupts, no pad waveform",
+          "native": "modern_pwm_groups",
+          "silicon": "4a8f117 Independent group gates and latch requests"
+        },
+        {
+          "id": "Flash",
+          "status": "implemented",
+          "scope": "Physical mapping, FIFO reads, programming and sector and block erase",
+          "native": "flash_program",
+          "silicon": "4a8f117 Protected commands and XIP stores"
+        },
+        {
+          "id": "DMA",
+          "status": "partial",
+          "scope": "Six channels, RAM transfers and UART TX, synthetic arbitration",
+          "native": "dma_concurrent",
+          "silicon": "a5168b8 DMA suite"
+        },
+        {
+          "id": "UART1",
+          "status": "partial",
+          "scope": "Virtual TX and RX, FIFO and interrupts, no baud timing",
+          "native": "meter_uart"
+        },
+        {
+          "id": "UART2",
+          "status": "partial",
+          "scope": "Virtual TX and RX, FIFO and interrupts, no baud timing",
+          "native": "uart_routes"
+        },
+        {
+          "id": "I2C1",
+          "status": "partial",
+          "scope": "Gated START, address NACK, STOP and interrupt on an empty bus",
+          "native": "i2c_empty_bus",
+          "silicon": "95078a2 I²C1 suite"
+        },
+        {
+          "id": "I2C2",
+          "status": "partial",
+          "scope": "Control, status and data registers",
+          "native": "irda_and_cp15",
+          "silicon": "95078a2 Control, status and data registers"
+        },
+        {
+          "id": "SPI",
+          "status": "partial",
+          "scope": "Configuration and idle status",
+          "native": "irda_and_cp15",
+          "silicon": "95078a2 Configuration and idle status"
+        },
+        {
+          "id": "SDIO",
+          "status": "partial",
+          "scope": "Command completion and status clearing",
+          "native": "irda_and_cp15",
+          "silicon": "1b60548 Reset values, command completion and status clearing"
+        },
+        {
+          "id": "IrDA",
+          "status": "partial",
+          "scope": "Register defaults and write masks",
+          "native": "irda_and_cp15",
+          "silicon": "777ac45 Reset values and write masks"
+        },
+        {
+          "id": "SARADC",
+          "status": "partial",
+          "scope": "Constant input in active modes, interrupt and wake",
+          "native": "adc_wakeup",
+          "silicon": "a5168b8 Mode and calibration gates"
+        },
+        {
+          "id": "eFuse",
+          "status": "partial",
+          "scope": "Blank reads with completion flag",
+          "native": "startup_registers",
+          "silicon": "777ac45 Blank read completion"
+        },
+        {
+          "id": "Logic analyzer",
+          "status": "partial",
+          "scope": "Configuration and sample status",
+          "native": "irda_and_cp15",
+          "silicon": "1b60548 Configuration and sample status"
+        },
+        {
+          "id": "Random source",
+          "status": "partial",
+          "scope": "Host-supplied values and gated reads",
+          "native": "radio_control",
+          "silicon": "a5168b8 Control mask and enable bit"
+        },
+        {
+          "id": "Wi-Fi MAC",
+          "status": "partial",
+          "scope": "Timers, packet exchange and virtual association",
+          "native": "mac_airtime",
+          "silicon": "f917534 Airtime and station slot lookup"
+        },
+        {
+          "id": "BLE controller",
+          "status": "partial",
+          "scope": "Exchange RAM, packet handling, encryption and interrupts",
+          "native": "radio_control",
+          "silicon": "f917534 Interrupt status masking"
+        },
+        {
+          "id": "Radio control",
+          "status": "partial",
+          "scope": "Register banks, power gates and synthetic I/Q input",
+          "native": "calendar_mpb_phy_xvr_blocks",
+          "silicon": "ea1d521 Clock gates and register access"
+        },
+        {
+          "id": "RF",
+          "status": "unimplemented",
+          "scope": "Physical signal propagation and contention"
+        }
+      ],
+      "comparisons": [
+        {
+          "revision": "f85bbd7",
+          "scope": "GPIO and timer/PWM",
+          "matched": 14,
+          "total": 14
+        },
+        {
+          "revision": "a5168b8",
+          "scope": "Seven peripheral suites",
+          "matched": 38,
+          "total": 38
+        }
+      ],
       "peripheralStatus": "partial",
       "siliconEvidence": "coverage/bl2028n-timing.json",
       "timingCalibration": "partial-silicon-calibration",
       "offlineTests": {
         "native-c": {
           "suite": "tests/test_armv5.c",
-          "scope": "ARM/Thumb interworking, DSP, exception banks, waits, GPIO interrupts, UART, timer gates and delayed capture, seeded six-channel DMA, NOR sectors and radio controls",
+          "scope": "ARM/Thumb execution, 174 downloader reads, 360 GPIO mode checks, 18 isolated DMA transfers, concurrent DMA, UART mux gates, timer capture, watchdog retention, serial registers and radio controls",
           "label": "Device cases"
         },
         "wasm": {

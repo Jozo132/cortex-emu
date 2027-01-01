@@ -183,11 +183,13 @@ function buildUnifiedMatrix() {
                 inventory: 'coverage/bl2028n.json',
                 cpuInventory: {unit: 'capability groups', ...summarize(bl2028n.capabilities.cpuFeatures)},
                 ...deviceInventories(bl2028n.capabilities),
+                capabilityChecks: [...bl2028n.capabilities.cpuFeatures, ...bl2028n.capabilities.peripherals],
+                comparisons: bl2028n.capabilities.comparisons,
                 peripheralStatus: 'partial',
                 siliconEvidence: 'coverage/bl2028n-timing.json',
                 timingCalibration: 'partial-silicon-calibration',
                 offlineTests: {
-                    'native-c': deviceCases('tests/test_armv5.c', 'ARM/Thumb interworking, DSP, exception banks, waits, GPIO interrupts, UART, timer gates and delayed capture, seeded six-channel DMA, NOR sectors and radio controls'),
+                    'native-c': deviceCases('tests/test_armv5.c', 'ARM/Thumb execution, 174 downloader reads, 360 GPIO mode checks, 18 isolated DMA transfers, concurrent DMA, UART mux gates, timer capture, watchdog retention, serial registers and radio controls'),
                     wasm: deviceCases('tests/armv5.test.cjs', 'Seeded integer multiply and timer stalls, GPIO, UART, physical flash mapping, random input, calibrated timer replay and conditional WCET/RTA with unresolved timer bounds'),
                 },
             },
@@ -382,14 +384,28 @@ function renderDeviceCoverage(matrix, linkBase = '') {
             `[${cpuCount} ${cpu.unit}](${linkBase}${architecture.instructionInventory})` : fraction(cpu);
         const core = device.core.replace(/^CORTEX_EMU_CORE_/, '').replace('PLUS', '+');
         const gaps = peripheral ? peripheral.partial + peripheral.unimplemented : '—';
-        const offline = Object.keys(testBackends).map(backend => offlineTestLink(device, backend, linkBase));
+        const checks = device.capabilityChecks;
+        const nativeLabel = checks && `${checks.filter(entry => entry.native).length}/${checks.length} groups`;
+        const offline = Object.keys(testBackends).map(backend =>
+            offlineTestLink(device, backend, linkBase, backend === 'native-c' ? nativeLabel : undefined));
+        const observations = checks ? ` · [${checks.filter(entry => entry.silicon).length} groups](#${device.id}-checks)` : '';
         const silicon = bench ? `[Partial comparison](${bench.report})`
-            : device.siliconEvidence ? `[Recorded cases](${linkBase}${device.siliconEvidence})` : '—';
+            : device.siliconEvidence ? `[Recorded cases](${linkBase}${device.siliconEvidence})${observations}` : '—';
         const name = device.name.replaceAll('|', '&#124;');
         const peripheralCell = ['n76e003', 'bl2028n'].includes(device.id)
             ? `${fraction(peripheral)} · ${peripheral.partial} partial` : fraction(peripheral);
         lines.push(`| [${name}](${linkBase}${device.inventory}) | ${device.architecture} | ${core} | ` +
             `${cpuCell} | ${peripheralCell} | ${fraction(device.alternateFunctionInventory)} | ${gaps} | ${offline.join(' | ')} | ${silicon} | ${device.timingCalibration} |`);
+    }
+    for (const device of matrix.devices.filter(entry => entry.capabilityChecks)) {
+        lines.push('', `<a id="${device.id}-checks"></a>`, '<details>', `<summary>${device.name} capability checks</summary>`, '',
+            'Each group counts once when at least one case is recorded. The native cases exercise the model. Silicon observations apply only to the listed behavior at the recorded revision. Campaigns overlap.', '',
+            ...device.comparisons.map(c => `- ${c.scope} matched ${c.matched}/${c.total} checks at \`${c.revision}\`.`),
+            '', '| Capability | Model | Native case | Silicon observation |', '| --- | --- | --- | --- |');
+        for (const entry of device.capabilityChecks) {
+            lines.push(`| ${entry.id} | ${entry.status} | ${entry.native ? '\`' + entry.native + '\`' : '—'} | ${entry.silicon ?? '—'} |`);
+        }
+        lines.push('', '</details>');
     }
     return lines.join('\n');
 }
