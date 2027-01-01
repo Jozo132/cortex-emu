@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { I2C1 = 0x802300, I2C2 = 0x802600, I2C_EN = 1, I2C_START = 2, I2C_STOP = 4, I2C_SI = 1 << 16, I2C_BUSY = 1 << 19 };
+enum { I2C1 = 0x802300, I2C2 = 0x802600, SPI_BASE = 0x802700, I2C_EN = 1, I2C_START = 2, I2C_STOP = 4, I2C_SI = 1 << 16, I2C_BUSY = 1 << 19 };
 enum { GPIO_BASE = 0x802800, UART1_BASE = 0x802100, UART2_BASE = 0x802200, CHIP_ID = 0x800000 };
 enum { FLASH_BASE = 0x803000, FLASH_SIZE = 0x400000, CODE_SIZE = 0x210000 };
 enum { GPIO_COUNT = 29, TX_READY = 1u << 20 };
@@ -47,7 +47,7 @@ typedef struct {
     uint32_t hz;
     timer_bank timers[2];
     uint32_t pins[GPIO_COUNT];
-    uint32_t i2c_config, i2c_data;
+    uint32_t i2c_config, i2c_data, i2c2[3], spi[4];
     uint32_t clocks[7], interrupt_enable[5], uart[2][8], gpio_mux[3], gpio_irq, gpio_mode[2], gpio_pending, gpio_extra;
     uint32_t system[87];
     uint32_t inputs, wake_snapshot, radio_control, radio[0x400 / 4];
@@ -151,6 +151,10 @@ static void reset(void *context) {
     d->gpio_mux[1] = 0x5500;
     d->uart[0][0] = 0xe01b;
     d->uart[0][1] = 0x5540;
+    d->i2c2[0] = 0x3b;
+    d->i2c2[1] = 0x10;
+    d->i2c2[2] = 0x89;
+    d->spi[2] = 0x3;
 }
 
 static void uart_tx(bl2028n *d, unsigned uart, uint8_t byte) {
@@ -1149,10 +1153,22 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         }
         return EMU_OK;
     }
-    // I2C2 supports only the SDK reset sequence. Reject attempts to start it.
-    if (address == I2C2 || address == I2C2 + 4) {
-        if (op == EMU_READ) *value = 0;
-        else if (*value) return EMU_FAULT;
+    // I2C2 / SMBus (0x00802600..0x0080260b): CN, STAT, DAT observed on silicon.
+    if (address >= I2C2 && address < I2C2 + 12) {
+        unsigned idx = (unsigned)(address - I2C2) / 4;
+        if (op == EMU_READ) *value = d->i2c2[idx];
+        else d->i2c2[idx] = (uint32_t)*value;
+        return EMU_OK;
+    }
+    // Enhanced SPI (0x00802700..0x0080270f): CTRL, CONFIG, STAT (0x3 idle), DAT.
+    if (address >= SPI_BASE && address < SPI_BASE + 16) {
+        unsigned idx = (unsigned)(address - SPI_BASE) / 4;
+        if (op == EMU_READ) {
+            *value = d->spi[idx];
+            return EMU_OK;
+        }
+        if (idx == 0 || idx == 1) d->spi[idx] = (uint32_t)*value;
+        else if (idx == 3) d->spi[3] = (d->spi[1] & 2u) ? 0u : d->spi[3];
         return EMU_OK;
     }
     if (address == I2C1 + 4) {
@@ -1278,7 +1294,8 @@ emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
         emu_machine_map_device(m, 0x01050000, sizeof d->radio, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x808004, 4, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, ICU, 0x54, &ops, d) != EMU_OK ||
-        emu_machine_map_device(m, I2C2, 8, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, I2C2, 12, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, SPI_BASE, 16, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, I2C1, 8, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, UART1_BASE, 0x120, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, TIMERS, 2 * TIMER_BANK_SIZE, &ops, d) != EMU_OK ||

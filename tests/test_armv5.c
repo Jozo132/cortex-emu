@@ -867,11 +867,18 @@ static void ble_exchange(void) {
 static void i2c_empty_bus(void) {
     emu_machine_t *m = emu_bl2028n_create(80000000, 0);
     assert(m);
+    // Silicon-verified I2C2/SMBus (0x802600..0x80260b) reset values and RW control.
+    assert(read_word(m, 0x802600) == 0x3b && read_word(m, 0x802604) == 0x10 && read_word(m, 0x802608) == 0x89);
+    write(m, 0x802600, 0x80250000u);
+    assert(read_word(m, 0x802600) == 0x80250000u);
     write(m, 0x802600, 0);
-    write(m, 0x802604, 0);
-    assert(!read_word(m, 0x802600) && !read_word(m, 0x802604));
-    uint64_t enable = 1;
-    assert(emu_machine_access(m, 0, EMU_WRITE, 0x802600, 4, &enable) == EMU_FAULT);
+    assert(!read_word(m, 0x802600));
+    // Silicon-verified Enhanced SPI (0x802700..0x80270f) reset status and CTRL/CONFIG/DAT.
+    assert(read_word(m, 0x802708) == 0x3);
+    write(m, 0x802700, 0x00c00500u);
+    write(m, 0x802704, 0x00040001u);
+    write(m, 0x80270c, 0x5au);
+    assert(read_word(m, 0x802700) == 0x00c00500u && read_word(m, 0x802704) == 0x00040001u && read_word(m, 0x802708) == 0x3);
     const uint32_t cfg = 0x802300;
     write(m, cfg + 4, 0x1a0);
     assert(read_word(m, cfg + 4) == 0xa0);
