@@ -594,13 +594,23 @@ static bool thumb(arm_cpu *cpu, uint16_t insn, emu_execution_event_t *e) {
             return true;
         }
         unsigned width = (op & 3) == 0 ? 4 : (op & 3) == 1 ? 2 : 1;
-        return transfer(cpu, e, s->r[rn] + s->r[(insn >> 6) & 7], rd, width, op >= 4);
+        uint32_t addr = s->r[rn] + s->r[(insn >> 6) & 7];
+        if (!transfer(cpu, e, addr, rd, width, op >= 4)) return false;
+        if (cpu->bus && cpu->read_cost && width == 4 && op >= 4) {
+            e->cycles = cpu->read_cost(&s->timing, cpu->scenario, (uint32_t)e->address, addr, false);
+        }
+        return true;
     }
     if ((insn & 0xf000) == 0x8000) {
         return transfer(cpu, e, s->r[rn] + 2 * ((insn >> 6) & 31), rd, 2, insn & 0x800);
     }
     if ((insn & 0xf000) == 0x9000) {
-        return transfer(cpu, e, s->r[13] + 4 * imm, (insn >> 8) & 7, 4, insn & 0x800);
+        uint32_t addr = s->r[13] + 4 * imm;
+        if (!transfer(cpu, e, addr, (insn >> 8) & 7, 4, insn & 0x800)) return false;
+        if (cpu->bus && cpu->read_cost && (insn & 0x800)) {
+            e->cycles = cpu->read_cost(&s->timing, cpu->scenario, (uint32_t)e->address, addr, false);
+        }
+        return true;
     }
     if ((insn & 0xf000) == 0xa000) {
         uint32_t base = insn & 0x800 ? s->r[13] : (s->r[15] + 4) & ~3u;
@@ -660,11 +670,21 @@ static bool thumb(arm_cpu *cpu, uint16_t insn, emu_execution_event_t *e) {
         return alu(s, ops[(insn >> 11) & 3], rd, s->r[rd], imm, true, carry);
     }
     if ((insn & 0xf800) == 0x4800) {
-        return transfer(cpu, e, ((s->r[15] + 4) & ~3u) + 4 * imm, (insn >> 8) & 7, 4, true);
+        uint32_t addr = ((s->r[15] + 4) & ~3u) + 4 * imm;
+        if (!transfer(cpu, e, addr, (insn >> 8) & 7, 4, true)) return false;
+        if (cpu->bus && cpu->read_cost) {
+            e->cycles = cpu->read_cost(&s->timing, cpu->scenario, (uint32_t)e->address, addr, false);
+        }
+        return true;
     }
     if ((insn & 0xe000) == 0x6000) {
         unsigned width = insn & 0x1000 ? 1 : 4;
-        return transfer(cpu, e, s->r[rn] + width * ((insn >> 6) & 31), rd, width, insn & 0x800);
+        uint32_t addr = s->r[rn] + width * ((insn >> 6) & 31);
+        if (!transfer(cpu, e, addr, rd, width, insn & 0x800)) return false;
+        if (cpu->bus && cpu->read_cost && width == 4 && (insn & 0x800)) {
+            e->cycles = cpu->read_cost(&s->timing, cpu->scenario, (uint32_t)e->address, addr, false);
+        }
+        return true;
     }
     if ((insn & 0xf800) == 0xe000 || ((insn & 0xf000) == 0xd000 && (insn & 0xf00) < 0xe00)) {
         bool conditional = (insn & 0xf000) == 0xd000;
@@ -787,6 +807,25 @@ static emu_result_t decode_meta(const void *ptr, const emu_bus_t *bus, uint64_t 
     if (address > UINT32_MAX || (address & (length - 1))) return EMU_INVALID;
     uint64_t op = 0;
     if (bus->access(bus->context, cpu->core, EMU_FETCH, address, length, &op) != EMU_OK) return EMU_FAULT;
+    if (narrow && ((uint16_t)op & 0xf800u) == 0xf000u) {
+        uint64_t lo = 0;
+        if (address + 2 <= UINT32_MAX &&
+            bus->access(bus->context, cpu->core, EMU_FETCH, address + 2, 2, &lo) == EMU_OK &&
+            (((uint16_t)lo & 0xf800u) == 0xf800u || ((uint16_t)lo & 0xf801u) == 0xe800u)) {
+            int32_t hi_off = (int32_t)((op & 0x7ffu) << 12) - ((op & 0x400u) ? 0x800000 : 0);
+            uint32_t target = (uint32_t)address + 4u + (uint32_t)hi_off + 2u * (uint32_t)(lo & 0x7ffu);
+            if (!(lo & 0x1000u)) target &= ~3u;
+            *out = (emu_insn_meta_t){.address = address,
+                                     .length = 4,
+                                     .next_address = address + 4,
+                                     .target = target,
+                                     .kind = EMU_INSN_CALL,
+                                     .flags = EMU_INSN_FLAG_HAS_TARGET | EMU_INSN_FLAG_FALLS_THROUGH,
+                                     .mem_ops = 0,
+                                     .base_cycles = 4};
+            return EMU_OK;
+        }
+    }
     arm_cpu shadow = {.s = {.cpsr = cpu->s.cpsr}};
     shadow.s.r[15] = (uint32_t)address;
     emu_execution_event_t e = {.next_address = address + length, .cycles = 1};

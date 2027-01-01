@@ -1,11 +1,20 @@
 /* SPDX-License-Identifier: MIT */
 #include "emu_machine.h"
 #include <assert.h>
+#include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 static void write(emu_machine_t *m, uint32_t addr, uint32_t word) {
     uint64_t value = word;
     assert(emu_machine_access(m, 0, EMU_WRITE, addr, 4, &value) == EMU_OK);
+}
+
+static void wake_radio_domains(emu_machine_t *m) {
+    write(m, 0x80010c, 0x00010001u); // Wake Wi-Fi MAC and Modem/AGC/MPB power domains
+    write(m, 0x800114, 0x00010000u); // Wake BLE power domain
+    write(m, 0x802010, 0u);          // Ungate BLE clock
 }
 
 static uint32_t reg(emu_machine_t *m, unsigned index) {
@@ -549,7 +558,9 @@ static void flash_program(void) {
 
 static void radio_control(void) {
     emu_machine_t *m = emu_bl2028n_create(80000000, 0);
-    assert(m && read_word(m, 0x900804) == 0xa000f00 && read_word(m, 0x900808) == 0x8522da90);
+    assert(m);
+    wake_radio_domains(m);
+    assert(read_word(m, 0x900804) == 0xa000f00 && read_word(m, 0x900808) == 0x8522da90);
     write(m, 0x802900, 0xa57530);
     assert(read_word(m, 0x802900) == 0xa57530);
     write(m, 0x802900, 0x5a7530);
@@ -587,8 +598,10 @@ static void radio_control(void) {
 
 static void mac_airtime(void) {
     emu_machine_t *m = emu_bl2028n_create(80000000, 0);
+    assert(m);
+    wake_radio_domains(m);
     uint64_t start = 0x80000000;
-    assert(m && !read_word(m, 0xc0008168));
+    assert(!read_word(m, 0xc0008168));
     write(m, 0xc0008160, 0x01000064);
     write(m, 0xc0008168, start);
     assert(read_word(m, 0xc0008168) == (0x40000000u | 992));
@@ -616,6 +629,7 @@ static void mac_packets(void) {
     const uint32_t tx = 0x401000, rx = 0x401100, buf = 0x401200, p = 0x401300;
     uint8_t bytes[24];
     assert(m);
+    wake_radio_domains(m);
     uint64_t value = 0;
     for (unsigned i = 0; i < 27; i++) {
         uint32_t addr = 0x1000000 + 4 * i;
@@ -726,7 +740,9 @@ static void mac_packets(void) {
 
 static void mac_control(void) {
     emu_machine_t *m = emu_bl2028n_create(80000000, 0);
-    assert(m && read_word(m, 0xc0000004) == 0x17dfb);
+    assert(m);
+    wake_radio_domains(m);
+    assert(read_word(m, 0xc0000004) == 0x17dfb);
     write(m, 0xc0008074, 12);
     write(m, 0xc0000038, 0x30);
     assert(read_word(m, 0xc0000038) == 0x33);
@@ -823,7 +839,9 @@ static void meter_uart(void) {
 static void ble_cte(void) {
     emu_machine_t *m = emu_bl2028n_create(80000000, 0);
     uint8_t iq[164] = {0x80, 0x7f, 0xff, 1, [163] = 0x55};
-    assert(m && read_word(m, 0x900988) == 12);
+    assert(m);
+    wake_radio_domains(m);
+    assert(read_word(m, 0x900988) == 12);
     assert(emu_bl2028n_ble_cte(m, iq, 2) == EMU_BUSY);
     write(m, 0x900980, 0x3f5c);
     assert(emu_bl2028n_ble_cte(m, iq, 1) == EMU_FAULT);
@@ -938,7 +956,9 @@ static void adc_wakeup(void) {
 
 static void sdr_iq_capture(void) {
     emu_machine_t *m = emu_bl2028n_create(80000000, 0);
-    assert(m && read_word(m, 0x80b440) == 0x7231);
+    assert(m);
+    wake_radio_domains(m);
+    assert(read_word(m, 0x80b440) == 0x7231);
     const int16_t bad[] = {2048, 0};
     assert(emu_bl2028n_set_iq_source(m, bad, 1) == EMU_INVALID);
     const int16_t iq[] = {-100, 200, 300, -400, -50, 50, 150, -150};
@@ -1167,6 +1187,116 @@ static void irda_and_cp15(void) {
     emu_machine_destroy(m);
 }
 
+static void calendar_mpb_phy_xvr_blocks(void) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0x3f8000);
+    assert(m != NULL);
+    wake_radio_domains(m);
+    /* Self-loop so machine can advance cleanly during peripheral timing tests */
+    write(m, 0x3f8000, 0xeafffffeu);
+
+    /* 32 kHz AON calendar: reload requires >=2 32 kHz cycles while disabled */
+    assert(read_word(m, 0x800158) == 1u);
+    write(m, 0x800158, 0u);
+    write(m, 0x800154, 1700000000u);
+    /* Re-enable immediately (no 32 kHz sync delay): must NOT reload seconds */
+    write(m, 0x800158, 1u);
+    assert(read_word(m, 0x80015c) == 0u);
+    /* Disable, wait 200 us (16000 cycles at 80 MHz > 6 32 kHz ticks), then re-enable */
+    write(m, 0x800158, 0u);
+    assert(emu_machine_run(m, 16000) == EMU_OK);
+    write(m, 0x800154, 1700000000u);
+    write(m, 0x800158, 1u);
+    assert(read_word(m, 0x80015c) == 1700000000u);
+    assert(read_word(m, 0x800160) == 0u);
+    assert(emu_machine_run(m, 16000 + 80000) == EMU_OK); /* +1 ms = 32 subticks */
+    assert(read_word(m, 0x800160) == 32u);
+
+    /* MAC/PHY bypass (0x01060000 & 0x01060200) */
+    write(m, 0x01060004, 5u);
+    write(m, 0x01060000, 0x21u);
+    assert(read_word(m, 0x01060000) == 0x21u);
+    assert(read_word(m, 0x01060004) == 5u);
+    write(m, 0x01060200, 0x34u);
+    assert(read_word(m, 0x01060200) == 0x34u);
+
+    /* AGC microcode RAM gating via MDM_MEMCLKCTRL0 (0x01000848) bit 3 */
+    assert((read_word(m, 0x01000848) & 8u) == 8u);
+    assert(read_word(m, 0x0100a000) == 0x06918eebu);
+    write(m, 0x01000848, read_word(m, 0x01000848) & ~8u);
+    write(m, 0x0100a000, 0x12345678u);
+    assert(read_word(m, 0x0100a000) == 0x12345678u);
+    write(m, 0x01000848, read_word(m, 0x01000848) | 8u);
+    assert(read_word(m, 0x0100a000) == 0x06918eebu);
+
+    /* MDM 11b filter regs: 0x01003030 RW, 0x01003034..0x01003044 WO/read-zero */
+    write(m, 0x01003030, 1u);
+    write(m, 0x01003034, 0x00160003u);
+    assert(read_word(m, 0x01003030) == 1u);
+    assert(read_word(m, 0x01003034) == 0u);
+
+    /* Wi-Fi MAC MIB counters (read-only on silicon) & RX stat regs */
+    write(m, 0xc0000290, 0u);
+    assert(read_word(m, 0xc0000290) == 0u);
+    assert(read_word(m, 0xc0000b70) == 0u);
+    uint64_t dummy = 1u;
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0xc0000b70, 4, &dummy) == EMU_FAULT);
+    /* MPB reserved hole (r5..r7) and read-only RXSTAT (r8..r11) fault on illegal access */
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0x01060014, 4, &dummy) == EMU_FAULT);
+    assert(emu_machine_access(m, 0, EMU_READ, 0x01060014, 4, &dummy) == EMU_FAULT);
+    assert(emu_machine_access(m, 0, EMU_READ, 0x01060020, 4, &dummy) == EMU_OK);
+    assert(emu_machine_access(m, 0, EMU_WRITE, 0x01060020, 4, &dummy) == EMU_FAULT);
+
+    /* RC tail & SCTRL bias mirror & 16-bit SW retention */
+    assert(read_word(m, 0x01050400) == 0x03020003u);
+    assert(read_word(m, 0x010502c0) == 0xe0ab1b8fu);
+    write(m, 0x00800130, 0x00001610u);
+    assert(read_word(m, 0x00800130) == 0x00161610u);
+    write(m, 0x00800150, 0xdeadbeefu);
+    assert(read_word(m, 0x00800150) == 0x0000beefu);
+
+    /* BLE XVR write-only analog bank (0x00..0x3c) vs RW digital bank (0x80..0xf0) & ADDREG0 */
+    write(m, 0x0080b400, 0x0426684eu);
+    assert(read_word(m, 0x0080b400) == 0u);
+    write(m, 0x0080b480, 0x3ba7a940u);
+    assert(read_word(m, 0x0080b480) == 0x3ba7a940u);
+    write(m, 0x00900990, 5u);
+    assert(read_word(m, 0x00900990) == 5u);
+
+    emu_machine_destroy(m);
+}
+
+static void assert_cpu_halts_on_mmio(uint32_t addr, bool is_write, bool wake_mac_modem, bool wake_ble_pwr, bool ungate_ble_clk) {
+    emu_machine_t *m = emu_bl2028n_create(80000000, 0x3f8000);
+    assert(m != NULL);
+    if (wake_mac_modem) write(m, 0x80010c, 0x00010001u);
+    if (wake_ble_pwr) write(m, 0x800114, 0x00010000u);
+    if (ungate_ble_clk) write(m, 0x802010, 0u);
+    // LDR r1, [r0] (0xe5901000) or STR r1, [r0] (0xe5801000)
+    write(m, 0x3f8000, is_write ? 0xe5801000u : 0xe5901000u);
+    assert(emu_machine_register_write(m, 0, 0, addr) == EMU_OK);
+    assert(emu_machine_register_write(m, 0, 1, 1u) == EMU_OK);
+    emu_execution_event_t ev;
+    assert(emu_machine_step(m, &ev) == EMU_OK);
+    assert(ev.fault == 1 && ev.outcome == EMU_TRAP);
+    assert(emu_machine_state(m, 0) == EMU_FAULTED);
+    assert(emu_machine_run(m, 1000) == EMU_BUSY);
+    emu_machine_destroy(m);
+}
+
+static void silicon_bus_halt_negative_cases(void) {
+    // Accessing powered-down BLE, Modem/AGC/MPB, or Wi-Fi MAC domains halts the CPU (AHB stall premise).
+    assert_cpu_halts_on_mmio(0x0080b440u, false, true, false, false);  // BLE XVR with BLE PD=1
+    assert_cpu_halts_on_mmio(0x00900804u, false, true, true, false);   // BLE Core with BLE clock gated
+    assert_cpu_halts_on_mmio(0x00900990u, true, true, true, false);    // BLE ADDREG0 with BLE clock gated
+    assert_cpu_halts_on_mmio(0x01000000u, false, false, true, true);   // Modem stat with Modem PD=1
+    assert_cpu_halts_on_mmio(0x01060000u, false, false, true, true);   // MPB with Modem PD=1
+    assert_cpu_halts_on_mmio(0xc0000000u, false, false, true, true);   // Wi-Fi MAC with MAC PD=1
+    // Writing read-only Wi-Fi MAC MIB counters or MPB reserved/RXSTAT halts the CPU even when awake.
+    assert_cpu_halts_on_mmio(0xc0000b70u, true, true, true, true);     // RO MAC MIB write
+    assert_cpu_halts_on_mmio(0x01060014u, true, true, true, true);     // MPB reserved hole write
+    assert_cpu_halts_on_mmio(0x01060020u, true, true, true, true);     // MPB RO RXSTAT0 write
+}
+
 int main(void) {
     irda_and_cp15();
     modern_pwm_groups();
@@ -1198,6 +1328,8 @@ int main(void) {
     thumb_alu();
     dma_partial_word();
     dma_concurrent();
+    calendar_mpb_phy_xvr_blocks();
+    silicon_bus_halt_negative_cases();
     startup_registers();
     downloader();
     startup();

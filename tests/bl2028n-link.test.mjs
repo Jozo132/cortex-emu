@@ -15,7 +15,11 @@ test('BL2028N BLE and Wi-Fi descriptors exchange packets over Linux UDP', async 
     const peer = () => {
         const m = EmuMachine.createBl2028n(e, 80000000, 0);
         t.after(() => m.destroy());
-        return { radio: new Bl2028nRadio(m), put: (a, v) => assert.equal(m.write(0, a, 4, BigInt(v)), 0),
+        const put = (a, v) => assert.equal(m.write(0, a, 4, BigInt(v)), 0);
+        put(0x80010c, 0x00010001);
+        put(0x800114, 0x00010000);
+        put(0x802010, 0);
+        return { radio: new Bl2028nRadio(m), put,
             get: a => Number(m.read(0, a, 4)) };
     };
     const a = peer(), b = peer();

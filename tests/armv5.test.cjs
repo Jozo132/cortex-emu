@@ -298,3 +298,98 @@ test('BL0942 addressed UART2 configuration requires unlock and valid checksum', 
         assert.equal(m.read(0, 0x802208, 4), 0x1a0000n);
     } finally { m.destroy(); }
 });
+
+test('BL2028N WCET/RTA halts and rejects powered-down subsystems, RO MIB writes, and MPB hole/RXSTAT writes', async () => {
+    const cases = [
+        // Read BLE XVR (0x0080b440) while BLE power domain is down -> AHB bus halt
+        { name: 'ble-powered-down', words: [0xeb000000, 0xeafffffe, 0xe59f0004, 0xe5901000, 0xe12fff1e, 0x0080b440] },
+        // Read Modem NXVERSION (0x01000000) while Modem power domain is down -> AHB bus halt
+        { name: 'modem-powered-down', words: [0xeb000000, 0xeafffffe, 0xe59f0004, 0xe5901000, 0xe12fff1e, 0x01000000] },
+        // Read Wi-Fi MAC (0xc0000000) while MAC power domain is down -> AHB bus halt
+        { name: 'mac-powered-down', words: [0xeb000000, 0xeafffffe, 0xe59f0004, 0xe5901000, 0xe12fff1e, 0xc0000000] },
+        // Wake MAC, then write RO MAC MIB counter (0xc0000b70) -> AHB bus halt
+        { name: 'ro-mib-write', words: [0xeb000000, 0xeafffffe, 0xe59f0010, 0xe59f1010, 0xe5801000, 0xe59f000c, 0xe5801000, 0xe12fff1e, 0x0080010c, 0x00010001, 0xc0000b70] },
+        // Wake Modem, then write MPB RO RXSTAT0 (0x01060020) -> AHB bus halt
+        { name: 'mpb-rxstat-write', words: [0xeb000000, 0xeafffffe, 0xe59f0010, 0xe59f1010, 0xe5801000, 0xe59f000c, 0xe5801000, 0xe12fff1e, 0x0080010c, 0x00010001, 0x01060020] },
+    ];
+    for (const c of cases) {
+        const firmware = Buffer.alloc(c.words.length * 4);
+        c.words.forEach((w, i) => firmware.writeUInt32LE(w >>> 0, i * 4));
+        const report = await analyzeFirmware({
+            mcu: 'bl2028n', firmware, loadAddress: 0x3f8000, entryPc: 0x3f8000,
+            tasks: [{ id: c.name, entryPc: 0x3f8008, periodCycles: 10000, priority: 0 }],
+            timingModel: { bl2028nScenario: 'warm', bl2028nDataScope: 'mmio' },
+        });
+        assert.equal(report.faults, 1, c.name + ' must halt/fault');
+        assert.ok(report.validationErrors.some(e => e.kind === 'execution-fault'), c.name + ' must record execution-fault');
+        assert.equal(report.rta[0].responseCycles, null, c.name + ' must not produce an RTA bound');
+        assert.equal(report.rta[0].schedulable, false, c.name + ' must not be schedulable');
+    }
+});
+
+test('BL2028N predictable Thumb-1 ITCM WCET and multi-task fixed-priority RTA with MMIO/SRAM scopes', async () => {
+    // Thumb-1 harness at 0x3f8000 (entryPc = 0x3f8001):
+    //   0x3f8000: BL task_hi (0x3f800c)   [f000 f804]
+    //   0x3f8004: BL task_lo (0x3f801a)   [f000 f809]
+    //   0x3f8008: B . (0xe7fe)            [e7fe]
+    //   0x3f800a: NOP                     [46c0]
+    //   0x3f800c (task_hi): MOVS r0,#4; LDR r1,[pc,#20] (=0x802800); loop: LDR r2,[r1,#0]; SUBS r0,#1; BNE loop; BX lr
+    //   0x3f801a (task_lo): MOVS r0,#6; LDR r1,[pc,#12] (=0x400000); loop: LDR r2,[r1,#0]; SUBS r0,#1; BNE loop; BX lr
+    //   0x3f8028: .word 0x00802800
+    //   0x3f802c: .word 0x00400000
+    const halfwords = [
+        0xf000, 0xf804, // 0x3f8000: BL 0x3f800c
+        0xf000, 0xf809, // 0x3f8004: BL 0x3f801a
+        0xe7fe,         // 0x3f8008: B . (Thumb park)
+        0x46c0,         // 0x3f800a: NOP
+        0x2004,         // 0x3f800c: MOVS r0, #4
+        0x4906,         // 0x3f800e: LDR r1, [pc, #24] -> ((0x3f800e+4)&~3)+24 = 0x3f8028
+        0x680a,         // 0x3f8010: LDR r2, [r1, #0]  (GPIO MMIO, 6 cyc)
+        0x3801,         // 0x3f8012: SUBS r0, #1
+        0xd1fc,         // 0x3f8014: BNE 0x3f8010
+        0x4770,         // 0x3f8016: BX lr
+        0x46c0,         // 0x3f8018: NOP
+        0x2006,         // 0x3f801a: MOVS r0, #6
+        0x4903,         // 0x3f801c: LDR r1, [pc, #12] -> ((0x3f801c+4)&~3)+12 = 0x3f802c
+        0x680a,         // 0x3f801e: LDR r2, [r1, #0]  (DTCM SRAM, 1 cyc)
+        0x3801,         // 0x3f8020: SUBS r0, #1
+        0xd1fc,         // 0x3f8022: BNE 0x3f801e
+        0x4770,         // 0x3f8024: BX lr
+        0x46c0,         // 0x3f8026: NOP
+        0x2800, 0x0080, // 0x3f8028: 0x00802800
+        0x0000, 0x0040, // 0x3f802c: 0x00400000
+    ];
+    const firmware = Buffer.alloc(halfwords.length * 2);
+    halfwords.forEach((hw, i) => firmware.writeUInt16LE(hw, i * 2));
+    const report = await analyzeFirmware({
+        mcu: 'bl2028n', firmware, loadAddress: 0x3f8000, entryPc: 0x3f8001,
+        loopBounds: { '0x3f8010': 4, '0x3f801e': 6 },
+        tasks: [
+            { id: 'hi_mmio', entryPc: 0x3f800c, periodCycles: 200, deadlineCycles: 120, blockingCycles: 10, priority: 0 },
+            { id: 'lo_sram', entryPc: 0x3f801a, periodCycles: 400, deadlineCycles: 250, priority: 1 },
+        ],
+        timingModel: { bl2028nScenario: 'warm', bl2028nDataScope: 'mmio' },
+    });
+    assert.equal(report.faults, 0);
+    assert.deepEqual(report.validationErrors, []);
+    const hi = report.rta.find(r => r.id === 'hi_mmio');
+    const lo = report.rta.find(r => r.id === 'lo_sram');
+    assert.equal(hi.rtaStatus, 'conditional');
+    assert.equal(lo.rtaStatus, 'conditional');
+    assert.equal(hi.schedulable, true);
+    assert.equal(lo.schedulable, true);
+    assert.ok(hi.wcetCycles > 0 && lo.wcetCycles > 0);
+    assert.equal(hi.responseCycles, hi.wcetCycles + 10);
+    assert.equal(lo.responseCycles, lo.wcetCycles + hi.wcetCycles);
+    // Tight deadline miss must deterministically flag schedulable === false
+    const tight = await analyzeFirmware({
+        mcu: 'bl2028n', firmware, loadAddress: 0x3f8000, entryPc: 0x3f8001,
+        loopBounds: { '0x3f8010': 4, '0x3f801e': 6 },
+        tasks: [
+            { id: 'hi_mmio', entryPc: 0x3f800c, periodCycles: 200, deadlineCycles: 120, priority: 0 },
+            { id: 'lo_sram', entryPc: 0x3f801a, periodCycles: 400, deadlineCycles: 20, priority: 1 },
+        ],
+        timingModel: { bl2028nScenario: 'warm', bl2028nDataScope: 'mmio' },
+    });
+    assert.equal(tight.rta.find(r => r.id === 'lo_sram').schedulable, false);
+});

@@ -20,10 +20,10 @@
     "clock": "Selected gates, power configuration and ICU delivery. Frequency changes are not calibrated.",
     "i2c1": "Control, byte data, gated START, immediate address NACK, STOP and ICU interrupt. Native tests only. No silicon or timing validation.",
     "uart": "UART1 P10–11 and UART2 P0–1 mode 1. Optional BL0942 host payload, addressed full reads, protected configuration storage, CPU or DMA TX, 64-byte RX FIFO and interrupts. Immediate replies, whole-frame overflow drops. No baud timing, metrology or silicon validation.",
-    "timers": "Six counters with shared bank dividers and rollover interrupts. Assumed 26 MHz and 32 kHz sources.",
+    "timers": "Six counters with shared bank dividers and rollover interrupts, plus 32 kHz AON calendar (0x800154..0x800160) with 32 kHz clock-domain disable-sync reload gating and watchdog-reset retention. Assumed 26 MHz and 32 kHz sources.",
     "memory": "4 MiB private physical flash, synchronous FIFO read, unlocked program and 4 KiB sector and 64 KiB block erase with physical snapshots. 32 payload bytes per 34-byte record, no trailer validation. No ROM execution.",
     "dma": "Six channels with unaligned word copies and partial tails across independent RAM regions, DTCM word strides, narrow lanes and UART TX. Synthetic arbitration.",
-    "radio": "Wi-Fi MAC timers, primary beacon events, station address lookup, linked TX buffers, linked RX payloads and completion interrupts. Open AP and station association over Linux UDP loopback, station DHCP and DNS via a Linux WPA2 uplink. Synchronous legacy DSSS/CCK airtime. Read-only modem status window with observed NXVERSION, synthetic RSSI and lengths from successful packet transfers. Clear BLE packets in exchange RAM, assumed offsets, single-block encryption and FIQ. Host-supplied random input. Synthetic BLE CTE descriptor input for 1 to 82 I/Q pairs, tested natively and over WASM loopback. No physical sample capture. Two JTAG reads agreed on modem ID 0x28802111. No RF, retention or timing qualification.",
+    "radio": "Wi-Fi MAC timers, primary beacon events, station address lookup, linked TX buffers, linked RX payloads, completion interrupts, and read-only MAC MIB counter bank (0xc0000800..0xc0000bff; writes fault). Modem/AGC microcode RAM (0x100a000) gated by MDM_MEMCLKCTRL0 bit 3, 11b filter register bank (0x1003030..0x1003047), MAC/PHY bypass (0x1060000/0x1060200; reserved holes and RO RXSTAT writes fault), and RC tail status (0x1050400). Powered-down Wi-Fi MAC, Modem/AGC/MPB, or powered-down/clock-gated BLE MMIO accesses fault to match silicon AHB stalls. Open AP and station association over Linux UDP loopback, station DHCP and DNS via a Linux WPA2 uplink. Synchronous legacy DSSS/CCK airtime. BLE XVR write-only analog bank (0x80b400..0x80b43f) and RW digital bank, clear BLE packets in exchange RAM, single-block encryption, ADDREG0 (0x900990), and FIQ. Host-supplied random input. Synthetic BLE CTE descriptor input for 1 to 82 I/Q pairs, tested natively and over WASM loopback. Two JTAG reads agreed on modem ID 0x28802111. No RF, retention or timing qualification.",
     "saradc": "Opt-in constant codes in continuous mode, power gate, one pending sample, ICU interrupt and WFI wake. Native and WASM exercised. Synthetic 1024-tick latency, no silicon validation.",
     "startup": "I2C2 reset writes, flash clock dummy write, ADC calibration completion, watchdog reload, PWM storage and fuse reads without valid data. Fuse programming rejected.",
     "missing": [
@@ -34,7 +34,7 @@
     ]
   },
   "timing": {
-    "model": "Opt-in 80 MHz instruction RAM timing. ARM-state routine WCET and fixed-priority RTA require explicit workload assumptions. Unbounded events invalidate timing results.",
+    "model": "Opt-in 80 MHz full 64 KiB ITCM (0x3f0000..0x400000) timing for ARM and Thumb-1 routines, covering DTCM, ITCM, XIP flash, BLE exchange RAM, and APB/AHB MMIO scopes (fixed-flash, sequential-flash, gpio, mmio, itcm, sram). Fixed-priority multi-task RTA supports blocking/deadline bounds and deterministically rejects bus-halt faults and unbounded events.",
     "silicon": "Downloader and running register snapshots. Single-step at 0x48344 produced r0=0x58, PC=0x48348. Measured fixed, sequential and paired loads in instruction RAM loops.",
     "evidence": "coverage/bl2028n-timing.json"
   }

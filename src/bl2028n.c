@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { I2C1 = 0x802300, IRDA_BASE = 0x802400, I2C2 = 0x802600, SPI_BASE = 0x802700, SDIO_BASE = 0x802d00, LA_BASE = 0x808000, I2C_EN = 1, I2C_START = 2, I2C_STOP = 4, I2C_SI = 1 << 16, I2C_BUSY = 1 << 19 };
+enum { I2C1 = 0x802300, IRDA_BASE = 0x802400, I2C2 = 0x802600, SPI_BASE = 0x802700, SDIO_BASE = 0x802d00, LA_BASE = 0x808000, MPB_BASE = 0x01060000, AGC_UCODE_BASE = 0x0100a000, I2C_EN = 1, I2C_START = 2, I2C_STOP = 4, I2C_SI = 1 << 16, I2C_BUSY = 1 << 19 };
 enum { GPIO_BASE = 0x802800, UART1_BASE = 0x802100, UART2_BASE = 0x802200, CHIP_ID = 0x800000 };
 enum { FLASH_BASE = 0x803000, FLASH_SIZE = 0x400000, CODE_SIZE = 0x210000 };
 enum { GPIO_COUNT = 29, TX_READY = 1u << 20 };
@@ -29,15 +29,18 @@ typedef struct {
     uint64_t mac_ticks, mac_phase, tsf_offset;
     uint32_t random_enabled, random_word;
     bool random_ready;
-    uint32_t modem_stat[27], modem[40], agc[44], phy_control;
-    uint32_t ble[99], ip[99], ble_xvr[80];
+    uint32_t modem_stat[27], modem[40], agc[44], phy_control, agc_ucode[512];
+    uint32_t ble[101], ip[99], ble_xvr[80];
     uint32_t watchdog, watchdog_key, watchdog_remaining, watchdog_resets;
     uint64_t watchdog_phase;
+    uint32_t cal_config, cal_enable, cal_seconds, cal_subticks, cal_disabled_ticks;
+    uint64_t cal_phase;
+    uint32_t mpb_ctrl[12], mpb_txvec[19];
     uint32_t station[1024][2];
     uint32_t adc_sources, adc_phase;
     uint16_t adc_input[16];
     bool adc_irq;
-    uint32_t adc[5], mac[0x560 / 4], mac_irq[9], mac_aux, doze, airtime[3], mac_dma[17];
+    uint32_t adc[5], mac[0x560 / 4], mac_mib[256], mac_irq[9], mac_aux, doze, airtime[3], mac_dma[17];
     uint32_t pwm[3][12], pwm_counter[3][2];
     uint64_t pwm_phase[3];
     uint32_t dma[6][8], dma_left[6], dma_status, dma_next, dma_active, dma_fixed, dma_last;
@@ -49,8 +52,8 @@ typedef struct {
     uint32_t pins[GPIO_COUNT];
     uint32_t i2c_config, i2c_data, i2c2[3], spi[4], irda[4], sdio[14], la[5];
     uint32_t clocks[7], interrupt_enable[5], uart[2][8], gpio_mux[3], gpio_irq, gpio_mode[2], gpio_pending, gpio_extra;
-    uint32_t system[87];
-    uint32_t inputs, radio_control, radio[0x400 / 4];
+    uint32_t system[89];
+    uint32_t inputs, radio_control, radio_tail, radio[0x400 / 4];
     int16_t iq_source[IQ_MAX_PAIRS * 2];
     uint32_t iq_pairs, iq_frozen_smpsrc5;
     uint64_t iq_origin;
@@ -62,6 +65,7 @@ typedef struct {
 static void mac_reset(bl2028n *d) {
     d->tsf_offset = 0 - d->mac_ticks / 40;
     memset(d->mac, 0, sizeof d->mac);
+    memset(d->mac_mib, 0, sizeof d->mac_mib);
     // Preserve station RAM across a MAC-only reset. Full device reset clears it.
     memset(d->airtime, 0, sizeof d->airtime);
     memset(d->mac_dma, 0, sizeof d->mac_dma);
@@ -142,7 +146,10 @@ static void reset(void *context) {
     d->system[66] = 0x40;
     d->system[70] = 0x1c;
     d->system[75] = 0x14f;
+    d->system[76] = 0x00151510u;
     d->system[77] = 0x30;
+    d->cal_enable = 1u;
+    d->radio_tail = 0x03020003u;
     d->clocks[0] = 0x41;
     d->clocks[2] = 0xfffebe;
     d->clocks[3] = 0x1ffff;
@@ -495,6 +502,20 @@ static void advance(void *context, uint64_t elapsed) {
             }
         }
     }
+    // 32 kHz AON calendar (0x800154..0x800160): 32,000 sub-ticks (31.25 us) per second.
+    if (d->hz) {
+        uint64_t cclocks = (elapsed % d->hz) * 32000u + d->cal_phase;
+        uint64_t cticks = (elapsed / d->hz) * 32000u + cclocks / d->hz;
+        d->cal_phase = cclocks % d->hz;
+        if (d->cal_enable & 1u) {
+            uint64_t total = (uint64_t)d->cal_subticks + cticks;
+            d->cal_seconds += (uint32_t)(total / 32000u);
+            d->cal_subticks = (uint32_t)(total % 32000u);
+        } else if (cticks) {
+            uint64_t sum = (uint64_t)d->cal_disabled_ticks + cticks;
+            d->cal_disabled_ticks = sum > 0xffffu ? 0xffffu : (uint32_t)sum;
+        }
+    }
     // Watchdog counts down in 1 ms ticks while its ICU clock gate (0x802008 bit 8) is clear.
     if (d->clocks[2] & 0x100u) {
         d->watchdog_phase = 0;
@@ -510,12 +531,19 @@ static void advance(void *context, uint64_t elapsed) {
             meter_link meter[2];
             memcpy(meter, d->meter, sizeof meter);
             uint32_t resets = d->watchdog_resets + 1u;
+            uint32_t cal_cfg = d->cal_config, cal_en = d->cal_enable, cal_sec = d->cal_seconds, cal_sub = d->cal_subticks;
+            uint32_t sw_ret = d->system[84];
             reset(d);
             d->inputs = inputs;
             d->adc_sources = adc_sources;
             memcpy(d->adc_input, adc_input, sizeof adc_input);
             memcpy(d->meter, meter, sizeof meter);
             d->watchdog_resets = resets;
+            d->cal_config = cal_cfg;
+            d->cal_enable = cal_en;
+            d->cal_seconds = cal_sec;
+            d->cal_subticks = cal_sub;
+            d->system[84] = sw_ret;
             if (d->machine && d->machine->count)
                 emu_machine_reset_cpu(d->machine, 0u, d->machine->cpu[0].entry);
             return;
@@ -755,7 +783,8 @@ static emu_result_t ble_access(bl2028n *d, bool common, unsigned off, emu_access
         return EMU_FAULT;
     if (off <= 0x44 || (off >= 0x50 && off <= 0x64) || (off >= 0x70 && off <= 0xac) ||
         (off >= 0xe0 && off <= 0x100) || off == 0x120 || off == 0x124 || off == 0x130 ||
-        off == 0x134 || off == 0x138 || (off >= 0x140 && off <= 0x154) || (off >= 0x160 && off <= 0x17c) || off == 0x184 || off == 0x188)
+        off == 0x134 || off == 0x138 || (off >= 0x140 && off <= 0x154) || (off >= 0x160 && off <= 0x17c) ||
+        off == 0x184 || off == 0x188 || (!common && off == 0x190))
         return config_register(&r[off / 4], op, value);
     return EMU_FAULT;
 }
@@ -785,17 +814,57 @@ static emu_result_t compute_airtime(bl2028n *d) {
 static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64_t address, unsigned width, uint64_t *value) {
     bl2028n *d = context;
     if (core || width != 4 || (address & 3) || op == EMU_FETCH) return EMU_FAULT;
-    if (address >= 0x1000000 && address < 0x1000000 + sizeof d->modem_stat && op == EMU_READ) {
+    if (address >= 0x1000000 && address < 0x1000000 + sizeof d->modem_stat) {
+        if (d->system[70] & 0x08u) return EMU_FAULT; // Modem power domain is off (AHB stall on silicon).
+        if (op != EMU_READ) return EMU_FAULT;
         *value = d->modem_stat[(address - 0x1000000) / 4];
         return EMU_OK;
     }
-    if (address >= 0x1000800 && address < 0x10008a0)
+    if (address >= 0x1000800 && address < 0x10008a0) {
+        if (d->system[70] & 0x08u) return EMU_FAULT;
         return config_register(&d->modem[(address - 0x1000800) / 4], op, value);
-    if (address >= 0x1002000 && address < 0x10020b0)
+    }
+    if (address >= 0x1002000 && address < 0x10020b0) {
+        if (d->system[70] & 0x08u) return EMU_FAULT;
         return config_register(&d->agc[(address - 0x1002000) / 4], op, value);
-    if (address == 0x1003030) return config_register(&d->phy_control, op, value);
+    }
+    if (address >= AGC_UCODE_BASE && address < AGC_UCODE_BASE + sizeof d->agc_ucode) {
+        if (d->system[70] & 0x08u) return EMU_FAULT;
+        // AGC microcode RAM is CPU-accessible only when MDM_MEMCLKCTRL0 bit 3 is clear.
+        unsigned idx = (unsigned)(address - AGC_UCODE_BASE) / 4;
+        if (d->modem[0x48 / 4] & 8u) {
+            if (op == EMU_READ) *value = 0x06918eebu;
+            return EMU_OK;
+        }
+        return config_register(&d->agc_ucode[idx], op, value);
+    }
+    if (address >= 0x1003030 && address < 0x1003048) {
+        if (d->system[70] & 0x08u) return EMU_FAULT;
+        if (address == 0x1003030) return config_register(&d->phy_control, op, value);
+        if (op == EMU_READ) *value = 0;
+        return EMU_OK;
+    }
+    if (address >= MPB_BASE && address < MPB_BASE + sizeof d->mpb_ctrl) {
+        if (d->system[70] & 0x08u) return EMU_FAULT;
+        unsigned idx = (unsigned)(address - MPB_BASE) / 4;
+        // r5..r7 are reserved unmapped holes and r8..r11 (RXSTAT0..3) are read-only on silicon.
+        if ((idx >= 5 && idx <= 7) || (idx >= 8 && op == EMU_WRITE)) return EMU_FAULT;
+        return config_register(&d->mpb_ctrl[idx], op, value);
+    }
+    if (address >= MPB_BASE + 0x200 && address < MPB_BASE + 0x200 + sizeof d->mpb_txvec) {
+        if (d->system[70] & 0x08u) return EMU_FAULT;
+        return config_register(&d->mpb_txvec[(address - MPB_BASE - 0x200) / 4], op, value);
+    }
     if (address >= 0x80b400 && address < 0x80b540) {
+        // BLE XVR stalls the AHB bus if BLE power domain is down or BLE clock is gated.
+        if ((d->system[70] & 0x10u) || (d->clocks[4] & 0x2u)) return EMU_FAULT;
         unsigned off = address - 0x80b400;
+        if (off < 0x40) {
+            // Analog SPI bank (REG00..REG0F) is write-only on silicon; CPU reads return zero.
+            if (op == EMU_READ) *value = 0;
+            else d->ble_xvr[off / 4] = (uint32_t)*value;
+            return EMU_OK;
+        }
         if (op == EMU_READ && (d->system[2] & (1u << 15)) && (d->ble_xvr[0x94 / 4] & 0x2800u) == 0x2800u &&
             (off == 0x48 || off == 0x4c || off == 0x50 || off == 0x5c)) {
             uint32_t t = (uint32_t)d->mac_ticks;
@@ -807,8 +876,24 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         }
         return config_register(&d->ble_xvr[off / 4], op, value);
     }
-    if (address >= 0x900000 && address < 0x900104) return ble_access(d, true, address - 0x900000, op, value);
-    if (address >= 0x900800 && address < 0x90098c) return ble_access(d, false, address - 0x900800, op, value);
+    if (address >= 0x900000 && address < 0x900104) {
+        if ((d->system[70] & 0x10u) || (d->clocks[4] & 0x2u)) return EMU_FAULT;
+        return ble_access(d, true, address - 0x900000, op, value);
+    }
+    if (address >= 0x900800 && address < 0x900994) {
+        if ((d->system[70] & 0x10u) || (d->clocks[4] & 0x2u)) return EMU_FAULT;
+        return ble_access(d, false, address - 0x900800, op, value);
+    }
+    if (address >= 0xc0000000u && address < 0xc0008600u && (d->system[70] & 0x04u)) {
+        // Wi-Fi MAC power domain is off (AHB stall on silicon).
+        return EMU_FAULT;
+    }
+    if (address >= 0xc0000800u && address < 0xc0000c00u) {
+        // MAC MIB counter bank is read-only on silicon; direct writes fault.
+        if (op != EMU_READ) return EMU_FAULT;
+        *value = d->mac_mib[(address - 0xc0000800u) / 4];
+        return EMU_OK;
+    }
     if (address >= 0xc000011cu && address <= 0xc0000124u && op == EMU_READ) {
         uint64_t us = d->mac_ticks / 40;
         *value = address == 0xc000011cu ? (uint32_t)d->mac_ticks :
@@ -905,6 +990,7 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
             return EMU_OK;
         }
         if ((index < 0x154 / 4 && index != 14) || (index >= 128 && index <= 131) || index == 0x220 / 4 || index == 0x224 / 4 ||
+            (index >= 0x290 / 4 && index <= 0x298 / 4) ||
             index == 0x310 / 4 || index == 0x510 / 4 || index == 0x55c / 4)
             return config_register(&d->mac[index], op, value);
         if (index == 14) {
@@ -1017,8 +1103,9 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         *value = 0x20521029;
         return EMU_OK;
     }
-    if (address > 0x01050000 && address < 0x01050400) {
+    if (address > 0x01050000 && address <= 0x01050400) {
         unsigned off = address - 0x01050000;
+        if (off == 0x400) return config_register(&d->radio_tail, op, value);
         uint32_t *reg = &d->radio[off / 4];
         if (off == 4 && op == EMU_WRITE) {
             // RF SPI configuration writes complete synchronously.
@@ -1039,8 +1126,12 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
             off == 0x64 || off == 0x68 || off == 0x70 || off == 0x78 || (off >= 0x80 && off < 0xf0) ||
             (off >= 0xf8 && off <= 0x10c) || (off >= 0x130 && off <= 0x138) ||
             (off >= 0x13c && off <= 0x148) || off == 0x150 || off == 0x154 || (off >= 0x168 && off <= 0x170) ||
-            (off >= 0x190 && off <= 0x1a8) || off >= 0x200)
+            (off >= 0x190 && off <= 0x1a8) || off == 0x200)
             return config_register(reg, op, value);
+        if (off > 0x200 && off < 0x400) {
+            if (op == EMU_READ) *value = 0xe0ab1b8fu;
+            return EMU_OK;
+        }
         return EMU_FAULT;
     }
     if (address == 0x01050000) {
@@ -1110,10 +1201,46 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
             if (op == EMU_READ) *value = 0;
             return EMU_OK;
         }
+        if (index == 76 && op == EMU_WRITE) {
+            // Bias register mirrors the 5-bit bias code [12:8] into status [20:16].
+            uint32_t w = (uint32_t)*value & 0x0000ffffu;
+            d->system[76] = w | ((w & 0x1f00u) << 8);
+            return EMU_OK;
+        }
+        if (index == 84 && op == EMU_WRITE) {
+            d->system[84] = (uint32_t)*value & 0xffffu;
+            return EMU_OK;
+        }
+        if (index == 85) return config_register(&d->cal_config, op, value);
+        if (index == 86) {
+            if (op == EMU_READ) *value = d->cal_enable;
+            else {
+                uint32_t next = (uint32_t)*value & 1u;
+                if ((next & 1u) && !(d->cal_enable & 1u)) {
+                    if (d->cal_disabled_ticks >= 2u) {
+                        d->cal_seconds = d->cal_config;
+                        d->cal_subticks = 0;
+                    }
+                    d->cal_disabled_ticks = 0;
+                } else if (!(next & 1u) && (d->cal_enable & 1u)) {
+                    d->cal_disabled_ticks = 0;
+                }
+                d->cal_enable = next;
+            }
+            return EMU_OK;
+        }
+        if (index == 87 && op == EMU_READ) {
+            *value = d->cal_seconds;
+            return EMU_OK;
+        }
+        if (index == 88 && op == EMU_READ) {
+            *value = d->cal_subticks & 0xffffu;
+            return EMU_OK;
+        }
         if (index == 70 && op == EMU_WRITE) return EMU_FAULT;
         if (index <= 4 || (index >= 7 && index <= 16) || (index >= 22 && index <= 28) ||
             (index >= 31 && index <= 37) ||
-            (index >= 64 && index <= 66) || (index >= 70 && index <= 82) || (index >= 84 && index <= 86))
+            (index >= 64 && index <= 66) || (index >= 70 && index <= 82) || index == 84)
             return config_register(&d->system[index], op, value);
     }
     if (address >= ICU && address < ICU + 0x1c) return config_register(&d->clocks[(address - ICU) / 4], op, value);
@@ -1311,12 +1438,15 @@ emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
         emu_machine_map_device(m, 0x1000000, sizeof d->modem_stat, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x1000800, sizeof d->modem, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x1002000, sizeof d->agc, &ops, d) != EMU_OK ||
-        emu_machine_map_device(m, 0x1003030, 4, &ops, d) != EMU_OK ||
-        emu_machine_map_ram(m, 0x100a000, 0x800, 1) != EMU_OK ||
+        emu_machine_map_device(m, 0x1003030, 0x18, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, AGC_UCODE_BASE, sizeof d->agc_ucode, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, MPB_BASE, sizeof d->mpb_ctrl, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, MPB_BASE + 0x200, sizeof d->mpb_txvec, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x80b400, sizeof d->ble_xvr, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0x900000, 0x104, &ops, d) != EMU_OK ||
-        emu_machine_map_device(m, 0x900800, 0x18c, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0x900800, 0x194, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0xc0000000u, 0x560, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0xc0000800u, sizeof d->mac_mib, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0xc0008524u, 0x2c, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0xc0008180u, 0x44, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, 0xc0000700u, 4, &ops, d) != EMU_OK ||
@@ -1329,7 +1459,7 @@ emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
         emu_machine_map_device(m, 0x809000, 0xe4, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, FLASH_BASE, 0x28, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, CHIP_ID, sizeof d->system, &ops, d) != EMU_OK ||
-        emu_machine_map_device(m, 0x01050000, sizeof d->radio, &ops, d) != EMU_OK ||
+        emu_machine_map_device(m, 0x01050000, sizeof d->radio + 4, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, LA_BASE, 20, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, ICU, 0x54, &ops, d) != EMU_OK ||
         emu_machine_map_device(m, SDIO_BASE, 56, &ops, d) != EMU_OK ||
@@ -1346,17 +1476,19 @@ emu_machine_t *emu_bl2028n_create(uint32_t hz, uint32_t entry) {
     return m;
 }
 
-// Costs are marginal cycles in the measured ARM loop. The sequential profiles
+// Costs are marginal cycles in the measured ITCM loop. The sequential profiles
 // distribute the observed average across the window, without modeling a cache.
 static uint32_t bl2028n_load_cycles(emu_armv5_read_state *s, unsigned scenario, uint32_t address, bool sequential) {
-    if (address >= 0x400000 && address < 0x405900) return 1;
-    if (address == 0x802800) return 6;
-    if (address >= 0x3fe000 && address < 0x400000) return 2;
-    if (address >= 0x10000 && address < 0x14000) {
+    if (address >= 0x400000 && address < 0x430000) return 1;
+    if ((address >= 0x800000 && address < 0x910000) || (address >= 0x01000000 && address < 0x01070000) ||
+        (address >= 0xc0000000u && address < 0xc0008600u))
+        return 6;
+    if ((address >= 0x3f0000 && address < 0x400000) || (address >= 0x910000 && address < 0x914000)) return 2;
+    if (address < CODE_SIZE) {
         unsigned index = s->flash_loads++;
         if (scenario == EMU_BL2028N_FIRST_PASS) {
             if (sequential) return 17;
-            if (address == 0x10000 && !index) return 268;
+            if (!index) return 268;
         }
         return 2 + (sequential && index % 8 == 7);
     }
@@ -1368,7 +1500,7 @@ static bool paired_gpio_read(uint32_t a, uint32_t b) {
 }
 
 static uint32_t bl2028n_read_cost(emu_armv5_read_state *s, unsigned scenario, uint32_t pc, uint32_t address, bool sequential) {
-    if (pc < 0x3fe000 || pc >= 0x3ff000) return 3;
+    if (pc < 0x3f0000 || pc >= 0x400000) return 3;
     uint32_t cycles = bl2028n_load_cycles(s, scenario, address, sequential);
     if (s->last_load_cycles && pc == s->last_load_pc + 4 &&
         (paired_gpio_read(s->last_load_address, address) || paired_gpio_read(address, s->last_load_address))) {

@@ -1272,16 +1272,18 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
     const budget = options.cycles ?? 200000;
     const start = options.loadAddress ?? (scenario ? 0x3fe000 : 0x10000);
     const entry = options.entryPc ?? start;
+    const entryAddr = entry & ~1;
+    const thumbEntry = (entry & 1) !== 0;
     const end = start + firmware.length;
     if (![clockHz, budget, start, entry].every(Number.isSafeInteger) || clockHz <= 0 ||
-        clockHz > 0xffffffff || budget <= 0 || start < 0 || start % 4 || entry % 4 ||
-        entry < start || entry >= end || (scenario ? start < 0x3fe000 || end > 0x3ff000 : end > 0x210000))
+        clockHz > 0xffffffff || budget <= 0 || start < 0 || start % 4 || (!thumbEntry && entry % 4) ||
+        entryAddr < start || entryAddr >= end || (scenario ? start < 0x3f0000 || end > 0x400000 : end > 0x210000))
         throw new RangeError('Invalid BL2028N image or timing budget');
     if (scenario && (!['first-pass', 'warm'].includes(scenario) || clockHz !== 80000000)) {
         throw new RangeError('Expected an 80 MHz BL2028N instruction RAM scenario');
     }
     const dataScope = timing.bl2028nDataScope;
-    if (dataScope != null && (!scenario || !['fixed-flash', 'sequential-flash', 'gpio', 'sram'].includes(dataScope))) {
+    if (dataScope != null && (!scenario || !['fixed-flash', 'sequential-flash', 'gpio', 'mmio', 'itcm', 'sram'].includes(dataScope))) {
         throw new RangeError('Invalid BL2028N data scope');
     }
     const waits = {
@@ -1314,13 +1316,15 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
                     detail: 'No wait or exception bound at 0x' + event.address.toString(16) };
                 break;
             }
-            if (event.length !== 4) {
+            if (event.length !== 4 && event.length !== 2) {
                 fault = Number(event.address);
                 break;
             }
             if (event.nextAddress === event.address) {
-                // Only an unconditional ARM B . marks the harness terminator.
-                parked = machine.read(0, Number(event.address), 4) === 0xeafffffen;
+                // Unconditional ARM B . (0xeafffffe) or Thumb B . (0xe7fe) marks the harness terminator.
+                parked = event.length === 4
+                    ? machine.read(0, Number(event.address), 4) === 0xeafffffen
+                    : machine.read(0, Number(event.address), 2) === 0xe7fen;
                 if (!parked) unboundedEvent = { kind: 'unbounded-control-flow',
                     detail: 'Unresolved self-transfer at 0x' + event.address.toString(16) };
                 break;
@@ -1330,7 +1334,7 @@ async function analyzeBl2028nFirmware(options, firmware, ex) {
         // for the largest modeled delay, including a possible first flash read.
         const cold = scenario === 'first-pass';
         const allowance = cold && !dataScope ? 265 : cold && dataScope === 'sequential-flash' ? 15 :
-            dataScope === 'sram' || dataScope === 'fixed-flash' ? 0 : 3;
+            dataScope === 'sram' || dataScope === 'itcm' || dataScope === 'fixed-flash' ? 0 : 3;
         const calibration = scenario ? {
             calibration: 'partial-silicon-calibration',
             calibrationEvidence: 'coverage/bl2028n-timing.json',
