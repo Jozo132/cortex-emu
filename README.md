@@ -69,7 +69,7 @@ Fractions count applicable inventory entries marked `implemented` or `verified`.
 | [Renesas RA8M1 (R7FA8M1AF)](coverage/mcu-matrix.json) | cortex-m | M85 | 4/9 | 4/29 | 0/11 | 25 | [Device cases](coverage/offline-test-report.md#ra8m1-native-c) | — | — | datasheet-estimated |
 | [Nordic nRF52840 (QIAA)](coverage/mcu-matrix.json) | cortex-m | M4 | 6/6 | 15/18 | 12/12 | 3 | [Device cases](coverage/offline-test-report.md#nrf52840-native-c) | [Device cases](coverage/offline-test-report.md#nrf52840-wasm) | [Recorded cases](docs/nrf52840-timing.md) | partial-silicon-calibration |
 | [WinnerMicro W600 (W600-PICO)](coverage/mcu-matrix.json) | cortex-m | M3 | 6/6 | 15/15 | 8/8 | 0 | [Device cases](coverage/offline-test-report.md#w600-native-c) | [Device cases](coverage/offline-test-report.md#w600-wasm) | [Recorded cases](docs/w600-timing.md) | partial-silicon-calibration |
-| [Beken BL2028N](coverage/bl2028n.json) | armv5te | ARM968E-S (family reference) | [10/16 capability groups](coverage/bl2028n.json) | 6/24 · 17 partial | 4/44 | 18 | [37/40 groups](coverage/offline-test-report.md#bl2028n-native-c) | [Device cases](coverage/offline-test-report.md#bl2028n-wasm) | [Recorded cases](coverage/bl2028n-timing.json) · [25 groups](#bl2028n-checks) | partial-silicon-calibration |
+| [Beken BL2028N](coverage/bl2028n.json) | armv5te | ARM968E-S (family reference) | [12/16 capability groups](coverage/bl2028n.json) | 10/24 · 13 partial | 4/44 | 14 | [37/40 groups](coverage/offline-test-report.md#bl2028n-native-c) | [Device cases](coverage/offline-test-report.md#bl2028n-wasm) | [Recorded cases](coverage/bl2028n-timing.json) · [30 groups](#bl2028n-checks) | partial-silicon-calibration |
 | [N76E003AT20](coverage/n76e003-matrix.json) | mcs51 | 8051 (1T) | [255 opcode encodings](coverage/n76e003-matrix.json) | 10/18 · 8 partial | 52/57 | 8 | [Device cases](coverage/offline-test-report.md#n76e003-native-c) | [Device cases](coverage/offline-test-report.md#n76e003-wasm) | [Recorded cases](coverage/n76e003-peripheral-evidence.md) | partial-silicon-calibration |
 | [RP2350 (Hazard3)](coverage/riscv-instructions.json) | riscv32 | Hazard3 | [18 configured extensions](coverage/riscv-instructions.json) | 27/27 | 12/12 | 0 | [Core cases](coverage/offline-test-report.md#rp2350-rv-native-c) | [Device cases](coverage/offline-test-report.md#rp2350-rv-wasm) | [Recorded cases](tests/hardware/rp2350-rv-timing-qualification.json) | silicon-calibrated-recorded |
 | [WCH CH32V003](coverage/ch32v003-matrix.json) | riscv32 | QingKe V2A | [5 configured extensions](coverage/riscv-instructions.json) | 21/21 | 44/97 | 0 | [Device cases](coverage/offline-test-report.md#ch32v003-native-c) | [Device cases](coverage/offline-test-report.md#ch32v003-wasm) | [Partial comparison](https://github.com/Jozo132/cortex-probe/blob/master/evidence/ch32v003/probe-calibration.md) | partial-silicon-calibration |
@@ -90,10 +90,10 @@ Each group counts once when at least one case is recorded. The native cases exer
 
 | Capability | Model | Native case | Silicon observation |
 | --- | --- | --- | --- |
-| ARM data processing | partial | `register_shifts` | — |
-| Thumb-1 data processing | partial | `thumb_alu` | — |
+| ARM data processing | partial | `register_shifts` | f85bbd7 Bare-metal ARM suites |
+| Thumb-1 data processing | implemented | `thumb_alu` | ea1d521 Thumb-1 ITCM routines |
 | Branch and exchange | implemented | `linked_exchange` | f99b54d ARM and Thumb interworking |
-| Single transfers | partial | `halfword_transfers` | — |
+| Single transfers | implemented | `halfword_transfers` | f85bbd7 Bare-metal ARM/Thumb loads and stores |
 | Multiple transfers | implemented | `thumb_ldm_base` | — |
 | Doubleword transfers | implemented | `dsp_and_wait` | f99b54d LDRD and STRD at addresses 4 modulo 8 |
 | Swap | implemented | `swap_memory` | — |
@@ -114,9 +114,9 @@ Each group counts once when at least one case is recorded. The native cases exer
 | Watchdog | implemented | `watchdog_and_gpio_outputs` | a5168b8 Key and period readback |
 | PWM | partial | `modern_pwm_groups` | 4a8f117 Independent group gates and latch requests |
 | Flash | implemented | `flash_program` | 4a8f117 Protected commands and XIP stores |
-| DMA | partial | `dma_concurrent` | a5168b8 DMA suite |
-| UART1 | partial | `meter_uart` | — |
-| UART2 | partial | `uart_routes` | — |
+| DMA | implemented | `dma_concurrent` | a5168b8 DMA suite |
+| UART1 | implemented | `meter_uart` | 95078a2 UART suite |
+| UART2 | implemented | `uart_routes` | 95078a2 UART suite |
 | I2C1 | partial | `i2c_empty_bus` | 95078a2 I²C1 suite |
 | I2C2 | partial | `irda_and_cp15` | 95078a2 Control, status and data registers |
 | SPI | partial | `irda_and_cp15` | 95078a2 Configuration and idle status |
@@ -125,7 +125,7 @@ Each group counts once when at least one case is recorded. The native cases exer
 | SARADC | partial | `adc_wakeup` | a5168b8 Mode and calibration gates |
 | eFuse | partial | `startup_registers` | 777ac45 Blank read completion |
 | Logic analyzer | partial | `irda_and_cp15` | 1b60548 Configuration and sample status |
-| Random source | partial | `radio_control` | a5168b8 Control mask and enable bit |
+| Random source | implemented | `radio_control` | a5168b8 Control mask, enable bit and 4a8f117 disabled reads |
 | Wi-Fi MAC | partial | `mac_airtime` | f917534 Airtime and station slot lookup |
 | BLE controller | partial | `radio_control` | f917534 Interrupt status masking |
 | Radio control | partial | `calendar_mpb_phy_xvr_blocks` | ea1d521 Clock gates and register access |

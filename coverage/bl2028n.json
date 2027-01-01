@@ -14,10 +14,10 @@
       {"revision": "a5168b8", "scope": "Seven peripheral suites", "matched": 38, "total": 38}
     ],
     "cpuFeatures": [
-      {"id": "ARM data processing", "status": "partial", "scope": "Conditions, arithmetic, logic and immediate and register shifts", "native": "register_shifts"},
-      {"id": "Thumb-1 data processing", "status": "partial", "scope": "Immediate ALU and high registers", "native": "thumb_alu"},
+      {"id": "ARM data processing", "status": "partial", "scope": "Conditions, all 16 ALU ops, immediate and register shifts, MOV/SUB to PC", "native": "register_shifts", "silicon": "f85bbd7 Bare-metal ARM suites"},
+      {"id": "Thumb-1 data processing", "status": "implemented", "scope": "Immediate and register ALU, shifts, multiply, high registers and PC/SP-relative adds", "native": "thumb_alu", "silicon": "ea1d521 Thumb-1 ITCM routines"},
       {"id": "Branch and exchange", "status": "implemented", "scope": "B, BL, BX and BLX with ARM and Thumb interworking", "native": "linked_exchange", "silicon": "f99b54d ARM and Thumb interworking"},
-      {"id": "Single transfers", "status": "partial", "scope": "Aligned byte, halfword and word accesses, signed loads and literal loads", "native": "halfword_transfers"},
+      {"id": "Single transfers", "status": "implemented", "scope": "Aligned byte, halfword and word loads and stores, signed loads, writeback and literal loads", "native": "halfword_transfers", "silicon": "f85bbd7 Bare-metal ARM/Thumb loads and stores"},
       {"id": "Multiple transfers", "status": "implemented", "scope": "LDM, STM, stack operations and Thumb base inclusion", "native": "thumb_ldm_base"},
       {"id": "Doubleword transfers", "status": "implemented", "scope": "Aligned LDRD and STRD", "native": "dsp_and_wait", "silicon": "f99b54d LDRD and STRD at addresses 4 modulo 8"},
       {"id": "Swap", "status": "implemented", "scope": "Aligned SWP and SWPB", "native": "swap_memory"},
@@ -27,7 +27,7 @@
       {"id": "Status registers", "status": "implemented", "scope": "CPSR, SPSR and banked mode changes", "native": "modern_pwm_groups", "silicon": "f85bbd7 Immediate MSR"},
       {"id": "Exception delivery", "status": "implemented", "scope": "SVC, IRQ, FIQ and exception return", "native": "exceptions"},
       {"id": "Wait for interrupt", "status": "implemented", "scope": "CP15 wait and interrupt wake", "native": "dsp_and_wait"},
-      {"id": "System control", "status": "partial", "scope": "Selected CP15 identification registers", "native": "irda_and_cp15", "silicon": "777ac45 MIDR and TCMTR"},
+      {"id": "System control", "status": "partial", "scope": "CP15 MIDR, TCMTR and c1 alignment control", "native": "irda_and_cp15", "silicon": "777ac45 MIDR and TCMTR"},
       {"id": "Aborts", "status": "unimplemented", "scope": "Instruction and data abort handling"},
       {"id": "Cache control", "status": "unimplemented", "scope": "Cache maintenance"}
     ],
@@ -40,9 +40,9 @@
       {"id": "Watchdog", "status": "implemented", "scope": "Keyed reload, expiration and reset", "native": "watchdog_and_gpio_outputs", "silicon": "a5168b8 Key and period readback"},
       {"id": "PWM", "status": "partial", "scope": "Counter latching, update and rollover interrupts, no pad waveform", "native": "modern_pwm_groups", "silicon": "4a8f117 Independent group gates and latch requests"},
       {"id": "Flash", "status": "implemented", "scope": "Physical mapping, FIFO reads, programming and sector and block erase", "native": "flash_program", "silicon": "4a8f117 Protected commands and XIP stores"},
-      {"id": "DMA", "status": "partial", "scope": "Six channels, RAM transfers and UART TX, synthetic arbitration", "native": "dma_concurrent", "silicon": "a5168b8 DMA suite"},
-      {"id": "UART1", "status": "partial", "scope": "Virtual TX and RX, FIFO and interrupts, no baud timing", "native": "meter_uart"},
-      {"id": "UART2", "status": "partial", "scope": "Virtual TX and RX, FIFO and interrupts, no baud timing", "native": "uart_routes"},
+      {"id": "DMA", "status": "implemented", "scope": "Six channels, ITCM/DTCM/narrow transfers, UART TX, SDR I/Q capture and interrupts; synthetic arbitration", "native": "dma_concurrent", "silicon": "a5168b8 DMA suite"},
+      {"id": "UART1", "status": "implemented", "scope": "Virtual TX and RX, 64-byte RX FIFO, interrupts, DMA TX and P10/P11 mux; no baud timing", "native": "meter_uart", "silicon": "95078a2 UART suite"},
+      {"id": "UART2", "status": "implemented", "scope": "Virtual TX and RX, 64-byte RX FIFO, interrupts, DMA TX and P0/P1 mux; no baud timing", "native": "uart_routes", "silicon": "95078a2 UART suite"},
       {"id": "I2C1", "status": "partial", "scope": "Gated START, address NACK, STOP and interrupt on an empty bus", "native": "i2c_empty_bus", "silicon": "95078a2 I²C1 suite"},
       {"id": "I2C2", "status": "partial", "scope": "Control, status and data registers", "native": "irda_and_cp15", "silicon": "95078a2 Control, status and data registers"},
       {"id": "SPI", "status": "partial", "scope": "Configuration and idle status", "native": "irda_and_cp15", "silicon": "95078a2 Configuration and idle status"},
@@ -51,10 +51,10 @@
       {"id": "SARADC", "status": "partial", "scope": "Constant input in active modes, interrupt and wake", "native": "adc_wakeup", "silicon": "a5168b8 Mode and calibration gates"},
       {"id": "eFuse", "status": "partial", "scope": "Blank reads with completion flag", "native": "startup_registers", "silicon": "777ac45 Blank read completion"},
       {"id": "Logic analyzer", "status": "partial", "scope": "Configuration and sample status", "native": "irda_and_cp15", "silicon": "1b60548 Configuration and sample status"},
-      {"id": "Random source", "status": "partial", "scope": "Host-supplied values and gated reads", "native": "radio_control", "silicon": "a5168b8 Control mask and enable bit"},
-      {"id": "Wi-Fi MAC", "status": "partial", "scope": "Timers, packet exchange and virtual association", "native": "mac_airtime", "silicon": "f917534 Airtime and station slot lookup"},
-      {"id": "BLE controller", "status": "partial", "scope": "Exchange RAM, packet handling, encryption and interrupts", "native": "radio_control", "silicon": "f917534 Interrupt status masking"},
-      {"id": "Radio control", "status": "partial", "scope": "Register banks, power gates and synthetic I/Q input", "native": "calendar_mpb_phy_xvr_blocks", "silicon": "ea1d521 Clock gates and register access"},
+      {"id": "Random source", "status": "implemented", "scope": "Control mask, enable gate, latched disabled reads and host-supplied entropy", "native": "radio_control", "silicon": "a5168b8 Control mask, enable bit and 4a8f117 disabled reads"},
+      {"id": "Wi-Fi MAC", "status": "partial", "scope": "Timers, beacons, station lookup, linked TX/RX DMA, RO MIB, airtime and virtual association", "native": "mac_airtime", "silicon": "f917534 Airtime and station slot lookup"},
+      {"id": "BLE controller", "status": "partial", "scope": "Exchange RAM, PDU exchange, AES-128, CTE descriptors, ADDREG0 and interrupts", "native": "radio_control", "silicon": "f917534 Interrupt status masking"},
+      {"id": "Radio control", "status": "partial", "scope": "RC/Modem/AGC/MPB/XVR banks, power/clock AHB faults and synthetic 40 MHz I/Q input", "native": "calendar_mpb_phy_xvr_blocks", "silicon": "ea1d521 Clock gates and register access"},
       {"id": "RF", "status": "unimplemented", "scope": "Physical signal propagation and contention"}
     ],
     "alternateFunctions": [
@@ -106,23 +106,23 @@
   },
   "execution": {
     "arm": "Partial data processing, immediate and register shifts, conditions, B, BL, BX, aligned word, halfword and byte transfers, signed loads, LDM/STM, MRS banked mode changes and integer multiply/accumulate (32 and 64 bit results), BLX, CLZ, aligned SWP, SWPB, aligned LDRD/STRD, signed DSP multiplies and saturating arithmetic, SPSR, SVC, IRQ, FIQ, exception return and CP15 wait for interrupt",
-    "thumb": "Immediate ALU, aligned transfers, literal loads, stack operations, high registers, conditional and unconditional branches and BX, BLX, SVC and LDM base inclusion",
+    "thumb": "Immediate and register ALU, shifts, multiply, PC/SP-relative adds, aligned transfers, literal loads, stack operations, high registers, conditional and unconditional branches and BX, BLX, SVC and LDM base inclusion",
     "missing": [
-      "Complete Thumb and ARM instruction coverage",
+      "Non-MOV/SUB ARM ALU writes to PC, unaligned single-transfer rotation and user-mode LDRT/STRT",
       "Full CP15, cache, fault and abort behavior"
     ]
   },
   "peripherals": {
     "gpio": "Mux register storage, supplied inputs, level and edge interrupts. No physical pad or full alternate-function routing model.",
     "clock": "Selected gates, power configuration and ICU delivery. Timer bank ratios have partial calibration.",
-    "i2c1": "Control, byte data, gated START, immediate address NACK, STOP and ICU interrupt. Native tests only. No silicon or timing validation.",
+    "i2c1": "Control, byte data, gated START, immediate address NACK, STOP and ICU interrupt. Silicon-checked register and empty-bus behavior (95078a2); no external peer or timing validation.",
     "uart": "UART1 P10–11 and UART2 P0–1 mode 1. Virtual endpoint with addressed reads, protected configuration storage, CPU or DMA TX, 64-byte RX FIFO and interrupts. Immediate replies, whole-frame overflow drops. No baud timing or physical route validation.",
     "timers": "Six counters with shared bank dividers and rollover interrupts. Nominal 26 MHz and 32 kHz with immediate reads, or calibrated replay at 26 MHz and 29012 Hz with clock gates and approximate two-tick capture. The independent AON calendar retains its nominal 32 kHz model.",
     "memory": "4 MiB private physical flash, synchronous FIFO read, unlocked program and 4 KiB sector and 64 KiB block erase with physical snapshots. 32 payload bytes per 34-byte record, no trailer validation. No ROM execution.",
     "dma": "Six channels with unaligned word copies and partial tails across independent RAM regions, DTCM word strides, narrow lanes and UART TX. Synthetic arbitration.",
     "radio": "Wi-Fi MAC timers, primary beacon events, station address lookup, linked TX buffers, linked RX payloads, completion interrupts, and read-only MAC MIB counter bank (0xc0000800..0xc0000bff; writes fault). Modem/AGC microcode RAM (0x100a000) gated by MDM_MEMCLKCTRL0 bit 3, 11b filter register bank (0x1003030..0x1003047), MAC/PHY bypass (0x1060000/0x1060200; reserved holes and RO RXSTAT writes fault), and RC tail status (0x1050400). Powered-down Wi-Fi MAC, Modem/AGC/MPB, or powered-down/clock-gated BLE MMIO accesses fault to match silicon AHB stalls. Open AP and station association over Linux UDP loopback, station DHCP and DNS via a Linux WPA2 uplink. Synchronous legacy DSSS/CCK airtime. BLE XVR write-only analog bank (0x80b400..0x80b43f) and RW digital bank, clear BLE packets in exchange RAM, single-block encryption, ADDREG0 (0x900990), and FIQ. Host-supplied random input. Synthetic BLE CTE descriptor input for 1 to 82 I/Q pairs, tested natively and over WASM loopback. Two JTAG reads agreed on modem ID 0x28802111. No RF, retention or timing qualification.",
     "saradc": "Opt-in constant codes in active modes, power gate, one pending sample, ICU interrupt and WFI wake. Silicon checks cover mode and calibration gates. Sample latency is synthetic.",
-    "startup": "I2C2 register storage, flash clock dummy write, ADC calibration completion, watchdog reload and reset, PWM counters and blank fuse reads with DATA_VALID set. Fuse programming rejected.",
+    "startup": "I2C2, SPI, SDIO, IrDA and Logic Analyzer register models, SCTRL bias mirror and AON retention, flash clock dummy write, ADC calibration completion, watchdog reload and reset, PWM counters and blank fuse reads with DATA_VALID set. Fuse programming rejected.",
     "missing": [
       "Clock transitions and oscillator bounds",
       "DMA packing, timed requests and silicon contention bounds",

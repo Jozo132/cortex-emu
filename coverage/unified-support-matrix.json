@@ -690,18 +690,18 @@
         "unit": "capability groups",
         "total": 16,
         "verified": 0,
-        "implemented": 10,
-        "partial": 4,
+        "implemented": 12,
+        "partial": 2,
         "unimplemented": 2,
-        "ready": 10
+        "ready": 12
       },
       "peripheralInventory": {
         "total": 24,
         "verified": 0,
-        "implemented": 6,
-        "partial": 17,
+        "implemented": 10,
+        "partial": 13,
         "unimplemented": 1,
-        "ready": 6
+        "ready": 10
       },
       "alternateFunctionInventory": {
         "total": 44,
@@ -715,14 +715,16 @@
         {
           "id": "ARM data processing",
           "status": "partial",
-          "scope": "Conditions, arithmetic, logic and immediate and register shifts",
-          "native": "register_shifts"
+          "scope": "Conditions, all 16 ALU ops, immediate and register shifts, MOV/SUB to PC",
+          "native": "register_shifts",
+          "silicon": "f85bbd7 Bare-metal ARM suites"
         },
         {
           "id": "Thumb-1 data processing",
-          "status": "partial",
-          "scope": "Immediate ALU and high registers",
-          "native": "thumb_alu"
+          "status": "implemented",
+          "scope": "Immediate and register ALU, shifts, multiply, high registers and PC/SP-relative adds",
+          "native": "thumb_alu",
+          "silicon": "ea1d521 Thumb-1 ITCM routines"
         },
         {
           "id": "Branch and exchange",
@@ -733,9 +735,10 @@
         },
         {
           "id": "Single transfers",
-          "status": "partial",
-          "scope": "Aligned byte, halfword and word accesses, signed loads and literal loads",
-          "native": "halfword_transfers"
+          "status": "implemented",
+          "scope": "Aligned byte, halfword and word loads and stores, signed loads, writeback and literal loads",
+          "native": "halfword_transfers",
+          "silicon": "f85bbd7 Bare-metal ARM/Thumb loads and stores"
         },
         {
           "id": "Multiple transfers",
@@ -796,7 +799,7 @@
         {
           "id": "System control",
           "status": "partial",
-          "scope": "Selected CP15 identification registers",
+          "scope": "CP15 MIDR, TCMTR and c1 alignment control",
           "native": "irda_and_cp15",
           "silicon": "777ac45 MIDR and TCMTR"
         },
@@ -868,22 +871,24 @@
         },
         {
           "id": "DMA",
-          "status": "partial",
-          "scope": "Six channels, RAM transfers and UART TX, synthetic arbitration",
+          "status": "implemented",
+          "scope": "Six channels, ITCM/DTCM/narrow transfers, UART TX, SDR I/Q capture and interrupts; synthetic arbitration",
           "native": "dma_concurrent",
           "silicon": "a5168b8 DMA suite"
         },
         {
           "id": "UART1",
-          "status": "partial",
-          "scope": "Virtual TX and RX, FIFO and interrupts, no baud timing",
-          "native": "meter_uart"
+          "status": "implemented",
+          "scope": "Virtual TX and RX, 64-byte RX FIFO, interrupts, DMA TX and P10/P11 mux; no baud timing",
+          "native": "meter_uart",
+          "silicon": "95078a2 UART suite"
         },
         {
           "id": "UART2",
-          "status": "partial",
-          "scope": "Virtual TX and RX, FIFO and interrupts, no baud timing",
-          "native": "uart_routes"
+          "status": "implemented",
+          "scope": "Virtual TX and RX, 64-byte RX FIFO, interrupts, DMA TX and P0/P1 mux; no baud timing",
+          "native": "uart_routes",
+          "silicon": "95078a2 UART suite"
         },
         {
           "id": "I2C1",
@@ -943,29 +948,29 @@
         },
         {
           "id": "Random source",
-          "status": "partial",
-          "scope": "Host-supplied values and gated reads",
+          "status": "implemented",
+          "scope": "Control mask, enable gate, latched disabled reads and host-supplied entropy",
           "native": "radio_control",
-          "silicon": "a5168b8 Control mask and enable bit"
+          "silicon": "a5168b8 Control mask, enable bit and 4a8f117 disabled reads"
         },
         {
           "id": "Wi-Fi MAC",
           "status": "partial",
-          "scope": "Timers, packet exchange and virtual association",
+          "scope": "Timers, beacons, station lookup, linked TX/RX DMA, RO MIB, airtime and virtual association",
           "native": "mac_airtime",
           "silicon": "f917534 Airtime and station slot lookup"
         },
         {
           "id": "BLE controller",
           "status": "partial",
-          "scope": "Exchange RAM, packet handling, encryption and interrupts",
+          "scope": "Exchange RAM, PDU exchange, AES-128, CTE descriptors, ADDREG0 and interrupts",
           "native": "radio_control",
           "silicon": "f917534 Interrupt status masking"
         },
         {
           "id": "Radio control",
           "status": "partial",
-          "scope": "Register banks, power gates and synthetic I/Q input",
+          "scope": "RC/Modem/AGC/MPB/XVR banks, power/clock AHB faults and synthetic 40 MHz I/Q input",
           "native": "calendar_mpb_phy_xvr_blocks",
           "silicon": "ea1d521 Clock gates and register access"
         },

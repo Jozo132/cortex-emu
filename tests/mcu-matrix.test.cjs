@@ -119,8 +119,8 @@ test('every architecture shares one device table with auditable AF and gap count
         assert.equal(inventory.ready, entries.filter(entry => ['implemented', 'verified'].includes(entry.status)).length);
     }
     const row = output.split('\n').find(line => line.includes('BL2028N'));
-    assert.match(row, /10\/16 capability groups.*\| 6\/24 · 17 partial \| 4\/44 \| 18 \|.*Recorded cases/);
-    assert.match(row, /37\/40 groups.*Recorded cases.*25 groups/);
+    assert.match(row, /12\/16 capability groups.*\| 10\/24 · 13 partial \| 4\/44 \| 14 \|.*Recorded cases/);
+    assert.match(row, /37\/40 groups.*Recorded cases.*30 groups/);
     const native = require('node:fs').readFileSync(require.resolve('./test_armv5.c'), 'utf8');
     const main = native.slice(native.indexOf('int main(void)'));
     for (const entry of arm.capabilityChecks) {
