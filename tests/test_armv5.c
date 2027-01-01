@@ -1153,7 +1153,17 @@ static void irda_and_cp15(void) {
     write(m, 0x10004, 0xee101f50u); // MRC p15, 0, r1, c0, c0, 2
     assert(next(m).insn_class == EMU_INSN_SYSTEM && reg(m, 0) == 0x41059681u);
     assert(next(m).insn_class == EMU_INSN_SYSTEM && reg(m, 1) == 0x00280340u);
-    assert(emu_machine_reset(m) == EMU_OK && read_word(m, 0x802400) == 0x02000002u);
+    // SDIO (0x00802d00..0x00802d37) reset values, auto-clearing CMD_START bit 0, and W1C CMD_END status.
+    assert(read_word(m, 0x802d08) == 0xffffffffu && read_word(m, 0x802d30) == 0x02ae8020u && read_word(m, 0x802d34) == 0x00fb0000u);
+    write(m, 0x802d00, 0x3fu);
+    assert(read_word(m, 0x802d00) == 0x3eu && (read_word(m, 0x802d24) & 1u) == 1u);
+    write(m, 0x802d24, 1u);
+    assert((read_word(m, 0x802d24) & 1u) == 0u);
+    // Hardware Logic Analyzer (0x00808000..0x00808013) config and read-only sample status.
+    assert(read_word(m, 0x80800c) == 0xfc35b036u);
+    write(m, 0x808010, 0x0042a000u);
+    assert(read_word(m, 0x808010) == 0x0042a000u);
+    assert(emu_machine_reset(m) == EMU_OK && read_word(m, 0x802400) == 0x02000002u && read_word(m, 0x802d08) == 0xffffffffu);
     emu_machine_destroy(m);
 }
 
