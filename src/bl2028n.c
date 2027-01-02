@@ -1264,7 +1264,7 @@ static emu_result_t access(void *context, uint32_t core, emu_access_t op, uint64
         }
         if (index == 70 && op == EMU_WRITE) return EMU_FAULT;
         if (index <= 4 || (index >= 7 && index <= 16) || (index >= 22 && index <= 28) ||
-            (index >= 31 && index <= 37) ||
+            (index >= 30 && index <= 37) ||
             (index >= 64 && index <= 66) || (index >= 70 && index <= 82) || index == 84)
             return config_register(&d->system[index], op, value);
     }
